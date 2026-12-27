@@ -2,12 +2,15 @@ import { roomClass } from './classes.js'
 import {
   Button,
   DisclosureRow,
+  Field,
   Input,
   JsonTree,
   Select,
   Switch,
   Textarea,
+  useToast,
 } from '../../primitives/index.js'
+import { CopyButton, DangerZone, KeyValueList, useConfirm } from '../../patterns/index.js'
 import { useState } from 'react'
 import { Board } from './board.js'
 import { deleteConfirmKey, deleteLabelKey } from './confirmKeys.js'
@@ -42,29 +45,101 @@ export function RoomSettings({
   peers: readonly RoomPeer[]
   localActor: { nodeId: string }
 }) {
+  const confirm = useConfirm()
+  const notify = useToast()
   const [draft, setDraft] = useState<{ base: string; value: string }>()
   const [aliasSaved, setAliasSaved] = useState(false)
   const nickname = draft?.base === alias ? draft.value : alias
   if (draft && draft.base !== alias) setDraft(undefined)
+
+  const canDelete = !room.archived && room.role === 'owner'
+  const showDangerZone = canDelete || room.host_node_id !== localActor.nodeId || !room.archived
+
+  function requestDelete() {
+    void confirm({
+      title: t(deleteLabelKey(room)),
+      description: t(deleteConfirmKey(room)),
+      tone: 'danger',
+      cancelLabel: t('rooms.cancel'),
+      confirmLabel: t('rooms.confirm'),
+      ...(room.name
+        ? {
+            confirmInput: {
+              expected: room.name,
+              label: t('rooms.settings.deleteInputLabel', { name: room.name }),
+              placeholder: room.name,
+            },
+          }
+        : {}),
+      onConfirm: async () => {
+        await action(room.kind === 'space' ? 'space.delete' : 'room.delete')
+      },
+    })
+  }
+
   return (
     <div className={roomClass('cwr-stack')}>
       <RoomSection card title={t('rooms.settings.info')}>
-        <dl className={roomClass('cwr-details')}>
-          <dt>
-            {t(room.kind === 'space' ? 'rooms.management.spaceId' : 'rooms.management.childId')}
-          </dt>
-          <dd>
-            <bdi>{room.room_id}</bdi>
-          </dd>
-          <dt>{t('rooms.owner')}</dt>
-          <dd>
-            <bdi>{room.owner_member_id}</bdi>
-          </dd>
-          <dt>{t('rooms.host')}</dt>
-          <dd>
-            <bdi>{room.host_node_id}</bdi>
-          </dd>
-        </dl>
+        <KeyValueList
+          entries={[
+            {
+              id: 'roomId',
+              term: t(
+                room.kind === 'space' ? 'rooms.management.spaceId' : 'rooms.management.childId',
+              ),
+              value: (
+                <span className={roomClass('cwr-row')}>
+                  <bdi>{room.room_id}</bdi>
+                  <CopyButton
+                    iconOnly
+                    size="sm"
+                    variant="ghost"
+                    value={room.room_id}
+                    label={t('rooms.settings.copyId')}
+                    copiedLabel={t('rooms.saved')}
+                    onCopied={() => notify({ message: t('rooms.saved') })}
+                  />
+                </span>
+              ),
+            },
+            {
+              id: 'owner',
+              term: t('rooms.owner'),
+              value: (
+                <span className={roomClass('cwr-row')}>
+                  <bdi>{room.owner_member_id}</bdi>
+                  <CopyButton
+                    iconOnly
+                    size="sm"
+                    variant="ghost"
+                    value={room.owner_member_id}
+                    label={t('rooms.settings.copyOwner')}
+                    copiedLabel={t('rooms.saved')}
+                    onCopied={() => notify({ message: t('rooms.saved') })}
+                  />
+                </span>
+              ),
+            },
+            {
+              id: 'host',
+              term: t('rooms.host'),
+              value: (
+                <span className={roomClass('cwr-row')}>
+                  <bdi>{room.host_node_id}</bdi>
+                  <CopyButton
+                    iconOnly
+                    size="sm"
+                    variant="ghost"
+                    value={room.host_node_id}
+                    label={t('rooms.settings.copyHost')}
+                    copiedLabel={t('rooms.saved')}
+                    onCopied={() => notify({ message: t('rooms.saved') })}
+                  />
+                </span>
+              ),
+            },
+          ]}
+        />
         {room.description && (
           <p className={roomClass('cwr-text')} dir="auto">
             {room.description}
@@ -79,27 +154,29 @@ export function RoomSettings({
             setAlias(nickname.trim())
             setDraft(undefined)
             setAliasSaved(true)
+            notify({ message: t('rooms.aliasSaved') })
           }}
         >
-          <Label title={t('rooms.alias')}>
-            <Input
-              value={nickname}
-              maxLength={160}
-              onChange={(event) => {
-                setDraft({ base: alias, value: event.currentTarget.value })
-                setAliasSaved(false)
-              }}
-            />
-          </Label>
-          <p className={roomClass('cwim-muted')}>{t('rooms.aliasHelp')}</p>
-          <Button variant="primary" type="submit">
+          <Field label={t('rooms.alias')} hint={t('rooms.aliasHelp')}>
+            {(control) => (
+              <Input
+                {...control}
+                value={nickname}
+                maxLength={160}
+                onChange={(event) => {
+                  setDraft({ base: alias, value: event.currentTarget.value })
+                  setAliasSaved(false)
+                }}
+              />
+            )}
+          </Field>
+          <Button variant="primary" size="sm" type="submit">
             {t('rooms.save')}
           </Button>
           <p className={roomClass('cwr-feedback')} role="status">
             {aliasSaved ? t('rooms.aliasSaved') : undefined}
           </p>
         </form>
-        <RoomLeaveAction {...{ room, action, t, peers, localActor }} />
       </RoomSection>
       {!room.archived && room.role !== 'member' && (
         <RoomSection card title={t('rooms.settings.global')}>
@@ -118,63 +195,88 @@ export function RoomSettings({
               {room.kind !== 'space' && room.parent_space?.host_node_id !== room.host_node_id && (
                 <ChildSpaceBinding {...{ room, rooms, action, t }} />
               )}
-              <Confirm
-                destructive
-                label={t(deleteLabelKey(room))}
-                question={t(deleteConfirmKey(room))}
-                t={t}
-                action={() => action(room.kind === 'space' ? 'space.delete' : 'room.delete')}
-              />
             </>
           )}
         </RoomSection>
+      )}
+      {showDangerZone && (
+        <DangerZone
+          title={t('rooms.settings.dangerTitle')}
+          description={t('rooms.settings.dangerDesc')}
+        >
+          <RoomLeaveAction {...{ room, action, t, peers, localActor }} />
+          {canDelete && (
+            <Button size="sm" variant="danger" onClick={requestDelete}>
+              {t(deleteLabelKey(room))}
+            </Button>
+          )}
+        </DangerZone>
       )}
     </div>
   )
 }
 
 function Metadata({ room, t, action }: SettingsProps) {
+  const notify = useToast()
   const [name, setName] = useState(room.name)
   const [description, setDescription] = useState(room.description ?? '')
   const [avatar, setAvatar] = useState(room.avatar ?? '')
+  const [nameError, setNameError] = useState('')
   return (
     <form
       className={roomClass('cwr-stack cwr-card')}
       onSubmit={(event) => {
         event.preventDefault()
-        if (name.trim())
-          void action(room.kind === 'space' ? 'space.update_meta' : 'room.update_meta', {
-            name: name.trim(),
-            description,
-            avatar,
-          })
+        if (!name.trim()) {
+          setNameError(t('rooms.settings.nameRequired'))
+          return
+        }
+        setNameError('')
+        void action(room.kind === 'space' ? 'space.update_meta' : 'room.update_meta', {
+          name: name.trim(),
+          description,
+          avatar,
+        }).then((result) => {
+          if (succeeded(result)) notify({ message: t('rooms.saved') })
+        })
       }}
     >
-      <Label title={t('rooms.name')}>
-        <Input
-          required
-          value={name}
-          maxLength={160}
-          onChange={(event) => setName(event.currentTarget.value)}
-        />
-      </Label>
-      <Label title={t('rooms.description')}>
-        <Textarea
-          value={description}
-          rows={3}
-          maxLength={2048}
-          onChange={(event) => setDescription(event.currentTarget.value)}
-        />
-      </Label>
-      <Label title={t('rooms.settings.avatar')}>
-        <Input
-          type="url"
-          value={avatar}
-          maxLength={2048}
-          onChange={(event) => setAvatar(event.currentTarget.value)}
-        />
-      </Label>
-      <Button type="submit" variant="primary">
+      <Field label={t('rooms.name')} required error={nameError || undefined}>
+        {(control) => (
+          <Input
+            {...control}
+            value={name}
+            maxLength={160}
+            onChange={(event) => {
+              setName(event.currentTarget.value)
+              if (nameError) setNameError('')
+            }}
+          />
+        )}
+      </Field>
+      <Field label={t('rooms.description')}>
+        {(control) => (
+          <Textarea
+            {...control}
+            value={description}
+            rows={3}
+            maxLength={2048}
+            onChange={(event) => setDescription(event.currentTarget.value)}
+          />
+        )}
+      </Field>
+      <Field label={t('rooms.settings.avatar')}>
+        {(control) => (
+          <Input
+            {...control}
+            type="url"
+            value={avatar}
+            maxLength={2048}
+            onChange={(event) => setAvatar(event.currentTarget.value)}
+          />
+        )}
+      </Field>
+      <Button type="submit" size="sm" variant="primary">
         {t('rooms.save')}
       </Button>
     </form>
@@ -182,29 +284,42 @@ function Metadata({ room, t, action }: SettingsProps) {
 }
 
 function Announcement({ room, t, action }: SettingsProps) {
+  const notify = useToast()
   const [text, setText] = useState(room.announcement?.content ?? '')
   return (
     <form
       className={roomClass('cwr-stack cwr-card')}
       onSubmit={(event) => {
         event.preventDefault()
-        if (text.trim()) void action('announcement.set', { content: text })
+        if (text.trim()) {
+          void action('announcement.set', { content: text }).then((result) => {
+            if (succeeded(result)) notify({ message: t('rooms.saved') })
+          })
+        }
       }}
     >
-      <Label title={t('rooms.settings.announcement')}>
-        <Textarea
-          value={text}
-          rows={3}
-          maxLength={4096}
-          onChange={(event) => setText(event.currentTarget.value)}
-        />
-      </Label>
+      <Field label={t('rooms.settings.announcement')}>
+        {(control) => (
+          <Textarea
+            {...control}
+            value={text}
+            rows={3}
+            maxLength={4096}
+            onChange={(event) => setText(event.currentTarget.value)}
+          />
+        )}
+      </Field>
       <div className={roomClass('cwr-row')}>
-        <Button type="submit" variant="primary" disabled={!text.trim()}>
+        <Button type="submit" size="sm" variant="primary" disabled={!text.trim()}>
           {t('rooms.settings.publishAnnouncement')}
         </Button>
         {room.announcement && (
-          <Button type="button" onClick={() => void action('announcement.clear')}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void action('announcement.clear')}
+          >
             {t('rooms.settings.clearAnnouncement')}
           </Button>
         )}
@@ -214,6 +329,7 @@ function Announcement({ room, t, action }: SettingsProps) {
 }
 
 function Policies({ room, t, action }: SettingsProps) {
+  const notify = useToast()
   const space = room.kind === 'space'
   const booleans = [
     ['members_visible', 'membersVisible'],
@@ -233,7 +349,10 @@ function Policies({ room, t, action }: SettingsProps) {
         event.preventDefault()
         if (!Object.keys(form).length) return
         void action(space ? 'space.settings' : 'room.settings', form).then((result) => {
-          if (succeeded(result)) setForm({})
+          if (succeeded(result)) {
+            setForm({})
+            notify({ message: t('rooms.saved') })
+          }
         })
       }}
     >
@@ -320,7 +439,7 @@ function Policies({ room, t, action }: SettingsProps) {
           />
         </Label>
       )}
-      <Button type="submit" variant="primary" disabled={!Object.keys(form).length}>
+      <Button type="submit" size="sm" variant="primary" disabled={!Object.keys(form).length}>
         {t('rooms.save')}
       </Button>
     </form>
@@ -392,7 +511,7 @@ export function Extensions({ room, t, action }: SettingsProps) {
                 <Label title={t('rooms.ext.data')}>
                   <Textarea name="data" required maxLength={65536} />
                 </Label>
-                <Button type="submit" variant="primary">
+                <Button type="submit" size="sm" variant="primary">
                   {t('rooms.ext.write')}
                 </Button>
               </form>
@@ -442,7 +561,7 @@ export function Extensions({ room, t, action }: SettingsProps) {
                 <Input name="bytes" type="number" defaultValue={65536} min={1} step={1} required />
               </Label>
             </div>
-            <Button type="submit" variant="primary">
+            <Button type="submit" size="sm" variant="primary">
               {t('rooms.save')}
             </Button>
           </form>

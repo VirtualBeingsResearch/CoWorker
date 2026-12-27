@@ -1,7 +1,8 @@
 import { useState } from 'react'
+import { Button } from '../../primitives/index.js'
+import { useConfirm } from '../../patterns/index.js'
 import { roomClass } from './classes.js'
 import { leaveConfirmKey } from './confirmKeys.js'
-import { Confirm } from './ui.js'
 import {
   type RoomAction,
   type RoomOutcome,
@@ -57,6 +58,7 @@ export function RoomLeaveAction({
   peers: readonly RoomPeer[]
   localActor: { nodeId: string }
 }) {
+  const confirm = useConfirm()
   const remote = room.host_node_id !== localActor.nodeId
   const hostPeer = peers.find((peer) => peer.nodeId === room.host_node_id)
   const [busy, setBusy] = useState(false)
@@ -68,35 +70,48 @@ export function RoomLeaveAction({
       !hostPeer ||
       hostPeer.enabled === false ||
       hostPeer.health?.lastError === 'unauthorized')
-  const run = (params: Record<string, unknown>) => {
+
+  async function run(params: Record<string, unknown>) {
     if (busy) return
     setBusy(true)
-    void (async () => {
-      try {
-        const result = await action(leaveActionOf(room), params)
-        // A surrounding operation wrapper can swallow a rejection into
-        // `undefined`; treat that as a failure so the escape hatch appears.
-        setOutcome(result ?? { status: 'rejected' })
-      } catch (failure) {
-        const code =
-          failure &&
-          typeof failure === 'object' &&
-          'code' in failure &&
-          typeof failure.code === 'string'
-            ? failure.code
-            : 'unavailable'
-        setOutcome({ status: 'rejected', error_code: code })
-      } finally {
-        setBusy(false)
-      }
-    })()
+    try {
+      const result = await action(leaveActionOf(room), params)
+      // A surrounding operation wrapper can swallow a rejection into
+      // `undefined`; treat that as a failure so the escape hatch appears.
+      setOutcome(result ?? { status: 'rejected' })
+    } catch (failure) {
+      const code =
+        failure &&
+        typeof failure === 'object' &&
+        'code' in failure &&
+        typeof failure.code === 'string'
+          ? failure.code
+          : 'unavailable'
+      setOutcome({ status: 'rejected', error_code: code })
+    } finally {
+      setBusy(false)
+    }
   }
+
+  function requestLeave(title: string, description: string, params: Record<string, unknown>) {
+    if (busy) return
+    void confirm({
+      title,
+      description,
+      tone: 'danger',
+      cancelLabel: t('rooms.cancel'),
+      confirmLabel: t('rooms.confirm'),
+      onConfirm: () => run(params),
+    })
+  }
+
   const consequences = [
     room.kind === 'space' ? t('rooms.leave.removeLocalSpace') : '',
     room.role === 'owner' && room.member_count > 1 ? t('rooms.leave.removeLocalOwner') : '',
   ]
     .filter(Boolean)
     .join(' ')
+
   if (directRemoval) {
     const reason = !hostPeer
       ? t('rooms.leave.removeLocalReason.unbound')
@@ -111,39 +126,49 @@ export function RoomLeaveAction({
     ]
       .filter(Boolean)
       .join(' ')
+    const label = t('rooms.leave.removeLocal')
     return (
-      <Confirm
-        destructive
-        label={t('rooms.leave.removeLocal')}
-        question={question}
-        t={t}
-        pending={busy}
-        action={() => run({ force_local: true })}
-      />
+      <Button
+        size="sm"
+        variant="danger"
+        disabled={busy}
+        onClick={() => requestLeave(label, question, { force_local: true })}
+      >
+        {label}
+      </Button>
     )
   }
+
   const fallback = remote && leaveNeedsFallback(outcome)
+  const leaveLabel = t('rooms.settings.leave')
+  const forceLabel = t('rooms.leave.forceLocal')
   return (
     <div className={roomClass('cwr-stack')}>
-      <Confirm
-        destructive
-        label={t('rooms.settings.leave')}
-        question={t(leaveConfirmKey(room))}
-        t={t}
-        pending={busy}
-        action={() => run({})}
-      />
+      <Button
+        size="sm"
+        variant="danger"
+        disabled={busy}
+        onClick={() => requestLeave(leaveLabel, t(leaveConfirmKey(room)), {})}
+      >
+        {leaveLabel}
+      </Button>
       {fallback && (
-        <Confirm
-          destructive
-          label={t('rooms.leave.forceLocal')}
-          question={[t('rooms.leave.forceLocalConfirm', { room: room.name }), consequences]
-            .filter(Boolean)
-            .join(' ')}
-          t={t}
-          pending={busy}
-          action={() => run({ force_local: true })}
-        />
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={busy}
+          onClick={() =>
+            requestLeave(
+              forceLabel,
+              [t('rooms.leave.forceLocalConfirm', { room: room.name }), consequences]
+                .filter(Boolean)
+                .join(' '),
+              { force_local: true },
+            )
+          }
+        >
+          {forceLabel}
+        </Button>
       )}
     </div>
   )

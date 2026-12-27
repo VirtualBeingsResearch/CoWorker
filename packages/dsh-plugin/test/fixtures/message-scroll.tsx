@@ -1,5 +1,6 @@
 import { roomClass } from '@coworker/ui/im'
-import type { ComposerDocument } from '@coworker/ui/patterns'
+import { ConfirmProvider, type ComposerDocument } from '@coworker/ui/patterns'
+import { ToastProvider } from '@coworker/ui/primitives'
 import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -214,5 +215,9 @@ function ChannelFixture({ locale }: { locale: string }) {
 
 const target = document.querySelector<HTMLElement>('#fixture')!
 createRoot(target).render(
-  target.dataset.locale ? <ChannelFixture locale={target.dataset.locale} /> : <Fixture />,
+  <ToastProvider>
+    <ConfirmProvider defaults={{ cancelLabel: 'Cancel', confirmLabel: 'Confirm' }}>
+      {target.dataset.locale ? <ChannelFixture locale={target.dataset.locale} /> : <Fixture />}
+    </ConfirmProvider>
+  </ToastProvider>,
 )

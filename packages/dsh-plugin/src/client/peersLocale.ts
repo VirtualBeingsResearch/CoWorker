@@ -593,6 +593,36 @@ const strings = {
     'This field is controlled by a startup environment variable.',
     '该项当前由启动环境变量托管，无法在界面覆盖。',
   ],
+  'peers.moreActions': ['More actions for {name}', '更多操作：{name}'],
+  'peers.drawer.eyebrow': ['Connected peer', '已连接节点'],
+  'peers.drawer.close': ['Close', '关闭'],
+  'peers.drawer.tabsLabel': ['Peer management sections', '节点管理分区'],
+  'peers.drawer.tabConfig': ['Connection & config', '连接与配置'],
+  'peers.drawer.tabIdentity': ['Identity & pairing', '身份与配对刷新'],
+  'peers.copyPublicKey': ['Copy public key', '复制公钥'],
+  'peers.quickName.label': ['Quick edit display name', '快速修改本地显示名'],
+  'peers.network.drawerEyebrow': ['Local node', '本机节点'],
+  'peers.network.drawerTitle': ['Cross-device network settings', '跨设备网络设置'],
+  'peers.network.drawerDesc': [
+    'Configure how remote nodes reach this DSH node. Changes apply live without restarting DSH.',
+    '配置远程节点访问当前 DSH 节点的方式，修改后热生效，无需重启 DSH。',
+  ],
+  'peers.network.close': ['Close', '关闭'],
+  'peers.network.button': ['Network settings', '网络设置'],
+  'peers.pairing.dialogEyebrow': ['Pair node', '节点配对'],
+  'peers.pairing.dialogDesc': [
+    'Import a peer’s invite or pairing code, or generate a one-time invite for another node.',
+    '导入对方邀请码或配对码，或为对方生成一次性好友邀请码。',
+  ],
+  'peers.pairing.close': ['Close', '关闭'],
+  'peers.pairing.tabsLabel': ['Pairing methods', '配对方式'],
+  'peers.pairing.tabImport': ['Import peer code', '导入对方配对码'],
+  'peers.pairing.tabInvite': ['Create invite', '生成邀请码'],
+  'peers.invite.revokeConfirmTitle': ['Revoke invite “{name}”?', '撤销邀请码「{name}」？'],
+  'peers.invite.revokeConfirmDesc': [
+    'New pairing requests using this invite code will be rejected.',
+    '撤销后，使用该邀请码的新增配对请求将被拒绝。',
+  ],
 } as const
 
 export function peersLocale(index: 0 | 1): Record<string, string> {

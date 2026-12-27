@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PortalProvider } from '@coworker/ui/portal'
+import { ConfirmProvider } from '@coworker/ui/patterns'
+import { ToastProvider } from '@coworker/ui/primitives'
 import '@coworker/ui/theme/dsh-host.css'
 import {
   RoomDetail,
@@ -239,4 +241,10 @@ function PolicyFixture() {
 }
 
 const target = document.querySelector<HTMLElement>('#fixture')!
-createRoot(target).render(target.dataset.mode === 'policies' ? <PolicyFixture /> : <Fixture />)
+createRoot(target).render(
+  <ToastProvider>
+    <ConfirmProvider defaults={{ cancelLabel: 'Cancel', confirmLabel: 'Confirm' }}>
+      {target.dataset.mode === 'policies' ? <PolicyFixture /> : <Fixture />}
+    </ConfirmProvider>
+  </ToastProvider>,
+)

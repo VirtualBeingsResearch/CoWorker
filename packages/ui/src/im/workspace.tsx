@@ -99,6 +99,10 @@ export interface GovernanceSettingsProps {
   /** Local pairing code, used by the top card's copy action. */
   pairingCode: string
   capabilities?: { host?: boolean; roomDm?: boolean; relay?: boolean }
+  /** Optional reachability status tag displayed beside the online status. */
+  reachability?: ReactNode
+  /** Optional actions rendered beside the local node copy buttons. */
+  nodeActions?: ReactNode
   /** Controlled local navigation between the four governance sections. */
   section: GovernanceSection
   onSectionChange: (section: GovernanceSection) => void
@@ -113,6 +117,19 @@ export interface GovernanceSettingsProps {
   hosted: ReactNode
   relay: ReactNode
   security: ReactNode
+}
+
+export interface LocalNetworkDrawerProps {
+  local: HumanImIdentity
+  api: WorkspaceAdminApi
+  t: Translate
+  onIdentityUpdated?: (identity: HumanImIdentity) => void
+  onDismiss: () => void
+}
+
+export interface LocalReachabilityBadgeProps {
+  local: HumanImIdentity
+  t: Translate
 }
 
 export interface HostedRoomsPanelProps {
@@ -141,7 +158,9 @@ export interface PairingProps {
   onIdentityUpdated?: (identity: HumanImIdentity) => void
   /** Switch to the relay section with this peer preselected. */
   onOpenRelay?: (nodeId: string) => void
-  /** Rendered inside the collapsible pairing area: no page heading or duplicate identity details. */
+  /** Open the local cross-device network configuration drawer. */
+  onOpenNetworkSettings?: () => void
+  /** Rendered inside the centered pairing dialog: no page heading or duplicate identity details. */
   embedded?: boolean
   /** Incrementing value that focuses the import textarea. */
   focusRequest?: number
@@ -211,6 +230,8 @@ export interface WorkspaceComponents {
   GovernanceSettings: ComponentType<GovernanceSettingsProps>
   HostedRoomsPanel: ComponentType<HostedRoomsPanelProps>
   IdentityBackupPanel: ComponentType<IdentityBackupPanelProps>
+  LocalNetworkDrawer?: ComponentType<LocalNetworkDrawerProps>
+  LocalReachabilityBadge?: ComponentType<LocalReachabilityBadgeProps>
   Pairing: ComponentType<PairingProps>
   PeerRoutes: ComponentType<PeerRoutesProps>
   RelayPanel: ComponentType<RelayPanelProps>
@@ -379,6 +400,8 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     GovernanceSettings,
     HostedRoomsPanel,
     IdentityBackupPanel,
+    LocalNetworkDrawer,
+    LocalReachabilityBadge,
     Pairing,
     PeerRoutes,
     RelayPanel,
@@ -396,9 +419,8 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   useEffect(() => {
     if (navigationRequest && initialSection) setGovernanceSection(initialSection)
   }, [navigationRequest, initialSection])
-  // Undefined keeps the pairing area expanded while the node has no peers, and collapsed after.
-  const [pairingOpen, setPairingOpen] = useState<boolean | undefined>(undefined)
-  const pairingExpanded = pairingOpen ?? peers.length === 0
+  const [pairingOpen, setPairingOpen] = useState(false)
+  const [networkDrawerOpen, setNetworkDrawerOpen] = useState(false)
   const [relayNodeId, setRelayNodeId] = useState<string | undefined>(undefined)
   const [pairingFocus, setPairingFocus] = useState(0)
   const [activeSpace, setActiveSpace] = useState<SpaceContextId>(PERSONAL_SPACE_ID)
@@ -1037,6 +1059,22 @@ export function ImWorkspace(props: ImWorkspaceProps) {
             endpoint={identity.endpoint}
             pairingCode={identity.pairingCode}
             capabilities={identity.capabilities}
+            reachability={
+              LocalReachabilityBadge ? <LocalReachabilityBadge local={identity} t={t} /> : undefined
+            }
+            nodeActions={
+              LocalNetworkDrawer ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-network-config-toggle=""
+                  onClick={() => setNetworkDrawerOpen(true)}
+                >
+                  {t('peers.network.button')}
+                </Button>
+              ) : undefined
+            }
             section={governanceSection}
             onSectionChange={setGovernanceSection}
             onClose={() => {
@@ -1059,7 +1097,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                   setGovernanceSection('relay')
                 }}
                 onPeerRemoved={handlePeerRemoved}
-                pairingOpen={pairingExpanded}
+                pairingOpen={pairingOpen}
                 onPairingOpenChange={setPairingOpen}
                 pairing={
                   <Pairing
@@ -1069,6 +1107,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                     api={api}
                     t={t}
                     onOpenChat={(peer: HumanImPeer) => {
+                      setPairingOpen(false)
                       const actor = peer.actors[0]
                       if (actor) openPeerChat(peer, actor)
                     }}
@@ -1084,9 +1123,13 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                       reloadPeers()
                     }}
                     onOpenRelay={(nodeId: string) => {
+                      setPairingOpen(false)
                       setRelayNodeId(nodeId)
                       setGovernanceSection('relay')
                     }}
+                    onOpenNetworkSettings={
+                      LocalNetworkDrawer ? () => setNetworkDrawerOpen(true) : undefined
+                    }
                     onPaired={(peer: HumanImPeer) => {
                       for (const actor of peer.actors)
                         setHidden(dmKey(peer.nodeId, actor), undefined)
@@ -1102,7 +1145,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                       )
                       const actor = peer.actors[0]
                       if (actor) setSelection(dmKey(peer.nodeId, actor))
-                      // Keep the pairing area open so the user sees the instant probe result
+                      // Keep the pairing dialog open so the user sees the instant probe result
                       // and can finish the reciprocal exchange.
                       setPairingOpen(true)
                       setSecondary('pairing')
@@ -1148,6 +1191,24 @@ export function ImWorkspace(props: ImWorkspaceProps) {
               />
             }
           />
+          {LocalNetworkDrawer && networkDrawerOpen && (
+            <LocalNetworkDrawer
+              local={identity}
+              api={api}
+              t={t}
+              onIdentityUpdated={(nextIdentity: HumanImIdentity) => {
+                snapshot.setData(
+                  (current) =>
+                    current && {
+                      ...current,
+                      local: nextIdentity,
+                    },
+                )
+                reloadPeers()
+              }}
+              onDismiss={() => setNetworkDrawerOpen(false)}
+            />
+          )}
         </section>
       )}
       <MasterDetailLayout

@@ -518,6 +518,11 @@ function peerRow(page: Page, nodeId: string): Locator {
   return page.getByRole('listitem').filter({ hasText: nodeId }).first()
 }
 
+async function clickPeerMenuAction(page: Page, nodeId: string, actionKey: string) {
+  await peerRow(page, nodeId).getByRole('button', { name: 'peers.moreActions' }).click()
+  await page.getByRole('menuitem', { name: actionKey }).click()
+}
+
 async function expectText(locator: Locator, text: string) {
   await poll(() => locator.textContent()).toContain(text)
 }
@@ -637,7 +642,7 @@ it.skipIf(!ready)(
 
       // The relay peer picker uses the same effective name.
       await openGovernance(page)
-      await peerRow(page, 'im_beta').getByRole('button', { name: 'peers.relay' }).click()
+      await clickPeerMenuAction(page, 'im_beta', 'peers.relay')
       const combobox = page.getByRole('combobox', { name: 'chat.peer' })
       await combobox.waitFor()
       expect(await combobox.inputValue()).toBe('Renamed Beta')
@@ -750,13 +755,16 @@ it.skipIf(!ready)(
     try {
       await openGovernance(page)
       await peerRow(page, 'im_beta').getByRole('button', { name: 'peers.details' }).click()
-      const codeInput = page.getByRole('textbox', {
+      const drawer = page.getByRole('dialog', { name: 'Beta Node' })
+      await drawer.waitFor()
+      await drawer.getByRole('tab', { name: 'peers.drawer.tabIdentity' }).click()
+      const codeInput = drawer.getByRole('textbox', {
         name: 'peers.detail.refreshPlaceholder',
       })
       await codeInput.fill('im-id.v1.refresh-fixture')
-      await page.getByRole('button', { name: 'peers.detail.refreshSubmit' }).click()
+      await drawer.getByRole('button', { name: 'peers.detail.refreshSubmit' }).click()
 
-      const alert = page.getByRole('alert')
+      const alert = drawer.getByRole('alert')
       await alert.waitFor()
       await poll(() => alert.textContent()).toBe('error.peer_mismatch')
       expect(await codeInput.inputValue()).toBe('im-id.v1.refresh-fixture')
@@ -778,7 +786,10 @@ it.skipIf(!ready)(
     const { browser, page } = await openPanel(fixtureScript())
     try {
       await openGovernance(page)
-      const trigger = peerRow(page, 'im_delta').getByRole('button', { name: 'peers.unbind' })
+      await peerRow(page, 'im_delta').getByRole('button', { name: 'peers.details' }).click()
+      const drawer = page.getByRole('dialog', { name: 'Delta Node' })
+      await drawer.waitFor()
+      const trigger = drawer.getByRole('button', { name: 'peers.unbind' })
       await trigger.click()
       const dialog = page.getByRole('dialog', { name: 'peers.unbind.title' })
       await dialog.waitFor()
@@ -788,8 +799,10 @@ it.skipIf(!ready)(
       const cancel = dialog.getByRole('button', { name: 'peers.unbind.cancel' })
       await poll(() => cancel.evaluate((node) => node === document.activeElement)).toBe(true)
 
+      // Pressing Escape closes only the top-layer ConfirmDialog and keeps the Drawer open.
       await page.keyboard.press('Escape')
       await dialog.waitFor({ state: 'hidden' })
+      expect(await drawer.isVisible()).toBe(true)
       await poll(() => trigger.evaluate((node) => node === document.activeElement)).toBe(true)
 
       // Confirming without the checkbox removes the peer but keeps local history.
@@ -798,6 +811,7 @@ it.skipIf(!ready)(
       expect(await purge.isChecked()).toBe(false)
       await dialog.getByRole('button', { name: 'peers.unbind.confirm' }).click()
       await dialog.waitFor({ state: 'hidden' })
+      await drawer.waitFor({ state: 'hidden' })
       await poll(async () => (await payloadsOf(page, 'removePeer')).length).toBe(1)
       const [removed] = await payloadsOf(page, 'removePeer')
       expect(removed).toMatchObject({ nodeId: 'im_delta' })
@@ -816,7 +830,7 @@ it.skipIf(!ready)(
     const { browser, page } = await openPanel(fixtureScript())
     try {
       await openGovernance(page)
-      await peerRow(page, 'im_delta').getByRole('button', { name: 'peers.relay' }).click()
+      await clickPeerMenuAction(page, 'im_delta', 'peers.relay')
 
       await poll(() => page.getByText('relay.title', { exact: true }).count()).toBe(1)
       expect(
@@ -926,7 +940,7 @@ it.skipIf(!ready)(
     try {
       await openGovernance(page)
       // Unbind impact lists relayQueued and only includes dmFailed when purge is checked.
-      await peerRow(page, 'im_beta').getByRole('button', { name: 'peers.unbind' }).click()
+      await clickPeerMenuAction(page, 'im_beta', 'peers.unbind')
       const dialog = page.getByRole('dialog', { name: 'peers.unbind.title' })
       await dialog.waitFor()
       await expectText(dialog, 'peers.unbind.relayQueued')
@@ -939,7 +953,7 @@ it.skipIf(!ready)(
       await dialog.waitFor({ state: 'hidden' })
 
       // Navigating to Relay for a peer with a corrupt credential exposes the notice and direct reset.
-      await peerRow(page, 'im_beta').getByRole('button', { name: 'peers.relay' }).click()
+      await clickPeerMenuAction(page, 'im_beta', 'peers.relay')
       await poll(() => page.getByText('relay.invalidNotice', { exact: true }).count()).toBe(1)
       const removeButton = page.getByRole('button', { name: 'relay.remove' })
       await removeButton.waitFor()
@@ -992,6 +1006,7 @@ it.skipIf(!ready)(
       }),
     )
     try {
+      await page.locator('[data-peers-open-pairing]').click()
       const importBox = page.locator('textarea[data-pairing-import]')
       await importBox.waitFor()
       await importBox.fill('im-id:v1:coworker-fixture\n')
@@ -1003,14 +1018,13 @@ it.skipIf(!ready)(
         code: 'im-id:v1:coworker-fixture',
       })
       await poll(async () => (await payloadsOf(page, 'probePeer')).length).toBe(1)
-      // Pairing area stays expanded after 0 -> 1 pairing so the instant probe result is visible.
+      // Pairing dialog stays open after 0 -> 1 pairing so the instant probe result is visible.
       expect(await importBox.isVisible()).toBe(true)
       await page.getByText('peers.probe.unauthorized', { exact: true }).waitFor()
-      await expectText(peerRow(page, 'im_coworker'), 'peers.health.degradedPlain')
-
       await page.getByRole('button', { name: 'peers.probe.retry' }).click()
       await poll(async () => (await payloadsOf(page, 'probePeer')).length).toBe(2)
       await page.getByText('peers.probe.online', { exact: true }).waitFor()
+      await page.keyboard.press('Escape')
       await expectText(peerRow(page, 'im_coworker'), 'peers.health.online')
     } finally {
       await browser.close()
@@ -1032,14 +1046,15 @@ it.skipIf(!ready)(
 
       const directory = page.getByRole('complementary', { name: 'conversations.title' })
       await directory.getByRole('button', { name: 'conversations.startDirect' }).click()
+      const importBox = page.locator('textarea[data-pairing-import]')
+      await importBox.waitFor()
+      expect(await importBox.isVisible()).toBe(true)
+      await page.keyboard.press('Escape')
       expect(
         await page
           .getByRole('button', { name: 'governance.identity' })
           .getAttribute('aria-current'),
       ).toBe('page')
-      const importBox = page.locator('textarea[data-pairing-import]')
-      await importBox.waitFor()
-      expect(await importBox.isVisible()).toBe(true)
 
       await page.getByRole('button', { name: 'governance.backToChats' }).click()
       await directory.getByRole('button', { name: 'conversations.moreFor' }).first().click()
@@ -1052,13 +1067,14 @@ it.skipIf(!ready)(
       const startButton = directory.getByRole('button', { name: 'conversations.startDirect' })
       await startButton.waitFor()
       await startButton.click()
+      await importBox.waitFor()
+      expect(await importBox.isVisible()).toBe(true)
+      await page.keyboard.press('Escape')
       expect(
         await page
           .getByRole('button', { name: 'governance.identity' })
           .getAttribute('aria-current'),
       ).toBe('page')
-      await importBox.waitFor()
-      expect(await importBox.isVisible()).toBe(true)
     } finally {
       await browser.close()
     }
@@ -1294,6 +1310,7 @@ it.skipIf(!ready)(
           'utf8',
         ).toString('base64url')
 
+      await page.locator('[data-peers-open-pairing]').click()
       const importBox = page.locator('textarea[data-pairing-import]')
       await importBox.waitFor()
       await importBox.fill(loopbackInvite)
@@ -1302,8 +1319,9 @@ it.skipIf(!ready)(
       await preview.getByText('Local Aster', { exact: true }).waitFor()
       await preview.getByText('peers.preview.warning.loopback_only', { exact: true }).waitFor()
       expect((await payloadsOf(page, 'addPairing')).length).toBe(0)
+      await page.keyboard.press('Escape')
 
-      // Open live inline network configuration, select Tailscale candidate, self-probe, and save live.
+      // Open local network Drawer from top node card, select Tailscale candidate, self-probe, and save live.
       await page.locator('[data-network-config-toggle]').click()
       const panel = page.locator('[data-network-config-panel]')
       await panel.waitFor()
@@ -1311,7 +1329,7 @@ it.skipIf(!ready)(
       await panel.locator('[data-network-probe-self]').click()
       await panel.getByText('peers.network.probeOk', { exact: true }).waitFor()
 
-      await panel.locator('[data-network-save]').click()
+      await page.locator('[data-network-save]').click()
       await poll(async () => (await payloadsOf(page, 'network.update')).length).toBe(1)
       expect(await payloadsOf(page, 'network.update')).toContainEqual({
         mode: 'direct_https',
@@ -1319,6 +1337,7 @@ it.skipIf(!ready)(
       })
       await page
         .locator('[data-network-reachability]')
+        .first()
         .getByText('peers.network.scopeDirect', { exact: true })
         .waitFor()
     } finally {
@@ -1408,7 +1427,7 @@ it.skipIf(!ready)(
     const { browser, page } = await openPanel(fixtureScript({ peers }))
     try {
       await openGovernance(page)
-      await peerRow(page, 'im_alpha').getByRole('button', { name: 'peers.unbind' }).click()
+      await clickPeerMenuAction(page, 'im_alpha', 'peers.unbind')
       const dialog = page.getByRole('dialog', { name: 'peers.unbind.title' })
       await dialog.waitFor()
       await expectText(dialog, 'peers.unbind.hostedMemberRooms')
@@ -1441,7 +1460,10 @@ it.skipIf(!ready)(
       const infoPane = page.getByRole('complementary', { name: 'rooms.info.title' })
       await infoPane.waitFor()
       await infoPane.getByRole('button', { name: 'rooms.leave.removeLocal' }).click()
-      await infoPane.getByRole('button', { name: 'rooms.confirm' }).click()
+      const removeDialog = page.getByRole('dialog')
+      await removeDialog.waitFor()
+      await removeDialog.getByRole('button', { name: 'rooms.confirm' }).click()
+      await removeDialog.waitFor({ state: 'hidden' })
       await poll(async () => (await payloadsOf(page, 'roomAction')).length).toBe(1)
       expect(await payloadsOf(page, 'roomAction')).toContainEqual({
         roomId: 'room-disabled',
@@ -1454,7 +1476,10 @@ it.skipIf(!ready)(
       // local-removal escape hatch after the regular leave does not settle.
       await page.getByRole('button', { name: /Stalled Leave Room/ }).click()
       await infoPane.getByRole('button', { name: 'rooms.settings.leave' }).click()
-      await infoPane.getByRole('button', { name: 'rooms.confirm' }).click()
+      const leaveDialog = page.getByRole('dialog')
+      await leaveDialog.waitFor()
+      await leaveDialog.getByRole('button', { name: 'rooms.confirm' }).click()
+      await leaveDialog.waitFor({ state: 'hidden' })
       const fallback = infoPane.getByRole('button', { name: 'rooms.leave.forceLocal' })
       await fallback.waitFor()
 
@@ -1468,10 +1493,15 @@ it.skipIf(!ready)(
       // Returning and triggering the escape hatch removes `room-stalled`.
       await page.getByRole('button', { name: /Stalled Leave Room/ }).click()
       await infoPane.getByRole('button', { name: 'rooms.settings.leave' }).click()
-      await infoPane.getByRole('button', { name: 'rooms.confirm' }).click()
+      await leaveDialog.waitFor()
+      await leaveDialog.getByRole('button', { name: 'rooms.confirm' }).click()
+      await leaveDialog.waitFor({ state: 'hidden' })
       await fallback.waitFor()
       await fallback.click()
-      await infoPane.getByRole('button', { name: 'rooms.confirm' }).click()
+      const forceDialog = page.getByRole('dialog')
+      await forceDialog.waitFor()
+      await forceDialog.getByRole('button', { name: 'rooms.confirm' }).click()
+      await forceDialog.waitFor({ state: 'hidden' })
       await poll(async () =>
         (await payloadsOf(page, 'roomAction')).some(
           (payload) =>

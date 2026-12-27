@@ -2,27 +2,27 @@ import { adminClass } from './classes.js'
 import css from './pairing.module.css'
 import {
   Button,
+  DisclosureRow,
+  Field,
   Input,
   SegmentedControl,
   Spinner,
+  TabPanel,
+  Tabs,
   Tag,
   Textarea,
   useToast,
 } from '../primitives/index.js'
-import { NoticeBanner } from '../patterns/index.js'
+import { CopyButton, NoticeBanner, useConfirm } from '../patterns/index.js'
 import { useCompositionGuard } from '../hooks/keyboard-composition.js'
-import { Copy } from '../icons/index.js'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { LocalReachabilityBadge, localReachabilityScope } from './networkDrawer.js'
 import type {
   ErrorCode,
   HumanImIdentity,
   HumanImPeer,
-  HumanInboundMode,
-  HumanNetworkConfig,
   HumanPairInvite,
   HumanPairInviteCreated,
-  HumanReachabilityScope,
-  HumanSelfProbeResult,
   ImAdminApi,
   PeerProbeResult,
   Translate,
@@ -34,15 +34,17 @@ const INVITE_PREFIX = 'im-pair:v1:'
 const TTL_15M = 15 * 60 * 1000
 const TTL_24H = 24 * 60 * 60 * 1000
 
+type PairingTab = 'import' | 'invite'
+
 function probeFeedback(
   result: PeerProbeResult | undefined,
   peer: HumanImPeer,
   t: Translate,
-): { tone: 'info' | 'warning' | 'neutral'; message: string; showRelay: boolean } {
+): { tone: 'success' | 'info' | 'warning' | 'neutral'; message: string; showRelay: boolean } {
   if (!result) return { tone: 'neutral', message: t('peers.probe.unknown'), showRelay: false }
   if (result.ok) {
     return {
-      tone: 'info',
+      tone: 'success',
       message: t(result.viaHop ? 'peers.probe.onlineViaHop' : 'peers.probe.online'),
       showRelay: false,
     }
@@ -77,15 +79,9 @@ function inviteTimeLeft(expiresAt: string, t: Translate): string {
   return t('peers.invite.leftHours', { count: Math.ceil(minutes / 60) })
 }
 
-function localReachabilityScope(local: HumanImIdentity): HumanReachabilityScope {
-  if (local.scope) return local.scope
-  if (!local.endpoint) return 'outbound_only'
-  return local.endpoint.startsWith('https://') ? 'direct_https' : 'loopback_only'
-}
-
-/** The two-step pairing exchange. As `embedded` it renders the two step cards
-    inside the connected-peers collapsible area: no page heading and no
-    duplicate local node details, which the identity top card already shows. */
+/** The pairing exchange. As `embedded` it renders inside the centered pairing
+    Dialog with Import / Create-invite tabs; standalone hosts still get the full
+    page layout with node identity details. */
 export function Pairing({
   local,
   api,
@@ -93,8 +89,8 @@ export function Pairing({
   onPaired,
   onOpenChat,
   onProbeComplete,
-  onIdentityUpdated,
   onOpenRelay,
+  onOpenNetworkSettings,
   embedded = false,
   focusRequest,
 }: {
@@ -106,24 +102,24 @@ export function Pairing({
   onProbeComplete?: () => void
   onIdentityUpdated?: (identity: HumanImIdentity) => void
   onOpenRelay?: (nodeId: string) => void
+  onOpenNetworkSettings?: () => void
   embedded?: boolean
   focusRequest?: number
 }) {
   const pageTitle = useId()
-  const exportTitle = useId()
-  const importTitle = useId()
-  const inputHint = useId()
-  const inputError = useId()
+  const tabsId = useId()
   const codeRegion = useId()
   const importForm = useRef<HTMLFormElement>(null)
   const importInput = useRef<HTMLTextAreaElement>(null)
   const resultHeading = useRef<HTMLHeadingElement>(null)
   const { guards: guardComposition } = useCompositionGuard(importForm)
+  const notify = useToast()
+  const confirm = useConfirm()
+  const [tab, setTab] = useState<PairingTab>('import')
   const [showCode, setShowCode] = useState(false)
   const [code, setCode] = useState('')
   const [note, setNote] = useState('')
-  const notify = useToast()
-  const [copyStatus, setCopyStatus] = useState<'copyFailed'>()
+  const [copyFailed, setCopyFailed] = useState(false)
   const [pairError, setPairError] = useState<ErrorCode>()
   const [imported, setImported] = useState<HumanImPeer>()
   const [busy, setBusy] = useState(false)
@@ -143,21 +139,7 @@ export function Pairing({
   const [createdInvite, setCreatedInvite] = useState<HumanPairInviteCreated>()
   const [revokingId, setRevokingId] = useState<string>()
 
-  // Live local network configuration (replaces startup-only env-var instructions).
-  const [networkOpen, setNetworkOpen] = useState(false)
-  const [networkSupported, setNetworkSupported] = useState(true)
-  const [networkLoading, setNetworkLoading] = useState(false)
-  const [networkSaving, setNetworkSaving] = useState(false)
-  const [networkConfig, setNetworkConfig] = useState<HumanNetworkConfig>()
-  const [networkMode, setNetworkMode] = useState<HumanInboundMode>(local.inboundMode ?? 'auto')
-  const [networkEndpoint, setNetworkEndpoint] = useState(local.publicEndpoint ?? '')
-  const [networkPort, setNetworkPort] = useState(local.listenPort ? String(local.listenPort) : '')
-  const [networkError, setNetworkError] = useState<ErrorCode>()
-  const [selfProbing, setSelfProbing] = useState(false)
-  const [selfProbeResult, setSelfProbeResult] = useState<HumanSelfProbeResult>()
-
   const scope = useOwnedSignal()
-  const copying = useRef(false)
   const pending = useRef(false)
   const probeSeq = useRef(0)
   const pairing = useMemo(() => pairingInput(code), [code])
@@ -168,113 +150,6 @@ export function Pairing({
     [pairing.code, tooLong, local.nodeId],
   )
   const reachabilityScope = localReachabilityScope(local)
-
-  const loadNetworkConfig = useCallback(async () => {
-    const signal = scope.current?.signal
-    if (!signal) return
-    setNetworkLoading(true)
-    setNetworkError(undefined)
-    try {
-      const cfg = await api.invoke<HumanNetworkConfig>(
-        'network.get',
-        { detectCandidates: true },
-        signal,
-      )
-      if (!signal.aborted && cfg && typeof cfg === 'object') {
-        setNetworkConfig(cfg)
-        setNetworkMode(cfg.mode)
-        setNetworkEndpoint(cfg.publicEndpoint ?? '')
-        setNetworkPort(String(cfg.listenPort))
-        setNetworkSupported(true)
-      }
-    } catch {
-      if (!signal.aborted) setNetworkSupported(false)
-    } finally {
-      if (!signal.aborted) setNetworkLoading(false)
-    }
-  }, [api, scope])
-
-  async function toggleNetworkPanel() {
-    const next = !networkOpen
-    setNetworkOpen(next)
-    setSelfProbeResult(undefined)
-    setNetworkError(undefined)
-    if (next) await loadNetworkConfig()
-  }
-
-  async function saveNetworkSettings(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const signal = scope.current?.signal
-    if (!signal || networkSaving) return
-    setNetworkSaving(true)
-    setNetworkError(undefined)
-    try {
-      const patch: Record<string, unknown> = { mode: networkMode }
-      if (!networkConfig?.managedByEnv?.endpoint) {
-        patch.publicEndpoint =
-          networkMode === 'outbound_only' ? null : networkEndpoint.trim() || null
-      }
-      if (!networkConfig?.managedByEnv?.port && networkPort.trim()) {
-        const parsedPort = Number(networkPort.trim())
-        if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65_535) {
-          setNetworkError('invalid_request')
-          setNetworkSaving(false)
-          return
-        }
-        if (parsedPort !== networkConfig?.listenPort) {
-          patch.port = parsedPort
-        }
-      }
-      const updated = await api.invoke<{ config: HumanNetworkConfig; identity: HumanImIdentity }>(
-        'network.update',
-        patch,
-        signal,
-      )
-      if (!signal.aborted) {
-        setNetworkConfig((current) => ({
-          ...updated.config,
-          candidates: current?.candidates ?? updated.config.candidates,
-        }))
-        setNetworkMode(updated.config.mode)
-        setNetworkEndpoint(updated.config.publicEndpoint ?? '')
-        setNetworkPort(String(updated.config.listenPort))
-        onIdentityUpdated?.(updated.identity)
-        notify({ message: t('peers.network.saved') })
-      }
-    } catch (failure) {
-      if (!signal.aborted) setNetworkError(errorCode(failure))
-    } finally {
-      if (!signal.aborted) setNetworkSaving(false)
-    }
-  }
-
-  async function probeSelf() {
-    const signal = scope.current?.signal
-    if (!signal || selfProbing) return
-    const target = networkEndpoint.trim()
-    if (!target) return
-    setSelfProbing(true)
-    setSelfProbeResult(undefined)
-    try {
-      const result = await api.invoke<HumanSelfProbeResult>(
-        'network.probeSelf',
-        { endpoint: target },
-        signal,
-      )
-      if (!signal.aborted) setSelfProbeResult(result)
-    } catch {
-      if (!signal.aborted) {
-        setSelfProbeResult({
-          ok: false,
-          endpoint: target,
-          checkedAt: new Date().toISOString(),
-          error: 'unreachable',
-        })
-      }
-    } finally {
-      if (!signal.aborted) setSelfProbing(false)
-    }
-  }
 
   const loadInvites = useCallback(async () => {
     const signal = scope.current?.signal
@@ -299,11 +174,13 @@ export function Pairing({
       resultHeading.current?.focus()
     }
   }, [imported])
+
   useEffect(() => {
-    if (!focusRequest) return
+    if (!embedded && !focusRequest) return
+    if (tab !== 'import') return
     importInput.current?.focus()
-    importInput.current?.select()
-  }, [focusRequest])
+    if (focusRequest) importInput.current?.select()
+  }, [embedded, focusRequest, tab])
 
   async function probeImported(target: HumanImPeer) {
     const signal = scope.current?.signal
@@ -330,7 +207,7 @@ export function Pairing({
         onProbeComplete?.()
       }
     } catch {
-      // Probing is advisory: hosts without `probePeer` or transient RPC errors keep the imported peer intact.
+      // Probing is advisory: hosts without `probePeer` keep the imported peer intact.
     } finally {
       if (!signal.aborted && probeSeq.current === runId) setProbing(false)
     }
@@ -405,28 +282,24 @@ export function Pairing({
         void loadInvites()
       }
     } catch (failure) {
-      if (!signal.aborted) setInviteError(errorCode(failure))
+      const code = errorCode(failure)
+      if (!signal.aborted) setInviteError(code)
+      throw new Error(t(`error.${code}`))
     } finally {
       if (!signal.aborted) setRevokingId(undefined)
     }
   }
 
-  async function copyText(value: string, successKey: string) {
-    const signal = scope.current?.signal
-    if (!signal || copying.current) return
-    copying.current = true
-    setCopyStatus(undefined)
-    try {
-      await navigator.clipboard.writeText(value)
-      if (!signal.aborted) notify({ message: t(successKey) })
-    } catch {
-      if (!signal.aborted) {
-        if (value === local.pairingCode) setShowCode(true)
-        setCopyStatus('copyFailed')
-      }
-    } finally {
-      copying.current = false
-    }
+  function requestRevokeInvite(item: HumanPairInvite) {
+    const name = item.label || item.tokenId.slice(0, 12)
+    void confirm({
+      title: t('peers.invite.revokeConfirmTitle', { name }),
+      description: t('peers.invite.revokeConfirmDesc'),
+      tone: 'danger',
+      confirmLabel: t('peers.invite.revoke'),
+      onConfirm: () => revokeInvite(item.tokenId),
+      formatError: (caught) => (caught instanceof Error ? caught.message : t('error.unavailable')),
+    })
   }
 
   async function pair(event: FormEvent<HTMLFormElement>) {
@@ -466,401 +339,25 @@ export function Pairing({
   const activeInvites = invites.filter(
     (item) => item.status === 'active' || item.status === 'claimed',
   )
-
-  // The embedded variant reuses the peer-facing step copy; the standalone page
-  // keeps the older pairing keys for hosts that still render it unembedded.
   const stepKey = embedded ? 'peers.pairing' : 'pairing'
-  const content = (
-    <div className={css.pairing}>
-      <div className={css.steps}>
-        <section className={css.step} aria-labelledby={exportTitle}>
-          <h3 id={exportTitle} className={css.stepTitle}>
-            {`1. ${t(`${stepKey}.exportTitle`)}`}
-          </h3>
-          <p className={css.stepHelp}>{t(`${stepKey}.exportHelp`)}</p>
+  const importErrorMessage = tooLong
+    ? t('pairing.tooLong')
+    : pairError
+      ? t(`error.${pairError}`)
+      : undefined
 
-          {invitesSupported && (
-            <div className={css.inviteBuilder} data-pair-invite-builder="">
-              <div className={css.inviteRow}>
-                <Input
-                  className={css.inviteField}
-                  value={inviteLabel}
-                  maxLength={80}
-                  readOnly={creatingInvite}
-                  aria-label={t('peers.invite.labelPlaceholder')}
-                  placeholder={t('peers.invite.labelPlaceholder')}
-                  onChange={(event) => setInviteLabel(event.currentTarget.value)}
-                />
-                {!autoAccept && (
-                  <>
-                    <SegmentedControl
-                      className={css.inviteSegmented}
-                      label={t('peers.invite.ttlLabel')}
-                      value={inviteTtl}
-                      onChange={(next) => setInviteTtl(next === '24h' ? '24h' : '15m')}
-                      options={[
-                        { value: '15m', label: t('peers.invite.ttl15m') },
-                        { value: '24h', label: t('peers.invite.ttl24h') },
-                      ]}
-                    />
-                    <SegmentedControl
-                      className={css.inviteSegmented}
-                      label={t('peers.invite.usesLabel')}
-                      value={inviteMaxUses}
-                      onChange={(next) =>
-                        setInviteMaxUses(next === '5' || next === '10' ? next : '1')
-                      }
-                      options={[
-                        { value: '1', label: t('peers.invite.uses1') },
-                        { value: '5', label: t('peers.invite.uses5') },
-                        { value: '10', label: t('peers.invite.uses10') },
-                      ]}
-                    />
-                  </>
-                )}
-                <Button
-                  variant="primary"
-                  disabled={creatingInvite}
-                  data-pair-invite-create=""
-                  onClick={() => void createInvite()}
-                >
-                  {t(creatingInvite ? 'peers.invite.creating' : 'peers.invite.create')}
-                </Button>
-              </div>
-              <div className={css.inviteRow}>
-                <SegmentedControl
-                  className={css.inviteMode}
-                  label={t('peers.invite.modeLabel')}
-                  value={autoAccept ? 'auto' : 'confirm'}
-                  disabled={creatingInvite}
-                  onChange={(next) => {
-                    const auto = next === 'auto'
-                    setAutoAccept(auto)
-                    if (auto) {
-                      setInviteTtl('15m')
-                      setInviteMaxUses('1')
-                    }
-                  }}
-                  options={[
-                    { value: 'auto', label: t('peers.invite.modeAuto') },
-                    { value: 'confirm', label: t('peers.invite.modeConfirm') },
-                  ]}
-                />
-                {autoAccept && <p className={css.hint}>{t('peers.invite.autoHint')}</p>}
-              </div>
-              {inviteError && (
-                <p className={css.copyError} role="alert">
-                  {t(`error.${inviteError}`)}
-                </p>
-              )}
-              {createdInvite && (
-                <div className={css.inviteCreated} data-pair-invite-created="">
-                  <div className={css.inviteCreatedHead}>
-                    <span>{t('peers.invite.createdHint')}</span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void copyText(createdInvite.inviteCode, 'peers.invite.copied')}
-                    >
-                      <Copy size={14} />
-                      {t('peers.invite.copyCode')}
-                    </Button>
-                  </div>
-                  <Textarea
-                    className={css.code}
-                    readOnly
-                    dir="ltr"
-                    rows={2}
-                    value={createdInvite.inviteCode}
-                    aria-label={t('peers.invite.codeField')}
-                    onFocus={(event) => event.currentTarget.select()}
-                  />
-                </div>
-              )}
-              {activeInvites.length > 0 && (
-                <ul className={css.inviteList} aria-label={t('peers.invite.activeList')}>
-                  {activeInvites.map((item) => (
-                    <li key={item.tokenId} className={css.inviteItem}>
-                      <span className={css.inviteMeta}>
-                        <span className={css.inviteLabel}>
-                          {item.label || item.tokenId.slice(0, 12)}
-                        </span>
-                        <Tag tone={item.mode === 'auto_accept' ? 'accent' : 'neutral'}>
-                          {t(
-                            item.mode === 'auto_accept'
-                              ? 'peers.invite.modeAuto'
-                              : 'peers.invite.modeConfirm',
-                          )}
-                        </Tag>
-                        <span>
-                          {t('peers.invite.usage', {
-                            used: item.usedCount + item.pendingCount,
-                            max: item.maxUses,
-                          })}
-                        </span>
-                        <span>{inviteTimeLeft(item.expiresAt, t)}</span>
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={revokingId === item.tokenId}
-                        onClick={() => void revokeInvite(item.tokenId)}
-                      >
-                        {t('peers.invite.revoke')}
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          <div className={css.reachabilityBar} data-network-reachability="">
-            <div className={css.reachabilityHead}>
-              <div className={css.reachabilityMeta}>
-                <Tag tone={reachabilityScope === 'direct_https' ? 'accent' : 'neutral'}>
-                  {t(
-                    reachabilityScope === 'direct_https'
-                      ? 'peers.network.scopeDirect'
-                      : reachabilityScope === 'outbound_only'
-                        ? 'peers.network.scopeOutbound'
-                        : 'peers.network.scopeLoopback',
-                  )}
-                </Tag>
-                {local.endpoint ? (
-                  <span className={css.reachabilityEndpoint}>
-                    <bdi>{local.endpoint}</bdi>
-                  </span>
-                ) : (
-                  <span className={css.reachabilityEndpoint}>
-                    {t('peers.network.noInboundEndpoint')}
-                  </span>
-                )}
-              </div>
-              {networkSupported && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  data-network-config-toggle=""
-                  aria-expanded={networkOpen}
-                  onClick={() => void toggleNetworkPanel()}
-                >
-                  {t(networkOpen ? 'peers.network.closeConfig' : 'peers.network.configure')}
-                </Button>
-              )}
-            </div>
-            <p className={css.localHint}>
-              {t(
-                reachabilityScope === 'direct_https'
-                  ? 'peers.network.hintDirect'
-                  : reachabilityScope === 'outbound_only'
-                    ? 'peers.network.hintOutbound'
-                    : 'peers.network.hintLoopback',
-              )}
-            </p>
-            {networkOpen && networkSupported && (
-              <form
-                className={css.networkForm}
-                data-network-config-panel=""
-                onSubmit={(event) => void saveNetworkSettings(event)}
-              >
-                {networkLoading && !networkConfig ? (
-                  <p className={css.probeChecking} role="status">
-                    <Spinner size={14} label={t('peers.network.loading')} />
-                    <span>{t('peers.network.loading')}</span>
-                  </p>
-                ) : (
-                  <>
-                    <div className={css.networkRow}>
-                      <SegmentedControl
-                        label={t('peers.network.modeLabel')}
-                        value={networkMode}
-                        disabled={networkSaving}
-                        onChange={(next) => {
-                          const mode =
-                            next === 'direct_https' || next === 'outbound_only' ? next : 'auto'
-                          setNetworkMode(mode)
-                          setNetworkError(undefined)
-                        }}
-                        options={[
-                          { value: 'auto', label: t('peers.network.modeAuto') },
-                          { value: 'outbound_only', label: t('peers.network.modeOutbound') },
-                          { value: 'direct_https', label: t('peers.network.modeDirect') },
-                        ]}
-                      />
-                    </div>
-                    {networkMode !== 'outbound_only' && (
-                      <div className={css.networkFieldGroup}>
-                        <div className={css.networkInputRow}>
-                          <Input
-                            className={css.networkField}
-                            type="url"
-                            dir="ltr"
-                            value={networkEndpoint}
-                            readOnly={
-                              networkSaving || Boolean(networkConfig?.managedByEnv?.endpoint)
-                            }
-                            aria-label={t('peers.network.endpointLabel')}
-                            placeholder={t('peers.network.endpointPlaceholder')}
-                            onChange={(event) => {
-                              setNetworkEndpoint(event.currentTarget.value)
-                              setSelfProbeResult(undefined)
-                              setNetworkError(undefined)
-                            }}
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={selfProbing || !networkEndpoint.trim()}
-                            data-network-probe-self=""
-                            onClick={() => void probeSelf()}
-                          >
-                            {t(selfProbing ? 'peers.network.probing' : 'peers.network.probeSelf')}
-                          </Button>
-                        </div>
-                        {networkConfig?.managedByEnv?.endpoint && (
-                          <p className={css.localHint}>{t('peers.network.envManagedEndpoint')}</p>
-                        )}
-                        {Array.isArray(networkConfig?.candidates) &&
-                          networkConfig.candidates.length > 0 && (
-                            <div className={css.candidateRow}>
-                              <span className={css.candidateLabel}>
-                                {t('peers.network.candidates')}
-                              </span>
-                              {networkConfig.candidates.map((candidate) => (
-                                <Button
-                                  key={candidate.url}
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={
-                                    networkSaving || Boolean(networkConfig.managedByEnv?.endpoint)
-                                  }
-                                  onClick={() => {
-                                    setNetworkEndpoint(candidate.url)
-                                    setNetworkMode('direct_https')
-                                    setSelfProbeResult(undefined)
-                                  }}
-                                >
-                                  {candidate.label}
-                                </Button>
-                              ))}
-                            </div>
-                          )}
-                        {selfProbeResult && (
-                          <NoticeBanner tone={selfProbeResult.ok ? 'info' : 'warning'}>
-                            {t(
-                              selfProbeResult.ok
-                                ? 'peers.network.probeOk'
-                                : `peers.network.probeError.${selfProbeResult.error ?? 'unreachable'}`,
-                            )}
-                          </NoticeBanner>
-                        )}
-                      </div>
-                    )}
-                    <div className={css.networkPortRow}>
-                      <Input
-                        className={css.networkPortInput}
-                        inputMode="numeric"
-                        dir="ltr"
-                        value={networkPort}
-                        readOnly={networkSaving || Boolean(networkConfig?.managedByEnv?.port)}
-                        aria-label={t('peers.network.portLabel')}
-                        placeholder={t('peers.network.portPlaceholder')}
-                        onChange={(event) => {
-                          setNetworkPort(event.currentTarget.value.replace(/[^0-9]/g, ''))
-                          setNetworkError(undefined)
-                        }}
-                      />
-                      <span className={css.localHint}>
-                        {t(
-                          networkConfig?.managedByEnv?.port
-                            ? 'peers.network.envManagedPort'
-                            : 'peers.network.portHint',
-                        )}
-                      </span>
-                    </div>
-                    {networkError && (
-                      <p className={css.copyError} role="alert">
-                        {t(`error.${networkError}`)}
-                      </p>
-                    )}
-                    <div className={css.actions}>
-                      <Button
-                        type="submit"
-                        variant="primary"
-                        size="sm"
-                        disabled={networkSaving}
-                        data-network-save=""
-                      >
-                        {t(networkSaving ? 'peers.network.saving' : 'peers.network.save')}
-                      </Button>
-                    </div>
-                  </>
-                )}
-              </form>
-            )}
-          </div>
-
-          <details className={css.staticBlock}>
-            <summary className={css.staticSummary}>{t('peers.pairing.staticSummary')}</summary>
-            <div className={css.actions}>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void copyText(local.pairingCode, 'pairing.copied')}
-              >
-                <Copy size={16} />
-                {t('pairing.copy')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-expanded={showCode}
-                aria-controls={showCode ? codeRegion : undefined}
-                onClick={() => setShowCode((open) => !open)}
-              >
-                {t(
-                  embedded
-                    ? showCode
-                      ? 'peers.pairing.hideCode'
-                      : 'peers.pairing.showCode'
-                    : 'pairing.showCode',
-                )}
-              </Button>
-            </div>
-            {copyStatus && (
-              <p className={css.copyError} role="alert">
-                {t(`pairing.${copyStatus}`)}
-              </p>
-            )}
-            {showCode && (
-              <Textarea
-                id={codeRegion}
-                className={css.code}
-                readOnly
-                dir="ltr"
-                value={local.pairingCode}
-                rows={3}
-                aria-label={t('pairing.localCode')}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-            )}
-          </details>
-        </section>
-
-        <section className={css.step} aria-labelledby={importTitle}>
-          <h3 id={importTitle} className={css.stepTitle}>
-            {`2. ${t(`${stepKey}.importTitle`)}`}
-          </h3>
-          <p id={inputHint} className={css.stepHelp}>
-            {t(`${stepKey}.importHelp`)}
-          </p>
-          <form ref={importForm} className={css.importForm} onSubmit={(event) => void pair(event)}>
+  const importSection = (
+    <div className={css.tabBody}>
+      <form ref={importForm} className={css.importForm} onSubmit={(event) => void pair(event)}>
+        <Field
+          label={t(`${stepKey}.importTitle`)}
+          hint={t(`${stepKey}.importHelp`)}
+          error={importErrorMessage}
+        >
+          {(control) => (
             <div className={css.importRow}>
               <Textarea
+                {...control}
                 ref={importInput}
                 className={css.importInput}
                 data-pairing-import=""
@@ -873,8 +370,6 @@ export function Pairing({
                 readOnly={busy}
                 placeholder={embedded ? t('peers.pairing.placeholder') : undefined}
                 aria-label={t(`${stepKey}.remoteCode`)}
-                aria-invalid={tooLong || pairError ? true : undefined}
-                aria-describedby={tooLong || pairError ? `${inputHint} ${inputError}` : inputHint}
                 value={code}
                 onKeyDown={(event) => {
                   if (guardComposition(event.nativeEvent)) return
@@ -908,74 +403,68 @@ export function Pairing({
                 )}
               </Button>
             </div>
-            {isInviteCode && (
-              <Input
-                className={css.noteInput}
-                data-pairing-note=""
-                maxLength={160}
-                readOnly={busy}
-                aria-label={t('peers.invite.notePlaceholder')}
-                placeholder={t('peers.invite.notePlaceholder')}
-                value={note}
-                onChange={(event) => setNote(event.currentTarget.value)}
-              />
+          )}
+        </Field>
+        {isInviteCode && (
+          <Input
+            className={css.noteInput}
+            data-pairing-note=""
+            maxLength={160}
+            readOnly={busy}
+            aria-label={t('peers.invite.notePlaceholder')}
+            placeholder={t('peers.invite.notePlaceholder')}
+            value={note}
+            onChange={(event) => setNote(event.currentTarget.value)}
+          />
+        )}
+        {preview && (
+          <div
+            className={css.previewCard}
+            data-pairing-preview={preview.valid ? preview.scope : 'invalid'}
+          >
+            {preview.valid ? (
+              <>
+                <div className={css.previewHead}>
+                  <span className={css.previewName}>{preview.name}</span>
+                  <Tag tone={preview.kind === 'invite' ? 'accent' : 'neutral'}>
+                    {t(
+                      preview.kind === 'invite'
+                        ? 'peers.preview.kindInvite'
+                        : 'peers.preview.kindBundle',
+                    )}
+                  </Tag>
+                  <Tag tone={preview.scope === 'direct_https' ? 'accent' : 'neutral'}>
+                    {t(`peers.preview.scope.${preview.scope}`)}
+                  </Tag>
+                  {preview.expiresAt && (
+                    <span className={css.previewMeta}>{inviteTimeLeft(preview.expiresAt, t)}</span>
+                  )}
+                </div>
+                <div className={css.previewMetaRow}>
+                  <code>{preview.nodeId}</code>
+                  <span>ed25519 {preview.fingerprint}</span>
+                  {preview.endpoint && (
+                    <span className={css.previewEndpoint}>
+                      <bdi>{preview.endpoint}</bdi>
+                    </span>
+                  )}
+                </div>
+                {preview.warnings.map((warning) => (
+                  <NoticeBanner
+                    key={warning}
+                    tone={warning === 'expired' || warning === 'self_node' ? 'warning' : 'info'}
+                  >
+                    {t(`peers.preview.warning.${warning}`)}
+                  </NoticeBanner>
+                ))}
+              </>
+            ) : (
+              <p className={css.localHint}>{t('peers.preview.invalid')}</p>
             )}
-            {preview && (
-              <div
-                className={css.previewCard}
-                data-pairing-preview={preview.valid ? preview.scope : 'invalid'}
-              >
-                {preview.valid ? (
-                  <>
-                    <div className={css.previewHead}>
-                      <span className={css.previewName}>{preview.name}</span>
-                      <Tag tone={preview.kind === 'invite' ? 'accent' : 'neutral'}>
-                        {t(
-                          preview.kind === 'invite'
-                            ? 'peers.preview.kindInvite'
-                            : 'peers.preview.kindBundle',
-                        )}
-                      </Tag>
-                      <Tag tone={preview.scope === 'direct_https' ? 'accent' : 'neutral'}>
-                        {t(`peers.preview.scope.${preview.scope}`)}
-                      </Tag>
-                      {preview.expiresAt && (
-                        <span className={css.previewMeta}>
-                          {inviteTimeLeft(preview.expiresAt, t)}
-                        </span>
-                      )}
-                    </div>
-                    <div className={css.previewMetaRow}>
-                      <code>{preview.nodeId}</code>
-                      <span>ed25519 {preview.fingerprint}</span>
-                      {preview.endpoint && (
-                        <span className={css.previewEndpoint}>
-                          <bdi>{preview.endpoint}</bdi>
-                        </span>
-                      )}
-                    </div>
-                    {preview.warnings.map((warning) => (
-                      <NoticeBanner
-                        key={warning}
-                        tone={warning === 'expired' || warning === 'self_node' ? 'warning' : 'info'}
-                      >
-                        {t(`peers.preview.warning.${warning}`)}
-                      </NoticeBanner>
-                    ))}
-                  </>
-                ) : (
-                  <p className={css.localHint}>{t('peers.preview.invalid')}</p>
-                )}
-              </div>
-            )}
-            {(tooLong || pairError) && (
-              <p id={inputError} className={css.importError} role="alert">
-                {t(tooLong ? 'pairing.tooLong' : `error.${pairError}`)}
-              </p>
-            )}
-          </form>
-        </section>
-      </div>
+          </div>
+        )}
+      </form>
+
       {imported &&
         (() => {
           const inviteOutcome = imported.pairStatus
@@ -985,7 +474,7 @@ export function Pairing({
               ? probeFeedback(probeResult, imported, t)
               : inviteOutcome === 'paired'
                 ? {
-                    tone: 'info' as const,
+                    tone: 'success' as const,
                     message: t('peers.invite.resultPaired'),
                     showRelay: false,
                   }
@@ -1077,6 +566,250 @@ export function Pairing({
     </div>
   )
 
+  const inviteSection = (
+    <div className={css.tabBody}>
+      <div className={css.reachabilityBar}>
+        <div className={css.reachabilityHead}>
+          <div className={css.reachabilityMeta}>
+            <LocalReachabilityBadge local={local} t={t} />
+            <span className={css.reachabilityEndpoint}>
+              <bdi>{local.endpoint || t('peers.network.noInboundEndpoint')}</bdi>
+            </span>
+          </div>
+          {onOpenNetworkSettings && (
+            <Button type="button" variant="outline" size="sm" onClick={onOpenNetworkSettings}>
+              {t('peers.network.configure')}
+            </Button>
+          )}
+        </div>
+        <p className={css.localHint}>
+          {t(
+            reachabilityScope === 'direct_https'
+              ? 'peers.network.hintDirect'
+              : reachabilityScope === 'outbound_only'
+                ? 'peers.network.hintOutbound'
+                : 'peers.network.hintLoopback',
+          )}
+        </p>
+      </div>
+
+      {invitesSupported && (
+        <div className={css.inviteBuilder} data-pair-invite-builder="">
+          <div className={css.inviteRow}>
+            <Input
+              className={css.inviteField}
+              value={inviteLabel}
+              maxLength={80}
+              readOnly={creatingInvite}
+              aria-label={t('peers.invite.labelPlaceholder')}
+              placeholder={t('peers.invite.labelPlaceholder')}
+              onChange={(event) => setInviteLabel(event.currentTarget.value)}
+            />
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={creatingInvite}
+              data-pair-invite-create=""
+              onClick={() => void createInvite()}
+            >
+              {t(creatingInvite ? 'peers.invite.creating' : 'peers.invite.create')}
+            </Button>
+          </div>
+          <div className={css.inviteRow}>
+            <SegmentedControl
+              className={css.inviteMode}
+              label={t('peers.invite.modeLabel')}
+              value={autoAccept ? 'auto' : 'confirm'}
+              disabled={creatingInvite}
+              onChange={(next) => {
+                const auto = next === 'auto'
+                setAutoAccept(auto)
+                if (auto) {
+                  setInviteTtl('15m')
+                  setInviteMaxUses('1')
+                }
+              }}
+              options={[
+                { value: 'auto', label: t('peers.invite.modeAuto') },
+                { value: 'confirm', label: t('peers.invite.modeConfirm') },
+              ]}
+            />
+            {!autoAccept && (
+              <>
+                <SegmentedControl
+                  className={css.inviteSegmented}
+                  label={t('peers.invite.ttlLabel')}
+                  value={inviteTtl}
+                  onChange={(next) => setInviteTtl(next === '24h' ? '24h' : '15m')}
+                  options={[
+                    { value: '15m', label: t('peers.invite.ttl15m') },
+                    { value: '24h', label: t('peers.invite.ttl24h') },
+                  ]}
+                />
+                <SegmentedControl
+                  className={css.inviteSegmented}
+                  label={t('peers.invite.usesLabel')}
+                  value={inviteMaxUses}
+                  onChange={(next) => setInviteMaxUses(next === '5' || next === '10' ? next : '1')}
+                  options={[
+                    { value: '1', label: t('peers.invite.uses1') },
+                    { value: '5', label: t('peers.invite.uses5') },
+                    { value: '10', label: t('peers.invite.uses10') },
+                  ]}
+                />
+              </>
+            )}
+          </div>
+          {autoAccept && <p className={css.localHint}>{t('peers.invite.autoHint')}</p>}
+          {inviteError && (
+            <NoticeBanner tone="danger" role="alert">
+              {t(`error.${inviteError}`)}
+            </NoticeBanner>
+          )}
+          {createdInvite && (
+            <div className={css.inviteCreated} data-pair-invite-created="">
+              <div className={css.inviteCreatedHead}>
+                <span>{t('peers.invite.createdHint')}</span>
+                <CopyButton
+                  variant="outline"
+                  size="sm"
+                  value={createdInvite.inviteCode}
+                  label={t('peers.invite.copyCode')}
+                  copiedLabel={t('copy.copied')}
+                  failedLabel={t('copy.failed')}
+                  onCopied={() => notify({ message: t('peers.invite.copied') })}
+                />
+              </div>
+              <Textarea
+                className={css.code}
+                readOnly
+                dir="ltr"
+                rows={2}
+                value={createdInvite.inviteCode}
+                aria-label={t('peers.invite.codeField')}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+            </div>
+          )}
+          {activeInvites.length > 0 && (
+            <ul className={css.inviteList} aria-label={t('peers.invite.activeList')}>
+              {activeInvites.map((item) => (
+                <li key={item.tokenId} className={css.inviteItem}>
+                  <span className={css.inviteMeta}>
+                    <span className={css.inviteLabel}>
+                      {item.label || item.tokenId.slice(0, 12)}
+                    </span>
+                    <Tag tone={item.mode === 'auto_accept' ? 'accent' : 'neutral'}>
+                      {t(
+                        item.mode === 'auto_accept'
+                          ? 'peers.invite.modeAuto'
+                          : 'peers.invite.modeConfirm',
+                      )}
+                    </Tag>
+                    <span>
+                      {t('peers.invite.usage', {
+                        used: item.usedCount + item.pendingCount,
+                        max: item.maxUses,
+                      })}
+                    </span>
+                    <span>{inviteTimeLeft(item.expiresAt, t)}</span>
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={revokingId === item.tokenId}
+                    onClick={() => requestRevokeInvite(item)}
+                  >
+                    {t('peers.invite.revoke')}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <DisclosureRow className={css.staticBlock} summary={t('peers.pairing.staticSummary')}>
+        <p className={css.stepHelp}>{t(`${stepKey}.exportHelp`)}</p>
+        <div className={css.actions}>
+          <CopyButton
+            variant="outline"
+            size="sm"
+            value={local.pairingCode}
+            label={t('pairing.copy')}
+            copiedLabel={t('copy.copied')}
+            failedLabel={t('copy.failed')}
+            onCopied={() => {
+              setCopyFailed(false)
+              notify({ message: t('pairing.copied') })
+            }}
+            onError={() => {
+              setShowCode(true)
+              setCopyFailed(true)
+            }}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={showCode}
+            aria-controls={showCode ? codeRegion : undefined}
+            onClick={() => setShowCode((open) => !open)}
+          >
+            {t(
+              embedded
+                ? showCode
+                  ? 'peers.pairing.hideCode'
+                  : 'peers.pairing.showCode'
+                : 'pairing.showCode',
+            )}
+          </Button>
+        </div>
+        {copyFailed && (
+          <p className={css.copyError} role="alert">
+            {t('pairing.copyFailed')}
+          </p>
+        )}
+        {showCode && (
+          <Textarea
+            id={codeRegion}
+            className={css.code}
+            readOnly
+            dir="ltr"
+            value={local.pairingCode}
+            rows={3}
+            aria-label={t('pairing.localCode')}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        )}
+      </DisclosureRow>
+    </div>
+  )
+
+  const content = (
+    <div className={css.pairing}>
+      <Tabs
+        tabsId={tabsId}
+        label={t('peers.pairing.tabsLabel')}
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'import', label: t('peers.pairing.tabImport') },
+          {
+            value: 'invite',
+            label: t('peers.pairing.tabInvite'),
+            count: activeInvites.length > 0 ? activeInvites.length : undefined,
+          },
+        ]}
+      />
+      <TabPanel tabsId={tabsId} value="import" active={tab === 'import'}>
+        {importSection}
+      </TabPanel>
+      <TabPanel tabsId={tabsId} value="invite" active={tab === 'invite'}>
+        {inviteSection}
+      </TabPanel>
+    </div>
+  )
+
   if (embedded) return <div className={adminClass('admin-surface')}>{content}</div>
   return (
     <section className={`${adminClass('admin-surface')} ${css.page}`} aria-labelledby={pageTitle}>
@@ -1087,8 +820,7 @@ export function Pairing({
         <p className={css.pageDescription}>{t('pairing.description')}</p>
       </header>
       {content}
-      <details className={css.nodeDetails}>
-        <summary>{t('pairing.thisNode')}</summary>
+      <DisclosureRow className={css.nodeDetails} summary={t('pairing.thisNode')}>
         <dl className={css.identity}>
           <div>
             <dt>{t('pairing.nodeId')}</dt>
@@ -1109,7 +841,7 @@ export function Pairing({
             </dd>
           </div>
         </dl>
-      </details>
+      </DisclosureRow>
     </section>
   )
 }

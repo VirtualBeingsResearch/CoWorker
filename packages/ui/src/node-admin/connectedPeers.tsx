@@ -1,20 +1,36 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Avatar,
   Button,
   Checkbox,
   EmptyState,
+  Field,
   IconButton,
   Input,
+  Menu,
+  MenuRow,
+  Pill,
+  Popover,
   SearchField,
-  StateDot,
   Switch,
+  TabPanel,
+  Tabs,
   Tag,
   Textarea,
   useToast,
 } from '../primitives/index.js'
-import { ConfirmDialog, NoticeBanner } from '../patterns/index.js'
-import { ChevronDown, Copy, Pencil, Plus, Retry } from '../icons/index.js'
+import {
+  ConfirmDialog,
+  CopyButton,
+  Dialog,
+  Drawer,
+  KeyValueList,
+  NoticeBanner,
+  SectionCard,
+} from '../patterns/index.js'
+import { usePortalContainer } from '../hooks/portal.js'
+import { useCompositionGuard } from '../hooks/keyboard-composition.js'
+import { More, Pencil, Plus, Retry } from '../icons/index.js'
 import { adminClass } from './classes.js'
 import css from './connectedPeers.module.css'
 import type {
@@ -52,13 +68,7 @@ function probeToastMessage(result: PeerProbeResult, peer: HumanImPeer, t: Transl
 
 const FILTERS = ['all', 'online', 'attention', 'disabled'] as const
 type PeerFilter = (typeof FILTERS)[number]
-
-const filterTones: Record<PeerFilter, string> = {
-  all: 'accent',
-  online: 'success',
-  attention: 'warning',
-  disabled: 'muted',
-}
+type PeerDrawerTab = 'config' | 'identity'
 
 /** A single in-flight write, shared by every row control so actions never overlap. */
 type Operation = { nodeId: string; kind: 'enable' } | undefined
@@ -107,23 +117,21 @@ function healthPill(peer: HumanImPeer, t: Translate) {
   const state = peerState(peer)
   if (state === 'disabled') {
     return (
-      <span className={css.healthPlain} data-tone="muted">
+      <Tag shape="pill" tone="muted">
         {t('peers.health.disabled')}
-      </span>
+      </Tag>
     )
   }
   if (peer.pairingState === 'pending_outbound') {
     return (
-      <span className={css.health} data-tone="warning">
-        <StateDot tone="warning" />
+      <Tag shape="pill" dot tone="warning">
         {t('peers.health.pendingApproval')}
-      </span>
+      </Tag>
     )
   }
   const tone = state === 'online' ? 'success' : state === 'degraded' ? 'danger' : 'warning'
   return (
-    <span className={css.health} data-tone={tone}>
-      <StateDot tone={tone} />
+    <Tag shape="pill" dot tone={tone}>
       {t(
         state === 'online'
           ? 'peers.health.online'
@@ -131,7 +139,7 @@ function healthPill(peer: HumanImPeer, t: Translate) {
             ? 'peers.health.degradedPlain'
             : 'peers.health.unknown',
       )}
-    </span>
+    </Tag>
   )
 }
 
@@ -213,8 +221,6 @@ function capabilityTags(peer: HumanImPeer, t: Translate) {
 
 function unbindImpact(peer: HumanImPeer, purgeDmHistory: boolean, t: Translate): string[] {
   const items: string[] = []
-  // Room relationships are the most consequential impact and are reported
-  // first when the host disclosed them.
   const rooms = peer.rooms
   if (rooms) {
     if (rooms.hostedMemberRooms > 0)
@@ -247,9 +253,213 @@ function shortKey(value: string | undefined): string | undefined {
   return value.length <= 24 ? value : `${value.slice(0, 8)}…${value.slice(-8)}`
 }
 
-/** The connected-peer manager: search, status filters, per-peer row actions,
-    the inline detail editor, the unbind confirmation, and the collapsible
-    pairing area supplied by the host. */
+/** Inline Popover editor for renaming a peer's local display name without
+    opening the full peer management Drawer. */
+function QuickRenameForm({
+  api,
+  peer,
+  t,
+  disabled,
+  onChanged,
+  onClose,
+}: {
+  api: ImAdminApi
+  peer: HumanImPeer
+  t: Translate
+  disabled: boolean
+  onChanged: () => void
+  onClose: () => void
+}) {
+  const scope = useOwnedSignal()
+  const notify = useToast()
+  const formRef = useRef<HTMLFormElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const { guards: guardComposition } = useCompositionGuard(formRef)
+  const [nameValue, setNameValue] = useState(peer.customName ?? peer.name)
+  const [busy, setBusy] = useState<'save' | 'restore'>()
+  const [error, setError] = useState<ErrorCode>()
+  const displayName = peerDisplayName(nameValue)
+  const nameTooLong = displayName.tooLong
+
+  useEffect(() => {
+    inputRef.current?.focus({ preventScroll: true })
+    inputRef.current?.select()
+  }, [])
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    const signal = scope.current?.signal
+    if (!signal || busy || disabled) return
+    if (nameTooLong) {
+      setError('invalid_display_name')
+      return
+    }
+    setBusy('save')
+    setError(undefined)
+    try {
+      await api.invoke<HumanImPeer>(
+        'updatePeer',
+        { nodeId: peer.nodeId, displayName: displayName.displayName },
+        signal,
+      )
+      if (signal.aborted) return
+      notify({ message: t('peers.nameSaved') })
+      onChanged()
+      onClose()
+    } catch (failure) {
+      if (!signal.aborted) setError(errorCode(failure))
+    } finally {
+      if (!signal.aborted) setBusy(undefined)
+    }
+  }
+
+  async function restore() {
+    const signal = scope.current?.signal
+    if (!signal || busy || disabled) return
+    setBusy('restore')
+    setError(undefined)
+    try {
+      await api.invoke<HumanImPeer>(
+        'updatePeer',
+        { nodeId: peer.nodeId, displayName: null },
+        signal,
+      )
+      if (signal.aborted) return
+      notify({ message: t('peers.nameRestored') })
+      onChanged()
+      onClose()
+    } catch (failure) {
+      if (!signal.aborted) setError(errorCode(failure))
+    } finally {
+      if (!signal.aborted) setBusy(undefined)
+    }
+  }
+
+  const errorText = nameTooLong
+    ? t('error.invalid_display_name')
+    : error
+      ? t(`error.${error}`)
+      : undefined
+
+  return (
+    <form ref={formRef} className={css.quickRename} onSubmit={(event) => void save(event)}>
+      <Field label={t('peers.detail.nameTitle')} error={errorText}>
+        {(control) => (
+          <Input
+            {...control}
+            ref={inputRef}
+            aria-label={t('peers.detail.nameLabel')}
+            maxLength={PEER_DISPLAY_NAME_MAX}
+            autoComplete="off"
+            value={nameValue}
+            placeholder={peer.originalName ?? peer.name}
+            onKeyDown={(event) => {
+              if (guardComposition(event.nativeEvent)) return
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                formRef.current?.requestSubmit()
+              }
+            }}
+            onChange={(event) => {
+              setNameValue(event.currentTarget.value)
+              if (error) setError(undefined)
+            }}
+          />
+        )}
+      </Field>
+      {peer.originalName && (
+        <p className={css.hint}>{t('peers.detail.originalName', { name: peer.originalName })}</p>
+      )}
+      <div className={css.quickRenameActions}>
+        <Button
+          type="submit"
+          variant="primary"
+          size="sm"
+          disabled={busy !== undefined || disabled || nameTooLong}
+        >
+          {t(busy === 'save' ? 'peers.detail.saving' : 'peers.detail.save')}
+        </Button>
+        {peer.customName && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={busy !== undefined || disabled}
+            onClick={() => void restore()}
+          >
+            {t('peers.detail.restoreName')}
+          </Button>
+        )}
+      </div>
+    </form>
+  )
+}
+
+/** Overflow menu for less frequent row actions (relay management and unbind). */
+function PeerRowActionsMenu({
+  peer,
+  t,
+  onOpenRelay,
+  onOpenUnbind,
+}: {
+  peer: HumanImPeer
+  t: Translate
+  onOpenRelay: (nodeId: string) => void
+  onOpenUnbind: (peer: HumanImPeer) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
+  const portal = usePortalContainer(open ? anchor : null)
+
+  return (
+    <>
+      <IconButton
+        ref={setAnchor}
+        variant="ghost"
+        size="sm"
+        aria-label={t('peers.moreActions', { name: peer.name })}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <More size={14} />
+      </IconButton>
+      {open && portal && anchor && (
+        <Menu
+          container={portal}
+          anchor={anchor}
+          aria-label={t('peers.moreActions', { name: peer.name })}
+          onDismiss={(reason) => {
+            setOpen(false)
+            if (reason === 'escape') anchor.focus()
+          }}
+        >
+          <MenuRow
+            onClick={() => {
+              setOpen(false)
+              onOpenRelay(peer.nodeId)
+            }}
+          >
+            {t('peers.relay')}
+          </MenuRow>
+          <MenuRow
+            className={css.menuDanger}
+            onClick={() => {
+              setOpen(false)
+              onOpenUnbind(peer)
+            }}
+          >
+            {t('peers.unbind')}
+          </MenuRow>
+        </Menu>
+      )}
+    </>
+  )
+}
+
+/** The connected-peer manager: search, status filters, slim per-peer rows with
+    quick-rename Popover & overflow Menu, right-side peer management Drawer,
+    unbind confirmation, and centered pairing Dialog. */
 export function ConnectedPeersPanel({
   api,
   local,
@@ -275,18 +485,11 @@ export function ConnectedPeersPanel({
   onPairingOpenChange: (open: boolean) => void
   pairing: ReactNode
 }) {
-  const title = useId()
-  const pairingTitle = useId()
-  const pairingBodyId = useId()
-  const pairingArea = useRef<HTMLDivElement>(null)
-  const nameInputs = useRef(new Map<string, HTMLInputElement>())
-  const copyingId = useRef(false)
   const scope = useOwnedSignal()
   const notify = useToast()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<PeerFilter>('all')
-  const [expanded, setExpanded] = useState<string>()
-  const [pendingNameFocus, setPendingNameFocus] = useState<string>()
+  const [detailNodeId, setDetailNodeId] = useState<string>()
   const [operation, setOperation] = useState<Operation>()
   const [probingNodeIds, setProbingNodeIds] = useState<ReadonlySet<string>>(() => new Set())
   const [rowError, setRowError] = useState<{ nodeId: string; code: ErrorCode }>()
@@ -294,7 +497,6 @@ export function ConnectedPeersPanel({
   const [purgeDmHistory, setPurgeDmHistory] = useState(false)
   const [unbindBusy, setUnbindBusy] = useState(false)
   const [unbindError, setUnbindError] = useState<ErrorCode>()
-  const [pairingFocusPending, setPairingFocusPending] = useState(false)
 
   const counts = useMemo(
     () => ({
@@ -310,20 +512,10 @@ export function ConnectedPeersPanel({
     () => peers.filter((peer) => matchesFilter(peer, filter) && matchesQuery(peer, needle)),
     [peers, filter, needle],
   )
-
-  useEffect(() => {
-    if (!pendingNameFocus || expanded !== pendingNameFocus) return
-    setPendingNameFocus(undefined)
-    const input = nameInputs.current.get(pendingNameFocus)
-    input?.focus()
-    input?.select()
-  }, [pendingNameFocus, expanded])
-
-  useEffect(() => {
-    if (!pairingFocusPending || !pairingOpen) return
-    setPairingFocusPending(false)
-    pairingArea.current?.querySelector<HTMLElement>('[data-pairing-import]')?.focus()
-  }, [pairingFocusPending, pairingOpen])
+  const detailPeer = useMemo(
+    () => (detailNodeId ? peers.find((peer) => peer.nodeId === detailNodeId) : undefined),
+    [peers, detailNodeId],
+  )
 
   useEffect(() => {
     if (unbind && !peers.some((peer) => peer.nodeId === unbind.nodeId)) {
@@ -334,37 +526,10 @@ export function ConnectedPeersPanel({
   }, [peers, unbind])
 
   useEffect(() => {
-    if (expanded && !peers.some((peer) => peer.nodeId === expanded)) setExpanded(undefined)
-  }, [peers, expanded])
-
-  function registerNameInput(nodeId: string, element: HTMLInputElement | null) {
-    if (element) nameInputs.current.set(nodeId, element)
-    else nameInputs.current.delete(nodeId)
-  }
-
-  function focusName(peer: HumanImPeer) {
-    if (expanded === peer.nodeId) {
-      const input = nameInputs.current.get(peer.nodeId)
-      input?.focus()
-      input?.select()
-      return
+    if (detailNodeId && !peers.some((peer) => peer.nodeId === detailNodeId)) {
+      setDetailNodeId(undefined)
     }
-    setExpanded(peer.nodeId)
-    setPendingNameFocus(peer.nodeId)
-  }
-
-  function toggleDetails(peer: HumanImPeer) {
-    setExpanded((current) => (current === peer.nodeId ? undefined : peer.nodeId))
-  }
-
-  function openPairing() {
-    onPairingOpenChange(true)
-    if (!pairingOpen) {
-      setPairingFocusPending(true)
-      return
-    }
-    pairingArea.current?.querySelector<HTMLElement>('[data-pairing-import]')?.focus()
-  }
+  }, [peers, detailNodeId])
 
   async function probePeer(peer: HumanImPeer) {
     const signal = scope.current?.signal
@@ -389,19 +554,6 @@ export function ConnectedPeersPanel({
           return next
         })
       }
-    }
-  }
-
-  async function copyNodeId(peer: HumanImPeer) {
-    if (copyingId.current) return
-    copyingId.current = true
-    try {
-      await navigator.clipboard.writeText(peer.nodeId)
-      notify({ message: t('peers.copiedId') })
-    } catch {
-      notify({ message: t('governance.copyFailed') })
-    } finally {
-      copyingId.current = false
     }
   }
 
@@ -441,6 +593,7 @@ export function ConnectedPeersPanel({
       onChanged()
       notify({ message: t('peers.unbind.done', { name: target.name }) })
       setUnbind(undefined)
+      setDetailNodeId((current) => (current === target.nodeId ? undefined : current))
       setPurgeDmHistory(false)
     } catch (failure) {
       if (!signal.aborted) setUnbindError(errorCode(failure))
@@ -453,265 +606,284 @@ export function ConnectedPeersPanel({
 
   return (
     <>
-      <section className={adminClass('cwg-card')} aria-labelledby={title}>
-        <div className={css.panel}>
-          <div className={css.head}>
-            <div className={css.heading}>
-              <h2 id={title} className={css.title}>
-                {t('peers.title')}
-                <Tag tone="accent">{t('peers.count', { count: peers.length })}</Tag>
-              </h2>
-              <p className={css.description}>{t('peers.description')}</p>
-            </div>
-            <div className={css.toolbar}>
-              <SearchField
-                className={css.searchInput}
-                autoComplete="off"
-                aria-label={t('peers.search')}
-                placeholder={t('peers.search')}
-                value={query}
-                onChange={setQuery}
-              />
-              <div className={css.filters} role="group" aria-label={t('peers.filter.label')}>
-                {FILTERS.map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={css.chip}
-                    data-tone={filterTones[key]}
-                    aria-pressed={filter === key}
-                    onClick={() => setFilter(key)}
-                  >
-                    {t(`peers.filter.${key}`)} {counts[key]}
-                  </button>
-                ))}
-              </div>
-              <IconButton
-                variant="outline"
-                className={css.refresh}
-                aria-label={t('refresh')}
-                title={t('refresh')}
-                onClick={onChanged}
-              >
-                <Retry size={14} />
-              </IconButton>
-            </div>
-          </div>
-          {peers.length === 0 ? (
-            <EmptyState
-              message={t('peers.empty')}
-              action={
-                <Button variant="primary" onClick={openPairing}>
-                  {t('peers.pairNew')}
-                </Button>
-              }
-            />
-          ) : visible.length === 0 ? (
-            <EmptyState
-              announce
-              message={t('peers.filterEmpty')}
-              action={
-                <Button
-                  onClick={() => {
-                    setQuery('')
-                    setFilter('all')
-                  }}
-                >
-                  {t('peers.clearFilters')}
-                </Button>
-              }
-            />
-          ) : (
-            <ul className={css.list}>
-              {visible.map((peer) => {
-                const enabled = peer.enabled !== false
-                const state = peerState(peer)
-                const rowBusy = operation?.nodeId === peer.nodeId
-                const probingHere = probingNodeIds.has(peer.nodeId)
-                const error = rowError?.nodeId === peer.nodeId ? rowError.code : undefined
-                const expandedHere = expanded === peer.nodeId
-                const via = transportVia(peer, peers, local, t)
-                const { mode, tone } = transportModeTag(peer)
-                const queuedRetries = peer.outbox?.dmQueued ?? 0
-                return (
-                  <li key={peer.nodeId} className={css.item} data-disabled={!enabled || undefined}>
-                    <div className={css.main}>
-                      <div className={css.identity}>
-                        <Avatar
-                          className={css.peerAvatar}
-                          name={peer.name}
-                          id={peer.nodeId}
-                          size={40}
-                        />
-                        <div className={css.identityText}>
-                          <div className={css.nameRow}>
-                            <span className={css.name}>{peer.name}</span>
-                            <IconButton
-                              className={css.pencil}
-                              variant="ghost"
-                              aria-label={t('peers.editName')}
-                              title={t('peers.editName')}
-                              onClick={() => focusName(peer)}
-                            >
-                              <Pencil size={13} />
-                            </IconButton>
-                            {healthPill(peer, t)}
-                            {state === 'degraded' && queuedRetries > 0 && (
-                              <Tag tone="warning">
-                                {t('peers.pendingRetries', { count: queuedRetries })}
-                              </Tag>
-                            )}
-                          </div>
-                          <div className={css.idRow}>
-                            <span className={css.nodeId}>
-                              <bdi>{peer.nodeId}</bdi>
-                            </span>
-                            <IconButton
-                              variant="ghost"
-                              aria-label={t('peers.copyId')}
-                              title={t('peers.copyId')}
-                              onClick={() => void copyNodeId(peer)}
-                            >
-                              <Copy size={13} />
-                            </IconButton>
-                            {capabilityTags(peer, t)}
-                          </div>
-                        </div>
-                      </div>
-                      <div className={css.controls}>
-                        <span className={css.enableGroup}>
-                          <span className={css.enableLabel}>
-                            {t(enabled ? 'peers.enabled' : 'peers.disabled')}
-                          </span>
-                          <Switch
-                            checked={enabled}
-                            disabled={busy}
-                            aria-label={t('peers.detail.enableTitle')}
-                            onChange={(event) => void setEnabled(peer, event.currentTarget.checked)}
-                          >
-                            {''}
-                          </Switch>
-                        </span>
-                        <div className={css.buttons}>
-                          <Button
-                            size="sm"
-                            disabled={!enabled || probingHere}
-                            aria-busy={probingHere || undefined}
-                            onClick={() => void probePeer(peer)}
-                          >
-                            {t(probingHere ? 'peers.probing' : 'peers.probe')}
-                          </Button>
-                          <Button size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
-                            {t('peers.relay')}
-                          </Button>
-                          <Button
-                            size="sm"
-                            aria-expanded={expandedHere}
-                            onClick={() => toggleDetails(peer)}
-                          >
-                            {t(expandedHere ? 'peers.hideDetails' : 'peers.details')}
-                          </Button>
-                          <Button size="sm" variant="danger" onClick={() => openUnbind(peer)}>
-                            {t('peers.unbind')}
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                    <div className={css.divider} />
-                    <div className={css.transport}>
-                      <div className={css.transportMain}>
-                        <Tag tone={tone} className={css.transportTag}>
-                          {t(`peers.transport.mode.${mode}`)}
-                        </Tag>
-                        {peer.transport?.reverseConnected && (
-                          <Tag tone="accent" className={css.transportTag}>
-                            {t('peers.transport.reverseConnected')}
-                          </Tag>
-                        )}
-                        {via && (
-                          <Tag tone="warning" className={css.transportTag}>
-                            {t('peers.transport.via', { name: via })}
-                          </Tag>
-                        )}
-                        <span className={css.summary}>
-                          <bdi>{transportSummary(peer, t)}</bdi>
-                        </span>
-                      </div>
-                      <div className={css.chat}>
-                        <span className={css.chatLabel}>{t('peers.openChat')}</span>
-                        {peer.actors.length > 0 ? (
-                          peer.actors.map((actor) => (
-                            <Button
-                              key={actor}
-                              size="sm"
-                              className={css.actor}
-                              aria-label={t('peers.openChatWith', { actor })}
-                              onClick={() => onOpenChat(peer, actor)}
-                            >
-                              <Plus size={12} />
-                              {actor}
-                            </Button>
-                          ))
-                        ) : (
-                          <span className={css.muted}>{t('peers.noActors')}</span>
-                        )}
-                      </div>
-                    </div>
-                    {error && (
-                      <p className={css.error} role="alert">
-                        {t(`error.${error}`)}
-                      </p>
-                    )}
-                    {expandedHere && (
-                      <PeerDetail
-                        key={peer.nodeId}
-                        api={api}
-                        peer={peer}
-                        peers={peers}
-                        local={local}
-                        t={t}
-                        rowBusy={rowBusy || busy}
-                        onSetEnabled={setEnabled}
-                        onOpenRelay={onOpenRelay}
-                        onChanged={onChanged}
-                        registerNameInput={registerNameInput}
-                      />
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </div>
-      </section>
-      <section className={adminClass('cwg-card')} aria-labelledby={pairingTitle}>
-        <div className={css.pairingCard}>
-          <div className={css.pairingHead}>
-            <button
-              type="button"
-              className={css.pairingToggle}
-              aria-expanded={pairingOpen}
-              aria-controls={pairingBodyId}
-              onClick={() => onPairingOpenChange(!pairingOpen)}
+      <SectionCard
+        className={`${adminClass('cwg-card')} ${css.panel}`}
+        title={t('peers.title')}
+        description={t('peers.description')}
+        badge={{ label: t('peers.count', { count: peers.length }), tone: 'accent' }}
+        badgeShape="pill"
+        action={
+          <div className={css.headActions}>
+            <Button
+              variant="primary"
+              size="sm"
+              data-peers-open-pairing=""
+              onClick={() => onPairingOpenChange(true)}
             >
-              <ChevronDown
-                size={14}
-                className={pairingOpen ? css.pairingChevronOpen : css.pairingChevron}
-              />
-              <span id={pairingTitle}>{t('peers.pairing.title')}</span>
-            </button>
-            <p className={css.pairingHint}>{t('peers.pairing.help')}</p>
+              <Plus size={14} />
+              {t('peers.pairNew')}
+            </Button>
+            <IconButton
+              variant="outline"
+              size="sm"
+              className={css.refresh}
+              aria-label={t('refresh')}
+              title={t('refresh')}
+              onClick={onChanged}
+            >
+              <Retry size={14} />
+            </IconButton>
           </div>
-          <div
-            id={pairingBodyId}
-            ref={pairingArea}
-            className={css.pairingBody}
-            hidden={!pairingOpen}
-          >
-            {pairing}
+        }
+      >
+        {peers.length > 0 && (
+          <div className={css.toolbar}>
+            <SearchField
+              className={css.searchInput}
+              autoComplete="off"
+              aria-label={t('peers.search')}
+              placeholder={t('peers.search')}
+              value={query}
+              onChange={setQuery}
+            />
+            <div className={css.filters} role="group" aria-label={t('peers.filter.label')}>
+              {FILTERS.map((key) => (
+                <Pill key={key} pressed={filter === key} onClick={() => setFilter(key)}>
+                  {t(`peers.filter.${key}`)} {counts[key]}
+                </Pill>
+              ))}
+            </div>
           </div>
-        </div>
-      </section>
+        )}
+
+        {peers.length === 0 ? (
+          <EmptyState
+            message={t('peers.empty')}
+            action={
+              <Button variant="primary" onClick={() => onPairingOpenChange(true)}>
+                <Plus size={14} />
+                {t('peers.pairNew')}
+              </Button>
+            }
+          />
+        ) : visible.length === 0 ? (
+          <EmptyState
+            announce
+            message={t('peers.filterEmpty')}
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setQuery('')
+                  setFilter('all')
+                }}
+              >
+                {t('peers.clearFilters')}
+              </Button>
+            }
+          />
+        ) : (
+          <ul className={css.list}>
+            {visible.map((peer) => {
+              const enabled = peer.enabled !== false
+              const state = peerState(peer)
+              const probingHere = probingNodeIds.has(peer.nodeId)
+              const error = rowError?.nodeId === peer.nodeId ? rowError.code : undefined
+              const via = transportVia(peer, peers, local, t)
+              const { mode, tone } = transportModeTag(peer)
+              const queuedRetries = peer.outbox?.dmQueued ?? 0
+              return (
+                <li key={peer.nodeId} className={css.item} data-disabled={!enabled || undefined}>
+                  <div className={css.main}>
+                    <div className={css.identity}>
+                      <Avatar
+                        className={css.peerAvatar}
+                        name={peer.name}
+                        id={peer.nodeId}
+                        size={40}
+                      />
+                      <div className={css.identityText}>
+                        <div className={css.nameRow}>
+                          <span className={css.name}>{peer.name}</span>
+                          <Popover
+                            label={t('peers.quickName.label')}
+                            minWidth={280}
+                            content={({ close }) => (
+                              <QuickRenameForm
+                                key={peer.nodeId}
+                                api={api}
+                                peer={peer}
+                                t={t}
+                                disabled={busy}
+                                onChanged={onChanged}
+                                onClose={close}
+                              />
+                            )}
+                          >
+                            {(trigger) => (
+                              <IconButton
+                                {...trigger}
+                                className={css.pencil}
+                                variant="ghost"
+                                aria-label={t('peers.editName')}
+                                title={t('peers.editName')}
+                              >
+                                <Pencil size={13} />
+                              </IconButton>
+                            )}
+                          </Popover>
+                          {healthPill(peer, t)}
+                          {state === 'degraded' && queuedRetries > 0 && (
+                            <Tag tone="warning">
+                              {t('peers.pendingRetries', { count: queuedRetries })}
+                            </Tag>
+                          )}
+                        </div>
+                        <div className={css.idRow}>
+                          <span className={css.nodeId}>
+                            <bdi>{peer.nodeId}</bdi>
+                          </span>
+                          <CopyButton
+                            iconOnly
+                            size="sm"
+                            variant="ghost"
+                            value={peer.nodeId}
+                            label={t('peers.copyId')}
+                            copiedLabel={t('copy.copied')}
+                            failedLabel={t('copy.failed')}
+                            onCopied={() => notify({ message: t('peers.copiedId') })}
+                            onError={() => notify({ message: t('governance.copyFailed') })}
+                          />
+                          {capabilityTags(peer, t)}
+                        </div>
+                      </div>
+                    </div>
+                    <div className={css.controls}>
+                      <span className={css.enableGroup}>
+                        <span className={css.enableLabel}>
+                          {t(enabled ? 'peers.enabled' : 'peers.disabled')}
+                        </span>
+                        <Switch
+                          checked={enabled}
+                          disabled={busy}
+                          aria-label={t('peers.detail.enableTitle')}
+                          onChange={(event) => void setEnabled(peer, event.currentTarget.checked)}
+                        >
+                          {''}
+                        </Switch>
+                      </span>
+                      <div className={css.buttons}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!enabled || probingHere}
+                          aria-busy={probingHere || undefined}
+                          onClick={() => void probePeer(peer)}
+                        >
+                          {t(probingHere ? 'peers.probing' : 'peers.probe')}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setDetailNodeId(peer.nodeId)}
+                        >
+                          {t('peers.details')}
+                        </Button>
+                        <PeerRowActionsMenu
+                          peer={peer}
+                          t={t}
+                          onOpenRelay={onOpenRelay}
+                          onOpenUnbind={openUnbind}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div className={css.divider} />
+                  <div className={css.transport}>
+                    <div className={css.transportMain}>
+                      <Tag tone={tone} className={css.transportTag}>
+                        {t(`peers.transport.mode.${mode}`)}
+                      </Tag>
+                      {peer.transport?.reverseConnected && (
+                        <Tag tone="accent" className={css.transportTag}>
+                          {t('peers.transport.reverseConnected')}
+                        </Tag>
+                      )}
+                      {via && (
+                        <Tag tone="warning" className={css.transportTag}>
+                          {t('peers.transport.via', { name: via })}
+                        </Tag>
+                      )}
+                      <span className={css.summary}>
+                        <bdi>{transportSummary(peer, t)}</bdi>
+                      </span>
+                    </div>
+                    <div className={css.chat}>
+                      <span className={css.chatLabel}>{t('peers.openChat')}</span>
+                      {peer.actors.length > 0 ? (
+                        peer.actors.map((actor) => (
+                          <Button
+                            key={actor}
+                            size="sm"
+                            className={css.actor}
+                            aria-label={t('peers.openChatWith', { actor })}
+                            onClick={() => onOpenChat(peer, actor)}
+                          >
+                            <Plus size={12} />
+                            {actor}
+                          </Button>
+                        ))
+                      ) : (
+                        <span className={css.muted}>{t('peers.noActors')}</span>
+                      )}
+                    </div>
+                  </div>
+                  {error && (
+                    <NoticeBanner tone="danger" role="alert">
+                      {t(`error.${error}`)}
+                    </NoticeBanner>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </SectionCard>
+
+      {pairingOpen && (
+        <Dialog
+          size="md"
+          eyebrow={t('peers.pairing.dialogEyebrow')}
+          title={t('peers.pairing.title')}
+          description={t('peers.pairing.dialogDesc')}
+          closeLabel={t('peers.pairing.close')}
+          onDismiss={() => onPairingOpenChange(false)}
+        >
+          {pairing}
+        </Dialog>
+      )}
+
+      {detailPeer && (
+        <PeerDetailDrawer
+          key={detailPeer.nodeId}
+          api={api}
+          peer={detailPeer}
+          peers={peers}
+          local={local}
+          t={t}
+          rowBusy={busy}
+          onSetEnabled={setEnabled}
+          onOpenRelay={(nodeId) => {
+            setDetailNodeId(undefined)
+            onOpenRelay(nodeId)
+          }}
+          onOpenUnbind={openUnbind}
+          onChanged={onChanged}
+          onDismiss={() => setDetailNodeId(undefined)}
+        />
+      )}
+
       {unbind && (
         <ConfirmDialog
           className={css.dialog}
@@ -719,6 +891,7 @@ export function ConnectedPeersPanel({
           cancelLabel={t('peers.unbind.cancel')}
           confirmLabel={t(unbindBusy ? 'peers.unbind.working' : 'peers.unbind.confirm')}
           busy={unbindBusy}
+          error={unbindError ? t(`error.${unbindError}`) : undefined}
           onDismiss={() => {
             if (unbindBusy) return
             setUnbind(undefined)
@@ -750,11 +923,6 @@ export function ConnectedPeersPanel({
                 <span className={css.purgeHint}>{t('peers.unbind.purgeHint')}</span>
               </span>
             </label>
-            {unbindError && (
-              <p className={css.error} role="alert">
-                {t(`error.${unbindError}`)}
-              </p>
-            )}
           </div>
         </ConfirmDialog>
       )}
@@ -762,9 +930,9 @@ export function ConnectedPeersPanel({
   )
 }
 
-/** One peer's inline editor: local name, enablement, endpoint, transport,
-    encrypted identity summary, and a same-node pairing refresh. */
-function PeerDetail({
+/** One peer's management Drawer: tabbed view separating connection/config from
+    cryptographic identity summary and same-node pairing refresh. */
+function PeerDetailDrawer({
   api,
   peer,
   peers,
@@ -773,8 +941,9 @@ function PeerDetail({
   rowBusy,
   onSetEnabled,
   onOpenRelay,
+  onOpenUnbind,
   onChanged,
-  registerNameInput,
+  onDismiss,
 }: {
   api: ImAdminApi
   peer: HumanImPeer
@@ -784,11 +953,14 @@ function PeerDetail({
   rowBusy: boolean
   onSetEnabled: (peer: HumanImPeer, enabled: boolean) => void
   onOpenRelay: (nodeId: string) => void
+  onOpenUnbind: (peer: HumanImPeer) => void
   onChanged: () => void
-  registerNameInput: (nodeId: string, element: HTMLInputElement | null) => void
+  onDismiss: () => void
 }) {
+  const tabsId = useId()
   const scope = useOwnedSignal()
   const notify = useToast()
+  const [tab, setTab] = useState<PeerDrawerTab>('config')
   const [nameValue, setNameValue] = useState(peer.customName ?? peer.name)
   const [endpointValue, setEndpointValue] = useState(peer.endpoint)
   const [code, setCode] = useState('')
@@ -797,8 +969,6 @@ function PeerDetail({
   const [pairingTooLong, setPairingTooLong] = useState(false)
   const enabled = peer.enabled !== false
 
-  // A refresh polling cycle must not overwrite an in-progress draft, but a
-  // successful write (or a pairing refresh) has to reach these fields.
   useEffect(() => {
     setNameValue(peer.customName ?? peer.name)
   }, [peer.customName, peer.name])
@@ -941,224 +1111,307 @@ function PeerDetail({
     }
   }
 
+  const nameErrorText = nameTooLong
+    ? t('error.invalid_display_name')
+    : error?.field === 'name'
+      ? t(`error.${error.code}`)
+      : undefined
+  const endpointErrorText = error?.field === 'endpoint' ? t(`error.${error.code}`) : undefined
+  const pairingErrorText = pairingTooLong
+    ? t('pairing.tooLong')
+    : error?.field === 'pairing'
+      ? t(`error.${error.code}`)
+      : undefined
+
   return (
-    <div className={css.detail}>
-      <div className={css.divider} />
-
-      <div className={css.section}>
-        <h3 className={css.sectionTitle}>{t('peers.detail.nameTitle')}</h3>
-        <div className={css.fieldRow}>
-          <Input
-            ref={(element) => registerNameInput(peer.nodeId, element)}
-            aria-label={t('peers.detail.nameLabel')}
-            aria-invalid={nameTooLong || error?.field === 'name' || undefined}
-            maxLength={PEER_DISPLAY_NAME_MAX}
-            autoComplete="off"
-            value={nameValue}
-            placeholder={peer.originalName ?? peer.name}
-            onChange={(event) => {
-              setNameValue(event.currentTarget.value)
-              setError((current) => (current?.field === 'name' ? undefined : current))
-            }}
-          />
-          <Button
-            variant="primary"
-            disabled={busy !== undefined || rowBusy || nameTooLong}
-            onClick={() => void saveName()}
-          >
-            {t(busy === 'name' ? 'peers.detail.saving' : 'peers.detail.save')}
-          </Button>
-          <Button
-            disabled={busy !== undefined || rowBusy || !peer.customName}
-            onClick={() => void restoreName()}
-          >
-            {t('peers.detail.restoreName')}
-          </Button>
-        </div>
-        <p className={css.hint}>{t('peers.detail.nameHint')}</p>
-        {peer.originalName && (
-          <p className={css.hint}>{t('peers.detail.originalName', { name: peer.originalName })}</p>
-        )}
-        {error?.field === 'name' && (
-          <p className={css.error} role="alert">
-            {t(`error.${error.code}`)}
-          </p>
-        )}
-      </div>
-
-      <div className={css.enableCard}>
-        <div className={css.enableText}>
-          <h3 className={css.sectionTitle}>{t('peers.detail.enableTitle')}</h3>
-          <p className={css.hint}>{t('peers.detail.enableHint')}</p>
-        </div>
-        <Switch
-          checked={enabled}
-          disabled={busy !== undefined || rowBusy}
-          aria-label={t('peers.detail.enableTitle')}
-          onChange={(event) => onSetEnabled(peer, event.currentTarget.checked)}
-        >
-          {''}
-        </Switch>
-      </div>
-
-      <div className={css.section}>
-        <h3 className={css.sectionTitle}>{t('peers.detail.endpointTitle')}</h3>
-        <div className={css.fieldRow}>
-          <Input
-            type="url"
-            aria-label={t('peers.detail.endpointLabel')}
-            aria-invalid={error?.field === 'endpoint' || undefined}
-            maxLength={2048}
-            autoComplete="off"
-            spellCheck={false}
-            value={endpointValue}
-            onChange={(event) => {
-              setEndpointValue(event.currentTarget.value)
-              setError((current) => (current?.field === 'endpoint' ? undefined : current))
-            }}
-          />
-          <Button
-            disabled={busy !== undefined || rowBusy || endpointValue.trim() === peer.endpoint}
-            onClick={() => void saveEndpoint()}
-          >
-            {t(busy === 'endpoint' ? 'peers.detail.updating' : 'peers.detail.updateEndpoint')}
-          </Button>
-        </div>
-        {error?.field === 'endpoint' && (
-          <p className={css.error} role="alert">
-            {t(`error.${error.code}`)}
-          </p>
-        )}
-        {(peer.transport?.mode === 'relay' || peer.transport?.relayInvalid) && (
-          <NoticeBanner
-            tone={peer.transport.relayInvalid ? 'warning' : 'info'}
-            actions={
-              <Button variant="ghost" size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
-                {t('peers.detail.manageRelay')}
-              </Button>
-            }
-          >
-            <span className={css.bannerText}>
-              {t(
-                peer.transport.relayInvalid
-                  ? 'peers.detail.relayInvalid'
-                  : 'peers.detail.relayActive',
-              )}
-            </span>
-            {peer.transport.relayUrl && (
-              <>
-                {' '}
-                <bdi className={css.bannerUrl}>{peer.transport.relayUrl}</bdi>
-              </>
-            )}
-          </NoticeBanner>
-        )}
-        {peer.transport?.mode === 'multi_hop' && (
-          <NoticeBanner
-            tone="info"
-            actions={
-              <Button variant="ghost" size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
-                {t('peers.detail.manageRelay')}
-              </Button>
-            }
-          >
-            {t('peers.detail.multiHop', {
-              name: via ?? peer.transport.nextHopNodeId ?? '',
-              count: peer.transport.relatedRouteCount ?? 0,
-            })}
-          </NoticeBanner>
-        )}
-      </div>
-
-      <div className={css.cryptoCard}>
-        <h3 className={css.sectionTitle}>{t('peers.detail.cryptoTitle')}</h3>
-        <dl className={css.cryptoList}>
-          {key && (
-            <div className={css.cryptoRow}>
-              <dt>{t('peers.detail.publicKey')}</dt>
-              <dd>
-                <code className={css.code} title={peer.publicKey}>
-                  {key}
-                </code>
-                {peer.encKeyEpoch !== undefined && (
-                  <span className={css.cryptoHint}>
-                    {' '}
-                    {t('peers.detail.keyEpochBadge', { epoch: peer.encKeyEpoch })}
-                  </span>
-                )}
-              </dd>
-            </div>
-          )}
-          <div className={css.cryptoRow}>
-            <dt>{t('peers.detail.actors')}</dt>
-            <dd className={css.code}>{peer.actors.join(' · ')}</dd>
-          </div>
-          <div className={css.cryptoRow}>
-            <dt>{t('peers.detail.pairing')}</dt>
-            <dd className={css.cryptoTime}>{pairingText}</dd>
-          </div>
-        </dl>
-      </div>
-
-      <div className={css.section}>
-        <h3 className={css.sectionTitle}>{t('peers.detail.refreshTitle')}</h3>
-        <Textarea
-          rows={3}
-          dir="ltr"
-          spellCheck={false}
-          autoCapitalize="off"
-          autoComplete="off"
-          aria-label={t('peers.detail.refreshPlaceholder')}
-          placeholder={t('peers.detail.refreshPlaceholder')}
-          aria-invalid={pairingTooLong || error?.field === 'pairing' || undefined}
-          value={code}
-          onChange={(event) => {
-            setCode(event.currentTarget.value)
-            setPairingTooLong(false)
-            setError((current) => (current?.field === 'pairing' ? undefined : current))
-          }}
-        />
-        <div className={css.refreshRow}>
-          <p className={css.hint}>{t('peers.detail.refreshHelp')}</p>
-          <Button
-            variant="primary"
-            disabled={
-              busy !== undefined || rowBusy || !pairing.code || (pairing.tooLong && pairingTooLong)
-            }
-            onClick={() => void refreshPairing()}
-          >
-            {t(busy === 'pairing' ? 'peers.detail.verifying' : 'peers.detail.refreshSubmit')}
-          </Button>
-        </div>
-        {pairingTooLong && (
-          <p className={css.error} role="alert">
-            {t('pairing.tooLong')}
-          </p>
-        )}
-        {error?.field === 'pairing' && (
-          <p className={css.error} role="alert">
-            {t(`error.${error.code}`)}
-          </p>
-        )}
-      </div>
-
-      {!enabled && (
-        <NoticeBanner
-          tone="warning"
-          title={t('peers.detail.disabledTitle')}
-          actions={
-            <Button
-              size="sm"
-              disabled={busy !== undefined || rowBusy}
-              onClick={() => onSetEnabled(peer, true)}
-            >
-              {t('peers.detail.reenable')}
+    <Drawer
+      size="md"
+      eyebrow={t('peers.drawer.eyebrow')}
+      title={peer.name}
+      description={<bdi>{peer.nodeId}</bdi>}
+      closeLabel={t('peers.drawer.close')}
+      busy={busy !== undefined}
+      onDismiss={onDismiss}
+      footer={
+        <div className={css.drawerFooter}>
+          <div className={css.drawerFooterStart}>
+            <Button size="sm" variant="outline" onClick={() => onOpenRelay(peer.nodeId)}>
+              {t('peers.relay')}
             </Button>
-          }
-        >
-          {t('peers.detail.disabledNotice')}
-        </NoticeBanner>
-      )}
-    </div>
+            <Button size="sm" variant="danger" onClick={() => onOpenUnbind(peer)}>
+              {t('peers.unbind')}
+            </Button>
+          </div>
+          <Button size="sm" variant="ghost" disabled={busy !== undefined} onClick={onDismiss}>
+            {t('peers.drawer.close')}
+          </Button>
+        </div>
+      }
+    >
+      <div className={css.detail}>
+        <Tabs
+          tabsId={tabsId}
+          label={t('peers.drawer.tabsLabel')}
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'config', label: t('peers.drawer.tabConfig') },
+            { value: 'identity', label: t('peers.drawer.tabIdentity') },
+          ]}
+        />
+
+        <TabPanel tabsId={tabsId} value="config" active={tab === 'config'}>
+          <div className={css.drawerPane}>
+            <div className={css.section}>
+              <Field
+                label={t('peers.detail.nameTitle')}
+                hint={t('peers.detail.nameHint')}
+                error={nameErrorText}
+              >
+                {(control) => (
+                  <div className={css.fieldRow}>
+                    <Input
+                      {...control}
+                      aria-label={t('peers.detail.nameLabel')}
+                      maxLength={PEER_DISPLAY_NAME_MAX}
+                      autoComplete="off"
+                      value={nameValue}
+                      placeholder={peer.originalName ?? peer.name}
+                      onChange={(event) => {
+                        setNameValue(event.currentTarget.value)
+                        setError((current) => (current?.field === 'name' ? undefined : current))
+                      }}
+                    />
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={busy !== undefined || rowBusy || nameTooLong}
+                      onClick={() => void saveName()}
+                    >
+                      {t(busy === 'name' ? 'peers.detail.saving' : 'peers.detail.save')}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy !== undefined || rowBusy || !peer.customName}
+                      onClick={() => void restoreName()}
+                    >
+                      {t('peers.detail.restoreName')}
+                    </Button>
+                  </div>
+                )}
+              </Field>
+              {peer.originalName && (
+                <p className={css.hint}>
+                  {t('peers.detail.originalName', { name: peer.originalName })}
+                </p>
+              )}
+            </div>
+
+            <div className={css.enableCard}>
+              <div className={css.enableText}>
+                <h3 className={css.sectionTitle}>{t('peers.detail.enableTitle')}</h3>
+                <p className={css.hint}>{t('peers.detail.enableHint')}</p>
+              </div>
+              <Switch
+                checked={enabled}
+                disabled={busy !== undefined || rowBusy}
+                aria-label={t('peers.detail.enableTitle')}
+                onChange={(event) => onSetEnabled(peer, event.currentTarget.checked)}
+              >
+                {''}
+              </Switch>
+            </div>
+
+            <div className={css.section}>
+              <Field label={t('peers.detail.endpointTitle')} error={endpointErrorText}>
+                {(control) => (
+                  <div className={css.fieldRow}>
+                    <Input
+                      {...control}
+                      type="url"
+                      aria-label={t('peers.detail.endpointLabel')}
+                      maxLength={2048}
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={endpointValue}
+                      onChange={(event) => {
+                        setEndpointValue(event.currentTarget.value)
+                        setError((current) => (current?.field === 'endpoint' ? undefined : current))
+                      }}
+                    />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={
+                        busy !== undefined || rowBusy || endpointValue.trim() === peer.endpoint
+                      }
+                      onClick={() => void saveEndpoint()}
+                    >
+                      {t(
+                        busy === 'endpoint'
+                          ? 'peers.detail.updating'
+                          : 'peers.detail.updateEndpoint',
+                      )}
+                    </Button>
+                  </div>
+                )}
+              </Field>
+              {(peer.transport?.mode === 'relay' || peer.transport?.relayInvalid) && (
+                <NoticeBanner
+                  tone={peer.transport.relayInvalid ? 'warning' : 'info'}
+                  actions={
+                    <Button variant="ghost" size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
+                      {t('peers.detail.manageRelay')}
+                    </Button>
+                  }
+                >
+                  <span className={css.bannerText}>
+                    {t(
+                      peer.transport.relayInvalid
+                        ? 'peers.detail.relayInvalid'
+                        : 'peers.detail.relayActive',
+                    )}
+                  </span>
+                  {peer.transport.relayUrl && (
+                    <>
+                      {' '}
+                      <bdi className={css.bannerUrl}>{peer.transport.relayUrl}</bdi>
+                    </>
+                  )}
+                </NoticeBanner>
+              )}
+              {peer.transport?.mode === 'multi_hop' && (
+                <NoticeBanner
+                  tone="info"
+                  actions={
+                    <Button variant="ghost" size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
+                      {t('peers.detail.manageRelay')}
+                    </Button>
+                  }
+                >
+                  {t('peers.detail.multiHop', {
+                    name: via ?? peer.transport.nextHopNodeId ?? '',
+                    count: peer.transport.relatedRouteCount ?? 0,
+                  })}
+                </NoticeBanner>
+              )}
+            </div>
+
+            {!enabled && (
+              <NoticeBanner
+                tone="warning"
+                title={t('peers.detail.disabledTitle')}
+                actions={
+                  <Button
+                    size="sm"
+                    disabled={busy !== undefined || rowBusy}
+                    onClick={() => onSetEnabled(peer, true)}
+                  >
+                    {t('peers.detail.reenable')}
+                  </Button>
+                }
+              >
+                {t('peers.detail.disabledNotice')}
+              </NoticeBanner>
+            )}
+          </div>
+        </TabPanel>
+
+        <TabPanel tabsId={tabsId} value="identity" active={tab === 'identity'}>
+          <div className={css.drawerPane}>
+            <div className={css.cryptoCard}>
+              <h3 className={css.sectionTitle}>{t('peers.detail.cryptoTitle')}</h3>
+              <KeyValueList
+                entries={[
+                  ...(key && peer.publicKey
+                    ? [
+                        {
+                          id: 'publicKey',
+                          term: t('peers.detail.publicKey'),
+                          value: (
+                            <span className={adminClass('cwim-kv-copy')}>
+                              <code className={css.code} title={peer.publicKey}>
+                                {key}
+                              </code>
+                              <CopyButton
+                                iconOnly
+                                size="sm"
+                                variant="ghost"
+                                value={peer.publicKey}
+                                label={t('peers.copyPublicKey')}
+                                copiedLabel={t('copy.copied')}
+                                failedLabel={t('copy.failed')}
+                                onCopied={() => notify({ message: t('copy.copied') })}
+                              />
+                              {peer.encKeyEpoch !== undefined && (
+                                <span className={css.cryptoHint}>
+                                  {t('peers.detail.keyEpochBadge', { epoch: peer.encKeyEpoch })}
+                                </span>
+                              )}
+                            </span>
+                          ),
+                        },
+                      ]
+                    : []),
+                  {
+                    id: 'actors',
+                    term: t('peers.detail.actors'),
+                    value: <span className={css.code}>{peer.actors.join(' · ')}</span>,
+                  },
+                  {
+                    id: 'pairing',
+                    term: t('peers.detail.pairing'),
+                    value: <span className={css.cryptoTime}>{pairingText}</span>,
+                  },
+                ]}
+              />
+            </div>
+
+            <div className={css.section}>
+              <Field
+                label={t('peers.detail.refreshTitle')}
+                hint={t('peers.detail.refreshHelp')}
+                error={pairingErrorText}
+              >
+                {(control) => (
+                  <Textarea
+                    {...control}
+                    rows={3}
+                    dir="ltr"
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    aria-label={t('peers.detail.refreshPlaceholder')}
+                    placeholder={t('peers.detail.refreshPlaceholder')}
+                    value={code}
+                    onChange={(event) => {
+                      setCode(event.currentTarget.value)
+                      setPairingTooLong(false)
+                      setError((current) => (current?.field === 'pairing' ? undefined : current))
+                    }}
+                  />
+                )}
+              </Field>
+              <div className={css.refreshRow}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={
+                    busy !== undefined ||
+                    rowBusy ||
+                    !pairing.code ||
+                    (pairing.tooLong && pairingTooLong)
+                  }
+                  onClick={() => void refreshPairing()}
+                >
+                  {t(busy === 'pairing' ? 'peers.detail.verifying' : 'peers.detail.refreshSubmit')}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </TabPanel>
+      </div>
+    </Drawer>
   )
 }
