@@ -242,6 +242,7 @@ export function LocalNetworkDrawer({
               onChange={(next) => {
                 const resolved = next === 'direct_https' || next === 'outbound_only' ? next : 'auto'
                 setMode(resolved)
+                setProbeResult(undefined)
                 setNetworkError(undefined)
               }}
               options={[

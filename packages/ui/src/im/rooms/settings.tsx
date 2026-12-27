@@ -56,18 +56,19 @@ export function RoomSettings({
   const showDangerZone = canDelete || room.host_node_id !== localActor.nodeId || !room.archived
 
   function requestDelete() {
+    const expectedName = room.name.trim()
     void confirm({
       title: t(deleteLabelKey(room)),
       description: t(deleteConfirmKey(room)),
       tone: 'danger',
       cancelLabel: t('rooms.cancel'),
       confirmLabel: t('rooms.confirm'),
-      ...(room.name
+      ...(expectedName
         ? {
             confirmInput: {
-              expected: room.name,
-              label: t('rooms.settings.deleteInputLabel', { name: room.name }),
-              placeholder: room.name,
+              expected: expectedName,
+              label: t('rooms.settings.deleteInputLabel', { name: expectedName }),
+              placeholder: expectedName,
             },
           }
         : {}),
@@ -96,8 +97,10 @@ export function RoomSettings({
                     variant="ghost"
                     value={room.room_id}
                     label={t('rooms.settings.copyId')}
-                    copiedLabel={t('rooms.saved')}
-                    onCopied={() => notify({ message: t('rooms.saved') })}
+                    copiedLabel={t('rooms.settings.copied')}
+                    failedLabel={t('rooms.settings.copyFailed')}
+                    onCopied={() => notify({ message: t('rooms.settings.copied') })}
+                    onError={() => notify({ message: t('rooms.settings.copyFailed') })}
                   />
                 </span>
               ),
@@ -114,8 +117,10 @@ export function RoomSettings({
                     variant="ghost"
                     value={room.owner_member_id}
                     label={t('rooms.settings.copyOwner')}
-                    copiedLabel={t('rooms.saved')}
-                    onCopied={() => notify({ message: t('rooms.saved') })}
+                    copiedLabel={t('rooms.settings.copied')}
+                    failedLabel={t('rooms.settings.copyFailed')}
+                    onCopied={() => notify({ message: t('rooms.settings.copied') })}
+                    onError={() => notify({ message: t('rooms.settings.copyFailed') })}
                   />
                 </span>
               ),
@@ -132,8 +137,10 @@ export function RoomSettings({
                     variant="ghost"
                     value={room.host_node_id}
                     label={t('rooms.settings.copyHost')}
-                    copiedLabel={t('rooms.saved')}
-                    onCopied={() => notify({ message: t('rooms.saved') })}
+                    copiedLabel={t('rooms.settings.copied')}
+                    failedLabel={t('rooms.settings.copyFailed')}
+                    onCopied={() => notify({ message: t('rooms.settings.copied') })}
+                    onError={() => notify({ message: t('rooms.settings.copyFailed') })}
                   />
                 </span>
               ),

@@ -417,7 +417,11 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     () => initialSection ?? 'identity',
   )
   useEffect(() => {
-    if (navigationRequest && initialSection) setGovernanceSection(initialSection)
+    if (navigationRequest && initialSection) {
+      setGovernanceSection(initialSection)
+      setPairingOpen(false)
+      setNetworkDrawerOpen(false)
+    }
   }, [navigationRequest, initialSection])
   const [pairingOpen, setPairingOpen] = useState(false)
   const [networkDrawerOpen, setNetworkDrawerOpen] = useState(false)

@@ -1162,7 +1162,13 @@ function PeerDetailDrawer({
 
         <TabPanel tabsId={tabsId} value="config" active={tab === 'config'}>
           <div className={css.drawerPane}>
-            <div className={css.section}>
+            <form
+              className={css.section}
+              onSubmit={(event) => {
+                event.preventDefault()
+                void saveName()
+              }}
+            >
               <Field
                 label={t('peers.detail.nameTitle')}
                 hint={t('peers.detail.nameHint')}
@@ -1183,14 +1189,15 @@ function PeerDetailDrawer({
                       }}
                     />
                     <Button
+                      type="submit"
                       variant="primary"
                       size="sm"
                       disabled={busy !== undefined || rowBusy || nameTooLong}
-                      onClick={() => void saveName()}
                     >
                       {t(busy === 'name' ? 'peers.detail.saving' : 'peers.detail.save')}
                     </Button>
                     <Button
+                      type="button"
                       variant="outline"
                       size="sm"
                       disabled={busy !== undefined || rowBusy || !peer.customName}
@@ -1206,7 +1213,7 @@ function PeerDetailDrawer({
                   {t('peers.detail.originalName', { name: peer.originalName })}
                 </p>
               )}
-            </div>
+            </form>
 
             <div className={css.enableCard}>
               <div className={css.enableText}>
@@ -1223,7 +1230,13 @@ function PeerDetailDrawer({
               </Switch>
             </div>
 
-            <div className={css.section}>
+            <form
+              className={css.section}
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (endpointValue.trim() !== peer.endpoint) void saveEndpoint()
+              }}
+            >
               <Field label={t('peers.detail.endpointTitle')} error={endpointErrorText}>
                 {(control) => (
                   <div className={css.fieldRow}>
@@ -1241,12 +1254,12 @@ function PeerDetailDrawer({
                       }}
                     />
                     <Button
+                      type="submit"
                       variant="outline"
                       size="sm"
                       disabled={
                         busy !== undefined || rowBusy || endpointValue.trim() === peer.endpoint
                       }
-                      onClick={() => void saveEndpoint()}
                     >
                       {t(
                         busy === 'endpoint'
@@ -1261,7 +1274,12 @@ function PeerDetailDrawer({
                 <NoticeBanner
                   tone={peer.transport.relayInvalid ? 'warning' : 'info'}
                   actions={
-                    <Button variant="ghost" size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onOpenRelay(peer.nodeId)}
+                    >
                       {t('peers.detail.manageRelay')}
                     </Button>
                   }
@@ -1285,7 +1303,12 @@ function PeerDetailDrawer({
                 <NoticeBanner
                   tone="info"
                   actions={
-                    <Button variant="ghost" size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onOpenRelay(peer.nodeId)}
+                    >
                       {t('peers.detail.manageRelay')}
                     </Button>
                   }
@@ -1296,7 +1319,7 @@ function PeerDetailDrawer({
                   })}
                 </NoticeBanner>
               )}
-            </div>
+            </form>
 
             {!enabled && (
               <NoticeBanner

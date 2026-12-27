@@ -162,7 +162,11 @@ export function IdentityBackupPanel({
         title={t(restore ? 'backup.restore' : 'backup.title')}
         description={t(restore ? 'backup.restoreHelp' : 'backup.exportHelp')}
       >
-        <form className={adminClass('cwim-compose')} onSubmit={(event) => void submit(event)}>
+        <form
+          className={adminClass('cwim-compose')}
+          noValidate={!restore}
+          onSubmit={(event) => void submit(event)}
+        >
           {restore && (
             <Field label={t('backup.file')} required>
               {(control) => (
@@ -193,6 +197,7 @@ export function IdentityBackupPanel({
                   onChange={(event) => {
                     setPassphrase(event.currentTarget.value)
                     if (passphraseError) setPassphraseError('')
+                    if (confirmError) setConfirmError('')
                   }}
                   minLength={restore ? undefined : 12}
                   maxLength={256}
