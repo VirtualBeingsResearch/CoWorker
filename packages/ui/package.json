@@ -40,8 +40,8 @@
     "react-dom": "^19.3.1"
   },
   "dependencies": {
-    "@tiptap/core": "3.35.2",
-    "@tiptap/pm": "3.35.2",
+    "@tiptap/core": "3.35.3",
+    "@tiptap/pm": "3.35.3",
     "katex": "^0.19.1",
     "marked": "^18.4.2"
   }

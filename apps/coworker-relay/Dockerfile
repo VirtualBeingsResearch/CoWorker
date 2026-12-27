@@ -17,7 +17,7 @@ RUN ldflags="-s -w \
 # packages than the branch's package index. Naming this stage lets CI rebuild
 # it without cache (`no-cache-filters: runtime`); otherwise the unchanged
 # `apk upgrade` line is reused from the shared layer cache and keeps old packages.
-FROM alpine:3.24.4 AS runtime
+FROM alpine:3.25.1 AS runtime
 RUN apk upgrade --no-cache --available \
     && apk add --no-cache ca-certificates \
     && addgroup -S relay \

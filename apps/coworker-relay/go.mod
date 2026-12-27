@@ -3,7 +3,7 @@ module github.com/VirtualBeingsResearch/CoWorker/apps/coworker-relay
 go 1.27.5
 
 require (
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	go.etcd.io/bbolt v1.5.1
 	golang.org/x/term v0.49.0
 )
