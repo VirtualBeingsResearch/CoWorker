@@ -4,7 +4,16 @@ import { useMemo, useState } from 'react'
 import { t } from '../../../i18n/admin'
 import { CONFIG_LABELS } from '../configLabels'
 import { configFieldPresentation } from '../configFieldPresentation'
-import { Button, Field, Input, SecretInput, Select, Switch, Tag } from '@coworker/ui/primitives'
+import {
+  Button,
+  Field,
+  Input,
+  SecretInput,
+  Select,
+  Switch,
+  Tag,
+  useToast,
+} from '@coworker/ui/primitives'
 import { Drawer, NoticeBanner } from '@coworker/ui/patterns'
 import { SEARCH_BACKENDS, SearchBackendOrderEditor, searchBackendOrder } from '../searchBackends'
 import type { Json, SettingsPanelProps } from '../types'
@@ -171,7 +180,7 @@ function WebSearchField({
   secretStatus,
 }: {
   fieldKey: string
-  value: Json
+  value: unknown
   change: (key: string, next: unknown) => void
   secretInputs: Record<string, string>
   setSecretInputs: (value: Record<string, string>) => void
@@ -242,8 +251,12 @@ function WebSearchField({
         label={t(label)}
         hint={presentation.hint ? t(presentation.hint) : undefined}
       >
-        <Switch checked={value} onChange={(event) => change(fieldKey, event.target.checked)}>
-          {t(label)}
+        <Switch
+          checked={value}
+          aria-label={t(label)}
+          onChange={(event) => change(fieldKey, event.target.checked)}
+        >
+          {null}
         </Switch>
       </Field>
     )
@@ -373,7 +386,13 @@ export function WebSearchSettingsPanel({
     [secretInputs, secretStatus, value],
   )
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingDraft, setEditingDraft] = useState<{
+    enabled: boolean
+    fields: Record<string, unknown>
+    secrets: Record<string, string>
+  } | null>(null)
   const [orderOpen, setOrderOpen] = useState(false)
+  const notify = useToast()
   const strategy = String(value.strategy || 'auto')
   const pinnedProvider = String(value.provider || 'ddgs')
   const enabledCount = PROVIDERS.filter((provider) => !disabled.has(provider.id)).length
@@ -394,6 +413,49 @@ export function WebSearchSettingsPanel({
       'disabled_providers',
       order.filter((item) => (item === id ? !enabled : disabled.has(item))),
     )
+  }
+
+  const openEditor = (provider: Provider) => {
+    const fields: Record<string, unknown> = {}
+    const secrets: Record<string, string> = {}
+    for (const fieldKey of provider.fields) {
+      const path = `web_search.${fieldKey}`
+      if (secretStatus[path] !== undefined) secrets[path] = secretInputs[path] || ''
+      else fields[fieldKey] = value[fieldKey]
+    }
+    setEditingDraft({ enabled: !disabled.has(provider.id), fields, secrets })
+    setEditingId(provider.id)
+  }
+
+  const closeEditor = () => {
+    setEditingId(null)
+    setEditingDraft(null)
+  }
+
+  const applyEditor = () => {
+    if (!editingProvider || !editingDraft) return
+    if (editingDraft.enabled !== !disabled.has(editingProvider.id)) {
+      toggleProvider(editingProvider.id, editingDraft.enabled)
+    }
+    for (const [fieldKey, nextValue] of Object.entries(editingDraft.fields)) {
+      if (!Object.is(value[fieldKey], nextValue)) change(fieldKey, nextValue)
+    }
+    const secretPaths = Object.keys(editingDraft.secrets)
+    if (secretPaths.length > 0) {
+      const nextSecrets = { ...secretInputs }
+      let secretChanged = false
+      for (const path of secretPaths) {
+        const nextSecret = editingDraft.secrets[path] || ''
+        if ((secretInputs[path] || '') !== nextSecret) {
+          secretChanged = true
+          if (nextSecret) nextSecrets[path] = nextSecret
+          else delete nextSecrets[path]
+        }
+      }
+      if (secretChanged) setSecretInputs(nextSecrets)
+    }
+    notify({ message: t('已应用到草稿，点击底部保存生效') })
+    closeEditor()
   }
 
   return (
@@ -588,14 +650,14 @@ export function WebSearchSettingsPanel({
               active={provider.id === activeProvider}
               disabled={disabled.has(provider.id)}
               configured={configured.has(provider.id)}
-              onConfigure={() => setEditingId(provider.id)}
+              onConfigure={() => openEditor(provider)}
               onToggleEnabled={(enabled) => toggleProvider(provider.id, enabled)}
             />
           ))}
         </div>
       </section>
 
-      {editingProvider && (
+      {editingProvider && editingDraft && (
         <Drawer
           size="md"
           eyebrow={t('联网搜索')}
@@ -603,20 +665,28 @@ export function WebSearchSettingsPanel({
           description={t(editingProvider.summary)}
           closeLabel={t('关闭')}
           footer={
-            <Button variant="primary" onClick={() => setEditingId(null)}>
-              {t('完成')}
-            </Button>
+            <>
+              <Button variant="ghost" onClick={closeEditor}>
+                {t('取消')}
+              </Button>
+              <Button variant="primary" onClick={applyEditor}>
+                {t('应用到草稿')}
+              </Button>
+            </>
           }
-          onDismiss={() => setEditingId(null)}
+          onDismiss={closeEditor}
         >
           <div className="provider-drawer-form">
             <Switch
-              checked={!disabled.has(editingProvider.id)}
-              onChange={(event) => toggleProvider(editingProvider.id, event.target.checked)}
+              checked={editingDraft.enabled}
+              onChange={(event) => {
+                const enabled = event.target.checked
+                setEditingDraft((current) => (current ? { ...current, enabled } : current))
+              }}
             >
               {t('启用 {{name}}', { name: t(editingProvider.label) })}
             </Switch>
-            {disabled.has(editingProvider.id) && (
+            {!editingDraft.enabled && (
               <NoticeBanner tone="warning" role="status">
                 {t('已禁用；不会参与自动、固定或模型指定。')}
               </NoticeBanner>
@@ -626,10 +696,20 @@ export function WebSearchSettingsPanel({
                 <WebSearchField
                   key={fieldKey}
                   fieldKey={fieldKey}
-                  value={value[fieldKey]}
-                  change={change}
-                  secretInputs={secretInputs}
-                  setSecretInputs={setSecretInputs}
+                  value={editingDraft.fields[fieldKey]}
+                  change={(key, nextValue) =>
+                    setEditingDraft((current) =>
+                      current
+                        ? { ...current, fields: { ...current.fields, [key]: nextValue } }
+                        : current,
+                    )
+                  }
+                  secretInputs={editingDraft.secrets}
+                  setSecretInputs={(nextSecrets) =>
+                    setEditingDraft((current) =>
+                      current ? { ...current, secrets: nextSecrets } : current,
+                    )
+                  }
                   secretStatus={secretStatus}
                 />
               ))}

@@ -156,6 +156,19 @@ export function useAdminNavigation() {
       const nextUrl = new URL(href, window.location.href)
       const normalized = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`
       const current = currentLocation()
+      const samePageHash =
+        nextUrl.pathname === window.location.pathname &&
+        nextUrl.search === window.location.search &&
+        Boolean(nextUrl.hash)
+      if (samePageHash) {
+        if (normalized !== current) {
+          acceptedIdxRef.current = pushAdminHistory(normalized)
+          acceptedLocation.current = normalized
+          setHref(nextUrl.href)
+        }
+        window.dispatchEvent(new Event('hashchange'))
+        return
+      }
       if (normalized === current || pendingNavigateRef.current) return
       pendingNavigateRef.current = true
       void (async () => {

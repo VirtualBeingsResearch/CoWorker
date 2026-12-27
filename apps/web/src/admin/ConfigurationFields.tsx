@@ -186,12 +186,14 @@ export function ComboboxField({
 }
 
 function StringListEditor({
+  id,
   label,
   hint,
   value,
   onChange,
   placeholder,
 }: {
+  id?: string
   label: string
   hint: string
   value: string[]
@@ -199,7 +201,7 @@ function StringListEditor({
   placeholder: string
 }) {
   return (
-    <div className="field string-list-field settings-row-wide">
+    <div id={id} className="field string-list-field settings-row-wide">
       <span>{t(label)}</span>
       <TagInput
         className="string-list-editor"
@@ -502,9 +504,11 @@ export function ProviderModelPriceEditor({
 }
 
 function TransportListEditor({
+  id,
   value,
   onChange,
 }: {
+  id?: string
   value: string[]
   onChange: (value: string[]) => void
 }) {
@@ -516,7 +520,7 @@ function TransportListEditor({
     onChange(enabled ? [...value, transport] : value.filter((item) => item !== transport))
   }
   return (
-    <div className="field transport-list-field settings-row-wide">
+    <div id={id} className="field transport-list-field settings-row-wide">
       <span>{t('透明接管实时信道')}</span>
       <div className="transport-list-editor">
         {options.map((option) => (
@@ -659,7 +663,7 @@ export function ConfigurationField({
     presentation.editor === 'participant-list'
   )
     return (
-      <div id={fieldId} className="string-list-field">
+      <>
         {presentation.editor === 'participant-list' && (
           <div className="config-section-heading">
             <div>
@@ -669,22 +673,22 @@ export function ConfigurationField({
           </div>
         )}
         <StringListEditor
+          id={fieldId}
           label={label}
           hint={presentation.hint || ''}
           value={Array.isArray(value) ? value.map(String) : []}
           onChange={change}
           placeholder={presentation.placeholder || ''}
         />
-      </div>
+      </>
     )
   if (presentation.editor === 'transport-list')
     return (
-      <div id={fieldId} className="transport-list-field">
-        <TransportListEditor
-          value={Array.isArray(value) ? value.map(String) : []}
-          onChange={change}
-        />
-      </div>
+      <TransportListEditor
+        id={fieldId}
+        value={Array.isArray(value) ? value.map(String) : []}
+        onChange={change}
+      />
     )
   if (secretStatus[path] !== undefined) {
     const status = secretStatus[path] || {}

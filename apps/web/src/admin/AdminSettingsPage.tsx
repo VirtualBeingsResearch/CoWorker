@@ -235,9 +235,13 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const { language } = useAdminI18n()
   const requestConfirm = useConfirm()
   const notify = useToast()
-  const [locationHash, setLocationHash] = useState(() => window.location.hash)
+  const [hashTarget, setHashTarget] = useState(() => ({
+    hash: window.location.hash,
+    seq: 0,
+  }))
   useEffect(() => {
-    const syncHash = () => setLocationHash(window.location.hash)
+    const syncHash = () =>
+      setHashTarget((current) => ({ hash: window.location.hash, seq: current.seq + 1 }))
     window.addEventListener('popstate', syncHash)
     window.addEventListener('hashchange', syncHash)
     return () => {
@@ -274,7 +278,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     language,
   ])
   useEffect(() => {
-    const targetId = locationHash.startsWith('#') ? locationHash.slice(1) : ''
+    const targetId = hashTarget.hash.startsWith('#') ? hashTarget.hash.slice(1) : ''
     if (!targetId) return
     let timer: number | undefined
     const frame = window.requestAnimationFrame(() => {
@@ -292,7 +296,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       window.cancelAnimationFrame(frame)
       if (timer !== undefined) window.clearTimeout(timer)
     }
-  }, [group, locationHash])
+  }, [group, hashTarget])
   const effectiveProviders = data.effective_providers || []
   const providerTypes: Json[] =
     Array.isArray(data.provider_types) && data.provider_types.length
