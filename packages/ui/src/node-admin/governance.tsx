@@ -1,9 +1,9 @@
 import { adminClass } from './classes.js'
-import { Avatar, Button, Tag, useToast } from '../primitives/index.js'
-import { useId, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Bubble, Copy, Folder, Members, Plus, Shield, Wave } from '../icons/index.js'
+import { Avatar, Tag, useToast } from '../primitives/index.js'
+import { CopyButton } from '../patterns/index.js'
+import { useId, useState, type ReactNode, type RefObject } from 'react'
+import { Bubble, Folder, Members, Plus, Shield, Wave } from '../icons/index.js'
 import type { HumanImIdentity, Translate } from './model.js'
-import { useOwnedSignal } from './model.js'
 
 export type GovernanceSectionKey = 'identity' | 'hosted' | 'relay' | 'security'
 
@@ -49,6 +49,8 @@ export function GovernanceSettings({
   endpoint,
   pairingCode,
   capabilities,
+  reachability,
+  nodeActions,
   section,
   onSectionChange,
   onClose,
@@ -65,6 +67,10 @@ export function GovernanceSettings({
   endpoint: string
   pairingCode: string
   capabilities?: { host?: boolean; roomDm?: boolean; relay?: boolean }
+  /** Optional reachability status tag displayed beside the online status. */
+  reachability?: ReactNode
+  /** Optional host-supplied actions rendered beside the local node copy buttons. */
+  nodeActions?: ReactNode
   section: GovernanceSectionKey
   onSectionChange: (section: GovernanceSectionKey) => void
   /** Leave the settings page for the conversation list. */
@@ -81,29 +87,7 @@ export function GovernanceSettings({
 }) {
   const title = useId()
   const notify = useToast()
-  const scope = useOwnedSignal()
-  const copying = useRef<'id' | 'code' | null>(null)
-  const [copyFailed, setCopyFailed] = useState<'id' | 'code'>()
-
-  async function copy(kind: 'id' | 'code') {
-    const signal = scope.current?.signal
-    const value = kind === 'id' ? nodeId : pairingCode
-    if (!signal || copying.current || !value) return
-    copying.current = kind
-    setCopyFailed(undefined)
-    try {
-      await navigator.clipboard.writeText(value)
-      if (!signal.aborted) {
-        notify({
-          message: t(kind === 'id' ? 'governance.copiedId' : 'governance.copiedCode'),
-        })
-      }
-    } catch {
-      if (!signal.aborted) setCopyFailed(kind)
-    } finally {
-      copying.current = null
-    }
-  }
+  const [copyFailed, setCopyFailed] = useState(false)
 
   return (
     <div className={adminClass('admin-surface cwg-shell')}>
@@ -163,10 +147,10 @@ export function GovernanceSettings({
               <div className={adminClass('cwg-node-text')}>
                 <div className={adminClass('cwg-node-name-row')}>
                   <p className={adminClass('cwg-node-name')}>{t('governance.nodeName')}</p>
-                  <span className={adminClass('cwg-online')}>
-                    <span className={adminClass('cwg-online-dot')} aria-hidden="true" />
+                  <Tag shape="pill" tone="success" dot>
                     {t('governance.online')}
-                  </span>
+                  </Tag>
+                  {reachability}
                   <CapabilityTags capabilities={capabilities} t={t} />
                 </div>
                 <p className={adminClass('cwg-node-meta')}>
@@ -176,35 +160,48 @@ export function GovernanceSettings({
                   </span>
                   <span>
                     {t('pairing.actorId')}: {actorId}
-                    <span className={adminClass('cwg-node-sep')} aria-hidden="true">
-                      {' '}
-                      ·{' '}
-                    </span>
-                    {t('pairing.endpoint')}: <bdi>{endpoint}</bdi>
+                    {endpoint && (
+                      <>
+                        <span className={adminClass('cwg-node-sep')} aria-hidden="true">
+                          {' '}
+                          ·{' '}
+                        </span>
+                        {t('pairing.endpoint')}: <bdi>{endpoint}</bdi>
+                      </>
+                    )}
                   </span>
                 </p>
               </div>
             </div>
             <div className={adminClass('cwg-node-actions')}>
-              <Button
-                type="button"
+              {nodeActions}
+              <CopyButton
                 size="sm"
-                className={adminClass('cwg-copy')}
-                onClick={() => void copy('id')}
-              >
-                <Copy size={14} />
-                {t('governance.copyId')}
-              </Button>
-              <Button
-                type="button"
+                variant="outline"
+                value={nodeId}
+                label={t('governance.copyId')}
+                copiedLabel={t('copy.copied')}
+                failedLabel={t('copy.failed')}
+                onCopied={() => {
+                  setCopyFailed(false)
+                  notify({ message: t('governance.copiedId') })
+                }}
+                onError={() => setCopyFailed(true)}
+              />
+              <CopyButton
                 size="sm"
-                className={adminClass('cwg-copy')}
+                variant="outline"
+                value={pairingCode}
                 disabled={!pairingCode}
-                onClick={() => void copy('code')}
-              >
-                <Copy size={14} />
-                {t('governance.copyCode')}
-              </Button>
+                label={t('governance.copyCode')}
+                copiedLabel={t('copy.copied')}
+                failedLabel={t('copy.failed')}
+                onCopied={() => {
+                  setCopyFailed(false)
+                  notify({ message: t('governance.copiedCode') })
+                }}
+                onError={() => setCopyFailed(true)}
+              />
             </div>
           </header>
           {copyFailed && (
@@ -214,9 +211,9 @@ export function GovernanceSettings({
           )}
         </section>
         {section === 'identity' && identity}
-        {section === 'hosted' && <section className={adminClass('cwg-card')}>{hosted}</section>}
+        {section === 'hosted' && <div className={adminClass('cwg-stack')}>{hosted}</div>}
         {section === 'relay' && <div className={adminClass('cwg-stack')}>{relay}</div>}
-        {section === 'security' && <section className={adminClass('cwg-card')}>{security}</section>}
+        {section === 'security' && <div className={adminClass('cwg-stack')}>{security}</div>}
       </div>
     </div>
   )

@@ -1,7 +1,12 @@
 .section {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
+  min-inline-size: 0;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .row {
@@ -9,45 +14,42 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
-  min-width: 0;
+  min-inline-size: 0;
 }
 
-.feedback {
-  color: var(--cw-alias-muted);
+.roomName {
+  font-weight: 500;
+  color: var(--cw-alias-text);
   overflow-wrap: anywhere;
-}
-
-.feedback:empty {
-  display: none;
 }
 
 .list {
   display: grid;
-  gap: 6px;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .list li {
-  min-width: 0;
+  min-inline-size: 0;
 }
 
 .card {
-  padding: 12px;
+  padding: 14px 16px;
   border: var(--cw-hairline-width) solid var(--cw-alias-border);
-  border-radius: var(--cw-radius-lg);
+  border-radius: var(--cw-radius-md);
   corner-shape: var(--cw-corner-shape);
-  min-width: 0;
+  min-inline-size: 0;
   overflow-wrap: anywhere;
-  background: var(--cw-alias-card-fill);
+  background: color-mix(in srgb, var(--cw-alias-text) 2%, transparent);
 }
 
 .stack {
   display: grid;
   gap: 10px;
   align-content: start;
-  min-width: 0;
+  min-inline-size: 0;
 }
 
 .header {

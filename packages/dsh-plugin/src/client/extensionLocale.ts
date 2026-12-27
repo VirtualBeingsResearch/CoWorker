@@ -32,6 +32,16 @@ const entries = {
     '请移除一条现有路由后再添加。',
   ],
   'route.unavailable': ['Could not update relay routes.', '无法更新节点转发路由。'],
+  'route.count': ['{count} routes', '{count} 条路由'],
+  'route.emptyRoutes': [
+    'No explicit multi-hop forwarding routes configured yet.',
+    '尚未配置显式多跳转发路由。',
+  ],
+  'route.removeConfirmTitle': ['Remove forwarding route?', '移除此多跳转发路由？'],
+  'route.removeConfirmDesc': [
+    'Traffic from {origin} to {target} will no longer forward via {nextHop}.',
+    '来自 {origin} 发往 {target} 的消息将不再经由 {nextHop} 转发。',
+  ],
   'voice.networkError': [
     'The network configuration could not be loaded. Direct calls are still available.',
     '无法加载网络配置，仍可尝试直连通话。',
@@ -61,6 +71,24 @@ const entries = {
   'backup.file': ['Backup file', '备份文件'],
   'backup.choose': ['Choose file', '选择文件'],
   'backup.passphrase': ['Backup passphrase', '备份口令'],
+  'backup.identityTitle': ['Local identity & E2EE summary', '本机身份与 E2EE 摘要'],
+  'backup.identityHelp': [
+    'This device protects your IM identity with local Ed25519 signing and X25519 encryption keys.',
+    '本机使用本地 Ed25519 签名密钥与 X25519 加密密钥保护你的 IM 身份。',
+  ],
+  'backup.passphraseShow': ['Show passphrase', '显示口令'],
+  'backup.passphraseHide': ['Hide passphrase', '隐藏口令'],
+  'backup.passphraseClear': ['Clear passphrase', '清空口令'],
+  'backup.passphraseHint': [
+    'Use at least 12 characters. A forgotten passphrase cannot be recovered.',
+    '至少 12 个字符；遗忘后无法找回，请妥善保存。',
+  ],
+  'backup.confirmPassphrase': ['Confirm backup passphrase', '确认备份口令'],
+  'backup.passphraseTooShort': [
+    'Passphrase must be at least 12 characters.',
+    '备份口令至少需要 12 个字符。',
+  ],
+  'backup.passphraseMismatch': ['Passphrases do not match.', '两次输入的备份口令不一致。'],
   'backup.error.identity_passphrase_invalid': ['Check the backup passphrase.', '请检查备份口令。'],
   'backup.error.identity_backup_invalid': [
     'Could not open the backup. Check the file and passphrase.',
@@ -122,6 +150,21 @@ const entries = {
     '请输入有效的中继通信令牌。',
   ],
   'relay.unavailable': ['Could not update Relay settings.', '无法更新中继设置。'],
+  'relay.tokenShow': ['Show communication token', '显示通信令牌'],
+  'relay.tokenHide': ['Hide communication token', '隐藏通信令牌'],
+  'relay.tokenClear': ['Clear token', '清空令牌'],
+  'relay.statusActive': ['Relay enabled', '已启用中继'],
+  'relay.statusDirect': ['Direct', '直连'],
+  'relay.statusInvalid': ['Credential invalid', '凭据异常'],
+  'relay.removeConfirmTitle': [
+    'Switch “{name}” back to direct connection?',
+    '将「{name}」切换回直连？',
+  ],
+  'relay.removeConfirmDesc': [
+    'The saved infrastructure relay URL and communication token will be removed. Outbound messages will use the direct endpoint or multi-hop route.',
+    '将删除已保存的基础设施中继地址与通信令牌，后续出站消息将改用直连端点或多跳路由。',
+  ],
+  'relay.removeConfirmAction': ['Use direct connection', '移除中继并直连'],
   'voice.title': ['Voice call', '语音通话'],
   'voice.join': ['Join and listen', '加入并收听'],
   'voice.leave': ['Leave call', '离开通话'],

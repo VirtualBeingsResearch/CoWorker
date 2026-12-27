@@ -1,16 +1,33 @@
-import { ConfirmAction, Feedback, KeyValueList } from '../patterns/index.js'
-import { Button, Tag, type TagTone } from '../primitives/index.js'
-import { useEffect, useRef, useState } from 'react'
+import {
+  CopyButton,
+  KeyValueList,
+  NoticeBanner,
+  SectionCard,
+  useConfirm,
+} from '../patterns/index.js'
+import {
+  Button,
+  EmptyState,
+  LoadingState,
+  Pill,
+  Tag,
+  useToast,
+  type TagTone,
+} from '../primitives/index.js'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { adminClass } from './classes.js'
 import css from './hostedRooms.module.css'
 import type { FormatDate, HostedRoom, RoomCall, Translate } from './model.js'
-import { hostedRoomState, useOwnedSignal } from './model.js'
-import { KINDS } from './model.js'
+import { hostedRoomState, useOwnedSignal, KINDS } from './model.js'
 
 const hostedRoomTones = {
   active: 'success',
   retiring: 'warning',
   archived: 'muted',
 } satisfies Record<ReturnType<typeof hostedRoomState>, TagTone>
+
+const FILTERS = ['all', 'active', 'retiring', 'archived'] as const
+type HostedRoomFilter = (typeof FILTERS)[number]
 
 function isoDeadline(deadline: number | undefined): string | undefined {
   if (deadline === undefined) return
@@ -57,11 +74,13 @@ export function HostedRoomsPanel({
   format: FormatDate
   t: Translate
 }) {
-  const statusRef = useRef<HTMLParagraphElement>(null)
   const owner = useOwnedSignal()
   const running = useRef(false)
+  const confirm = useConfirm()
+  const notify = useToast()
   const [list, setList] = useState<ListState>({ loading: true, failed: false })
   const [revision, setRevision] = useState(0)
+  const [filter, setFilter] = useState<HostedRoomFilter>('all')
   const [retirement, setRetirement] = useState<Retirement>()
 
   useEffect(() => {
@@ -85,10 +104,6 @@ export function HostedRoomsPanel({
     return () => controller.abort()
   }, [call, revision])
 
-  useEffect(() => {
-    if (retirement && retirement.status !== 'pending') statusRef.current?.focus()
-  }, [retirement])
-
   async function retire(roomId: string) {
     const signal = owner.current?.signal
     if (!signal || running.current || list.loading || list.failed) return
@@ -108,94 +123,215 @@ export function HostedRoomsPanel({
         ),
       }))
       setRetirement({ roomId, status: 'scheduled', deadline })
+      notify({ message: t('hostedRooms.retirementScheduled', { date: format(deadline) }) })
     } catch {
       if (!signal.aborted) setRetirement({ roomId, status: 'failed' })
+      throw new Error(t('hostedRooms.retirementFailed'))
     } finally {
       running.current = false
     }
   }
 
+  function requestRetire(room: HostedRoom) {
+    if (list.loading || list.failed || busy || needsRefresh) return
+    void confirm({
+      title: t('hostedRooms.retireTitle', { name: room.name }),
+      description: t('hostedRooms.retirementConfirm'),
+      tone: 'danger',
+      confirmLabel: t('rooms.confirm'),
+      cancelLabel: t('rooms.cancel'),
+      onConfirm: () => retire(room.room_id),
+      formatError: (caught) =>
+        caught instanceof Error ? caught.message : t('hostedRooms.retirementFailed'),
+    })
+  }
+
+  const rooms = list.rooms ?? []
+  const counts = useMemo(
+    () => ({
+      all: rooms.length,
+      active: rooms.filter((room) => hostedRoomState(room) === 'active').length,
+      retiring: rooms.filter((room) => hostedRoomState(room) === 'retiring').length,
+      archived: rooms.filter((room) => hostedRoomState(room) === 'archived').length,
+    }),
+    [rooms],
+  )
+  const visible = useMemo(
+    () => (filter === 'all' ? rooms : rooms.filter((room) => hostedRoomState(room) === filter)),
+    [rooms, filter],
+  )
+
   const busy = retirement?.status === 'pending'
   const needsRefresh = retirement?.status === 'failed'
-  const feedback =
-    retirement?.status === 'scheduled'
-      ? t('hostedRooms.retirementScheduled', { date: format(retirement.deadline) })
-      : retirement?.status === 'failed'
-        ? t('hostedRooms.retirementFailed')
-        : undefined
+  const refreshList = () => {
+    setRetirement(undefined)
+    setRevision((current) => current + 1)
+  }
 
   return (
-    <section className={css.section} aria-label={t('hostedRooms.title')}>
-      <div className={css.row}>
-        <Button
-          disabled={list.loading || busy}
-          onClick={() => {
-            setRetirement(undefined)
-            setRevision((current) => current + 1)
-          }}
-        >
+    <SectionCard
+      className={`${adminClass('admin-surface cwg-card')} ${css.section}`}
+      title={t('hostedRooms.title')}
+      description={t('hostedRooms.description')}
+      badge={
+        list.rooms
+          ? { label: t('hostedRooms.count', { count: list.rooms.length }), tone: 'accent' }
+          : undefined
+      }
+      badgeShape="pill"
+      action={
+        <Button variant="outline" size="sm" disabled={list.loading || busy} onClick={refreshList}>
           {t(list.loading ? 'refreshing' : 'rooms.refresh')}
         </Button>
-      </div>
-      {list.loading && !list.rooms && <Feedback text={t('refreshing')} />}
-      {(list.failed || (!list.loading && list.rooms?.length === 0)) && (
-        <Feedback text={t(list.failed ? 'hostedRooms.loadFailed' : 'hostedRooms.empty')} />
+      }
+    >
+      {list.loading && !list.rooms && <LoadingState message={t('refreshing')} />}
+
+      {list.failed && (
+        <NoticeBanner
+          tone="danger"
+          role="alert"
+          actions={
+            <Button size="sm" variant="outline" onClick={refreshList}>
+              {t('rooms.refresh')}
+            </Button>
+          }
+        >
+          {t('hostedRooms.loadFailed')}
+        </NoticeBanner>
       )}
-      <p className={css.feedback} role="status" ref={statusRef} tabIndex={-1}>
-        {feedback}
-      </p>
-      {Boolean(list.rooms?.length) && (
-        <ul className={css.list} aria-busy={list.loading}>
-          {list.rooms?.map((room) => {
-            const state = hostedRoomState(room)
-            const deadline = isoDeadline(room.eviction_at)
-            const rowPending = busy && retirement.roomId === room.room_id
-            return (
-              <li key={room.room_id} className={`${css.card} ${css.stack}`}>
-                <div className={`${css.row} ${css.header}`}>
-                  <strong>
-                    <bdi>{room.name}</bdi>
-                  </strong>
-                  <Tag tone={hostedRoomTones[state]}>{t(`hostedRooms.${state}`)}</Tag>
-                </div>
-                <KeyValueList
-                  entries={[
-                    { id: 'kind', term: t('rooms.kind'), value: t(`rooms.kind.${room.kind}`) },
-                    { id: 'room', term: t('hostedRooms.roomId'), value: <bdi>{room.room_id}</bdi> },
-                    {
-                      id: 'owner',
-                      term: t('rooms.owner'),
-                      value: <bdi>{room.owner_member_id}</bdi>,
-                    },
-                    { id: 'members', term: t('hostedRooms.members'), value: room.member_count },
-                    ...(deadline && room.eviction_at !== undefined
-                      ? [
-                          {
-                            id: 'deadline',
-                            term: t('hostedRooms.deadline'),
-                            value: <time dateTime={deadline}>{format(room.eviction_at)}</time>,
-                          },
-                        ]
-                      : []),
-                  ]}
-                />
-                {state === 'active' && (
-                  <div className={css.row}>
-                    <ConfirmAction
-                      label={t(rowPending ? 'rooms.working' : 'hostedRooms.retire')}
-                      question={t('hostedRooms.retirementConfirm')}
-                      cancelLabel={t('rooms.cancel')}
-                      confirmLabel={t('rooms.confirm')}
-                      action={() => retire(room.room_id)}
-                      disabled={list.loading || list.failed || busy || needsRefresh}
+
+      {retirement?.status === 'scheduled' && (
+        <NoticeBanner tone="success" role="status">
+          {t('hostedRooms.retirementScheduled', { date: format(retirement.deadline) })}
+        </NoticeBanner>
+      )}
+
+      {retirement?.status === 'failed' && (
+        <NoticeBanner
+          tone="danger"
+          role="alert"
+          actions={
+            <Button size="sm" variant="outline" onClick={refreshList}>
+              {t('rooms.refresh')}
+            </Button>
+          }
+        >
+          {t('hostedRooms.retirementFailed')}
+        </NoticeBanner>
+      )}
+
+      {!list.failed && !list.loading && list.rooms?.length === 0 && (
+        <EmptyState message={t('hostedRooms.empty')} />
+      )}
+
+      {rooms.length > 0 && (
+        <>
+          <div className={css.filters} role="group" aria-label={t('hostedRooms.filter.label')}>
+            {FILTERS.map((key) => (
+              <Pill key={key} pressed={filter === key} onClick={() => setFilter(key)}>
+                {t(key === 'all' ? 'hostedRooms.filter.all' : `hostedRooms.${key}`)} {counts[key]}
+              </Pill>
+            ))}
+          </div>
+          {visible.length === 0 ? (
+            <EmptyState
+              announce
+              message={t('hostedRooms.filterEmpty')}
+              action={
+                <Button size="sm" variant="outline" onClick={() => setFilter('all')}>
+                  {t('hostedRooms.clearFilter')}
+                </Button>
+              }
+            />
+          ) : (
+            <ul className={css.list} aria-busy={list.loading}>
+              {visible.map((room) => {
+                const state = hostedRoomState(room)
+                const deadline = isoDeadline(room.eviction_at)
+                const rowPending = busy && retirement.roomId === room.room_id
+                return (
+                  <li key={room.room_id} className={`${css.card} ${css.stack}`}>
+                    <div className={`${css.row} ${css.header}`}>
+                      <span className={css.roomName}>
+                        <bdi>{room.name}</bdi>
+                      </span>
+                      <Tag shape="pill" dot tone={hostedRoomTones[state]}>
+                        {t(`hostedRooms.${state}`)}
+                      </Tag>
+                    </div>
+                    <KeyValueList
+                      entries={[
+                        { id: 'kind', term: t('rooms.kind'), value: t(`rooms.kind.${room.kind}`) },
+                        {
+                          id: 'room',
+                          term: t('hostedRooms.roomId'),
+                          value: (
+                            <span className={adminClass('cwim-kv-copy')}>
+                              <bdi>{room.room_id}</bdi>
+                              <CopyButton
+                                iconOnly
+                                size="sm"
+                                variant="ghost"
+                                value={room.room_id}
+                                label={t('hostedRooms.copyId')}
+                                copiedLabel={t('copy.copied')}
+                                failedLabel={t('copy.failed')}
+                                onCopied={() => notify({ message: t('copy.copied') })}
+                              />
+                            </span>
+                          ),
+                        },
+                        {
+                          id: 'owner',
+                          term: t('rooms.owner'),
+                          value: (
+                            <span className={adminClass('cwim-kv-copy')}>
+                              <bdi>{room.owner_member_id}</bdi>
+                              <CopyButton
+                                iconOnly
+                                size="sm"
+                                variant="ghost"
+                                value={room.owner_member_id}
+                                label={t('hostedRooms.copyOwner')}
+                                copiedLabel={t('copy.copied')}
+                                failedLabel={t('copy.failed')}
+                                onCopied={() => notify({ message: t('copy.copied') })}
+                              />
+                            </span>
+                          ),
+                        },
+                        { id: 'members', term: t('hostedRooms.members'), value: room.member_count },
+                        ...(deadline && room.eviction_at !== undefined
+                          ? [
+                              {
+                                id: 'deadline',
+                                term: t('hostedRooms.deadline'),
+                                value: <time dateTime={deadline}>{format(room.eviction_at)}</time>,
+                              },
+                            ]
+                          : []),
+                      ]}
                     />
-                  </div>
-                )}
-              </li>
-            )
-          })}
-        </ul>
+                    {state === 'active' && (
+                      <div className={css.row}>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={list.loading || list.failed || busy || needsRefresh}
+                          onClick={() => requestRetire(room)}
+                        >
+                          {t(rowPending ? 'rooms.working' : 'hostedRooms.retire')}
+                        </Button>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </>
       )}
-    </section>
+    </SectionCard>
   )
 }

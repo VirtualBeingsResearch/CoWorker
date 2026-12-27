@@ -1,6 +1,13 @@
-import { useEffect, useId, useState } from 'react'
-import { Button, EmptyState, useToast } from '../primitives/index.js'
-import { ConfirmDialog, NoticeBanner } from '../patterns/index.js'
+import { useEffect, useState } from 'react'
+import { Button, EmptyState, LoadingState, useToast } from '../primitives/index.js'
+import {
+  ConfirmDialog,
+  MetricCard,
+  NoticeBanner,
+  SectionCard,
+  StatGrid,
+} from '../patterns/index.js'
+import { adminClass } from './classes.js'
 import css from './outbox.module.css'
 import type {
   ErrorCode,
@@ -56,7 +63,6 @@ export function OutboxPanel({
   t: Translate
   onChanged: () => void
 }) {
-  const title = useId()
   const scope = useOwnedSignal()
   const notify = useToast()
   const [summary, setSummary] = useState<OutboxSummary>()
@@ -165,121 +171,119 @@ export function OutboxPanel({
   )
 
   return (
-    <section className={css.card} aria-labelledby={title} aria-busy={initialLoading || undefined}>
-      <div className={css.panel}>
-        <div className={css.head}>
-          <div className={css.heading}>
-            <h2 id={title} className={css.title}>
-              {t('outbox.title')}
-            </h2>
-            <p className={css.help}>{t('outbox.help')}</p>
-          </div>
-          <div className={css.headActions}>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={operation !== undefined || initialLoading || retryableTotal === 0}
-              onClick={() => void flush()}
-            >
-              {t(operation === 'all' ? 'outbox.retrying' : 'outbox.retryNow')}
-            </Button>
-            <Button
-              variant="danger"
-              size="sm"
-              disabled={operation !== undefined || failedSends === 0}
-              onClick={() => setConfirmDrop(true)}
-            >
-              {t('outbox.dropFailed')}
-            </Button>
-          </div>
+    <SectionCard
+      className={`${adminClass('admin-surface cwg-card')} ${css.card}`}
+      title={t('outbox.title')}
+      description={t('outbox.help')}
+      action={
+        <div className={css.headActions}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={operation !== undefined || initialLoading || retryableTotal === 0}
+            onClick={() => void flush()}
+          >
+            {t(operation === 'all' ? 'outbox.retrying' : 'outbox.retryNow')}
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            disabled={operation !== undefined || failedSends === 0}
+            onClick={() => setConfirmDrop(true)}
+          >
+            {t('outbox.dropFailed')}
+          </Button>
         </div>
+      }
+    >
+      {failed && (
+        <NoticeBanner
+          tone="danger"
+          title={t('outbox.loadFailed')}
+          actions={
+            <Button size="sm" onClick={() => setRevision((current) => current + 1)}>
+              {t('refresh')}
+            </Button>
+          }
+        />
+      )}
 
-        {failed && (
-          <NoticeBanner
-            tone="danger"
-            title={t('outbox.loadFailed')}
-            actions={
-              <Button size="sm" onClick={() => setRevision((current) => current + 1)}>
-                {t('refresh')}
-              </Button>
-            }
-          />
-        )}
+      {initialLoading && !failed && <LoadingState message={t('outbox.loading')} />}
 
-        {loading && !summary && !failed && (
-          <p className={css.hint} role="status">
-            {t('outbox.loading')}
-          </p>
-        )}
-
-        {summary && (
-          <>
-            <div className={css.metrics}>
-              {metrics.map(({ key, label, value, tone }) => (
-                <div key={key} className={css.metric}>
-                  <span className={css.metricValue} data-tone={tone}>
-                    {value}
-                  </span>
-                  <span className={css.metricLabel}>{label}</span>
-                </div>
-              ))}
-            </div>
-            {backlog.length > 0 ? (
-              <ul className={css.queue}>
-                {backlog.map((entry) => {
-                  const paired = peers.find((peer) => peer.nodeId === entry.nodeId)
-                  const name = paired?.name ?? entry.name ?? entry.nodeId
-                  const canRetry =
-                    paired !== undefined &&
-                    entry.dmQueued + entry.roomPending + entry.relayQueued > 0
-                  return (
-                    <li key={entry.nodeId} className={css.queueItem}>
-                      <div className={css.queueText}>
-                        <p className={css.peerTitle}>
-                          <span className={css.peerName}>{name}</span>
-                          <span className={css.peerRef}>
-                            <span className={css.peerDot} aria-hidden="true">
-                              ·
-                            </span>
-                            <bdi className={css.peerNodeCode}>{entry.nodeId}</bdi>
+      {summary && (
+        <>
+          <StatGrid className={css.metrics}>
+            {metrics.map(({ key, label, value, tone }) => (
+              <MetricCard
+                key={key}
+                className={
+                  tone === 'warning'
+                    ? `${css.metric} ${css.metricWarning}`
+                    : tone === 'danger'
+                      ? `${css.metric} ${css.metricDanger}`
+                      : css.metric
+                }
+                label={label}
+                value={value}
+              />
+            ))}
+          </StatGrid>
+          {backlog.length > 0 ? (
+            <ul className={css.queue}>
+              {backlog.map((entry) => {
+                const paired = peers.find((peer) => peer.nodeId === entry.nodeId)
+                const name = paired?.name ?? entry.name ?? entry.nodeId
+                const canRetry =
+                  paired !== undefined && entry.dmQueued + entry.roomPending + entry.relayQueued > 0
+                return (
+                  <li key={entry.nodeId} className={css.queueItem}>
+                    <div className={css.queueText}>
+                      <p className={css.peerTitle}>
+                        <span className={css.peerName}>{name}</span>
+                        <span className={css.peerRef}>
+                          <span className={css.peerDot} aria-hidden="true">
+                            ·
                           </span>
-                        </p>
-                        <p className={css.queueMeta}>{backlogText(entry, t)}</p>
-                      </div>
-                      {canRetry && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className={css.queueAction}
-                          disabled={operation !== undefined}
-                          aria-label={t('outbox.retryFor', { name })}
-                          onClick={() => void flush(entry.nodeId)}
-                        >
-                          {t(operation === entry.nodeId ? 'outbox.retrying' : 'outbox.retry')}
-                        </Button>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-            ) : (
-              <EmptyState message={t('outbox.empty')} />
-            )}
-          </>
-        )}
+                          <bdi className={css.peerNodeCode}>{entry.nodeId}</bdi>
+                        </span>
+                      </p>
+                      <p className={css.queueMeta}>{backlogText(entry, t)}</p>
+                    </div>
+                    {canRetry && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className={css.queueAction}
+                        disabled={operation !== undefined}
+                        aria-label={t('outbox.retryFor', { name })}
+                        onClick={() => void flush(entry.nodeId)}
+                      >
+                        {t(operation === entry.nodeId ? 'outbox.retrying' : 'outbox.retry')}
+                      </Button>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          ) : (
+            <EmptyState message={t('outbox.empty')} />
+          )}
+        </>
+      )}
 
-        {error && !confirmDrop && (
-          <p className={css.error} role="alert">
-            {t(`error.${error}`)}
-          </p>
-        )}
-      </div>
+      {error && !confirmDrop && (
+        <NoticeBanner tone="danger" role="alert">
+          {t(`error.${error}`)}
+        </NoticeBanner>
+      )}
+
       {confirmDrop && (
         <ConfirmDialog
           title={t('outbox.dropTitle')}
           cancelLabel={t('outbox.dropCancel')}
           confirmLabel={t(operation === 'drop' ? 'outbox.dropWorking' : 'outbox.dropConfirm')}
           busy={operation === 'drop'}
+          error={error ? t(`error.${error}`) : undefined}
           onDismiss={() => {
             if (operation === 'drop') return
             setConfirmDrop(false)
@@ -288,13 +292,8 @@ export function OutboxPanel({
           onConfirm={() => void dropFailed()}
         >
           <p className={css.hint}>{t('outbox.dropBody')}</p>
-          {error && (
-            <p className={css.error} role="alert">
-              {t(`error.${error}`)}
-            </p>
-          )}
         </ConfirmDialog>
       )}
-    </section>
+    </SectionCard>
   )
 }

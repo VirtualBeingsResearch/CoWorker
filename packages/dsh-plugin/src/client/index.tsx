@@ -1,4 +1,5 @@
-import { Button, ToastProvider } from '@coworker/ui/primitives'
+import { Button, Tag, ToastProvider } from '@coworker/ui/primitives'
+import { ConfirmProvider, NoticeBanner, SectionCard } from '@coworker/ui/patterns'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { PortalProvider } from '@coworker/ui/portal'
 import '@coworker/ui/theme/dsh-host.css'
@@ -14,6 +15,9 @@ import {
   Pairing,
   PeerRoutes,
   RelayPanel,
+  type GovernanceSectionKey,
+  type HumanImIdentity,
+  type HumanImPeer,
 } from '@coworker/ui/node-admin'
 import { roomEn, roomZh } from './rooms/locales.js'
 import bundleCss from './bundleSettings.module.css'
@@ -42,7 +46,7 @@ import {
 const NS = 'coworker.im'
 const PANEL = 'coworker-im'
 const BUNDLE = '@virtualbeings/dsh-plugin-coworker-im'
-type SettingsDestination = 'pairing'
+type SettingsDestination = { pane: 'pairing'; section?: GovernanceSectionKey }
 
 function browserStorage(): Storage | undefined {
   try {
@@ -109,7 +113,15 @@ interface ClientContext {
 
 declare const __COWORKER_UI_CSS__: string
 
-function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 'settings' }) {
+function CoworkerUi({
+  children,
+  slot,
+  t,
+}: {
+  children: ReactNode
+  slot: 'main' | 'settings'
+  t: Translate
+}) {
   const [portal, setPortal] = useState<HTMLDivElement | null>(null)
   const scopes =
     slot === 'main'
@@ -119,7 +131,17 @@ function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 's
     <div data-cw-theme="dsh" data-cw-slot={slot} className={`cw-ui-root ${scopes}`}>
       <style>{__COWORKER_UI_CSS__}</style>
       <PortalProvider container={portal}>
-        <ToastProvider>{children}</ToastProvider>
+        <ToastProvider>
+          <ConfirmProvider
+            defaults={{
+              cancelLabel: t('confirm.cancel'),
+              confirmLabel: t('confirm.confirm'),
+              formatError: (error) => t(`error.${errorCode(error)}`),
+            }}
+          >
+            {children}
+          </ConfirmProvider>
+        </ToastProvider>
       </PortalProvider>
       <div ref={setPortal} className="cw-portal-root" />
     </div>
@@ -155,43 +177,119 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   // The bundle detail and Coworker are separate main panels. Carry only the next destination.
   let nextSettings: SettingsDestination | undefined
+  const destinationListeners = new Set<(destination: SettingsDestination) => void>()
   function Main({ t: translate }: PageProps) {
-    const [initialPane] = useState(() => nextSettings)
+    const [destination, setDestination] = useState(() => nextSettings)
+    const [destinationVersion, setDestinationVersion] = useState(0)
     useEffect(() => {
       nextSettings = undefined
+      const onDestination = (next: SettingsDestination) => {
+        nextSettings = undefined
+        setDestination(next)
+        setDestinationVersion((version) => version + 1)
+      }
+      destinationListeners.add(onDestination)
+      return () => {
+        destinationListeners.delete(onDestination)
+      }
     }, [])
     return (
       <ImPage
         api={api}
         t={translate}
         locale={ctx.locale.getLocale().active}
-        initialPane={initialPane}
+        initialPane={destination?.pane}
+        initialSection={destination?.section}
+        navigationRequest={destinationVersion}
       />
     )
   }
   function BundleSettings({ t: translate, view }: PageProps & { view: 'page' | 'summary' }) {
     const [navigationFailed, setNavigationFailed] = useState(false)
+    const [summary, setSummary] = useState<{ local: HumanImIdentity; peers: HumanImPeer[] }>()
+    useEffect(() => {
+      if (view !== 'page') return
+      const controller = new AbortController()
+      void api
+        .snapshot(controller.signal)
+        .then((data) => {
+          if (!controller.signal.aborted) setSummary(data)
+        })
+        .catch(() => undefined)
+      return () => controller.abort()
+    }, [view])
     if (view !== 'page') return null
-    function open(destination: SettingsDestination) {
+    function open(section: GovernanceSectionKey) {
+      const destination: SettingsDestination = { pane: 'pairing', section }
       nextSettings = destination
+      setNavigationFailed(false)
       try {
+        for (const listener of destinationListeners) listener(destination)
         ctx.layout.selectPanel(PANEL)
       } catch {
         nextSettings = undefined
         setNavigationFailed(true)
       }
     }
+    const peerCount = summary?.peers.length ?? 0
+    const scope = summary?.local.scope
     return (
       <div className={bundleCss.settings}>
-        <p className={bundleCss.muted}>{translate('settings.description')}</p>
-        <div className={bundleCss.buttons}>
-          <Button onClick={() => open('pairing')}>{translate('nav.pairing')}</Button>
-        </div>
-        {navigationFailed && (
-          <p className={bundleCss.error} role="alert">
-            {translate('settings.navigationFailed')}
-          </p>
-        )}
+        <SectionCard
+          className={bundleCss.card}
+          title={translate('governance.title')}
+          description={translate('settings.description')}
+          badge={
+            summary
+              ? {
+                  label: translate(
+                    peerCount > 0 ? 'settings.statusOnline' : 'settings.statusEmpty',
+                    { count: peerCount },
+                  ),
+                  tone: 'success',
+                }
+              : undefined
+          }
+          badgeShape="pill"
+        >
+          {summary && (
+            <div className={bundleCss.meta}>
+              <code className={bundleCss.nodeId}>
+                <bdi>{summary.local.nodeId}</bdi>
+              </code>
+              {scope && (
+                <Tag shape="pill" dot tone={scope === 'direct_https' ? 'accent' : 'neutral'}>
+                  {translate(
+                    scope === 'direct_https'
+                      ? 'peers.network.scopeDirect'
+                      : scope === 'outbound_only'
+                        ? 'peers.network.scopeOutbound'
+                        : 'peers.network.scopeLoopback',
+                  )}
+                </Tag>
+              )}
+            </div>
+          )}
+          <div className={bundleCss.buttons}>
+            <Button variant="primary" size="sm" onClick={() => open('identity')}>
+              {translate('governance.identity')}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => open('hosted')}>
+              {translate('governance.hosted')}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => open('relay')}>
+              {translate('governance.relay')}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => open('security')}>
+              {translate('governance.security')}
+            </Button>
+          </div>
+          {navigationFailed && (
+            <NoticeBanner tone="danger" role="alert">
+              {translate('settings.navigationFailed')}
+            </NoticeBanner>
+          )}
+        </SectionCard>
       </div>
     )
   }
@@ -222,7 +320,7 @@ export function apply(ctx: ClientContext): void {
         name: 'main',
         register: () =>
           ctx.slots.register({ name: 'main', key: PANEL, locale: NS }, (props) => (
-            <CoworkerUi slot="main">
+            <CoworkerUi slot="main" t={props.t}>
               <Main {...props} />
             </CoworkerUi>
           )),
@@ -233,7 +331,7 @@ export function apply(ctx: ClientContext): void {
       register: () =>
         ctx.slots.register({ name: 'plugins.bundle.config', key: BUNDLE, locale: NS }, (props) =>
           props.view === 'page' ? (
-            <CoworkerUi slot="settings">
+            <CoworkerUi slot="settings" t={props.t}>
               <BundleSettings {...props} />
             </CoworkerUi>
           ) : null,
@@ -247,11 +345,15 @@ function ImPage({
   t,
   locale,
   initialPane,
+  initialSection,
+  navigationRequest,
 }: {
   api: ImApi
   t: Translate
   locale: string
-  initialPane?: SettingsDestination | undefined
+  initialPane?: 'pairing' | undefined
+  initialSection?: GovernanceSectionKey | undefined
+  navigationRequest?: number
 }) {
   const components: WorkspaceComponents = {
     ConnectedPeersPanel,
@@ -272,6 +374,8 @@ function ImPage({
       t={t}
       locale={locale}
       initialPane={initialPane}
+      initialSection={initialSection}
+      navigationRequest={navigationRequest}
       errorOf={errorCode}
       storage={browserStorage()}
       newRoomId={() => crypto.randomUUID()}

@@ -20,8 +20,7 @@
 }
 
 .admin-surface :focus-visible {
-  outline: var(--cw-focus-ring-width) solid
-    var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
   outline-offset: 1px;
 }
 
@@ -79,24 +78,42 @@
   margin-block-start: 8px;
 }
 
-.cwim-card.cwim-backup {
-  border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
-  border-radius: var(--cw-radius-xl);
+.cwim-routes {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cwim-route-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
   corner-shape: var(--cw-corner-shape);
-  background: var(--cw-alias-card-fill);
+  background: color-mix(in srgb, var(--cw-alias-text) 3%, transparent);
 }
 
-.cwim-backup > summary {
-  padding: 12px 16px;
-  cursor: pointer;
+.cwim-route-path {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
-.cwim-backup > :is(.cwim-compose, .cwim-muted, .cwim-files) {
-  margin-inline: 16px;
-}
-
-.cwim-backup > .cwim-compose:last-child {
-  margin-block-end: 16px;
+.cwim-kv-copy {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
 }
 
 .cwim-pairing-status {

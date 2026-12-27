@@ -196,30 +196,6 @@
   white-space: nowrap;
 }
 
-.cwg-online {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  block-size: 24px;
-  padding: 0 10px 0 8px;
-  border-radius: 999px;
-  corner-shape: round;
-  background: color-mix(in srgb, var(--cw-alias-status-success) 12%, transparent);
-  color: var(--cw-alias-status-success);
-  font-size: 12px;
-  line-height: 18px;
-  white-space: nowrap;
-}
-
-.cwg-online-dot {
-  inline-size: 6px;
-  block-size: 6px;
-  flex: none;
-  border-radius: 50%;
-  corner-shape: round;
-  background: currentColor;
-}
-
 .cwg-caps {
   display: inline-flex;
   flex-wrap: wrap;
@@ -257,10 +233,6 @@
   align-items: center;
   gap: 8px;
   margin-inline-start: auto;
-}
-
-.cwg-copy[data-cw-button] {
-  gap: 6px;
 }
 
 .cwg-copy-error {

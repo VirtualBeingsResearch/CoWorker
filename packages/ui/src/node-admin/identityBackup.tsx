@@ -1,8 +1,8 @@
 import { adminClass } from './classes.js'
-import { SettingsRow } from '../patterns/index.js'
-import { Button, FileInput, Input } from '../primitives/index.js'
+import { CopyButton, KeyValueList, NoticeBanner, SectionCard } from '../patterns/index.js'
+import { Button, Field, FileInput, SecretInput, useToast } from '../primitives/index.js'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { ImAdminApi, Translate } from './model.js'
+import type { HumanImIdentity, ImAdminApi, Translate } from './model.js'
 
 const backupErrors = new Set([
   'identity_passphrase_invalid',
@@ -17,16 +17,23 @@ const backupErrors = new Set([
 export function IdentityBackupPanel({
   api,
   t,
+  local,
   restore,
   onRestored,
 }: {
   api: ImAdminApi
   t: Translate
+  local?: HumanImIdentity
   restore: boolean
   onRestored: () => void
 }) {
   const lifetime = useRef<AbortController | null>(null)
+  const notify = useToast()
   const [busy, setBusy] = useState(false)
+  const [passphrase, setPassphrase] = useState('')
+  const [confirmPassphrase, setConfirmPassphrase] = useState('')
+  const [passphraseError, setPassphraseError] = useState('')
+  const [confirmError, setConfirmError] = useState('')
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   // `form.reset()` clears the hidden input but cannot reach the displayed
@@ -42,12 +49,23 @@ export function IdentityBackupPanel({
     event.preventDefault()
     const signal = lifetime.current?.signal
     if (!signal || busy) return
-    const form = event.currentTarget
-    const values = new FormData(form)
-    const passphrase = values.get('passphrase')
-    setBusy(true)
+    setPassphraseError('')
+    setConfirmError('')
     setStatus('')
     setError('')
+    if (!restore) {
+      if (passphrase.length < 12) {
+        setPassphraseError(t('backup.passphraseTooShort'))
+        return
+      }
+      if (passphrase !== confirmPassphrase) {
+        setConfirmError(t('backup.passphraseMismatch'))
+        return
+      }
+    }
+    const form = event.currentTarget
+    const values = new FormData(form)
+    setBusy(true)
     try {
       if (restore) {
         const file = values.get('backup')
@@ -60,6 +78,7 @@ export function IdentityBackupPanel({
         )
         if (signal.aborted) return
         form.reset()
+        setPassphrase('')
         setFileFieldKey((key) => key + 1)
         onRestored()
       } else {
@@ -76,7 +95,10 @@ export function IdentityBackupPanel({
         download.click()
         window.setTimeout(() => URL.revokeObjectURL(url), 1000)
         form.reset()
+        setPassphrase('')
+        setConfirmPassphrase('')
         setStatus('backup.exported')
+        notify({ message: t('backup.exported') })
       }
     } catch (failure) {
       if (!signal.aborted) {
@@ -89,48 +111,147 @@ export function IdentityBackupPanel({
   }
 
   return (
-    <details
-      className={adminClass('admin-surface cwim-card cwim-backup')}
-      open={restore || undefined}
-    >
-      <summary>{t(restore ? 'backup.restore' : 'backup.title')}</summary>
-      <form className={adminClass('cwim-compose')} onSubmit={(event) => void submit(event)}>
-        <p className={adminClass('cwim-muted')}>
-          {t(restore ? 'backup.restoreHelp' : 'backup.exportHelp')}
-        </p>
-        {restore && (
-          <SettingsRow className={adminClass('cwim-field')} label={t('backup.file')}>
-            <FileInput
-              key={fileFieldKey}
-              name="backup"
-              accept=".cwim"
-              required
-              browseLabel={t('backup.choose')}
-            />
-          </SettingsRow>
-        )}
-        <SettingsRow className={adminClass('cwim-field')} label={t('backup.passphrase')}>
-          <Input
-            type="password"
-            name="passphrase"
-            minLength={restore ? undefined : 12}
-            maxLength={256}
-            required
-            autoComplete={restore ? 'current-password' : 'new-password'}
+    <>
+      {!restore && local && (
+        <SectionCard
+          className={adminClass('admin-surface cwg-card')}
+          title={t('backup.identityTitle')}
+          description={t('backup.identityHelp')}
+        >
+          <KeyValueList
+            entries={[
+              {
+                id: 'nodeId',
+                term: t('pairing.nodeId'),
+                value: (
+                  <span className={adminClass('cwim-kv-copy')}>
+                    <bdi>{local.nodeId}</bdi>
+                    <CopyButton
+                      iconOnly
+                      size="sm"
+                      variant="ghost"
+                      value={local.nodeId}
+                      label={t('governance.copyId')}
+                      copiedLabel={t('copy.copied')}
+                      failedLabel={t('copy.failed')}
+                      onCopied={() => notify({ message: t('governance.copiedId') })}
+                    />
+                  </span>
+                ),
+              },
+              {
+                id: 'actorId',
+                term: t('pairing.actorId'),
+                value: <bdi>{local.actorId}</bdi>,
+              },
+              ...(local.endpoint
+                ? [
+                    {
+                      id: 'endpoint',
+                      term: t('pairing.endpoint'),
+                      value: <bdi>{local.endpoint}</bdi>,
+                    },
+                  ]
+                : []),
+            ]}
           />
-        </SettingsRow>
-        <div className={adminClass('cwim-compose-footer')}>
-          <Button type="submit" disabled={busy}>
-            {t(restore ? 'backup.restore' : 'backup.export')}
-          </Button>
-          {error && (
-            <p role="alert" className={adminClass('cwim-error')}>
-              {t(`backup.error.${error}`)}
-            </p>
+        </SectionCard>
+      )}
+      <SectionCard
+        className={adminClass('admin-surface cwg-card')}
+        title={t(restore ? 'backup.restore' : 'backup.title')}
+        description={t(restore ? 'backup.restoreHelp' : 'backup.exportHelp')}
+      >
+        <form className={adminClass('cwim-compose')} onSubmit={(event) => void submit(event)}>
+          {restore && (
+            <Field label={t('backup.file')} required>
+              {(control) => (
+                <FileInput
+                  key={fileFieldKey}
+                  id={control.id}
+                  aria-describedby={control['aria-describedby']}
+                  name="backup"
+                  accept=".cwim"
+                  required
+                  browseLabel={t('backup.choose')}
+                />
+              )}
+            </Field>
           )}
-          {status && <p role="status">{t(status)}</p>}
-        </div>
-      </form>
-    </details>
+          <div className={adminClass('cwim-grid')}>
+            <Field
+              label={t('backup.passphrase')}
+              required
+              hint={!restore ? t('backup.passphraseHint') : undefined}
+              error={passphraseError || undefined}
+            >
+              {(control) => (
+                <SecretInput
+                  {...control}
+                  name="passphrase"
+                  value={passphrase}
+                  onChange={(event) => {
+                    setPassphrase(event.currentTarget.value)
+                    if (passphraseError) setPassphraseError('')
+                  }}
+                  minLength={restore ? undefined : 12}
+                  maxLength={256}
+                  autoComplete={restore ? 'current-password' : 'new-password'}
+                  showLabel={t('backup.passphraseShow')}
+                  hideLabel={t('backup.passphraseHide')}
+                  clearLabel={t('backup.passphraseClear')}
+                  onClear={() => setPassphrase('')}
+                />
+              )}
+            </Field>
+            {!restore && (
+              <Field
+                label={t('backup.confirmPassphrase')}
+                required
+                error={confirmError || undefined}
+              >
+                {(control) => (
+                  <SecretInput
+                    {...control}
+                    name="confirmPassphrase"
+                    value={confirmPassphrase}
+                    onChange={(event) => {
+                      setConfirmPassphrase(event.currentTarget.value)
+                      if (confirmError) setConfirmError('')
+                    }}
+                    minLength={12}
+                    maxLength={256}
+                    autoComplete="new-password"
+                    showLabel={t('backup.passphraseShow')}
+                    hideLabel={t('backup.passphraseHide')}
+                    clearLabel={t('backup.passphraseClear')}
+                    onClear={() => setConfirmPassphrase('')}
+                  />
+                )}
+              </Field>
+            )}
+          </div>
+          {error && (
+            <NoticeBanner tone="danger" role="alert">
+              {t(`backup.error.${error}`)}
+            </NoticeBanner>
+          )}
+          {status && (
+            <NoticeBanner tone="success" role="status">
+              {t(status)}
+            </NoticeBanner>
+          )}
+          <div className={adminClass('cwim-compose-footer')}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={busy || !passphrase || (!restore && !confirmPassphrase)}
+            >
+              {t(restore ? 'backup.restore' : 'backup.export')}
+            </Button>
+          </div>
+        </form>
+      </SectionCard>
+    </>
   )
 }

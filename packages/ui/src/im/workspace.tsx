@@ -124,6 +124,7 @@ export interface HostedRoomsPanelProps {
 export interface IdentityBackupPanelProps {
   api: WorkspaceAdminApi
   t: Translate
+  local?: HumanImIdentity
   restore: boolean
   onRestored: () => void
 }
@@ -270,6 +271,8 @@ export interface ImWorkspaceProps {
   reloadPeers: () => void
   secondary: SecondaryPane | 'chat' | undefined
   setSecondary: (pane: SecondaryPane | 'chat') => void
+  initialSection?: GovernanceSection | undefined
+  navigationRequest?: number
   openSpace?: () => void
   errorOf: (failure: unknown) => string
   storage: Storage | undefined
@@ -362,6 +365,8 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     reloadPeers,
     secondary,
     setSecondary,
+    initialSection,
+    navigationRequest,
     openSpace,
     errorOf,
     storage,
@@ -385,7 +390,12 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   } = components
   const [query, setQuery] = useState('')
   const [selection, setSelection] = useState('')
-  const [governanceSection, setGovernanceSection] = useState<GovernanceSection>('identity')
+  const [governanceSection, setGovernanceSection] = useState<GovernanceSection>(
+    () => initialSection ?? 'identity',
+  )
+  useEffect(() => {
+    if (navigationRequest && initialSection) setGovernanceSection(initialSection)
+  }, [navigationRequest, initialSection])
   // Undefined keeps the pairing area expanded while the node has no peers, and collapsed after.
   const [pairingOpen, setPairingOpen] = useState<boolean | undefined>(undefined)
   const pairingExpanded = pairingOpen ?? peers.length === 0
@@ -1129,7 +1139,13 @@ export function ImWorkspace(props: ImWorkspaceProps) {
               </>
             }
             security={
-              <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
+              <IdentityBackupPanel
+                api={api}
+                t={t}
+                local={identity}
+                restore={false}
+                onRestored={reloadPeers}
+              />
             }
           />
         </section>
@@ -1520,6 +1536,8 @@ export interface ImPageProps {
   t: Translate
   locale: string
   initialPane?: SecondaryPane | 'chat' | undefined
+  initialSection?: GovernanceSection | undefined
+  navigationRequest?: number
   openSpace?: () => void
   errorOf: (failure: unknown) => string
   storage: Storage | undefined
@@ -1534,6 +1552,8 @@ export function ImPage({
   t,
   locale,
   initialPane,
+  initialSection,
+  navigationRequest,
   openSpace,
   errorOf,
   storage,
@@ -1544,6 +1564,9 @@ export function ImPage({
 }: ImPageProps) {
   const [refresh, setRefresh] = useState(0)
   const [secondary, setSecondary] = useState<SecondaryPane | 'chat' | undefined>(initialPane)
+  useEffect(() => {
+    if (navigationRequest && initialPane) setSecondary(initialPane)
+  }, [navigationRequest, initialPane])
   const snapshot = useWorkspaceRead(api.snapshot, refresh, { poll: true }, errorOf)
   const reloadPeers = () => setRefresh((version) => version + 1)
   const { IdentityBackupPanel } = components
@@ -1562,6 +1585,8 @@ export function ImPage({
           reloadPeers={reloadPeers}
           secondary={secondary}
           setSecondary={setSecondary}
+          initialSection={initialSection}
+          navigationRequest={navigationRequest}
           openSpace={openSpace}
           errorOf={errorOf}
           storage={storage}

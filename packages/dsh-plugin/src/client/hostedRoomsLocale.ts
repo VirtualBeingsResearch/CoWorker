@@ -1,5 +1,17 @@
 const strings = {
   'hostedRooms.title': ['Hosted rooms', '本机托管的房间'],
+  'hostedRooms.description': [
+    'Manage rooms and Spaces hosted on this node. Scheduling retirement notifies the owner to migrate within 7 days.',
+    '管理由本机托管的房间与空间。安排卸任后会通知房主在 7 天内完成迁移。',
+  ],
+  'hostedRooms.count': ['{count} rooms', '{count} 个房间'],
+  'hostedRooms.filter.label': ['Filter hosted rooms', '按托管状态筛选'],
+  'hostedRooms.filter.all': ['All', '全部'],
+  'hostedRooms.filterEmpty': ['No hosted rooms match this filter.', '当前筛选条件下没有托管房间。'],
+  'hostedRooms.clearFilter': ['Show all', '显示全部'],
+  'hostedRooms.copyId': ['Copy room ID', '复制房间 ID'],
+  'hostedRooms.copyOwner': ['Copy owner ID', '复制所有者 ID'],
+  'hostedRooms.retireTitle': ['Schedule retirement for “{name}”?', '为「{name}」安排卸任托管？'],
   'hostedRooms.empty': ['This node is not hosting any rooms.', '此节点尚未托管任何房间。'],
   'hostedRooms.loadFailed': [
     'Could not refresh the hosted room list. Try refreshing again.',
