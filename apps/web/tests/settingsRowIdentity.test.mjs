@@ -78,7 +78,8 @@ test(
         import { Settings } from './apps/web/src/admin/AdminSettingsPage.tsx';
         import { AdminLanguageProvider } from './apps/web/src/i18n/admin.tsx';
         import { ConfirmProvider } from './packages/ui/src/patterns/ConfirmProvider.tsx';
-        createRoot(document.querySelector('main')).render(<AdminLanguageProvider><ConfirmProvider defaults={{ cancelLabel: '取消', confirmLabel: '确认' }}><Settings /></ConfirmProvider></AdminLanguageProvider>);`,
+        import { ToastProvider } from './packages/ui/src/primitives/Toast.tsx';
+        createRoot(document.querySelector('main')).render(<AdminLanguageProvider><ToastProvider><ConfirmProvider defaults={{ cancelLabel: '取消', confirmLabel: '确认' }}><Settings /></ConfirmProvider></ToastProvider></AdminLanguageProvider>);`,
         loader: 'tsx',
         resolveDir: repo,
       },
@@ -149,7 +150,7 @@ test(
         .first()
       await removeEarlier.evaluate((button) => button.click())
       assert.equal(await targeted.evaluate((input) => input === document.activeElement), true)
-      await page.getByRole('button', { name: '应用' }).click()
+      await page.getByRole('button', { name: '应用到草稿' }).click()
 
       const prices = page.locator('.provider-price-list').getByPlaceholder('gpt-5.2')
       const secondPrice = await prices.nth(1).elementHandle()

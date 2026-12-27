@@ -1,20 +1,13 @@
-import {
-  ChevronDown,
-  Globe,
-  ListOrdered,
-  PlugZap,
-  SlidersHorizontal,
-  TriangleAlert,
-} from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { Globe, ListOrdered, PlugZap, SlidersHorizontal, TriangleAlert } from 'lucide-react'
+import { useMemo, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
 import { CONFIG_LABELS } from '../configLabels'
 import { configFieldPresentation } from '../configFieldPresentation'
-import { SecretInput, Select } from '@coworker/ui/primitives'
+import { Button, Field, Input, SecretInput, Select, Switch, Tag } from '@coworker/ui/primitives'
+import { Drawer, NoticeBanner } from '@coworker/ui/patterns'
 import { SEARCH_BACKENDS, SearchBackendOrderEditor, searchBackendOrder } from '../searchBackends'
 import type { Json, SettingsPanelProps } from '../types'
-import { NoticeBanner } from '@coworker/ui/patterns'
 
 type ProviderDetails = {
   summary: string
@@ -193,24 +186,26 @@ function WebSearchField({
     const placeholder = status.configured
       ? t('••••••••{{last4}}（留空保留）', { last4: status.last4 || '' })
       : t('输入 API Key')
+    const hint = status.configured
+      ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
+      : t(presentation.hint || '当前未配置')
     return (
-      <label className="field web-search-secret-field">
-        <span>{t(label)}</span>
-        <SecretInput
-          autoComplete="off"
-          spellCheck={false}
-          value={secretInputs[path] || ''}
-          onChange={(event) => setSecretInputs({ ...secretInputs, [path]: event.target.value })}
-          placeholder={placeholder}
-          showLabel={t('显示 API Key')}
-          hideLabel={t('隐藏 API Key')}
-        />
-        <small>
-          {status.configured
-            ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
-            : t(presentation.hint || '当前未配置')}
-        </small>
-      </label>
+      <Field className="web-search-secret-field" label={t(label)} hint={hint}>
+        {(control) => (
+          <SecretInput
+            {...control}
+            autoComplete="off"
+            spellCheck={false}
+            value={secretInputs[path] || ''}
+            onChange={(event) => setSecretInputs({ ...secretInputs, [path]: event.target.value })}
+            placeholder={placeholder}
+            showLabel={t('显示 API Key')}
+            hideLabel={t('隐藏 API Key')}
+            clearLabel={t('清除 API Key')}
+            onClear={() => setSecretInputs({ ...secretInputs, [path]: '' })}
+          />
+        )}
+      </Field>
     )
   }
 
@@ -218,101 +213,93 @@ function WebSearchField({
     const choices = presentation.choices || []
     const current = String(value ?? '')
     return (
-      <label className="field web-search-choice-field">
-        <span>{t(label)}</span>
-        <Select
-          value={current}
-          onChange={(next) => change(fieldKey, next)}
-          options={[
-            ...(!choices.some((choice) => choice.value === current)
-              ? [{ value: current, label: current }]
-              : []),
-            ...choices.map((choice) => ({ value: choice.value, label: t(choice.label) })),
-          ]}
-        />
-        {presentation.hint && <small>{t(presentation.hint)}</small>}
-      </label>
+      <Field
+        className="web-search-choice-field"
+        label={t(label)}
+        hint={presentation.hint ? t(presentation.hint) : undefined}
+      >
+        {(control) => (
+          <Select
+            {...control}
+            value={current}
+            onChange={(next) => change(fieldKey, next)}
+            options={[
+              ...(!choices.some((choice) => choice.value === current)
+                ? [{ value: current, label: current }]
+                : []),
+              ...choices.map((choice) => ({ value: choice.value, label: t(choice.label) })),
+            ]}
+          />
+        )}
+      </Field>
     )
   }
 
   if (typeof value === 'boolean') {
     return (
-      <div className="field web-search-toggle-field">
-        <label className="switch">
-          <input
-            type="checkbox"
-            checked={value}
-            onChange={(event) => change(fieldKey, event.target.checked)}
-          />
-          <i />
-          <span>{t(label)}</span>
-        </label>
-        {presentation.hint && <small>{t(presentation.hint)}</small>}
-      </div>
+      <Field
+        className="web-search-toggle-field"
+        label={t(label)}
+        hint={presentation.hint ? t(presentation.hint) : undefined}
+      >
+        <Switch checked={value} onChange={(event) => change(fieldKey, event.target.checked)}>
+          {t(label)}
+        </Switch>
+      </Field>
     )
   }
 
   if (typeof value === 'number') {
     return (
-      <label className="field">
-        <span>{t(label)}</span>
-        <input
-          type="number"
-          value={value}
-          min={presentation.minimum}
-          max={presentation.maximum}
-          step={presentation.step ?? 'any'}
-          onChange={(event) => change(fieldKey, Number(event.target.value))}
-        />
-        {presentation.hint && <small>{t(presentation.hint)}</small>}
-      </label>
+      <Field label={t(label)} hint={presentation.hint ? t(presentation.hint) : undefined}>
+        {(control) => (
+          <Input
+            {...control}
+            type="number"
+            value={value}
+            min={presentation.minimum}
+            max={presentation.maximum}
+            step={presentation.step ?? 'any'}
+            onChange={(event) => change(fieldKey, Number(event.target.value))}
+          />
+        )}
+      </Field>
     )
   }
 
   return (
-    <label className="field">
-      <span>{t(label)}</span>
-      <input
-        type={presentation.inputType === 'url' ? 'url' : 'text'}
-        spellCheck={false}
-        value={String(value ?? '')}
-        onChange={(event) => change(fieldKey, event.target.value)}
-        placeholder={presentation.placeholder}
-      />
-      {presentation.hint && <small>{t(presentation.hint)}</small>}
-    </label>
+    <Field label={t(label)} hint={presentation.hint ? t(presentation.hint) : undefined}>
+      {(control) => (
+        <Input
+          {...control}
+          type={presentation.inputType === 'url' ? 'url' : 'text'}
+          spellCheck={false}
+          value={String(value ?? '')}
+          onChange={(event) => change(fieldKey, event.target.value)}
+          placeholder={presentation.placeholder}
+        />
+      )}
+    </Field>
   )
 }
 
 function ProviderCard({
   provider,
-  value,
-  open,
   active,
   disabled,
   configured,
-  onToggleOpen,
+  onConfigure,
   onToggleEnabled,
-  change,
-  secretInputs,
-  setSecretInputs,
-  secretStatus,
 }: {
   provider: Provider
-  value: Json
-  open: boolean
   active: boolean
   disabled: boolean
   configured: boolean
-  onToggleOpen: () => void
+  onConfigure: () => void
   onToggleEnabled: (enabled: boolean) => void
-  change: (key: string, next: unknown) => void
-  secretInputs: Record<string, string>
-  setSecretInputs: (value: Record<string, string>) => void
-  secretStatus: Record<string, { configured?: boolean; last4?: string }>
 }) {
-  const bodyId = `web-search-provider-${provider.id}`
   const state = disabled ? 'muted' : provider.keyless || configured ? 'ok' : 'warn'
+  const stateTone = state === 'ok' ? 'success' : state === 'warn' ? 'warning' : 'muted'
   const stateLabel = disabled
     ? '已禁用'
     : provider.keyless
@@ -331,13 +318,7 @@ function ProviderCard({
   return (
     <article className={className}>
       <header className="web-search-provider-head">
-        <button
-          type="button"
-          className="web-search-provider-toggle"
-          aria-expanded={open}
-          aria-controls={open ? bodyId : undefined}
-          onClick={onToggleOpen}
-        >
+        <button type="button" className="web-search-provider-toggle" onClick={onConfigure}>
           <span className="web-search-provider-mark" aria-hidden="true">
             <Globe size={16} />
           </span>
@@ -345,50 +326,26 @@ function ProviderCard({
             <b>{t(provider.label)}</b>
             <small title={t(provider.summary)}>{t(provider.summary)}</small>
           </span>
-          {active && <span className="web-search-provider-active">{t('当前生效')}</span>}
-          <span className={`web-search-provider-state ${state}`}>{t(stateLabel)}</span>
-          <ChevronDown
-            className={`web-search-provider-chevron${open ? ' open' : ''}`}
-            size={15}
-            aria-hidden="true"
-          />
-        </button>
-        <label
-          className="switch web-search-provider-switch"
-          title={t('启用 {{name}}', { name: t(provider.label) })}
-        >
-          <input
-            type="checkbox"
-            checked={!disabled}
-            onChange={(event) => onToggleEnabled(event.target.checked)}
-            aria-label={t('启用 {{name}}', { name: t(provider.label) })}
-          />
-          <i />
-          <span className="sr-only">{t('启用 {{name}}', { name: t(provider.label) })}</span>
-        </label>
-      </header>
-      {open && (
-        <div className="web-search-provider-body" id={bodyId}>
-          <div className="web-search-provider-fields">
-            {provider.fields.map((fieldKey) => (
-              <WebSearchField
-                key={fieldKey}
-                fieldKey={fieldKey}
-                value={value[fieldKey]}
-                change={change}
-                secretInputs={secretInputs}
-                setSecretInputs={setSecretInputs}
-                secretStatus={secretStatus}
-              />
-            ))}
-          </div>
-          {disabled && (
-            <p className="web-search-provider-note">
-              {t('已禁用；不会参与自动、固定或模型指定。')}
-            </p>
+          {active && (
+            <Tag shape="pill" tone="success" dot className="web-search-provider-active">
+              {t('当前生效')}
+            </Tag>
           )}
-        </div>
-      )}
+          <Tag shape="pill" tone={stateTone} className={`web-search-provider-state ${state}`}>
+            {t(stateLabel)}
+          </Tag>
+        </button>
+        <Switch
+          checked={!disabled}
+          aria-label={t('启用 {{name}}', { name: t(provider.label) })}
+          onChange={(event) => onToggleEnabled(event.target.checked)}
+        >
+          {null}
+        </Switch>
+        <Button size="sm" variant="outline" onClick={onConfigure}>
+          {t('配置')}
+        </Button>
+      </header>
     </article>
   )
 }
@@ -415,12 +372,7 @@ export function WebSearchSettingsPanel({
       ),
     [secretInputs, secretStatus, value],
   )
-  const [openProviders, setOpenProviders] = useState<Set<string>>(
-    () =>
-      new Set(
-        PROVIDERS.filter((provider) => configured.has(provider.id)).map((provider) => provider.id),
-      ),
-  )
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [orderOpen, setOrderOpen] = useState(false)
   const strategy = String(value.strategy || 'auto')
   const pinnedProvider = String(value.provider || 'ddgs')
@@ -432,26 +384,10 @@ export function WebSearchSettingsPanel({
   const activeBackend = PROVIDER_BY_ID.get(activeProvider)
   const pinnedEnabled = !disabled.has(pinnedProvider)
   const pinnedConfigured = configured.has(pinnedProvider)
-  const allExpanded = PROVIDERS.length > 0 && openProviders.size === PROVIDERS.length
+  const editingProvider = editingId ? (PROVIDER_BY_ID.get(editingId) ?? null) : null
   const strategyPresentation = configFieldPresentation('web_search.strategy')
   const providerPresentation = configFieldPresentation('web_search.provider')
   const timeoutPresentation = configFieldPresentation('web_search.timeout_seconds')
-
-  useEffect(() => {
-    if (strategy !== 'fixed') return
-    setOpenProviders((current) =>
-      current.has(pinnedProvider) ? current : new Set(current).add(pinnedProvider),
-    )
-  }, [pinnedProvider, strategy])
-
-  const toggleOpen = (id: string) => {
-    setOpenProviders((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
 
   const toggleProvider = (id: string, enabled: boolean) => {
     change(
@@ -506,58 +442,76 @@ export function WebSearchSettingsPanel({
           </div>
         </header>
         <div className="web-search-policy-grid">
-          <label className="field">
-            <span>{t(CONFIG_LABELS['web_search.strategy'])}</span>
-            <Select
-              value={strategy}
-              onChange={(next) => change('strategy', next)}
-              options={[
-                ...(!strategyPresentation.choices?.some((choice) => choice.value === strategy)
-                  ? [{ value: strategy, label: strategy }]
-                  : []),
-                ...(strategyPresentation.choices?.map((choice) => ({
-                  value: choice.value,
-                  label: t(choice.label),
-                })) ?? []),
-              ]}
-            />
-            {strategyPresentation.hint && <small>{t(strategyPresentation.hint)}</small>}
-          </label>
-          <label className="field">
-            <span>{t(CONFIG_LABELS['web_search.provider'])}</span>
-            <Select
-              value={pinnedProvider}
-              onChange={(next) => change('provider', next)}
-              options={[
-                ...(!order.includes(pinnedProvider)
-                  ? [{ value: pinnedProvider, label: pinnedProvider }]
-                  : []),
-                ...order.flatMap((id) => {
-                  const backend = PROVIDER_BY_ID.get(id)
-                  if (!backend) return []
-                  const suffix = !disabled.has(id)
-                    ? configured.has(id)
-                      ? ''
-                      : ` · ${t('未配置')}`
-                    : ` · ${t('已禁用')}`
-                  return [{ value: id, label: `${t(backend.label)}${suffix}` }]
-                }),
-              ]}
-            />
-            {providerPresentation.hint && <small>{t(providerPresentation.hint)}</small>}
-          </label>
-          <label className="field">
-            <span>{t(CONFIG_LABELS['web_search.timeout_seconds'])}</span>
-            <input
-              type="number"
-              min={timeoutPresentation.minimum}
-              max={timeoutPresentation.maximum}
-              step={timeoutPresentation.step ?? 'any'}
-              value={Number(value.timeout_seconds ?? 30)}
-              onChange={(event) => change('timeout_seconds', Number(event.target.value))}
-            />
-            {timeoutPresentation.hint && <small>{t(timeoutPresentation.hint)}</small>}
-          </label>
+          <div id="setting-strategy">
+            <Field
+              label={t(CONFIG_LABELS['web_search.strategy'])}
+              hint={strategyPresentation.hint ? t(strategyPresentation.hint) : undefined}
+            >
+              {(control) => (
+                <Select
+                  {...control}
+                  value={strategy}
+                  onChange={(next) => change('strategy', next)}
+                  options={[
+                    ...(!strategyPresentation.choices?.some((choice) => choice.value === strategy)
+                      ? [{ value: strategy, label: strategy }]
+                      : []),
+                    ...(strategyPresentation.choices?.map((choice) => ({
+                      value: choice.value,
+                      label: t(choice.label),
+                    })) ?? []),
+                  ]}
+                />
+              )}
+            </Field>
+          </div>
+          <div id="setting-provider">
+            <Field
+              label={t(CONFIG_LABELS['web_search.provider'])}
+              hint={providerPresentation.hint ? t(providerPresentation.hint) : undefined}
+            >
+              {(control) => (
+                <Select
+                  {...control}
+                  value={pinnedProvider}
+                  onChange={(next) => change('provider', next)}
+                  options={[
+                    ...(!order.includes(pinnedProvider)
+                      ? [{ value: pinnedProvider, label: pinnedProvider }]
+                      : []),
+                    ...order.flatMap((id) => {
+                      const backend = PROVIDER_BY_ID.get(id)
+                      if (!backend) return []
+                      const suffix = !disabled.has(id)
+                        ? configured.has(id)
+                          ? ''
+                          : ` · ${t('未配置')}`
+                        : ` · ${t('已禁用')}`
+                      return [{ value: id, label: `${t(backend.label)}${suffix}` }]
+                    }),
+                  ]}
+                />
+              )}
+            </Field>
+          </div>
+          <div id="setting-timeout_seconds">
+            <Field
+              label={t(CONFIG_LABELS['web_search.timeout_seconds'])}
+              hint={timeoutPresentation.hint ? t(timeoutPresentation.hint) : undefined}
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  type="number"
+                  min={timeoutPresentation.minimum}
+                  max={timeoutPresentation.maximum}
+                  step={timeoutPresentation.step ?? 'any'}
+                  value={Number(value.timeout_seconds ?? 30)}
+                  onChange={(event) => change('timeout_seconds', Number(event.target.value))}
+                />
+              )}
+            </Field>
+          </div>
         </div>
         {strategy === 'fixed' && (!pinnedEnabled || !pinnedConfigured) && (
           <NoticeBanner tone="warning" role="status" className="web-search-warning">
@@ -579,14 +533,15 @@ export function WebSearchSettingsPanel({
             </div>
           </div>
           <div className="web-search-section-actions">
-            <button
+            <Button
               type="button"
-              className="ghost mini"
+              variant="outline"
+              size="sm"
               aria-expanded={orderOpen}
               onClick={() => setOrderOpen((current) => !current)}
             >
               {t(orderOpen ? '收起顺序' : '调整顺序')}
-            </button>
+            </Button>
           </div>
         </header>
         {orderOpen ? (
@@ -624,40 +579,64 @@ export function WebSearchSettingsPanel({
               </small>
             </div>
           </div>
-          <div className="web-search-section-actions">
-            <button
-              type="button"
-              className="ghost mini"
-              onClick={() =>
-                setOpenProviders(
-                  allExpanded ? new Set() : new Set(PROVIDERS.map((provider) => provider.id)),
-                )
-              }
-            >
-              {t(allExpanded ? '全部收起' : '全部展开')}
-            </button>
-          </div>
         </header>
         <div className="web-search-provider-list">
           {PROVIDERS.map((provider) => (
             <ProviderCard
               key={provider.id}
               provider={provider}
-              value={value}
-              open={openProviders.has(provider.id)}
               active={provider.id === activeProvider}
               disabled={disabled.has(provider.id)}
               configured={configured.has(provider.id)}
-              onToggleOpen={() => toggleOpen(provider.id)}
+              onConfigure={() => setEditingId(provider.id)}
               onToggleEnabled={(enabled) => toggleProvider(provider.id, enabled)}
-              change={change}
-              secretInputs={secretInputs}
-              setSecretInputs={setSecretInputs}
-              secretStatus={secretStatus}
             />
           ))}
         </div>
       </section>
+
+      {editingProvider && (
+        <Drawer
+          size="md"
+          eyebrow={t('联网搜索')}
+          title={t(editingProvider.label)}
+          description={t(editingProvider.summary)}
+          closeLabel={t('关闭')}
+          footer={
+            <Button variant="primary" onClick={() => setEditingId(null)}>
+              {t('完成')}
+            </Button>
+          }
+          onDismiss={() => setEditingId(null)}
+        >
+          <div className="provider-drawer-form">
+            <Switch
+              checked={!disabled.has(editingProvider.id)}
+              onChange={(event) => toggleProvider(editingProvider.id, event.target.checked)}
+            >
+              {t('启用 {{name}}', { name: t(editingProvider.label) })}
+            </Switch>
+            {disabled.has(editingProvider.id) && (
+              <NoticeBanner tone="warning" role="status">
+                {t('已禁用；不会参与自动、固定或模型指定。')}
+              </NoticeBanner>
+            )}
+            <div className="web-search-provider-fields">
+              {editingProvider.fields.map((fieldKey) => (
+                <WebSearchField
+                  key={fieldKey}
+                  fieldKey={fieldKey}
+                  value={value[fieldKey]}
+                  change={change}
+                  secretInputs={secretInputs}
+                  setSecretInputs={setSecretInputs}
+                  secretStatus={secretStatus}
+                />
+              ))}
+            </div>
+          </div>
+        </Drawer>
+      )}
     </div>
   )
 }

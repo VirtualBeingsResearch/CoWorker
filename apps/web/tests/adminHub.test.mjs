@@ -766,7 +766,17 @@ test(
       assert.equal(await page.locator('.hub-override-strip').count(), 1)
       assert.equal(await page.locator('.hub-override-chips > button').count(), 3)
       assert.equal(await page.locator('.hub-facts-strip > div').count(), 4)
-      assert.equal(await page.getByRole('button', { name: '保存启动配置' }).count(), 1)
+      assert.equal(await page.locator('.settings-save-bar').count(), 1)
+
+      // Field-level settings search matches specific fields and navigates to their anchor.
+      const sidebarSearch = page.locator('.settings-sidebar-search input')
+      await sidebarSearch.fill('compress_ratio')
+      const fieldHit = page.locator('.settings-sidebar-field-link').first()
+      await fieldHit.waitFor()
+      await fieldHit.click()
+      await page.waitForFunction(() => window.location.hash === '#setting-compress_ratio')
+      assert.equal(await page.locator('#setting-compress_ratio').count(), 1)
+      await sidebarSearch.fill('')
 
       await page.setViewportSize({ width: 390, height: 844 })
       await page.goto('http://all-pages.test/admin?section=settings&group=memory')

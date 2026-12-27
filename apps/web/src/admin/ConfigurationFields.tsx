@@ -1,4 +1,4 @@
-import { useState, type ReactNode, Fragment } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Trash2, Plus, TriangleAlert, Check } from 'lucide-react'
 import {
   validateModelPrices,
@@ -628,9 +628,10 @@ export function ConfigurationField({
     if (!token) throw new Error(t('通信令牌未配置'))
     return token
   }
+  const fieldId = `setting-${key}`
   if (presentation.editor === 'locale')
     return (
-      <Field label={label} hint={presentation.hint} hot={hot}>
+      <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
         <Select value={String(value)} onChange={change} options={LOCALE_OPTIONS} />
       </Field>
     )
@@ -638,7 +639,7 @@ export function ConfigurationField({
     const choices = presentation.choices || []
     const current = String(value ?? '')
     return (
-      <Field label={label} hint={presentation.hint} hot={hot}>
+      <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
         <Select
           value={current}
           onChange={change}
@@ -658,7 +659,7 @@ export function ConfigurationField({
     presentation.editor === 'participant-list'
   )
     return (
-      <Fragment>
+      <div id={fieldId} className="string-list-field">
         {presentation.editor === 'participant-list' && (
           <div className="config-section-heading">
             <div>
@@ -674,14 +675,16 @@ export function ConfigurationField({
           onChange={change}
           placeholder={presentation.placeholder || ''}
         />
-      </Fragment>
+      </div>
     )
   if (presentation.editor === 'transport-list')
     return (
-      <TransportListEditor
-        value={Array.isArray(value) ? value.map(String) : []}
-        onChange={change}
-      />
+      <div id={fieldId} className="transport-list-field">
+        <TransportListEditor
+          value={Array.isArray(value) ? value.map(String) : []}
+          onChange={change}
+        />
+      </div>
     )
   if (secretStatus[path] !== undefined) {
     const status = secretStatus[path] || {}
@@ -702,7 +705,7 @@ export function ConfigurationField({
           ? t('输入 API Key')
           : t('输入新值（建议设置）')
     return (
-      <Field className="settings-row-wide" label={label} hot={hot} hint={hint}>
+      <Field id={fieldId} className="settings-row-wide" label={label} hot={hot} hint={hint}>
         <div className="secret-field-row">
           <SecretInput
             value={secretInputs[path] || ''}
@@ -743,7 +746,7 @@ export function ConfigurationField({
   if (typeof value === 'boolean') {
     if (row)
       return (
-        <Field label={label} hint={presentation.hint} hot={hot}>
+        <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
           <Switch
             className="switch config-switch"
             aria-label={t(label)}
@@ -755,19 +758,21 @@ export function ConfigurationField({
         </Field>
       )
     return (
-      <Switch
-        className="switch config-switch"
-        checked={value}
-        onChange={(event) => change(event.target.checked)}
-      >
-        {t(label)}
-        {hot && <em className="effect-badge hot">{t('立即生效')}</em>}
-      </Switch>
+      <div id={fieldId}>
+        <Switch
+          className="switch config-switch"
+          checked={value}
+          onChange={(event) => change(event.target.checked)}
+        >
+          {t(label)}
+          {hot && <em className="effect-badge hot">{t('立即生效')}</em>}
+        </Switch>
+      </div>
     )
   }
   if (typeof value === 'number')
     return (
-      <Field label={label} hint={presentation.hint} hot={hot}>
+      <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
         <input
           type="number"
           value={value}
@@ -780,7 +785,7 @@ export function ConfigurationField({
     )
   if (typeof value === 'string')
     return (
-      <Field label={label} hint={presentation.hint} hot={hot}>
+      <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
         <input
           type={presentation.inputType}
           value={value}
@@ -790,7 +795,7 @@ export function ConfigurationField({
       </Field>
     )
   return (
-    <Field className="settings-row-wide" label={label} hint="JSON 结构" hot={hot}>
+    <Field id={fieldId} className="settings-row-wide" label={label} hint="JSON 结构" hot={hot}>
       <JsonEditor
         value={value}
         onChange={change}

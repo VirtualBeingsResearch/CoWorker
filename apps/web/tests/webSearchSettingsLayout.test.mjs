@@ -106,6 +106,9 @@ test('separates strategy, priority, and credentials into distinct sections', () 
   )
   assert.match(panel, /web-search-provider-state/)
   assert.match(panel, /web-search-provider-active/)
+  assert.match(panel, /<Drawer\b/)
+  assert.match(panel, /<Switch\b/)
+  assert.match(panel, /<Field\b/)
 })
 
 test('keeps the panel responsive and readable', () => {

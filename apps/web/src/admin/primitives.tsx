@@ -114,12 +114,14 @@ export function Empty({ text }: { text: string }) {
 }
 
 export function Field({
+  id,
   label,
   children,
   hint,
   hot = false,
   className = '',
 }: {
+  id?: string
   label: string
   children: ReactNode
   hint?: string
@@ -128,6 +130,7 @@ export function Field({
 }) {
   return (
     <SettingsRow
+      id={id}
       className={`field${className ? ` ${className}` : ''}`}
       label={
         <>

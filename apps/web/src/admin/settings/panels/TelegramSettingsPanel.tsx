@@ -1,6 +1,16 @@
 import { Bot, Plus, RadioTower, Trash2 } from 'lucide-react'
 import { Drawer, useConfirm } from '@coworker/ui/patterns'
-import { Button, Field, Input, SecretInput, Switch, Tag } from '@coworker/ui/primitives'
+import {
+  Button,
+  EmptyState,
+  Field,
+  IconButton,
+  Input,
+  SecretInput,
+  Switch,
+  Tag,
+  useToast,
+} from '@coworker/ui/primitives'
 import { useMemo, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -52,6 +62,7 @@ export function TelegramSettingsPanel({
   const [instanceId, setInstanceId] = useState(() => generateTelegramInstanceId(Object.keys(bots)))
   const normalizedId = instanceId.trim()
   const request = useConfirm()
+  const notify = useToast()
   // The drawer holds an isolated draft; the page config only changes on apply.
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -122,6 +133,7 @@ export function TelegramSettingsPanel({
     if (draft.token.trim()) nextSecrets[tokenPath(targetId)] = draft.token.trim()
     else delete nextSecrets[tokenPath(targetId)]
     setSecretInputs(nextSecrets)
+    notify({ message: t('已应用到草稿，点击底部保存生效') })
     closeEditor()
   }
   const removeBot = (id: string) => {
@@ -157,10 +169,10 @@ export function TelegramSettingsPanel({
         </div>
         <div className="row-actions">
           <Tag tone={'accent'}>{t('保存后立即重配')}</Tag>
-          <button className="ghost" onClick={openCreate}>
+          <Button variant="outline" size="sm" onClick={openCreate}>
             <Plus size={14} />
             {t('添加 Bot 实例')}
-          </button>
+          </Button>
         </div>
       </section>
 
@@ -190,14 +202,16 @@ export function TelegramSettingsPanel({
                   <Button size="sm" variant="ghost" onClick={() => openEdit(id)}>
                     {t('编辑')}
                   </Button>
-                  <button
-                    type="button"
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
                     className="danger-icon"
+                    aria-label={t('移除 Bot 实例')}
                     title={t('移除 Bot 实例')}
                     onClick={() => removeBot(id)}
                   >
                     <Trash2 size={15} />
-                  </button>
+                  </IconButton>
                 </header>
                 <small className="telegram-bot-status">
                   {secretInputs[secretPath]
@@ -212,9 +226,10 @@ export function TelegramSettingsPanel({
           })}
         </div>
       ) : (
-        <div className="provider-empty">
-          {t('还没有 Telegram Bot。添加实例后填写 BotFather 提供的 Token。')}
-        </div>
+        <EmptyState
+          className="provider-empty"
+          message={t('还没有 Telegram Bot。添加实例后填写 BotFather 提供的 Token。')}
+        />
       )}
 
       <div className="telegram-note">
@@ -243,7 +258,7 @@ export function TelegramSettingsPanel({
                 {t('取消')}
               </Button>
               <Button variant="primary" onClick={applyBot}>
-                {t('应用')}
+                {t('应用到草稿')}
               </Button>
             </>
           }

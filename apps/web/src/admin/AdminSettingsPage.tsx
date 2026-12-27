@@ -14,11 +14,13 @@ import { useNavigationGuard } from './useAdminNavigation'
 import { settingsPanelLabels, settingsPanelRegistration } from './settings/registry'
 import {
   Button,
+  EmptyState,
   Field as SharedField,
   Input,
   SecretInput,
   Select,
   Tag,
+  useToast,
 } from '@coworker/ui/primitives'
 import { NoticeBanner, Drawer, StickyActionBar, useConfirm } from '@coworker/ui/patterns'
 import { noticeTone } from './noticeTone'
@@ -232,6 +234,17 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const navigate = useHubNavigate()
   const { language } = useAdminI18n()
   const requestConfirm = useConfirm()
+  const notify = useToast()
+  const [locationHash, setLocationHash] = useState(() => window.location.hash)
+  useEffect(() => {
+    const syncHash = () => setLocationHash(window.location.hash)
+    window.addEventListener('popstate', syncHash)
+    window.addEventListener('hashchange', syncHash)
+    return () => {
+      window.removeEventListener('popstate', syncHash)
+      window.removeEventListener('hashchange', syncHash)
+    }
+  }, [])
   // Managed provider connections edit inside a drawer against a local draft;
   // the page draft only changes when the drawer applies.
   const [providerEditor, setProviderEditor] = useState<number | 'new' | null>(null)
@@ -260,16 +273,26 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     wecomCount,
     language,
   ])
-  const showPriceAnchor = group === 'llm' && window.location.hash === '#model-pricing'
   useEffect(() => {
-    if (!showPriceAnchor) return
+    const targetId = locationHash.startsWith('#') ? locationHash.slice(1) : ''
+    if (!targetId) return
+    let timer: number | undefined
     const frame = window.requestAnimationFrame(() => {
-      document
-        .getElementById('model-pricing')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const target = document.getElementById(targetId)
+      if (!target) return
+      if (targetId.startsWith('setting-')) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        target.classList.add('setting-row-highlight')
+        timer = window.setTimeout(() => target.classList.remove('setting-row-highlight'), 2200)
+      } else {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
     })
-    return () => window.cancelAnimationFrame(frame)
-  }, [showPriceAnchor])
+    return () => {
+      window.cancelAnimationFrame(frame)
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [group, locationHash])
   const effectiveProviders = data.effective_providers || []
   const providerTypes: Json[] =
     Array.isArray(data.provider_types) && data.provider_types.length
@@ -388,6 +411,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     if (group === 'llm' && key.endsWith('thinking_effort'))
       return (
         <Field
+          id={`setting-${key}`}
           key={key}
           label={CONFIG_LABELS[path] || humanize(key)}
           hint="空值沿用 Provider 默认；选择关闭思考即停止思考，其余档位按 Provider 原生能力映射"
@@ -401,7 +425,12 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       )
     if (path === 'llm.default_provider')
       return (
-        <Field key={key} label={CONFIG_LABELS[path]} hint="Coworker 启动后首先使用的连接">
+        <Field
+          id={`setting-${key}`}
+          key={key}
+          label={CONFIG_LABELS[path]}
+          hint="Coworker 启动后首先使用的连接"
+        >
           <Select
             value={String(value)}
             onChange={(name) => change(key, name)}
@@ -500,6 +529,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       else delete next[secretPath]
       return next
     })
+    notify({ message: t('已应用到草稿，点击底部保存生效') })
     closeProviderEditor()
   }
 
@@ -613,9 +643,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
           })}
         </div>
       ) : (
-        <div className="provider-empty">
-          {t('还没有可用的 Provider 连接。点击“添加连接”配置模型服务。')}
-        </div>
+        <EmptyState
+          className="provider-empty"
+          message={t('还没有可用的 Provider 连接。点击“添加连接”配置模型服务。')}
+        />
       )}
       {providerEditor !== null && providerDraft && (
         <Drawer
@@ -630,7 +661,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                 {t('取消')}
               </Button>
               <Button variant="primary" onClick={applyProviderDraft}>
-                {t('应用')}
+                {t('应用到草稿')}
               </Button>
             </>
           }
@@ -971,17 +1002,6 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
           title={t('启动默认值')}
           description={t('只在进程启动时读取；修改后需要安全重启。')}
           badge={hotReloadBadge(startupFields, isHot, group)}
-          action={
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={saving || !dirtyGroups.has(group) || invalidJsonDrafts.size > 0}
-              onClick={() => void save()}
-            >
-              <Save size={15} />
-              {t(saving ? '正在保存…' : '保存启动配置')}
-            </Button>
-          }
         >
           <div className="config-fields hub-settings-grid">
             {startupFields.map((key) => renderField(key, entriesByKey.get(key)))}

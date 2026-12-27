@@ -9,7 +9,15 @@ import {
 } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { NoticeBanner, Dialog, useConfirm } from '@coworker/ui/patterns'
-import { useToast } from '@coworker/ui/primitives'
+import {
+  Button,
+  EmptyState,
+  Field,
+  IconButton,
+  Input,
+  Switch,
+  useToast,
+} from '@coworker/ui/primitives'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -277,17 +285,15 @@ export function WeixinSettingsPanel({
             </b>
           </span>
         </div>
-        <label className="switch">
-          <input
-            type="checkbox"
-            checked={!!value.enabled}
-            onChange={(event) => change('enabled', event.target.checked)}
-          />
-          <i />
-          <span>{t('启用微信 Claw')}</span>
-        </label>
-        <button
-          className="primary"
+        <Switch
+          checked={!!value.enabled}
+          onChange={(event) => change('enabled', event.target.checked)}
+        >
+          {t('启用微信 Claw')}
+        </Switch>
+        <Button
+          variant="primary"
+          size="sm"
           disabled={starting || saving || !value.enabled}
           onClick={() => void startLogin()}
         >
@@ -301,7 +307,7 @@ export function WeixinSettingsPanel({
                   ? '添加 ClawBot 连接'
                   : '扫码连接微信',
           )}
-        </button>
+        </Button>
       </section>
       {pairingOpen && (
         <Dialog size="sm" title={t('扫码连接微信')} closeLabel={t('关闭')} onDismiss={closePairing}>
@@ -330,7 +336,7 @@ export function WeixinSettingsPanel({
               <p>{loginError || presentation.detail}</p>
               {loginStatus === 'need_verifycode' && (
                 <div className="weixin-verify">
-                  <input
+                  <Input
                     autoFocus
                     value={verifyCode}
                     onChange={(event) => setVerifyCode(event.target.value)}
@@ -340,20 +346,21 @@ export function WeixinSettingsPanel({
                     }}
                     placeholder={t('手机上显示的数字')}
                   />
-                  <button className="primary mini" onClick={() => void submitVerifyCode()}>
+                  <Button variant="primary" size="sm" onClick={() => void submitVerifyCode()}>
                     {t('继续连接')}
-                  </button>
+                  </Button>
                 </div>
               )}
               {loginStatus !== 'confirmed' && (
-                <button
-                  className="ghost mini"
+                <Button
+                  variant="outline"
+                  size="sm"
                   disabled={!value.enabled || starting || saving}
                   onClick={() => void startLogin()}
                 >
                   <RefreshCw size={13} />
                   {t(qrImage ? '刷新二维码' : '重新生成二维码')}
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -365,56 +372,59 @@ export function WeixinSettingsPanel({
         </NoticeBanner>
       )}
       <section className="weixin-limits">
-        <label>
-          <span>{t('下载上限（MB）')}</span>
-          <input
-            className="admin-input"
-            type="number"
-            min="1"
-            max="10000"
-            step="1"
-            aria-label={t('下载上限（MB）')}
-            value={value.max_download_mb ?? 200}
-            onChange={(event) => change('max_download_mb', Number(event.target.value))}
-          />
-          <small>
-            {t(
-              '入站图片、文件和视频单个附件的下载上限；超过时跳过下载并在消息中标注大小与上限，范围 1–10000。',
-            )}
-          </small>
-        </label>
-        <label>
-          <span>{t('上传上限（MB）')}</span>
-          <input
-            className="admin-input"
-            type="number"
-            min="1"
-            max="10000"
-            step="1"
-            aria-label={t('上传上限（MB）')}
-            value={value.max_upload_mb ?? 200}
-            onChange={(event) => change('max_upload_mb', Number(event.target.value))}
-          />
-          <small>
-            {t('出站图片、视频和普通文件单个附件的上传上限；超过时拒绝发送，范围 1–10000。')}
-          </small>
-        </label>
-        <label>
-          <span>{t('上传超时（秒）')}</span>
-          <input
-            className="admin-input"
-            type="number"
-            min="1"
-            max="3600"
-            step="1"
-            aria-label={t('上传超时（秒）')}
-            value={value.upload_timeout_seconds ?? 300}
-            onChange={(event) => change('upload_timeout_seconds', Number(event.target.value))}
-          />
-          <small>
-            {t('单个附件每次 CDN 上传的等待上限；传输失败最多重试 3 次，范围 1–3600。')}
-          </small>
-        </label>
+        <Field
+          label={t('下载上限（MB）')}
+          hint={t(
+            '入站图片、文件和视频单个附件的下载上限；超过时跳过下载并在消息中标注大小与上限，范围 1–10000。',
+          )}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              type="number"
+              min={1}
+              max={10000}
+              step={1}
+              aria-label={t('下载上限（MB）')}
+              value={value.max_download_mb ?? 200}
+              onChange={(event) => change('max_download_mb', Number(event.target.value))}
+            />
+          )}
+        </Field>
+        <Field
+          label={t('上传上限（MB）')}
+          hint={t('出站图片、视频和普通文件单个附件的上传上限；超过时拒绝发送，范围 1–10000。')}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              type="number"
+              min={1}
+              max={10000}
+              step={1}
+              aria-label={t('上传上限（MB）')}
+              value={value.max_upload_mb ?? 200}
+              onChange={(event) => change('max_upload_mb', Number(event.target.value))}
+            />
+          )}
+        </Field>
+        <Field
+          label={t('上传超时（秒）')}
+          hint={t('单个附件每次 CDN 上传的等待上限；传输失败最多重试 3 次，范围 1–3600。')}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              type="number"
+              min={1}
+              max={3600}
+              step={1}
+              aria-label={t('上传超时（秒）')}
+              value={value.upload_timeout_seconds ?? 300}
+              onChange={(event) => change('upload_timeout_seconds', Number(event.target.value))}
+            />
+          )}
+        </Field>
       </section>
       <div className="weixin-account-list">
         {connections.length ? (
@@ -424,7 +434,7 @@ export function WeixinSettingsPanel({
                 <UserRound size={18} />
               </div>
               <div className="weixin-account-copy">
-                <input
+                <Input
                   aria-label={t('连接名称')}
                   defaultValue={connection.display_name || ''}
                   onBlur={(event) => {
@@ -442,32 +452,33 @@ export function WeixinSettingsPanel({
                     : t('微信账号标识未返回')}
                 </small>
               </div>
-              <label className="switch">
-                <input
-                  type="checkbox"
-                  checked={connection.enabled !== false}
-                  onChange={(event) =>
-                    void updateConnection(connection.bot_instance_id, {
-                      enabled: event.target.checked,
-                    })
-                  }
-                />
-                <i />
-                <span>{t(connection.enabled !== false ? '在线' : '停用')}</span>
-              </label>
-              <button
+              <Switch
+                checked={connection.enabled !== false}
+                onChange={(event) =>
+                  void updateConnection(connection.bot_instance_id, {
+                    enabled: event.target.checked,
+                  })
+                }
+              >
+                {t(connection.enabled !== false ? '在线' : '停用')}
+              </Switch>
+              <IconButton
+                size="sm"
+                variant="ghost"
                 className="danger-icon"
+                aria-label={t('移除连接')}
                 onClick={() => void removeConnection(connection)}
                 title={t('移除连接')}
               >
                 <Trash2 size={15} />
-              </button>
+              </IconButton>
             </article>
           ))
         ) : (
-          <div className="provider-empty">
-            {t('还没有 ClawBot 连接。点击“扫码连接微信”添加第一个连接。')}
-          </div>
+          <EmptyState
+            className="provider-empty"
+            message={t('还没有 ClawBot 连接。点击“扫码连接微信”添加第一个连接。')}
+          />
         )}
       </div>
     </div>

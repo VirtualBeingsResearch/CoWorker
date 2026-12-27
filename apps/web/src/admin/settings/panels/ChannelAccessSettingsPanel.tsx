@@ -1,6 +1,6 @@
 import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, Plus } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
-import { DisclosureRow } from '@coworker/ui/primitives'
+import { Button, DisclosureRow, Input } from '@coworker/ui/primitives'
 import { TagInput } from '@coworker/ui/patterns'
 import { useEffect, useMemo, useState } from 'react'
 
@@ -165,15 +165,16 @@ function RuleCard({
             placeholder={t('每行一条规则，重复项会自动忽略。')}
             rows={3}
           />
-          <button
+          <Button
             type="button"
-            className="ghost"
+            variant="outline"
+            size="sm"
             disabled={!parsePatterns(bulkCandidate).length}
             onClick={addBulk}
           >
             <Plus size={14} />
             {t('批量添加')}
-          </button>
+          </Button>
         </div>
       </DisclosureRow>
     </article>
@@ -227,7 +228,7 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
           })}
         </div>
         <div className="channel-directory-add">
-          <input
+          <Input
             aria-label={t('扩展信道名称')}
             value={newChannel}
             onChange={(event) => setNewChannel(event.target.value)}
@@ -239,15 +240,16 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
             }}
             placeholder={t('扩展信道名称')}
           />
-          <button
+          <Button
             type="button"
-            className="ghost"
+            variant="outline"
+            size="sm"
             disabled={!newChannel.trim() || channelNames.includes(newChannel.trim())}
             onClick={addChannel}
           >
             <Plus size={13} />
             {t('添加信道')}
-          </button>
+          </Button>
         </div>
         <p className="channel-directory-note">
           <span>
@@ -262,13 +264,15 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
           </span>
         </p>
         {ruleCount > 0 && (
-          <button
+          <Button
             type="button"
-            className="ghost channel-directory-clear"
+            variant="ghost"
+            size="sm"
+            className="channel-directory-clear"
             onClick={() => change(selected, structuredClone(EMPTY_RULES))}
           >
             {t('清空本信道规则')}
-          </button>
+          </Button>
         )}
       </aside>
       <div className="channel-rule-grid">

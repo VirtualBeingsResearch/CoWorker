@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { CommandPalette } from '@coworker/ui/patterns'
 import { Button, SearchField } from '@coworker/ui/primitives'
 import {
@@ -30,6 +30,7 @@ import {
   SECTION_LABEL_KEY,
   type Section,
 } from './adminNavigation'
+import { searchSettingsFields, SETTINGS_FIELD_INDEX } from './settings/settingsSearchIndex'
 import type { HubChrome } from './pageChrome'
 
 export type LifeState = 'live' | 'resting' | 'paused' | 'degraded' | 'quiet'
@@ -151,6 +152,7 @@ export function AdminShell({
           tr(item.labelKey).toLocaleLowerCase().includes(normalizedQuery),
         ),
   })).filter((group) => group.items.length > 0)
+  const matchedFields = normalizedQuery ? searchSettingsFields(normalizedQuery, t, 8) : []
   const activeItem = activeSettingsItem(section, params)
   const lifeLabel =
     lifeState === 'resting'
@@ -184,30 +186,41 @@ export function AdminShell({
   const brand = name ? `${name} · ${tr('web.hub.title')}` : tr('web.hub.title')
   const chromeTabs = chrome.tabs
   const layout = contentLayout(section, params)
-  const paletteCommands = useMemo(
-    () => [
-      ...PRIMARY.map(([id]) => id as Section)
-        .concat(SECONDARY)
-        .map((id) => ({
-          id,
-          label: tr(SECTION_LABEL_KEY[id] || 'web.hub.title'),
+  const paletteCommands = paletteOpen
+    ? [
+        ...PRIMARY.map(([id]) => id as Section)
+          .concat(SECONDARY)
+          .map((id) => ({
+            id,
+            label: tr(SECTION_LABEL_KEY[id] || 'web.hub.title'),
+            run: () => {
+              setPaletteOpen(false)
+              onNavigate(id)
+            },
+          })),
+        ...SETTINGS_ITEMS.map((item) => ({
+          id: `setting-${item.id}`,
+          label: tr(item.labelKey),
+          hint: tr(item.groupLabelKey),
           run: () => {
             setPaletteOpen(false)
-            onNavigate(id)
+            onNavigateHref(settingsItemHref(item))
           },
         })),
-      ...SETTINGS_ITEMS.map((item) => ({
-        id: `setting-${item.id}`,
-        label: tr(item.labelKey),
-        hint: tr(item.groupLabelKey),
-        run: () => {
-          setPaletteOpen(false)
-          onNavigateHref(settingsItemHref(item))
-        },
-      })),
-    ],
-    [onNavigate, onNavigateHref],
-  )
+        ...SETTINGS_FIELD_INDEX.filter(
+          (entry) =>
+            t(entry.label).toLocaleLowerCase() !== tr(entry.groupLabelKey).toLocaleLowerCase(),
+        ).map((entry) => ({
+          id: entry.id,
+          label: `${t(entry.label)} (${entry.field})`,
+          hint: `${tr(entry.groupLabelKey)} · ${t(entry.cardTitle)}`,
+          run: () => {
+            setPaletteOpen(false)
+            onNavigateHref(entry.href)
+          },
+        })),
+      ]
+    : []
   return (
     <main
       className={`admin-shell life-${lifeState}${settingsMode ? ' settings-mode' : ''}`}
@@ -236,7 +249,7 @@ export function AdminShell({
               }}
             />
             <nav className="workspace-nav settings-sidebar-nav" aria-label={tr('web.hub.settings')}>
-              {settingsGroups.length === 0 && (
+              {settingsGroups.length === 0 && matchedFields.length === 0 && (
                 <p className="settings-sidebar-empty" role="status">
                   {tr('web.hub.no_matches')}
                 </p>
@@ -258,6 +271,24 @@ export function AdminShell({
                   ))}
                 </section>
               ))}
+              {matchedFields.length > 0 && (
+                <section className="settings-sidebar-group settings-sidebar-matches">
+                  <h2>{t('匹配的配置项')}</h2>
+                  {matchedFields.map((entry) => (
+                    <a
+                      className="workspace-section-link settings-sidebar-field-link"
+                      href={entry.href}
+                      key={entry.id}
+                      onClick={(event) => followLink(event, onNavigateHref)}
+                    >
+                      <span>{t(entry.label)}</span>
+                      <small>
+                        {tr(entry.groupLabelKey)} · {t(entry.cardTitle)}
+                      </small>
+                    </a>
+                  ))}
+                </section>
+              )}
             </nav>
           </>
         ) : (

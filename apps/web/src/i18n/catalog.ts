@@ -3778,4 +3778,7 @@ export const STATUS_ENGLISH_PHRASES: Record<string, string> = {
   视图切换: 'View tabs',
   主体占比: 'Subject share',
   复制失败: 'Copy failed',
+  应用到草稿: 'Apply to draft',
+  '已应用到草稿，点击底部保存生效': 'Applied to draft — click Save below to take effect',
+  匹配的配置项: 'Matching settings',
 }
