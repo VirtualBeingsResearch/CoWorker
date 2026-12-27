@@ -64,12 +64,14 @@ type ControlledProps = {
     `htmlFor`, or by injecting an id and `aria-labelledby` into a single
     control child that has none of its own. */
 export function SettingsRow({
+  id,
   children,
   label,
   hint,
   className,
   htmlFor,
 }: {
+  id?: string
   children: ReactNode
   label: ReactNode
   hint?: ReactNode
@@ -91,7 +93,7 @@ export function SettingsRow({
     }
   }
   return (
-    <div className={classes(css.row, className)} data-cw-settings-row>
+    <div id={id} className={classes(css.row, className)} data-cw-settings-row>
       <span id={htmlFor || !isValidElement(children) ? undefined : labelId}>{label}</span>
       {control}
       {hint ? <small>{hint}</small> : null}

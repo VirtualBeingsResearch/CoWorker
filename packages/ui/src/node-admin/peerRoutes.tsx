@@ -90,7 +90,7 @@ export function PeerRoutes({
         const code = failure instanceof Error ? failure.message : ''
         const key = routeErrors.has(code) ? code : 'unavailable'
         setError(key)
-        if (options.rethrow) throw new Error(t(`route.${key}`))
+        if (options.rethrow) throw new Error(t(`route.${key}`), { cause: failure })
       }
     } finally {
       if (!scope.signal.aborted) setBusy(false)

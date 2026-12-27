@@ -284,7 +284,7 @@ export function Pairing({
     } catch (failure) {
       const code = errorCode(failure)
       if (!signal.aborted) setInviteError(code)
-      throw new Error(t(`error.${code}`))
+      throw new Error(t(`error.${code}`), { cause: failure })
     } finally {
       if (!signal.aborted) setRevokingId(undefined)
     }

@@ -150,7 +150,7 @@ function RelayForm({
       const code = failure instanceof Error ? failure.message : ''
       const key = ['invalid_relay_url', 'invalid_relay_token'].includes(code) ? code : 'unavailable'
       setError(key)
-      throw new Error(t(`relay.${key}`))
+      throw new Error(t(`relay.${key}`), { cause: failure })
     } finally {
       if (!scope.signal.aborted) setBusy(false)
     }
