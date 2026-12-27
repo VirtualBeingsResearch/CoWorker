@@ -1240,7 +1240,7 @@ describe('AttentionRouter', () => {
       ),
     )
     const shortZh = inbox.getPending()[0]!.content
-    expect(shortZh).toBe('Ops 中有人 @ 了你（共 12 条未读），请用 read_unread 读取。')
+    expect(shortZh).toBe('Ops 中有人 @ 了你（共 12 条未读），可用 read_unread 读取。')
 
     await withLocale('en', () =>
       router.routeInbound(
@@ -1276,7 +1276,7 @@ describe('AttentionRouter', () => {
     expect(restoredZh).toContain('"channel_key":"wecom:group:3"')
   })
 
-  it('does not advance the read cursor over earlier unread badge messages when flushing a digest', async () => {
+  it('inlines earlier unread badge messages together with a fitting digest batch and marks the channel read', async () => {
     const { mailbox, scorer, inbox, router, message } = setup({
       digestBatchSize: 2,
     })
@@ -1291,10 +1291,37 @@ describe('AttentionRouter', () => {
     const events = inbox.getPending()
     expect(events).toHaveLength(1)
     expect(events[0]?.source).toBe('attention_digest')
-    expect(events[0]?.content).toContain('该信道此前还有 1 条未读消息未展开')
+    expect(events[0]?.content).toContain('earlier badge item')
+    expect(events[0]?.content).toContain('digest item 1')
+    expect(events[0]?.content).toContain('digest item 2')
+    expect(events[0]?.content).not.toContain('该信道此前还有')
+    expect(events[0]?.content).not.toContain('read_unread')
+    expect(mailbox.getCursor('main', 'wecom:group:1').last_read_seq).toBe(3)
+    expect(router.readUnread('main', 'wecom:group:1', { limit: 10 }).messages).toEqual([])
+  })
+
+  it('collapses an oversized digest flush into a single read pointer and leaves the cursor untouched', async () => {
+    const { mailbox, scorer, inbox, router, message } = setup({
+      digestBatchSize: 12,
+    })
+    scorer.setChannelDefault('wecom:group:1', 'digest')
+    for (let i = 1; i <= 11; i += 1) {
+      await router.routeInbound('main', message({ content: `digest item ${i}` }))
+    }
+    expect(inbox.size).toBe(0)
+    expect(router.flushDigest('main', 'wecom:group:1')).toBe(true)
+
+    const events = inbox.getPending()
+    expect(events).toHaveLength(1)
+    expect(events[0]?.source).toBe('attention_digest')
+    expect(events[0]?.content).toBe(
+      'Project group 有 11 条未读消息，可调用 communicate(participant_id="attention:control", extra={"action":"read_unread","channel_key":"wecom:group:1"}) 读取。',
+    )
+    expect(events[0]?.content).not.toContain('digest item 1')
     expect(mailbox.getCursor('main', 'wecom:group:1').last_read_seq).toBe(0)
-    const read = router.readUnread('main', 'wecom:group:1', { limit: 10 })
-    expect(read.messages.map((m) => m.seq)).toEqual([1, 2, 3])
+    const read = router.readUnread('main', 'wecom:group:1', { limit: 20 })
+    expect(read.messages).toHaveLength(11)
+    expect(mailbox.getCursor('main', 'wecom:group:1').last_read_seq).toBe(11)
   })
 })
 

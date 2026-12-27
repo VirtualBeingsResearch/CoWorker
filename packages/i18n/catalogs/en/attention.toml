@@ -18,12 +18,6 @@ mention_suffix = " (@you included)"
 read_hint = "Read: communicate(participant_id=\"{{participant}}\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})"
 unknown_speaker = "unknown speaker"
 
-[attention.digest]
-header = "[Digest] {{channel}}: {{count}} new message(s)"
-line = "- {{speaker}}: {{content}}"
-footer = "Read the full messages with communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})."
-footer_short = "Use read_unread for full messages."
-
 [attention.immediate]
 mention_unread_notice = "Someone mentioned you in {{channel}} ({{count}} unread). Read with communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})."
 mention_unread_notice_short = "Someone mentioned you in {{channel}} ({{count}} unread). Use read_unread to view."

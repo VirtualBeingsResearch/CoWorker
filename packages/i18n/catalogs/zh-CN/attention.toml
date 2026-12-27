@@ -18,19 +18,13 @@ mention_suffix = "（包含 @你）"
 read_hint = "读取：communicate(participant_id=\"{{participant}}\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})"
 unknown_speaker = "未知发言者"
 
-[attention.digest]
-header = "[摘要] {{channel}}：{{count}} 条新消息"
-line = "- {{speaker}}：{{content}}"
-footer = "读取完整消息：communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})。"
-footer_short = "如需完整消息，请用 read_unread 读取。"
-
 [attention.immediate]
-mention_unread_notice = "{{channel}} 中有人 @ 了你（共 {{count}} 条未读），请调用 communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"}) 读取。"
-mention_unread_notice_short = "{{channel}} 中有人 @ 了你（共 {{count}} 条未读），请用 read_unread 读取。"
-unread_notice = "{{channel}} 有 {{count}} 条未读消息，请调用 communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"}) 读取。"
-unread_notice_short = "{{channel}} 有 {{count}} 条未读消息，请用 read_unread 读取。"
-backlog_notice = "该信道此前还有 {{count}} 条未读消息未展开，请调用 communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"}) 读取。"
-backlog_notice_short = "该信道此前还有 {{count}} 条未读消息未展开，请用 read_unread 读取。"
+mention_unread_notice = "{{channel}} 中有人 @ 了你（共 {{count}} 条未读），可调用 communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"}) 读取。"
+mention_unread_notice_short = "{{channel}} 中有人 @ 了你（共 {{count}} 条未读），可用 read_unread 读取。"
+unread_notice = "{{channel}} 有 {{count}} 条未读消息，可调用 communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"}) 读取。"
+unread_notice_short = "{{channel}} 有 {{count}} 条未读消息，可用 read_unread 读取。"
+backlog_notice = "该信道此前还有 {{count}} 条未读消息未展开，可调用 communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"}) 读取。"
+backlog_notice_short = "该信道此前还有 {{count}} 条未读消息未展开，可用 read_unread 读取。"
 
 [attention.feedback]
 notice_header = "[注意力回访] 有 {{count}} 条近期投递决策可以给一个简短评价。"

@@ -1432,44 +1432,64 @@ export class AttentionRouter {
       access.minSeq,
     )
     const hasReadSyntax = this.hasReadUnreadSyntaxInShortTerm(target)
-    const lines = [
-      ...this.announcementLines(owner, channel, access),
-      tr('attention.digest.header', {
-        channel: formatChannelLabel(last.channel_label, channel),
-        count: entries.length,
-      }),
-      ...entries.flatMap((entry) => {
-        const line =
-          this.renderInbound(owner, entry.message) ??
-          tr('attention.digest.line', {
-            speaker: entry.message.speaker_name,
-            content:
-              truncate(entry.message.content, 300) ||
-              (entry.message.attachments.length > 0 ? tr('im.dm_attachment_only') : ''),
-          })
-        const attachmentLines = formatSavedAttachmentLines(
-          extractIncomingAttachments(entry.message.attachments),
-        )
-        return [line, ...attachmentLines]
-      }),
-      ...(priorBeforeDigest.count > 0
-        ? [
-            tr(
-              hasReadSyntax
-                ? 'attention.immediate.backlog_notice_short'
-                : 'attention.immediate.backlog_notice',
-              {
-                count: priorBeforeDigest.count,
-                channel_key: channel,
-              },
-            ),
-          ]
-        : [
+    // A flush reads like an immediate delivery: batch plus any earlier unread
+    // is inlined bare when everything fits the same inline budget; otherwise a
+    // single read pointer stands in and the cursor stays untouched so
+    // `read_unread` (and its deferred_read follow-ups) owns the catch-up.
+    const priorMessages =
+      priorBeforeDigest.count > 0
+        ? this.mailbox
+            .listMessages(channel, {
+              ownerId: owner,
+              afterSeq: priorBeforeDigest.afterSeq,
+              minSeq: access.minSeq,
+              includeRecalled: false,
+              limit: priorBeforeDigest.count,
+            })
+            .filter((item) => item.seq < first.seq)
+        : []
+    const priorAttachments = priorMessages.flatMap((item) =>
+      extractIncomingAttachments(item.attachments),
+    )
+    const batchAttachments = entries.flatMap((entry) =>
+      extractIncomingAttachments(entry.message.attachments),
+    )
+    const hasOpaqueAttachment = [...priorMessages, ...entries.map((entry) => entry.message)].some(
+      (item) => item.attachments.length > extractIncomingAttachments(item.attachments).length,
+    )
+    const renderedLines = [
+      ...priorMessages.map((item) => [
+        this.renderInbound(owner, item) ?? this.renderBacklogMessage(owner, item),
+        ...formatSavedAttachmentLines(extractIncomingAttachments(item.attachments)),
+      ]),
+      ...entries.map((entry) => [
+        this.renderInbound(owner, entry.message) ?? this.renderBacklogMessage(owner, entry.message),
+        ...formatSavedAttachmentLines(extractIncomingAttachments(entry.message.attachments)),
+      ]),
+    ].flat()
+    const combinedLength = renderedLines.join('\n').length
+    const totalCount = priorMessages.length + entries.length
+    const fitsInline =
+      totalCount <= this.immediateBacklogMaxCount &&
+      this.immediateBacklogMaxChars > 0 &&
+      combinedLength <= this.immediateBacklogMaxChars &&
+      priorAttachments.length + batchAttachments.length <= this.immediateBacklogMaxAttachments &&
+      !hasOpaqueAttachment
+    const channelName = last.channel_label || channel
+    const lines = fitsInline
+      ? [...this.announcementLines(owner, channel, access), ...renderedLines]
+      : [
+          tr(
             hasReadSyntax
-              ? tr('attention.digest.footer_short')
-              : tr('attention.digest.footer', { channel_key: channel }),
-          ]),
-    ]
+              ? 'attention.immediate.unread_notice_short'
+              : 'attention.immediate.unread_notice',
+            {
+              channel: channelName,
+              count: totalCount,
+              channel_key: channel,
+            },
+          ),
+        ]
     target.inbox.push(
       {
         participant_id: 'attention:digest',
@@ -1481,20 +1501,18 @@ export class AttentionRouter {
           message_ids: entries.map((entry) => entry.message.message_id),
           mailbox_seqs: entries.map((entry) => entry.message.seq),
           attention_route: 'digest',
-          ...(priorBeforeDigest.count > 0
-            ? { deferred_backlog_count: priorBeforeDigest.count }
-            : {}),
+          inlined: fitsInline,
+          ...(fitsInline ? {} : { deferred_backlog_count: totalCount }),
         },
       },
       { wake: options.wake ?? true },
     )
-    if (priorBeforeDigest.count === 0) {
+    if (fitsInline) {
       this.mailbox.markRead(owner, channel, last.seq)
-      void this.notifyDeliveredRead(
-        owner,
-        channel,
-        entries.map((entry) => entry.message),
-      )
+      void this.notifyDeliveredRead(owner, channel, [
+        ...priorMessages,
+        ...entries.map((entry) => entry.message),
+      ])
     }
     this.reconcileChannelAfterRead(owner, channel)
     for (const entry of entries) {
