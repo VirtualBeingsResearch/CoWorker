@@ -33,6 +33,15 @@ test('Admin Plugins page copy and IM disabled fallback have English catalog cove
     '不可启用',
     '外部本地插件安全边界',
     '确认停用插件 {{name}}？',
+    '搜索插件名称、ID 或描述',
+    '停用将级联 {{count}} 个插件',
+    '没有匹配的插件',
+    '调整搜索词或状态筛选后重试。',
+    '消息信道',
+    '网络接入',
+    '消息与协作',
+    '领域工具',
+    '其他扩展',
     'IM 插件未启用或暂不可用',
     'builtin:im 插件当前未启用，可前往设置中的插件管理重新启用。',
     '该面板所属插件 {{id}} 当前未启用，相关信道与管理接口已停用。',
@@ -393,15 +402,23 @@ test(
       await page.locator('.channel-status-card').filter({ hasText: '微信 Claw' }).waitFor()
 
       // 2. Disable both plugins from ?section=plugins and verify live UI updates without reload.
+      // Cards are grouped by category, so target each card instead of relying on list order.
+      const disableFromCard = async (name) => {
+        await page
+          .locator('.plugin-card')
+          .filter({ hasText: name })
+          .getByRole('button', { name: '停用' })
+          .click()
+      }
       await page.goto('http://hub-plugins.test/admin?section=plugins')
       await page.getByText('Coworker IM').waitFor()
-      await page.getByRole('button', { name: '停用' }).first().click()
+      await disableFromCard('Coworker IM')
       await page.getByText('已停用插件 builtin:im').waitFor()
 
-      await page.getByRole('button', { name: '停用' }).first().click()
+      await disableFromCard('Weixin Claw Channel')
       await page.getByText('已停用插件 builtin:channel-weixin').waitFor()
 
-      await page.getByRole('button', { name: '停用' }).first().click()
+      await disableFromCard('Web Search Tools')
       await page.getByText('已停用插件 builtin:tool-web-search').waitFor()
 
       // Navigate back to Hub overview via back button (in-app navigation, no page reload)
@@ -438,7 +455,11 @@ test(
       // 3. Re-enable builtin:im -> 协作网络 returns immediately in sidebar.
       await page.getByRole('button', { name: '前往插件管理' }).click()
       await page.getByText('Coworker IM').waitFor()
-      await page.getByRole('button', { name: '启用' }).first().click()
+      await page
+        .locator('.plugin-card')
+        .filter({ hasText: 'Coworker IM' })
+        .getByRole('button', { name: '启用' })
+        .click()
       await page.getByText('已启用插件 builtin:im').waitFor()
       await page.locator('.admin-back-link').click()
       await sidebar.getByText('协作网络', { exact: true }).waitFor()
