@@ -19,14 +19,14 @@ export {
   type ImAdminRoutesDeps,
 } from './imAdminRoutes.js'
 export {
-  ASSEMBLY_PLUGIN_ID,
   DEFAULT_ADMIN_RESERVED_PREFIXES,
   DEFAULT_PUBLIC_RESERVED_PREFIXES,
+  SERVER_PROVIDER_PLUGIN_ID,
   ServerPluginDispatchers,
-  createRuntimeAssemblyPlugin,
+  createServerProvider,
   resolvePromptInstructions,
-  type CoreAssemblyPluginOptions,
   type ServerPluginDispatchersOptions,
+  type ServerProviderOptions,
 } from './serverRuntimeDispatchers.js'
 export { PluginHttpDispatcher } from './dispatchers/httpDispatcher.js'
 export { PluginUpgradeDispatcher } from './dispatchers/upgradeDispatcher.js'

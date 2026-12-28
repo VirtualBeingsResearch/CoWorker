@@ -1,28 +1,30 @@
 import {
+  PLUGIN_API_VERSION,
   defineExtensionPoint,
   defineServiceToken,
+  type CoworkerPlugin,
   type Dispose,
   type PluginHostContext,
 } from '@coworker/plugin-sdk'
 import type { AttentionControl } from './attention/control.js'
 import type { MailboxStore } from './attention/mailbox.js'
 import type { AttentionRouter } from './attention/router.js'
+import { coworkerVersion } from './runtime/version.js'
 import type { CommunicateDispatchRequest, ConnectionSummary } from './tools/communicateTools.js'
-import type { Tool } from './tools/registry.js'
+import type { Tool, ToolRegistry } from './tools/registry.js'
 
 /**
  * Declarative contribution to the `[CHANNELS]` capability instructions block
  * assembled by `SystemPromptBuilder` for the main line and sprites.
  *
- * Contributions require a non-empty stable `key` and are sorted
- * deterministically by `priority` (descending, default 0), then `pluginId`,
- * then `key` (ascending code-point order) so prompt-cache prefixes stay stable.
+ * Contributions require a non-empty stable `key` (passed via `contribute()`
+ * options) and are sorted deterministically by `options.priority` (descending,
+ * default 0), then `pluginId`, then `key` (ascending code-point order) so
+ * prompt-cache prefixes stay stable.
  */
 export interface PromptInstructionContribution {
-  /** Stable identifier used for deterministic tie-breaking and diagnostics. */
+  /** Stable identifier used for diagnostics and validation. */
   readonly id: string
-  /** Higher priority appears earlier in the assembled instructions block (default 0). */
-  readonly priority?: number
   /**
    * Produces one or more instruction blocks (or `null`/`undefined`/empty string
    * to omit). Invoked inside the active prompt locale.
@@ -60,17 +62,39 @@ export const TOOL_SERVICE = defineServiceToken<ToolService>('core:tools')
 export const COMMUNICATE_SERVICE = defineServiceToken<CommunicateService>('core:communicate')
 export const ATTENTION_SERVICE = defineServiceToken<AttentionService>('core:attention')
 
+export const CORE_PROVIDER_PLUGIN_ID = 'builtin:core-provider'
+
 export interface CoreServicesProviderDeps {
+  readonly toolRegistry?: ToolRegistry
   readonly tools?: ToolService
   readonly communicate?: CommunicateService
   readonly attention?: AttentionService
 }
 
+export interface CoreProviderOptions extends CoreServicesProviderDeps {
+  readonly version?: string
+}
+
+function resolveToolService(deps: CoreServicesProviderDeps): ToolService | undefined {
+  if (deps.tools) return deps.tools
+  if (!deps.toolRegistry) return undefined
+  const registry = deps.toolRegistry
+  return {
+    register: (items) => {
+      const names = items.map((tool) => tool.definition.name)
+      registry.registerMany(items)
+      return () => {
+        registry.unregister(names)
+      }
+    },
+  }
+}
+
 /**
  * Registers Core-owned extension points (`core:prompt.instructions` with
  * required stable key) and caller-bound Core services (`core:tools`,
- * `core:communicate`, `core:attention`) so registrations are attributed to and
- * automatically revoked with the calling plugin.
+ * `core:communicate`, `core:attention`) so registrations happen inside
+ * `callerCtx.effect()` and are automatically revoked with the calling plugin.
  */
 export function provideCoreServices(
   ctx: PluginHostContext,
@@ -87,26 +111,25 @@ export function provideCoreServices(
         typeof item.resolve === 'function',
       ),
   })
-  if (deps.tools) {
-    const tools = deps.tools
+  const tools = resolveToolService(deps)
+  if (tools) {
     ctx.services.provideBound(TOOL_SERVICE, (callerCtx) => ({
-      register: (items) => {
-        const dispose = tools.register(items)
-        return callerCtx.effect(
-          () => dispose,
+      register: (items) =>
+        callerCtx.effect(
+          () => tools.register(items),
           `tools:${items.map((t) => t.definition.name).join(',')}`,
-        )
-      },
+        ),
     }))
     provided.push(TOOL_SERVICE.id)
   }
   if (deps.communicate) {
     const communicate = deps.communicate
     ctx.services.provideBound(COMMUNICATE_SERVICE, (callerCtx) => ({
-      registerDestination: (provider) => {
-        const dispose = communicate.registerDestination(provider)
-        return callerCtx.effect(() => dispose, `communicate:${provider.id}`)
-      },
+      registerDestination: (provider) =>
+        callerCtx.effect(
+          () => communicate.registerDestination(provider),
+          `communicate:${provider.id}`,
+        ),
     }))
     provided.push(COMMUNICATE_SERVICE.id)
   }
@@ -115,6 +138,35 @@ export function provideCoreServices(
     provided.push(ATTENTION_SERVICE.id)
   }
   return provided
+}
+
+/**
+ * Core-owned built-in provider plugin exposing `core:prompt.instructions` and
+ * caller-bound Core domain services.
+ */
+export function createCoreProvider(options: CoreProviderOptions = {}): CoworkerPlugin {
+  const providesServices: string[] = []
+  if (options.tools || options.toolRegistry) providesServices.push(TOOL_SERVICE.id)
+  if (options.communicate) providesServices.push(COMMUNICATE_SERVICE.id)
+  if (options.attention) providesServices.push(ATTENTION_SERVICE.id)
+
+  return {
+    manifest: {
+      id: CORE_PROVIDER_PLUGIN_ID,
+      version: options.version ?? coworkerVersion(),
+      apiVersion: PLUGIN_API_VERSION,
+      trustTier: 'builtin',
+      displayName: 'CoWorker Core Services',
+      description: 'Provides Core tool, communication destination, attention, and prompt contracts',
+      providesServices,
+      definesExtensionPoints: [PROMPT_INSTRUCTIONS_EXTENSION_POINT.id],
+      defaultEnabled: true,
+      critical: true,
+    },
+    apply(ctx) {
+      provideCoreServices(ctx, options)
+    },
+  }
 }
 
 export function registerTools(ctx: PluginHostContext, tools: readonly Tool[]): Dispose {

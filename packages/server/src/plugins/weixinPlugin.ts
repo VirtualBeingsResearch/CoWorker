@@ -35,7 +35,7 @@ export function createWeixinPlugin(options: WeixinPluginOptions): CoworkerPlugin
       providesServices: [WEIXIN_MANAGER_SERVICE.id],
       defaultEnabled: true,
     },
-    apply(ctx) {
+    async apply(ctx) {
       const channels = ctx.services.require(CHANNEL_SERVICE)
       const live = options.getConfig?.() ?? options
       const manager = new WeixinChannelManager({
@@ -48,10 +48,7 @@ export function createWeixinPlugin(options: WeixinPluginOptions): CoworkerPlugin
         uploadTimeoutSeconds: live.uploadTimeoutSeconds,
       })
 
-      ctx.effect(
-        () => channels.register(manager, { management: manager }),
-        `channel:${manager.name}`,
-      )
+      await channels.register(manager, { management: manager })
       ctx.services.provide(WEIXIN_MANAGER_SERVICE, manager)
     },
   }

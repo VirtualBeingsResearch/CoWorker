@@ -547,7 +547,40 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     expect(failHot.applied).toBe(false)
     expect(readLiveConfig?.().mode).toBe('v2')
 
-    // 4. Concurrent async validation supersedes slow earlier request.
+    // 4. Concurrent async validation supersedes slow earlier request (and aborts superseded handler signal).
+    let abortedSlowHandler = false
+    const slowHandlerGate = createDeferred<void>()
+    const hostAbort = createHost()
+    hostAbort.register<{ step: string }>(
+      makePlugin(
+        'builtin:cfg-abort-signal',
+        (ctx) => {
+          ctx.config.onUpdate(async (next, _prev, controls) => {
+            if (next.step === 'slow') {
+              controls.signal.addEventListener(
+                'abort',
+                () => {
+                  abortedSlowHandler = true
+                },
+                { once: true },
+              )
+              await slowHandlerGate.promise
+            }
+          })
+        },
+        {},
+        { initialConfig: { step: 'init' } },
+      ),
+    )
+    await hostAbort.start()
+    const slowInPlace = hostAbort.updateConfig('builtin:cfg-abort-signal', { step: 'slow' })
+    await delay(10)
+    const fastInPlace = hostAbort.updateConfig('builtin:cfg-abort-signal', { step: 'fast' })
+    slowHandlerGate.resolve()
+    await Promise.all([slowInPlace, fastInPlace])
+    expect(abortedSlowHandler).toBe(true)
+    await hostAbort.shutdown()
+
     const pSlow = host.updateConfig('builtin:cfg-live', {
       mode: 'slow-old',
       port: 3000,
@@ -1105,10 +1138,11 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     expect(stops[stops.length - 1]).toBe('a')
     expect(stops.filter((x) => x === 'a')).toHaveLength(1)
 
-    // Circular dependency check
+    // Circular dependency diagnosis & warning
     const cyc1 = defineServiceToken<string>('demo:cyc-1')
     const cyc2 = defineServiceToken<string>('demo:cyc-2')
-    const cycHost = createHost()
+    const { logger: cycLogger, warnings: cycWarnings } = silentLogger()
+    const cycHost = createHost({ logger: cycLogger })
     cycHost.register(
       makePlugin('builtin:cyc-a', () => undefined, {
         requires: [cyc2.id],
@@ -1121,9 +1155,13 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
         providesServices: [cyc2.id],
       }),
     )
+    expect(cycHost.diagnoseCircularDependencies()).toEqual([
+      ['builtin:cyc-a', 'builtin:cyc-b', 'builtin:cyc-a'],
+    ])
     await cycHost.start()
     expect(cycHost.getStatus('builtin:cyc-a')?.state).toBe('waiting_deps')
     expect(cycHost.getStatus('builtin:cyc-b')?.state).toBe('waiting_deps')
+    expect(cycWarnings.some((w) => w.includes('Circular plugin dependency detected'))).toBe(true)
     await cycHost.shutdown()
 
     // Critical plugin failure aborts startup
@@ -1183,6 +1221,302 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     expect(host.extensionPoints.listEntries(promptExt).map((e) => e.key)).toEqual(['a', 'b', 'c'])
     await host.disable('builtin:prompt-contrib')
     expect(host.extensionPoints.list(promptExt)).toEqual([])
+    await host.shutdown()
+  })
+
+  it('applies config updated while disabled on enable() and adopts fixed config after restart failure', async () => {
+    interface Cfg {
+      v: number
+      crash?: boolean
+    }
+    const seen: Cfg[] = []
+    const host = createHost()
+    host.register<Cfg>(
+      makePlugin(
+        'builtin:cfg-recovery',
+        (ctx) => {
+          const cfg = ctx.config.get()
+          seen.push(cfg)
+          if (cfg.crash) throw new Error('boom')
+          ctx.config.onUpdate(async (next, prev, controls) => {
+            if (next.v !== prev.v) await controls.requestRestart()
+          })
+        },
+        {},
+        { initialConfig: { v: 1 } as Cfg },
+      ),
+    )
+
+    await host.start()
+    expect(seen).toEqual([{ v: 1 }])
+
+    // 1. Update while disabled -> enable() MUST launch with the new valid config { v: 2 }!
+    await host.disable('builtin:cfg-recovery')
+    const disabledPatch = await host.updateConfig('builtin:cfg-recovery', { v: 2 })
+    expect(disabledPatch.status).toBe('pending_enable')
+    const reEnabled = await host.enable('builtin:cfg-recovery')
+    expect(reEnabled.state).toBe('active')
+    expect(seen[seen.length - 1]).toEqual({ v: 2 })
+    expect(reEnabled.appliedConfig).toEqual({ v: 2 })
+
+    // 2. Restart fails -> user supplies fixed config { v: 3 } -> plugin recovers with { v: 3 } and reload keeps { v: 3 }!
+    const failPatch = await host.updateConfig('builtin:cfg-recovery', { v: 99, crash: true })
+    expect(failPatch.status).toBe('apply_failed')
+    expect(host.getStatus('builtin:cfg-recovery')?.state).toBe('failed')
+
+    const fixPatch = await host.updateConfig('builtin:cfg-recovery', { v: 3 })
+    expect(fixPatch.accepted).toBe(true)
+    const afterReload = await host.reload('builtin:cfg-recovery')
+    expect(afterReload.state).toBe('active')
+    expect(seen[seen.length - 1]).toEqual({ v: 3 })
+    expect(afterReload.appliedConfig).toEqual({ v: 3 })
+
+    await host.shutdown()
+  })
+
+  it('enforces startupTimeoutMs on config-triggered restart and blocks late registrations when inject() was called', async () => {
+    const depSvc = defineServiceToken<string>('demo:timeout-dep')
+    const lateSvc = defineServiceToken<string>('demo:timeout-late-svc')
+    const restartGate = createDeferred<void>()
+    const injectHangGate = createDeferred<void>()
+    const asyncEffectGate = createDeferred<void>()
+    let lateIsLive = true
+    let lateProvideThrew = false
+    let lateAsyncEffectCleaned = false
+
+    const host = createHost({ startupTimeoutMs: 40, effectTimeoutMs: 60 })
+    host.register(
+      makePlugin(
+        'builtin:timeout-dep',
+        (ctx) => {
+          ctx.services.provide(depSvc, 'ok')
+        },
+        { providesServices: [depSvc.id] },
+      ),
+    )
+    interface HangCfg {
+      port: number
+      hang?: boolean
+    }
+    host.register<HangCfg>(
+      makePlugin<HangCfg>(
+        'builtin:cfg-restart-hang',
+        async (ctx) => {
+          const cfg = ctx.config.get()
+          if (cfg.hang) await restartGate.promise
+          ctx.config.onUpdate(async (next, prev, controls) => {
+            if (next.port !== prev.port) await controls.requestRestart()
+          })
+        },
+        {},
+        { initialConfig: { port: 3000 } as HangCfg },
+      ),
+    )
+    host.register(
+      makePlugin(
+        'builtin:inject-then-hang',
+        async (ctx) => {
+          ctx.services.inject([depSvc], () => undefined)
+          ctx.effect(async () => {
+            await asyncEffectGate.promise
+            return () => {
+              lateAsyncEffectCleaned = true
+            }
+          }, 'late-async-effect')
+          await injectHangGate.promise
+          lateIsLive = ctx.isLive()
+          try {
+            ctx.services.provide(lateSvc, 'RESURRECTED')
+          } catch {
+            lateProvideThrew = true
+          }
+        },
+        { requires: [depSvc.id] },
+      ),
+    )
+
+    await host.start()
+    expect(host.getStatus('builtin:inject-then-hang')?.state).toBe('failed')
+    injectHangGate.resolve()
+    asyncEffectGate.resolve()
+    await delay(25)
+    expect(lateIsLive).toBe(false)
+    expect(lateProvideThrew).toBe(true)
+    expect(lateAsyncEffectCleaned).toBe(true)
+    expect(host.getStatus('builtin:inject-then-hang')?.appliedConfig).toBeUndefined()
+
+    // Config-triggered restart hang MUST time out instead of hanging indefinitely.
+    const restartResult = await Promise.race([
+      host.updateConfig('builtin:cfg-restart-hang', { port: 4000, hang: true }),
+      delay(300).then(() => null),
+    ])
+    expect(restartResult).not.toBeNull()
+    expect(restartResult?.status).toBe('apply_failed')
+    expect(host.getStatus('builtin:cfg-restart-hang')?.state).toBe('failed')
+    restartGate.resolve()
+    await delay(20)
+    await host.shutdown()
+  })
+
+  it('rejects stale provideBound handles after provider disable or mid-run revoke', async () => {
+    const svc = defineServiceToken<{ ping(tag: string): string }>('demo:bound-liveness')
+    const calls: string[] = []
+    let revokeService: (() => void | Promise<void>) | undefined
+    let cachedHandle: { ping(tag: string): string } | undefined
+
+    const host = createHost()
+    host.register(
+      makePlugin(
+        'builtin:bound-prov',
+        (ctx) => {
+          revokeService = ctx.services.provideBound(svc, (callerCtx) => ({
+            ping(tag) {
+              calls.push(`${callerCtx.pluginId}:${tag}`)
+              return tag
+            },
+          }))
+        },
+        { providesServices: [svc.id] },
+      ),
+    )
+    host.register(
+      makePlugin(
+        'builtin:bound-cons',
+        (ctx) => {
+          cachedHandle = ctx.services.get(svc)
+        },
+        { defaultEnabled: false },
+      ),
+    )
+
+    await host.start()
+    await host.enable('builtin:bound-cons')
+    expect(cachedHandle?.ping('ok')).toBe('ok')
+
+    // Mid-run revoke invalidates previously obtained handle.
+    await revokeService?.()
+    expect(() => cachedHandle?.ping('after-revoke')).toThrow(/no longer active/)
+    expect(calls).toEqual(['builtin:bound-cons:ok'])
+
+    // Re-reload provider, re-obtain handle, then disable provider -> handle must reject.
+    await host.reload('builtin:bound-prov')
+    await host.reload('builtin:bound-cons')
+    expect(cachedHandle?.ping('ok2')).toBe('ok2')
+    await host.disable('builtin:bound-prov')
+    expect(() => cachedHandle?.ping('after-disable')).toThrow(/no longer active/)
+    expect(calls).toEqual(['builtin:bound-cons:ok', 'builtin:bound-cons:ok2'])
+    await host.shutdown()
+  })
+
+  it('does not pollute disabledIds with defaultEnabled=false plugins, rolls back partial apply, bounds hung effect cleanup, and supports nested sub-plugin lifecycle', async () => {
+    const persistedDisabled: string[][] = []
+    const parentSvc = defineServiceToken<string>('demo:nested-parent-svc')
+    const ev = defineEventToken<string>('demo:partial-ev')
+    const ext = defineExtensionPoint<string>('demo:partial-ext')
+    const hungCleanupGate = createDeferred<void>()
+    let parentStarts = 0
+    let childStarts = 0
+    let childLastCfg: Record<string, unknown> | undefined
+    let evCount = 0
+    let partialEffectCleaned = false
+    let partialSubCleaned = false
+
+    const host = createHost({
+      effectTimeoutMs: 40,
+      onDisabledChange: (ids) => {
+        persistedDisabled.push(ids)
+      },
+    })
+    host.register(makePlugin('builtin:opt-off', () => undefined, { defaultEnabled: false }))
+    host.register(makePlugin('builtin:toggle-me', () => undefined))
+    host.register(
+      makePlugin(
+        'builtin:nested-parent',
+        async (ctx) => {
+          parentStarts += 1
+          ctx.services.provide(parentSvc, 'from-parent')
+          await ctx.plugins.mount(
+            makePlugin(
+              'builtin:nested-parent/child',
+              (childCtx) => {
+                childStarts += 1
+                childLastCfg = childCtx.config.get()
+                expect(childCtx.services.require(parentSvc)).toBe('from-parent')
+              },
+              { requires: [parentSvc.id] },
+              { initialConfig: { label: 'init' } },
+            ),
+          )
+        },
+        { providesServices: [parentSvc.id] },
+      ),
+    )
+    host.register(
+      makePlugin('builtin:partial-rollback', async (ctx) => {
+        ctx.effect(() => () => {
+          partialEffectCleaned = true
+        })
+        ctx.events.on(ev, () => {
+          evCount += 1
+        })
+        ctx.extensionPoints.contribute(ext, 'orphan', { key: 'k' })
+        await ctx.plugins.mount(
+          makePlugin('builtin:partial-rollback/sub', () => () => {
+            partialSubCleaned = true
+          }),
+        )
+        throw new Error('halfway failure')
+      }),
+    )
+    host.register(
+      makePlugin('builtin:hung-effect', (ctx) => {
+        ctx.effect(
+          () => async () => {
+            await hungCleanupGate.promise
+          },
+          'stuck-effect-cleanup',
+        )
+      }),
+    )
+
+    await host.start()
+    expect(host.getStatus('builtin:opt-off')?.state).toBe('disabled')
+    await host.disable('builtin:toggle-me')
+    expect(persistedDisabled).toEqual([['builtin:toggle-me']])
+
+    // Partial apply rollback left zero leaks.
+    expect(host.getStatus('builtin:partial-rollback')?.state).toBe('failed')
+    expect(partialEffectCleaned).toBe(true)
+    expect(partialSubCleaned).toBe(true)
+    expect(host.getStatus('builtin:partial-rollback/sub')).toBeUndefined()
+    host.events.emit(ev, 'ping')
+    expect(evCount).toBe(0)
+    expect(host.extensionPoints.snapshot().pending).toEqual([])
+
+    // Nested sub-plugin independent toggle, config persistence across parent reload, and cascade disable.
+    expect(parentStarts).toBe(1)
+    expect(childStarts).toBe(1)
+    await host.updateConfig('builtin:nested-parent/child', { label: 'updated' })
+    await host.disable('builtin:nested-parent/child')
+    expect(parentStarts).toBe(1)
+    expect(host.getStatus('builtin:nested-parent')?.state).toBe('active')
+    await host.enable('builtin:nested-parent/child')
+    expect(parentStarts).toBe(1)
+    expect(childStarts).toBe(2)
+    expect(childLastCfg).toEqual({ label: 'updated' })
+    await host.reload('builtin:nested-parent')
+    expect(childStarts).toBe(3)
+    expect(childLastCfg).toEqual({ label: 'updated' })
+    await host.disable('builtin:nested-parent')
+    expect(host.getStatus('builtin:nested-parent/child')).toBeUndefined()
+
+    // Hung effect cleanup bounded by effectTimeoutMs.
+    await host.disable('builtin:hung-effect')
+    const report = host.getLastTeardownReport('builtin:hung-effect')
+    expect(
+      report?.errors.some((e) => e.includes('stuck-effect-cleanup') && e.includes('timed out')),
+    ).toBe(true)
+    hungCleanupGate.resolve()
     await host.shutdown()
   })
 })

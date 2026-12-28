@@ -1,16 +1,4 @@
-import { CHANNEL_SERVICE, provideChannelService, type ChannelService } from '@coworker/channels'
-import {
-  ATTENTION_SERVICE,
-  COMMUNICATE_SERVICE,
-  PROMPT_INSTRUCTIONS_EXTENSION_POINT,
-  TOOL_SERVICE,
-  coworkerVersion,
-  provideCoreServices,
-  type AttentionService,
-  type CommunicateService,
-  type ToolService,
-} from '@coworker/core'
-import { I18N_SERVICE, provideI18nService, type I18nService } from '@coworker/i18n'
+import { PROMPT_INSTRUCTIONS_EXTENSION_POINT, coworkerVersion } from '@coworker/core'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { PLUGIN_API_VERSION, type CoworkerPlugin, type PluginLogger } from '@coworker/plugin-sdk'
 import {
@@ -140,80 +128,62 @@ export function resolvePromptInstructions(
   return resolved
 }
 
-export interface CoreAssemblyPluginOptions {
+export interface ServerProviderOptions {
   readonly dispatchers: ServerPluginDispatchers
   readonly serverInfo: ServerRuntimeInfo
-  readonly tools?: ToolService
-  readonly communicate?: CommunicateService
-  readonly attention?: AttentionService
-  readonly channels?: ChannelService
-  readonly i18n?: I18nService
 }
 
-export const ASSEMBLY_PLUGIN_ID = 'builtin:runtime-assembly'
+export const SERVER_PROVIDER_PLUGIN_ID = 'builtin:server-provider'
 
 /**
- * Thin assembly plugin composing Server-owned caller-bound route services with
- * Core-, Channels-, and I18n-owned provider helpers.
+ * Server-owned built-in provider plugin exposing caller-bound HTTP, Admin HTTP,
+ * WebSocket Upgrade, and runtime metadata services.
+ *
+ * Route registration executes inside `callerCtx.effect(...)` so inactive caller
+ * contexts are rejected before any dispatcher mutation occurs.
  */
-export function createRuntimeAssemblyPlugin(options: CoreAssemblyPluginOptions): CoworkerPlugin {
-  const providesServices: string[] = [
-    SERVER_RUNTIME_INFO_SERVICE.id,
-    PUBLIC_HTTP_SERVICE.id,
-    ADMIN_HTTP_SERVICE.id,
-    UPGRADE_ROUTE_SERVICE.id,
-  ]
-  if (options.tools) providesServices.push(TOOL_SERVICE.id)
-  if (options.communicate) providesServices.push(COMMUNICATE_SERVICE.id)
-  if (options.attention) providesServices.push(ATTENTION_SERVICE.id)
-  if (options.channels) providesServices.push(CHANNEL_SERVICE.id)
-  if (options.i18n) providesServices.push(I18N_SERVICE.id)
-
+export function createServerProvider(options: ServerProviderOptions): CoworkerPlugin {
   return {
     manifest: {
-      id: ASSEMBLY_PLUGIN_ID,
+      id: SERVER_PROVIDER_PLUGIN_ID,
       version: coworkerVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
-      displayName: 'CoWorker Runtime Services',
+      displayName: 'CoWorker Server Services',
       description:
-        'Assembles Core, Channels, I18n, and Server domain service contracts for plugins',
-      providesServices,
-      definesExtensionPoints: [PROMPT_INSTRUCTIONS_EXTENSION_POINT.id],
+        'Provides caller-bound Server HTTP, Admin HTTP, Upgrade, and runtime info services',
+      providesServices: [
+        SERVER_RUNTIME_INFO_SERVICE.id,
+        PUBLIC_HTTP_SERVICE.id,
+        ADMIN_HTTP_SERVICE.id,
+        UPGRADE_ROUTE_SERVICE.id,
+      ],
       defaultEnabled: true,
       critical: true,
     },
     apply(ctx) {
-      // Server owns HTTP, Admin HTTP, Upgrade, and runtime metadata services.
-      // Every route registry uses provideBound so ownership & teardown belong to the caller plugin!
       ctx.services.provide(SERVER_RUNTIME_INFO_SERVICE, options.serverInfo)
       ctx.services.provideBound(PUBLIC_HTTP_SERVICE, (callerCtx) => ({
-        registerRoute: (route) => {
-          const dispose = options.dispatchers.publicHttp.register(callerCtx.pluginId, route)
-          return callerCtx.effect(() => dispose, `http:${route.method}:${route.path}`)
-        },
+        registerRoute: (route) =>
+          callerCtx.effect(
+            () => options.dispatchers.publicHttp.register(callerCtx.pluginId, route),
+            `http:${route.method}:${route.path}`,
+          ),
       }))
       ctx.services.provideBound(ADMIN_HTTP_SERVICE, (callerCtx) => ({
-        registerRoute: (route) => {
-          const dispose = options.dispatchers.adminHttp.register(callerCtx.pluginId, route)
-          return callerCtx.effect(() => dispose, `admin:${route.method}:${route.path}`)
-        },
+        registerRoute: (route) =>
+          callerCtx.effect(
+            () => options.dispatchers.adminHttp.register(callerCtx.pluginId, route),
+            `admin:${route.method}:${route.path}`,
+          ),
       }))
       ctx.services.provideBound(UPGRADE_ROUTE_SERVICE, (callerCtx) => ({
-        registerUpgrade: (route) => {
-          const dispose = options.dispatchers.upgrades.register(callerCtx.pluginId, route)
-          return callerCtx.effect(() => dispose, `upgrade:${route.pathPrefix}`)
-        },
+        registerUpgrade: (route) =>
+          callerCtx.effect(
+            () => options.dispatchers.upgrades.register(callerCtx.pluginId, route),
+            `upgrade:${route.pathPrefix}`,
+          ),
       }))
-
-      // Delegate Core, Channels, and I18n provider registration back to their owning packages.
-      provideCoreServices(ctx, {
-        ...(options.tools ? { tools: options.tools } : {}),
-        ...(options.communicate ? { communicate: options.communicate } : {}),
-        ...(options.attention ? { attention: options.attention } : {}),
-      })
-      if (options.channels) provideChannelService(ctx, options.channels)
-      if (options.i18n) provideI18nService(ctx, options.i18n)
     },
   }
 }

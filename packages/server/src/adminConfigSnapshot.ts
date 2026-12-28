@@ -831,6 +831,7 @@ export interface AdminConfigHotHooks {
     pluginId: string,
     next: Record<string, unknown>,
   ) => Promise<ConfigApplyResult | void> | ConfigApplyResult | void
+  pluginSecretDescriptors?: ReadonlyArray<{ pluginId: string; relPath: string }>
   onRestartReasons?: (reasons: string[]) => void
   /** Whether an earlier patch is still waiting for a restart. */
   pendingRestart?: boolean
@@ -901,7 +902,11 @@ function isHotPath(p: string): boolean {
   )
 }
 
-function sanitizeIncomingChanges(rawChanges: JsonObject, currentOverrides: JsonObject): JsonObject {
+function sanitizeIncomingChanges(
+  rawChanges: JsonObject,
+  currentOverrides: JsonObject,
+  pluginSecretDescriptors?: ReadonlyArray<{ pluginId: string; relPath: string }>,
+): JsonObject {
   const safeChanges = deepClone(rawChanges)
 
   // Strip empty masked values on top-level secrets so inherited or stored secrets aren't wiped
@@ -993,6 +998,35 @@ function sanitizeIncomingChanges(rawChanges: JsonObject, currentOverrides: JsonO
     }
   }
 
+  // Plugin-declared secretConfigPaths: strip masked empty strings and preserve
+  // override-owned secrets so editing sibling fields never wipes stored credentials.
+  if (pluginSecretDescriptors && pluginSecretDescriptors.length > 0) {
+    const changedPlugins = isRecord(safeChanges['plugins']) ? safeChanges['plugins'] : undefined
+    const changedPluginConfigs =
+      changedPlugins && isRecord(changedPlugins['config']) ? changedPlugins['config'] : undefined
+    const prevPlugins = isRecord(currentOverrides['plugins'])
+      ? currentOverrides['plugins']
+      : undefined
+    const prevPluginConfigs =
+      prevPlugins && isRecord(prevPlugins['config']) ? prevPlugins['config'] : undefined
+    if (changedPluginConfigs) {
+      for (const { pluginId, relPath } of pluginSecretDescriptors) {
+        const incomingPluginCfg = changedPluginConfigs[pluginId]
+        if (!isRecord(incomingPluginCfg)) continue
+        const incomingVal = getPath(incomingPluginCfg, relPath)
+        if (incomingVal === '' || incomingVal === null) {
+          const prevPluginCfg = prevPluginConfigs?.[pluginId]
+          const prevVal = isRecord(prevPluginCfg) ? getPath(prevPluginCfg, relPath) : undefined
+          if (typeof prevVal === 'string' && prevVal.trim()) {
+            setPath(incomingPluginCfg, relPath, prevVal)
+          } else {
+            deletePath(incomingPluginCfg, relPath)
+          }
+        }
+      }
+    }
+  }
+
   return safeChanges
 }
 
@@ -1002,6 +1036,7 @@ interface AdminConfigPatchResult {
   pending_restart: boolean
   applied_now: string[]
   requires_restart: string[]
+  plugin_results?: Record<string, ConfigApplyResult>
 }
 
 /**
@@ -1108,7 +1143,7 @@ export async function prepareAdminConfigPatch(
     }
   }
 
-  const safeChanges = sanitizeIncomingChanges(rawChanges, current)
+  const safeChanges = sanitizeIncomingChanges(rawChanges, current, hooks.pluginSecretDescriptors)
   let next = deepClone(current)
   for (const clearPath of clearOverrides) {
     deletePath(next, clearPath)
@@ -1576,20 +1611,31 @@ async function patchAdminConfig(
     const prevPluginConfigs = isRecord(prevPlugins['config']) ? prevPlugins['config'] : {}
     const desiredPlugins = isRecord(desiredEffective['plugins']) ? desiredEffective['plugins'] : {}
     const pluginConfigs = isRecord(desiredPlugins['config']) ? desiredPlugins['config'] : {}
-    let allAppliedNow = true
+    const candidateIds = new Set<string>([
+      ...Object.keys(prevPluginConfigs),
+      ...Object.keys(pluginConfigs),
+    ])
+    const changedPluginIds = [...candidateIds].filter(
+      (pluginId) => !deepEqual(prevPluginConfigs[pluginId], pluginConfigs[pluginId]),
+    )
+    let allAppliedNow = changedPluginIds.length > 0 && Boolean(hooks.onPluginConfigChange)
     if (hooks.onPluginConfigChange) {
-      const targetIds = new Set<string>([
-        ...Object.keys(prevPluginConfigs),
-        ...Object.keys(pluginConfigs),
-      ])
-      for (const pluginId of targetIds) {
+      for (const pluginId of changedPluginIds) {
         const cfg = pluginConfigs[pluginId]
         const res = await hooks.onPluginConfigChange(pluginId, isRecord(cfg) ? cfg : {})
-        if (res) {
-          pluginResults[pluginId] = res
-          if (!res.applied) {
-            allAppliedNow = false
-          }
+        if (!res) {
+          allAppliedNow = false
+          continue
+        }
+        if (!res.accepted) {
+          throw new AdminConfigError(
+            422,
+            res.reason ?? `Invalid configuration for plugin "${pluginId}"`,
+          )
+        }
+        pluginResults[pluginId] = res
+        if (!res.applied) {
+          allAppliedNow = false
         }
       }
     }
@@ -1606,12 +1652,25 @@ async function patchAdminConfig(
     throw new AdminConfigError(500, err instanceof Error ? err.message : String(err))
   }
 
+  const redactedOverrides = deepClone(sparse)
+  for (const { pluginId, relPath } of hooks.pluginSecretDescriptors ?? []) {
+    const pluginsSec = redactedOverrides['plugins']
+    if (!isRecord(pluginsSec)) continue
+    const cfgSec = pluginsSec['config']
+    if (!isRecord(cfgSec)) continue
+    const pluginCfg = cfgSec[pluginId]
+    if (!isRecord(pluginCfg)) continue
+    if (getPath(pluginCfg, relPath) !== undefined) {
+      setPath(pluginCfg, relPath, '')
+    }
+  }
+
   const requiresRestart = [...restartReasons].sort()
   hooks.onRestartReasons?.(requiresRestart)
 
   return {
     saved: true,
-    overrides: sparse,
+    overrides: redactedOverrides,
     pending_restart: requiresRestart.length > 0,
     applied_now: [...new Set(appliedNow)].sort(),
     requires_restart: requiresRestart,

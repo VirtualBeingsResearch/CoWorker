@@ -1,10 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { TOOL_SERVICE } from '@coworker/core'
-import { I18N_SERVICE, registerPluginCatalog, trPlugin, withLocale } from '@coworker/i18n'
+import { CHANNEL_SERVICE, createChannelProvider, type ChannelAdapter } from '@coworker/channels'
+import {
+  PROMPT_INSTRUCTIONS_EXTENSION_POINT,
+  SpriteSystemPromptBuilder,
+  SystemPromptBuilder,
+  TOOL_SERVICE,
+  createCoreProvider,
+  type ToolService,
+} from '@coworker/core'
+import { I18N_SERVICE, createI18nProvider, currentLocale, withLocale } from '@coworker/i18n'
 import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { CoworkerPluginHost } from '@coworker/plugin-host'
 import { ADMIN_HTTP_SERVICE, PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
-import { ServerPluginDispatchers, createRuntimeAssemblyPlugin } from '../src/plugins/index.js'
+import {
+  ServerPluginDispatchers,
+  createServerProvider,
+  resolvePromptInstructions,
+} from '../src/plugins/index.js'
 import { createHarness, mountApp } from './helpers/runtimeHarness.js'
 
 const ADMIN_TOKEN = 'plugin-admin-token'
@@ -20,26 +32,15 @@ describe('plugin admin API and dynamic HTTP routing', () => {
       workspaceRoot: harness.tmp,
     })
 
+    host.register(createCoreProvider({ toolRegistry: harness.runtime.tools }))
+    host.register(createI18nProvider())
     host.register(
-      createRuntimeAssemblyPlugin({
+      createServerProvider({
         dispatchers,
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
           publicEndpoints: () => [],
-        },
-        tools: {
-          register: (tools) => {
-            const names = tools.map((t) => t.definition.name)
-            harness.runtime.tools.registerMany(tools)
-            return () => {
-              harness.runtime.tools.unregister(names)
-            }
-          },
-        },
-        i18n: {
-          register: (ns, dicts) => registerPluginCatalog(ns, dicts),
-          t: (ns, key, params) => trPlugin(ns, key, params),
         },
       }),
     )
@@ -221,7 +222,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
       workspaceRoot: harness.tmp,
     })
     host.register(
-      createRuntimeAssemblyPlugin({
+      createServerProvider({
         dispatchers,
         serverInfo: {
           identityName: () => 'Test',
@@ -374,7 +375,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
       workspaceRoot: harness.tmp,
     })
     host.register(
-      createRuntimeAssemblyPlugin({
+      createServerProvider({
         dispatchers,
         serverInfo: {
           identityName: () => 'Test',
@@ -426,6 +427,429 @@ describe('plugin admin API and dynamic HTTP routing', () => {
       expect(dispatchers.adminHttp.size).toBe(0)
       expect((await app.request('/caller-owned/ping')).status).toBe(404)
     } finally {
+      await host.shutdown()
+      await harness.close()
+    }
+  })
+
+  it('prevents stale caller closures from leaking routes/tools and enforces PATCH /api/admin/config validation, scoping, and secret preservation', async () => {
+    const harness = await createHarness({ adminToken: ADMIN_TOKEN })
+    const dispatchers = new ServerPluginDispatchers()
+    const host = new CoworkerPluginHost({
+      dataDir: harness.tmp,
+      workspaceRoot: harness.tmp,
+    })
+
+    let stolenRegisterPublic:
+      ((route: { method: 'GET'; path: string; handler: () => Response }) => unknown) | undefined
+    let stolenRegisterTools: ToolService['register'] | undefined
+    let stolenRegisterChannel: ((adapter: ChannelAdapter) => unknown) | undefined
+    let pluginAUpdates = 0
+    let lastSecretCfg: Record<string, unknown> | undefined
+
+    host.register(createCoreProvider({ toolRegistry: harness.runtime.tools }))
+    host.register(createChannelProvider({ registry: harness.channels }))
+    host.register(createI18nProvider())
+    host.register(
+      createServerProvider({
+        dispatchers,
+        serverInfo: {
+          identityName: () => 'Test',
+          listActiveSpriteIds: () => [],
+          publicEndpoints: () => [],
+        },
+      }),
+    )
+
+    host.register({
+      manifest: {
+        id: 'builtin:stale-caller-guard',
+        version: '0.6.1',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'builtin',
+        displayName: 'Stale Caller Guard',
+        requires: [PUBLIC_HTTP_SERVICE.id, TOOL_SERVICE.id, CHANNEL_SERVICE.id],
+      },
+      apply(ctx) {
+        stolenRegisterPublic = ctx.services.require(PUBLIC_HTTP_SERVICE).registerRoute
+        stolenRegisterTools = ctx.services.require(TOOL_SERVICE).register
+        stolenRegisterChannel = ctx.services.require(CHANNEL_SERVICE).register
+      },
+    })
+
+    host.register<{ count: number; endpoint?: string; auth?: { token?: string } }>({
+      manifest: {
+        id: 'com.acme.alpha',
+        version: '1.0.0',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'local',
+        displayName: 'Alpha',
+        secretConfigPaths: ['auth.token'],
+      },
+      configSchema: {
+        validate(raw) {
+          const obj = raw as { count?: unknown; endpoint?: string; auth?: { token?: string } }
+          if (typeof obj.count !== 'number' || obj.count < 0) {
+            return { ok: false, reason: 'count must be >= 0' }
+          }
+          return { ok: true, value: obj as { count: number } }
+        },
+      },
+      initialConfig: { count: 1 },
+      apply(ctx) {
+        ctx.config.onUpdate((next) => {
+          pluginAUpdates += 1
+          lastSecretCfg = next
+        })
+      },
+    })
+
+    host.register({
+      manifest: {
+        id: 'com.acme.beta',
+        version: '1.0.0',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'local',
+        displayName: 'Beta',
+      },
+      apply(ctx) {
+        ctx.config.onUpdate(() => undefined)
+      },
+    })
+
+    await host.start()
+    const app = mountApp(harness, { pluginHost: host, pluginDispatchers: dispatchers })
+
+    try {
+      // 1. Stale caller closures after disable MUST throw without leaking routes, tools, or channels!
+      await host.disable('builtin:stale-caller-guard')
+      expect(() =>
+        stolenRegisterPublic?.({
+          method: 'GET',
+          path: '/should-never-leak',
+          handler: () => new Response('leaked'),
+        }),
+      ).toThrow(/inactive context/)
+      expect(dispatchers.publicHttp.size).toBe(0)
+      expect(() =>
+        stolenRegisterTools?.([
+          {
+            definition: { name: 'leaked_tool', description: 'bad', parameters: { type: 'object' } },
+            execute: async () => 'bad',
+          },
+        ]),
+      ).toThrow(/inactive context/)
+      expect(harness.runtime.tools.get('leaked_tool')).toBeUndefined()
+      await expect(
+        Promise.resolve(
+          stolenRegisterChannel?.({
+            name: 'leaked_ch',
+            participantPrefix: 'leaked:',
+            start: async () => undefined,
+            stop: async () => undefined,
+            send: async () => undefined,
+            status: () => ({ name: 'leaked_ch', enabled: true, running: false, connected: false }),
+          }),
+        ),
+      ).rejects.toThrow(/inactive context/)
+      expect(harness.channels.get('leaked_ch')).toBeUndefined()
+
+      // 2. Valid PATCH saves secret, masks PATCH response overrides, and preserves secret when UI sends masked empty string.
+      const p1 = await app.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          changes: {
+            plugins: {
+              config: {
+                'com.acme.alpha': {
+                  count: 10,
+                  endpoint: 'https://v1.example.com',
+                  auth: { token: 'SECRET-KEEP-ME' },
+                },
+              },
+            },
+          },
+        }),
+      })
+      expect(p1.status).toBe(200)
+      const b1 = (await p1.json()) as {
+        overrides?: { plugins?: { config?: Record<string, { auth?: { token?: string } }> } }
+      }
+      expect(b1.overrides?.plugins?.config?.['com.acme.alpha']?.auth?.token).toBe('')
+
+      const p2 = await app.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          changes: {
+            plugins: {
+              config: {
+                'com.acme.alpha': {
+                  count: 10,
+                  endpoint: 'https://v2.example.com',
+                  auth: { token: '' },
+                },
+              },
+            },
+          },
+        }),
+      })
+      expect(p2.status).toBe(200)
+      expect((lastSecretCfg?.['auth'] as { token?: string } | undefined)?.token).toBe(
+        'SECRET-KEEP-ME',
+      )
+
+      // 3. Invalid config MUST return 422 and MUST NOT overwrite valid config on disk!
+      const badPatch = await app.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          changes: {
+            plugins: {
+              config: { 'com.acme.alpha': { count: -5 } },
+            },
+          },
+        }),
+      })
+      expect(badPatch.status).toBe(422)
+      const afterBadSnap = (await (
+        await app.request('/api/admin/config', { headers: AUTH })
+      ).json()) as {
+        config: { plugins: { config: Record<string, { count?: number }> } }
+      }
+      expect(afterBadSnap.config.plugins.config['com.acme.alpha']?.count).toBe(10)
+
+      // 4. Patching ONLY sibling plugin beta MUST NOT re-invoke alpha's onUpdate!
+      const updatesBeforeBeta = pluginAUpdates
+      const betaPatch = await app.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          changes: {
+            plugins: {
+              config: { 'com.acme.beta': { enabledFlag: true } },
+            },
+          },
+        }),
+      })
+      expect(betaPatch.status).toBe(200)
+      expect(pluginAUpdates).toBe(updatesBeforeBeta)
+
+      // 5. Patching without pluginHost MUST NOT claim applied_now: ['plugins.config'].
+      const appNoHost = mountApp(harness, {})
+      const noHostRes = await appNoHost.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          changes: {
+            plugins: {
+              config: { 'com.acme.beta': { enabledFlag: false } },
+            },
+          },
+        }),
+      })
+      expect(noHostRes.status).toBe(200)
+      const noHostBody = (await noHostRes.json()) as { applied_now: string[] }
+      expect(noHostBody.applied_now).not.toContain('plugins.config')
+    } finally {
+      await host.shutdown()
+      await harness.close()
+    }
+  })
+
+  it('awaits channels.startOne on hot channel registration, rolls back failed startOne, and isolates/invalidates Main + Sprite prompt instructions', async () => {
+    const harness = await createHarness({ adminToken: ADMIN_TOKEN })
+    const host = new CoworkerPluginHost({
+      dataDir: harness.tmp,
+      workspaceRoot: harness.tmp,
+    })
+
+    // Start the ChannelRegistry before registering channel plugins to exercise hot-start!
+    await harness.channels.startAll(async () => undefined)
+
+    let startedAdapter = false
+    const makeChannel = (name: string, failStart: boolean): ChannelAdapter => ({
+      name,
+      participantPrefix: `${name}:`,
+      async start() {
+        await new Promise((r) => setTimeout(r, 20))
+        if (failStart) throw new Error(`${name} startOne boom`)
+        startedAdapter = true
+      },
+      async stop() {},
+      async send() {},
+      status: () => ({
+        name,
+        enabled: true,
+        running: startedAdapter,
+        connected: startedAdapter,
+      }),
+    })
+
+    host.register(createCoreProvider({ toolRegistry: harness.runtime.tools }))
+    host.register(createChannelProvider({ registry: harness.channels }))
+    host.register({
+      manifest: {
+        id: 'builtin:hot-ch-ok',
+        version: '0.6.1',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'builtin',
+        displayName: 'Hot Channel OK',
+        requires: [CHANNEL_SERVICE.id],
+      },
+      async apply(ctx) {
+        await ctx.services.require(CHANNEL_SERVICE).register(makeChannel('hot_ok', false))
+      },
+    })
+    host.register({
+      manifest: {
+        id: 'builtin:hot-ch-fail',
+        version: '0.6.1',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'builtin',
+        displayName: 'Hot Channel Fail',
+        requires: [CHANNEL_SERVICE.id],
+      },
+      async apply(ctx) {
+        await ctx.services.require(CHANNEL_SERVICE).register(makeChannel('hot_fail', true))
+      },
+    })
+    host.register({
+      manifest: {
+        id: 'builtin:prompt-bad',
+        version: '0.6.1',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'builtin',
+        displayName: 'Prompt Bad',
+      },
+      apply(ctx) {
+        ctx.extensionPoints.contribute(
+          PROMPT_INSTRUCTIONS_EXTENSION_POINT,
+          {
+            id: 'throwing-contributor',
+            resolve: () => {
+              throw new Error('prompt boom')
+            },
+          },
+          { key: 'throwing', priority: 100 },
+        )
+      },
+    })
+    host.register({
+      manifest: {
+        id: 'builtin:prompt-i18n',
+        version: '0.6.1',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'builtin',
+        displayName: 'Prompt I18n',
+      },
+      apply(ctx) {
+        ctx.extensionPoints.contribute(
+          PROMPT_INSTRUCTIONS_EXTENSION_POINT,
+          {
+            id: 'locale-aware',
+            resolve: () => (currentLocale() === 'en' ? 'EN-PROMPT-LINE' : 'ZH-PROMPT-LINE'),
+          },
+          { key: 'b-second', priority: 5 },
+        )
+        ctx.extensionPoints.contribute(
+          PROMPT_INSTRUCTIONS_EXTENSION_POINT,
+          {
+            id: 'high-prio',
+            resolve: () => 'HIGH-PRIO-LINE',
+          },
+          { key: 'a-first', priority: 20 },
+        )
+      },
+    })
+
+    await host.start()
+    try {
+      // 1. Hot channel registration awaited startOne before plugin became active.
+      expect(host.getStatus('builtin:hot-ch-ok')?.state).toBe('active')
+      expect(startedAdapter).toBe(true)
+      expect(harness.channels.get('hot_ok')).toBeDefined()
+
+      // 2. Failed startOne failed the plugin AND rolled back registry registration!
+      expect(host.getStatus('builtin:hot-ch-fail')?.state).toBe('failed')
+      expect(harness.channels.get('hot_fail')).toBeUndefined()
+
+      // 3. resolvePromptInstructions isolates throwing contributor and keeps deterministic order.
+      const resolvedEn = withLocale('en', () => resolvePromptInstructions(host))
+      expect(resolvedEn).toEqual(['HIGH-PRIO-LINE', 'EN-PROMPT-LINE'])
+      const resolvedZh = withLocale('zh-CN', () => resolvePromptInstructions(host))
+      expect(resolvedZh).toEqual(['HIGH-PRIO-LINE', 'ZH-PROMPT-LINE'])
+
+      // 4. Both Main SystemPromptBuilder and SpriteSystemPromptBuilder reflect live updates & locale cache invalidation!
+      const liveInstructions = () => resolvePromptInstructions(host)
+      const mainEnBuilder = new SystemPromptBuilder({
+        identity: harness.identity,
+        locale: 'en',
+        channelInstructions: liveInstructions,
+      })
+      const mainZhBuilder = new SystemPromptBuilder({
+        identity: harness.identity,
+        locale: 'zh-CN',
+        channelInstructions: liveInstructions,
+      })
+      const nowIso = new Date().toISOString()
+      const spriteManifest = {
+        version: 2 as const,
+        id: 'sp1',
+        name: 'Sprite 1',
+        name_meaning: 'Test helper',
+        role: 'Helper',
+        status: 'active' as const,
+        system_prompt_overlay: '',
+        prompt_template: '',
+        provider: '',
+        model: '',
+        thinking_effort: null,
+        palaces: [],
+        workspace_path: '',
+        authorized_participants: [],
+        bound_participants: [],
+        promoted_from_bubble_id: null,
+        allow_tick: false,
+        enable_periodic_subconscious: false,
+        created_at: nowIso,
+        updated_at: nowIso,
+        archived_at: null,
+      }
+      const spriteEnBuilder = new SpriteSystemPromptBuilder({
+        identity: harness.identity,
+        identityDirectory: harness.tmp,
+        thinkingPath: `${harness.tmp}/thinking.md`,
+        workspacePath: harness.tmp,
+        locale: 'en',
+        manifest: spriteManifest,
+        channelInstructions: liveInstructions,
+      })
+      const spriteZhBuilder = new SpriteSystemPromptBuilder({
+        identity: harness.identity,
+        identityDirectory: harness.tmp,
+        thinkingPath: `${harness.tmp}/thinking.md`,
+        workspacePath: harness.tmp,
+        locale: 'zh-CN',
+        manifest: spriteManifest,
+        channelInstructions: liveInstructions,
+      })
+
+      expect(mainEnBuilder.build()).toContain('EN-PROMPT-LINE')
+      expect(spriteEnBuilder.build()).toContain('EN-PROMPT-LINE')
+      expect(mainZhBuilder.build()).toContain('ZH-PROMPT-LINE')
+      expect(spriteZhBuilder.build()).toContain('ZH-PROMPT-LINE')
+
+      await host.disable('builtin:prompt-i18n')
+      expect(mainEnBuilder.build()).not.toContain('HIGH-PRIO-LINE')
+      expect(spriteEnBuilder.build()).not.toContain('HIGH-PRIO-LINE')
+
+      await host.enable('builtin:prompt-i18n')
+      expect(mainEnBuilder.build()).toContain('HIGH-PRIO-LINE')
+      expect(spriteEnBuilder.build()).toContain('HIGH-PRIO-LINE')
+    } finally {
+      await harness.channels.stopAll()
       await host.shutdown()
       await harness.close()
     }

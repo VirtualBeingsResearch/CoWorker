@@ -29,6 +29,8 @@ const BOUND_SERVICE_MARKER = Symbol('coworker.plugin.boundService')
 
 interface BoundServiceRecord {
   readonly [BOUND_SERVICE_MARKER]: true
+  readonly providerPluginId: string
+  readonly providerIsLive: () => boolean
   readonly factory: (callerCtx: PluginHostContext) => unknown
 }
 
@@ -111,7 +113,6 @@ async function runBounded<T>(
       promise.then((value) => ({ timedOut: false as const, value })),
       new Promise<{ timedOut: true }>((resolve) => {
         timer = setTimeout(() => resolve({ timedOut: true }), timeoutMs)
-        timer.unref?.()
       }),
     ])
   } finally {
@@ -149,6 +150,7 @@ function createSerialCleanupStack(
   logger: PluginLogger,
   timeoutMs: number,
   errorsOut: string[],
+  timedOutLabelsOut: string[],
 ) {
   const entries: SerialCleanupEntry[] = []
 
@@ -166,6 +168,7 @@ function createSerialCleanupStack(
           if (res.timedOut) {
             const msg = `Cleanup "${entry.label}" timed out after ${timeoutMs}ms`
             errorsOut.push(msg)
+            timedOutLabelsOut.push(entry.label)
             logger.warn(msg)
           }
         } catch (error) {
@@ -216,6 +219,7 @@ interface PluginRecord {
   failureSince?: string
   fiber?: Fiber
   desiredConfig: Record<string, unknown>
+  desiredConfigFailed: boolean
   committedConfig?: Record<string, unknown>
   configRevision: number
   lastUpdateMode?: ConfigApplyMode
@@ -223,6 +227,7 @@ interface PluginRecord {
   readonly activeScopes: Set<string>
   readonly taskLabels: Map<number, string>
   readonly cleanupErrors: string[]
+  readonly timedOutCleanups: string[]
   inPlaceUpdateError?: string
   markExecDead?: () => void
   readonly updateHandlers: Set<
@@ -249,6 +254,7 @@ export class CoworkerPluginHost {
   private readonly records = new Map<string, PluginRecord>()
   private readonly disabledIds: Set<string>
   private readonly explicitlyEnabledIds = new Set<string>()
+  private readonly savedDesiredConfigs = new Map<string, Record<string, unknown>>()
   private nextInstanceId = 1
   private started = false
   private operationChain: Promise<void> = Promise.resolve()
@@ -299,10 +305,6 @@ export class CoworkerPluginHost {
         ? false
         : defaultEnabled
 
-    if (!enabled && !this.disabledIds.has(id)) {
-      this.disabledIds.add(id)
-    }
-
     const record: PluginRecord = {
       id,
       plugin: rawPlugin,
@@ -312,10 +314,12 @@ export class CoworkerPluginHost {
       invalidManifest: manifestIssues.length > 0,
       enabled,
       desiredConfig: { ...desired },
+      desiredConfigFailed: false,
       configRevision: 0,
       activeScopes: new Set(),
       taskLabels: new Map(),
       cleanupErrors: [],
+      timedOutCleanups: [],
       updateHandlers: new Set(),
     }
 
@@ -349,6 +353,7 @@ export class CoworkerPluginHost {
 
       await Promise.all(mounted.map(({ record, fiber }) => this.settleStart(record, fiber)))
       await this.awaitConvergence()
+      this.warnOnCircularDependencies()
       this.warnOnDanglingExtensions()
 
       for (const { record } of mounted) {
@@ -411,7 +416,7 @@ export class CoworkerPluginHost {
       if (this.started) {
         if (!record.fiber || record.fiber.isDisposed || record.fiber.state === FiberState.FAILED) {
           if (record.fiber) await this.disposeFiberBounded(record)
-          const launchConfig = record.committedConfig ?? record.desiredConfig
+          const launchConfig = this.launchConfigFor(record)
           const fiber = this.mountFiber(record, launchConfig)
           await this.settleStart(record, fiber)
           await this.awaitConvergence()
@@ -456,8 +461,9 @@ export class CoworkerPluginHost {
       if (!record.enabled || !this.started) {
         return this.snapshotOf(record)
       }
-      // Recover with the last successfully committed config so a failed restart config is never adopted on reload.
-      const launchConfig = record.committedConfig ?? record.desiredConfig
+      // Recover with the last successfully committed config only when the latest
+      // desired config failed to start; otherwise honor the latest valid desiredConfig.
+      const launchConfig = this.launchConfigFor(record)
       if (record.fiber && !record.fiber.isDisposed) {
         if (record.fiber.state === FiberState.FAILED) {
           await this.disposeFiberBounded(record)
@@ -486,7 +492,7 @@ export class CoworkerPluginHost {
       throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
     }
 
-    if (!record.enabled || !record.fiber || !record.fiber.isReady) {
+    if (!record.enabled || !this.started || !record.fiber || !record.fiber.isReady) {
       if (record.plugin.configSchema) {
         const checked = await record.plugin.configSchema.validate(nextConfig)
         if (!checked.ok) {
@@ -501,17 +507,58 @@ export class CoworkerPluginHost {
       }
       const revision = ++record.configRevision
       record.desiredConfig = { ...nextConfig }
+      record.desiredConfigFailed = false
+      this.savedDesiredConfigs.set(pluginId, { ...nextConfig })
+
+      // If the plugin is disabled or host has not started yet, persist desiredConfig
+      // without launching the plugin.
+      if (!record.enabled || !this.started) {
+        return {
+          accepted: true,
+          applied: false,
+          revision,
+          status: 'pending_enable',
+        }
+      }
+
       // If the Fiber is mounted in PENDING (waiting_deps), remount it with the latest config
       // because Cordis 4 already cached the initial validated config before entering PENDING.
       if (record.fiber && !record.fiber.isDisposed && record.fiber.state === FiberState.PENDING) {
         await record.fiber.dispose()
         this.mountFiber(record, nextConfig)
+        return {
+          accepted: true,
+          applied: false,
+          revision,
+          status: 'pending_enable',
+        }
       }
+
+      // If an enabled plugin is currently failed/unmounted, attempt recovery immediately
+      // using the newly validated config under the unified startupTimeoutMs guard.
+      if (record.fiber && !record.fiber.isDisposed) {
+        await this.disposeFiberBounded(record)
+      }
+      const fiber = this.mountFiber(record, nextConfig)
+      const outcome = await this.settleStart(record, fiber)
+      if (outcome.timedOut || outcome.state === FiberState.FAILED) {
+        record.desiredConfigFailed = true
+        return {
+          accepted: true,
+          applied: false,
+          revision,
+          mode: 'restart',
+          status: 'apply_failed',
+          reason: record.runtimeFailure,
+        }
+      }
+      await this.awaitConvergence()
       return {
         accepted: true,
-        applied: false,
+        applied: true,
         revision,
-        status: 'pending_enable',
+        mode: 'restart',
+        status: 'applied_now',
       }
     }
 
@@ -536,8 +583,11 @@ export class CoworkerPluginHost {
       }
     }
 
-    const settled = await record.fiber.settle()
+    const outcome = await this.settleStart(record, record.fiber)
     if (record.inPlaceUpdateError !== undefined) {
+      if (record.committedConfig && record.fiber && !record.fiber.isDisposed) {
+        record.fiber.config = { ...record.committedConfig }
+      }
       return {
         accepted: true,
         applied: false,
@@ -547,10 +597,11 @@ export class CoworkerPluginHost {
         reason: record.inPlaceUpdateError,
       }
     }
+
     record.desiredConfig = { ...nextConfig }
-    if (settled.state === FiberState.FAILED) {
-      record.runtimeFailure = errorMessage(settled.reason)
-      record.failureSince = new Date().toISOString()
+    this.savedDesiredConfigs.set(pluginId, { ...nextConfig })
+    if (outcome.timedOut || outcome.state === FiberState.FAILED) {
+      record.desiredConfigFailed = true
       return {
         accepted: true,
         applied: false,
@@ -561,6 +612,7 @@ export class CoworkerPluginHost {
       }
     }
 
+    record.desiredConfigFailed = false
     await this.awaitConvergence()
     return {
       accepted: true,
@@ -657,12 +709,84 @@ export class CoworkerPluginHost {
     return issues
   }
 
+  /**
+   * Read-only diagnostic detecting service-capability dependency cycles among
+   * enabled plugins (never drives Cordis scheduling).
+   */
+  diagnoseCircularDependencies(): string[][] {
+    const enabledRecords = [...this.records.values()].filter((r) => r.enabled && !r.invalidManifest)
+    const serviceProviders = new Map<string, string[]>()
+    for (const record of enabledRecords) {
+      for (const svc of record.plugin.manifest.providesServices ?? []) {
+        const list = serviceProviders.get(svc) ?? []
+        list.push(record.id)
+        serviceProviders.set(svc, list)
+      }
+    }
+    const depsOf = new Map<string, string[]>()
+    for (const record of enabledRecords) {
+      const targets = new Set<string>()
+      for (const req of record.plugin.manifest.requires ?? []) {
+        for (const provId of serviceProviders.get(req) ?? []) {
+          if (provId !== record.id) targets.add(provId)
+        }
+      }
+      depsOf.set(record.id, [...targets].sort())
+    }
+
+    const state = new Map<string, 'visiting' | 'visited'>()
+    const pathStack: string[] = []
+    const seenKeys = new Set<string>()
+    const cycles: string[][] = []
+
+    const visit = (id: string) => {
+      state.set(id, 'visiting')
+      pathStack.push(id)
+      for (const dep of depsOf.get(id) ?? []) {
+        const s = state.get(dep)
+        if (s === 'visiting') {
+          const idx = pathStack.indexOf(dep)
+          const cycle = [...pathStack.slice(idx), dep]
+          const canonical = [...cycle.slice(0, -1)].sort().join('|')
+          if (!seenKeys.has(canonical)) {
+            seenKeys.add(canonical)
+            cycles.push(cycle)
+          }
+        } else if (!s) {
+          visit(dep)
+        }
+      }
+      pathStack.pop()
+      state.set(id, 'visited')
+    }
+
+    for (const record of enabledRecords.sort((a, b) => a.id.localeCompare(b.id))) {
+      if (!state.has(record.id)) visit(record.id)
+    }
+    return cycles
+  }
+
   private warnOnPluginIdHardDependencies(): void {
     for (const issue of this.diagnoseDependencyDeclarations()) {
       this.logger.warn(
         `Plugin "${issue.pluginId}" declares plugin ID(s) in manifest.requires (${issue.invalidRequires.join(', ')}); SDK v2 requires service capability token IDs.`,
       )
     }
+  }
+
+  private warnOnCircularDependencies(): void {
+    for (const cycle of this.diagnoseCircularDependencies()) {
+      this.logger.warn(`Circular plugin dependency detected: ${cycle.join(' -> ')}`)
+    }
+  }
+
+  private launchConfigFor(record: PluginRecord): Record<string, unknown> {
+    if (record.desiredConfigFailed && record.committedConfig) {
+      record.desiredConfig = { ...record.committedConfig }
+      record.desiredConfigFailed = false
+      this.savedDesiredConfigs.set(record.id, { ...record.desiredConfig })
+    }
+    return record.desiredConfig
   }
 
   private warnOnDanglingExtensions(): void {
@@ -704,6 +828,7 @@ export class CoworkerPluginHost {
         apply: async (cordisCtx: Context, validatedConfig: Record<string, unknown>) => {
           const instanceId = this.nextInstanceId++
           record.cleanupErrors.length = 0
+          record.timedOutCleanups.length = 0
           record.updateHandlers.clear()
           record.activeScopes.clear()
           record.taskLabels.clear()
@@ -713,16 +838,23 @@ export class CoworkerPluginHost {
             this.logger.child(record.id),
             this.effectTimeoutMs,
             record.cleanupErrors,
+            record.timedOutCleanups,
           )
+          const execKillers = new Set<() => void>()
+          record.markExecDead = () => {
+            for (const kill of [...execKillers]) kill()
+          }
           const liveConfigBox = { value: { ...(validatedConfig ?? record.desiredConfig) } }
           const taskCounter = { value: 1 }
           const localShortcuts = Object.create(null) as Record<string, string>
+          let activeUpdateAbort: AbortController | undefined
 
           const pluginCtx = this.createPluginContext(
             record,
             cordisCtx,
             instanceId,
             stack,
+            execKillers,
             taskCounter,
             liveConfigBox,
             localShortcuts,
@@ -732,9 +864,11 @@ export class CoworkerPluginHost {
           cordisCtx.fiber.on(
             'update',
             async (nextCfg: Record<string, unknown>, restart: () => Promise<void> | void) => {
+              activeUpdateAbort?.abort()
               const prev = { ...liveConfigBox.value }
               let requestedRestart = false
               const abort = new AbortController()
+              activeUpdateAbort = abort
               const controls: PluginConfigUpdateControls = {
                 signal: abort.signal,
                 requestRestart: () => {
@@ -749,6 +883,7 @@ export class CoworkerPluginHost {
                   await handler({ ...nextCfg }, prev, controls)
                 }
               } catch (error) {
+                if (abort.signal.aborted) return
                 if (!requestedRestart) {
                   // Keep running Fiber alive on rejected in-place update without advancing liveConfigBox.
                   record.inPlaceUpdateError = errorMessage(error)
@@ -756,6 +891,7 @@ export class CoworkerPluginHost {
                 }
                 throw error
               }
+              if (abort.signal.aborted) return
               if (requestedRestart) {
                 await restart()
               } else {
@@ -767,9 +903,15 @@ export class CoworkerPluginHost {
 
           const cleanup = await record.plugin.apply(pluginCtx)
           if (typeof cleanup === 'function') {
-            stack.push('apply:return', cleanup)
+            if (!pluginCtx.isLive()) {
+              await cleanup()
+            } else {
+              stack.push('apply:return', cleanup)
+            }
           }
+          if (!pluginCtx.isLive()) return
           record.committedConfig = { ...liveConfigBox.value }
+          record.desiredConfigFailed = false
           this.logger.info(`Plugin activated: ${record.id}@${record.plugin.manifest.version}`)
         },
       },
@@ -785,6 +927,7 @@ export class CoworkerPluginHost {
     cordisCtx: Context,
     instanceId: number,
     stack: ReturnType<typeof createSerialCleanupStack>,
+    execKillers: Set<() => void>,
     taskCounter: { value: number },
     liveConfigBox: { value: Record<string, unknown> },
     shortcutMap: Record<string, string>,
@@ -797,10 +940,9 @@ export class CoworkerPluginHost {
     let execAlive = true
     const killExec = () => {
       execAlive = false
+      execKillers.delete(killExec)
     }
-    if (!scopeName) {
-      record.markExecDead = killExec
-    }
+    execKillers.add(killExec)
     stack.push(`exec-alive#${instanceId}`, killExec)
 
     const isLive = (): boolean =>
@@ -861,7 +1003,37 @@ export class CoworkerPluginHost {
       const raw = cordisCtx.get(serviceKey(token.id))
       if (raw === undefined) return undefined
       if (isBoundServiceRecord(raw)) {
-        return raw.factory(proxiedCtx) as T
+        if (!raw.providerIsLive()) return undefined
+        const bound = raw.factory(proxiedCtx)
+        const assertProviderLive = (member: string) => {
+          if (!raw.providerIsLive()) {
+            throw new PluginHostError(
+              'inactive_provider',
+              `Cannot call "${member}" on service "${token.id}" because provider "${raw.providerPluginId}" is no longer active`,
+            )
+          }
+        }
+        if (typeof bound === 'function') {
+          return ((...args: unknown[]) => {
+            assertProviderLive('call')
+            return (bound as (...a: unknown[]) => unknown)(...args)
+          }) as T
+        }
+        if (typeof bound === 'object' && bound !== null) {
+          return new Proxy(bound as Record<string, unknown>, {
+            get(target, prop, receiver) {
+              const value = Reflect.get(target, prop, receiver)
+              if (typeof value === 'function') {
+                return (...args: unknown[]) => {
+                  assertProviderLive(String(prop))
+                  return (value as (...a: unknown[]) => unknown).apply(target, args)
+                }
+              }
+              return value
+            },
+          }) as T
+        }
+        return bound as T
       }
       return raw as T
     }
@@ -898,8 +1070,15 @@ export class CoworkerPluginHost {
           options?: PluginServiceProvideOptions,
         ): Dispose => {
           assertLive('services.provideBound')
+          let serviceActive = true
+          const markRevoked = () => {
+            serviceActive = false
+          }
+          const cancelRevokeTrack = stack.push(`bound-service:${token.id}`, markRevoked)
           const boundRecord: BoundServiceRecord = {
             [BOUND_SERVICE_MARKER]: true,
+            providerPluginId: record.id,
+            providerIsLive: () => serviceActive && isLive(),
             factory: factory as (callerCtx: PluginHostContext) => unknown,
           }
           // Stored directly inside Cordis 4's isolation realm (zero host-global Token Map!).
@@ -908,6 +1087,8 @@ export class CoworkerPluginHost {
             ? registerShortcut(options.shortcut, token.id)
             : undefined
           return async () => {
+            serviceActive = false
+            await cancelRevokeTrack()
             if (releaseShortcut) await releaseShortcut()
             await release()
           }
@@ -943,11 +1124,13 @@ export class CoworkerPluginHost {
           const depKeys = deps.map((d) => serviceKey(d.id))
           const childFiber = cordisCtx.inject(depKeys, (subCtx) => {
             const subErrors: string[] = []
+            const subTimedOut: string[] = []
             const subStack = createSerialCleanupStack(
               subCtx,
               pluginLogger,
               this.effectTimeoutMs,
               subErrors,
+              subTimedOut,
             )
             const subShortcuts = Object.create(shortcutMap) as Record<string, string>
             const subPluginCtx = this.createPluginContext(
@@ -955,6 +1138,7 @@ export class CoworkerPluginHost {
               subCtx,
               this.nextInstanceId++,
               subStack,
+              execKillers,
               taskCounter,
               liveConfigBox,
               subShortcuts,
@@ -1107,6 +1291,7 @@ export class CoworkerPluginHost {
           pluginLogger.child(name),
           this.effectTimeoutMs,
           record.cleanupErrors,
+          record.timedOutCleanups,
         )
         const childShortcuts = Object.create(shortcutMap) as Record<string, string>
         return {
@@ -1116,6 +1301,7 @@ export class CoworkerPluginHost {
             childCtx,
             this.nextInstanceId++,
             childStack,
+            execKillers,
             taskCounter,
             liveConfigBox,
             childShortcuts,
@@ -1183,16 +1369,19 @@ export class CoworkerPluginHost {
       children: new Set(),
       invalidManifest: false,
       enabled,
-      desiredConfig: { ...(this.initialConfigs[id] ?? subPlugin.initialConfig ?? {}) },
+      desiredConfig: {
+        ...(this.savedDesiredConfigs.get(id) ??
+          this.initialConfigs[id] ??
+          subPlugin.initialConfig ??
+          {}),
+      },
+      desiredConfigFailed: false,
       configRevision: 0,
       activeScopes: new Set(),
       taskLabels: new Map(),
       cleanupErrors: [],
+      timedOutCleanups: [],
       updateHandlers: new Set(),
-    }
-
-    if (!childRecord.enabled && !this.disabledIds.has(id)) {
-      this.disabledIds.add(id)
     }
 
     this.records.set(id, childRecord)
@@ -1212,7 +1401,10 @@ export class CoworkerPluginHost {
     })
   }
 
-  private async settleStart(record: PluginRecord, fiber: Fiber): Promise<void> {
+  private async settleStart(
+    record: PluginRecord,
+    fiber: Fiber,
+  ): Promise<{ timedOut: true } | { timedOut: false; state: FiberState; reason?: unknown }> {
     const res = await runBounded(fiber.settle(), this.startupTimeoutMs)
     if (res.timedOut) {
       // Immediately kill execution liveness so late registrations after timeout are rejected!
@@ -1226,12 +1418,14 @@ export class CoworkerPluginHost {
         errors: [...record.cleanupErrors],
       }
       record.fiber = undefined
-      return
+      return { timedOut: true }
     }
     if (res.value.state === FiberState.FAILED) {
       record.runtimeFailure = errorMessage(res.value.reason)
       record.failureSince = new Date().toISOString()
+      return { timedOut: false, state: FiberState.FAILED, reason: res.value.reason }
     }
+    return { timedOut: false, state: res.value.state }
   }
 
   private async disposeFiberBounded(record: PluginRecord): Promise<PluginTeardownReport> {
@@ -1240,13 +1434,25 @@ export class CoworkerPluginHost {
       return { timedOut: false, residualTasks: [], errors: [] }
     }
     const errors: string[] = []
+    // When no active ctx.task() is pending, give the outer guard headroom beyond
+    // per-entry `effectTimeoutMs` so createSerialCleanupStack's per-entry timer
+    // records the exact hanging cleanup label and continues releasing remaining items.
+    const outerTimeoutMs =
+      record.taskLabels.size > 0
+        ? this.effectTimeoutMs
+        : Math.max(this.effectTimeoutMs * 2, this.effectTimeoutMs + 50)
     const res = await runBounded(
       fiber.dispose().catch((error) => errors.push(errorMessage(error))),
-      this.effectTimeoutMs,
+      outerTimeoutMs,
     )
+    const timedOut = res.timedOut || record.timedOutCleanups.length > 0
+    const residualTasks = [
+      ...(res.timedOut ? [...record.taskLabels.values()] : []),
+      ...record.timedOutCleanups,
+    ]
     const report: PluginTeardownReport = {
-      timedOut: res.timedOut,
-      residualTasks: res.timedOut ? [...record.taskLabels.values()] : [],
+      timedOut,
+      residualTasks,
       errors: [...record.cleanupErrors, ...errors],
     }
     record.lastTeardown = report

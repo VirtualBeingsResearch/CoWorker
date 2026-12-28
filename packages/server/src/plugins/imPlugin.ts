@@ -105,56 +105,40 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
             : null,
       })
 
-      ctx.effect(
-        () =>
-          communicate.registerDestination({
-            id: IM_PLUGIN_ID,
-            priority: 100,
-            matches: (participantId) => imTools.isDestination(participantId),
-            send: (actor, request) =>
-              imTools.send(actor, request.actor_name ?? actor, request, {
-                workspaceRoot: request.workspace_root || ctx.workspaceRoot,
-              }),
-            listConnections: (actor) => imTools.listConnections(actor),
+      communicate.registerDestination({
+        id: IM_PLUGIN_ID,
+        priority: 100,
+        matches: (participantId) => imTools.isDestination(participantId),
+        send: (actor, request) =>
+          imTools.send(actor, request.actor_name ?? actor, request, {
+            workspaceRoot: request.workspace_root || ctx.workspaceRoot,
           }),
-        'im:communicate-destination',
-      )
+        listConnections: (actor) => imTools.listConnections(actor),
+      })
 
-      ctx.effect(
-        () =>
-          publicHttp.registerRoute({
-            method: 'POST',
-            path: '/a2a',
-            allowBeforeSetup: true,
-            handler: ({ request, remoteAddress }) =>
-              receiveImFrameRequest(request, im, {
-                ...(remoteAddress ? { remoteAddress } : {}),
-              }),
+      publicHttp.registerRoute({
+        method: 'POST',
+        path: '/a2a',
+        allowBeforeSetup: true,
+        handler: ({ request, remoteAddress }) =>
+          receiveImFrameRequest(request, im, {
+            ...(remoteAddress ? { remoteAddress } : {}),
           }),
-        'im:http:a2a',
-      )
-      ctx.effect(
-        () =>
-          publicHttp.registerRoute({
-            method: 'GET',
-            path: '/a2a/stream',
-            allowBeforeSetup: true,
-            handler: ({ request }) => streamImFramesRequest(request, im),
-          }),
-        'im:http:a2a-stream',
-      )
-      ctx.effect(
-        () =>
-          publicHttp.registerRoute({
-            method: 'POST',
-            path: '/a2a/ack',
-            allowBeforeSetup: true,
-            handler: ({ request }) => ackImFramesRequest(request, im),
-          }),
-        'im:http:a2a-ack',
-      )
+      })
+      publicHttp.registerRoute({
+        method: 'GET',
+        path: '/a2a/stream',
+        allowBeforeSetup: true,
+        handler: ({ request }) => streamImFramesRequest(request, im),
+      })
+      publicHttp.registerRoute({
+        method: 'POST',
+        path: '/a2a/ack',
+        allowBeforeSetup: true,
+        handler: ({ request }) => ackImFramesRequest(request, im),
+      })
 
-      const adminDisposers = registerImAdminRoutes(adminHttp, {
+      registerImAdminRoutes(adminHttp, {
         getIm: () => im,
         attentionControl: attention?.control,
         attentionOwnerExists: attention ? (owner) => attention.ownerExists(owner) : undefined,
@@ -165,9 +149,6 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         setImPublicEndpoint: options.setImPublicEndpoint,
         detectEndpointCandidates: options.detectEndpointCandidates,
       })
-      for (const dispose of adminDisposers) {
-        ctx.effect(() => dispose, 'im:admin-route')
-      }
 
       ctx.extensionPoints.contribute(
         PROMPT_INSTRUCTIONS_EXTENSION_POINT,

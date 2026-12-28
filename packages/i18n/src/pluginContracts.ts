@@ -1,4 +1,12 @@
-import { defineServiceToken, type Dispose, type PluginHostContext } from '@coworker/plugin-sdk'
+import { createRequire } from 'node:module'
+import {
+  PLUGIN_API_VERSION,
+  defineServiceToken,
+  type CoworkerPlugin,
+  type Dispose,
+  type PluginHostContext,
+} from '@coworker/plugin-sdk'
+import { registerPluginCatalog, trPlugin } from './index.js'
 
 export interface I18nService {
   register(
@@ -9,18 +17,69 @@ export interface I18nService {
 }
 
 export const I18N_SERVICE = defineServiceToken<I18nService>('i18n:registry')
+export const I18N_PROVIDER_PLUGIN_ID = 'builtin:i18n-provider'
+
+export interface I18nProviderOptions {
+  readonly service?: I18nService
+  readonly version?: string
+}
+
+let cachedI18nVersion: string | null = null
+
+function i18nPackageVersion(): string {
+  if (cachedI18nVersion !== null) return cachedI18nVersion
+  const require = createRequire(import.meta.url)
+  for (const candidate of ['../package.json', './package.json']) {
+    try {
+      const pkg = require(candidate) as { version?: unknown }
+      if (typeof pkg.version === 'string' && pkg.version.trim()) {
+        cachedI18nVersion = pkg.version.trim()
+        return cachedI18nVersion
+      }
+    } catch {
+      // Try next relative path.
+    }
+  }
+  cachedI18nVersion = '0.0.0'
+  return cachedI18nVersion
+}
 
 /**
  * Provides `i18n:registry` via `provideBound` so plugin dictionaries are
- * automatically scoped to and removed with the calling plugin.
+ * registered inside `callerCtx.effect()` and removed with the calling plugin.
  */
 export function provideI18nService(ctx: PluginHostContext, service: I18nService): string {
   ctx.services.provideBound(I18N_SERVICE, (callerCtx) => ({
-    register: (namespace, dictionaries) => {
-      const dispose = service.register(namespace, dictionaries)
-      return callerCtx.effect(() => dispose, `i18n:${namespace}`)
-    },
+    register: (namespace, dictionaries) =>
+      callerCtx.effect(() => service.register(namespace, dictionaries), `i18n:${namespace}`),
     t: (namespace, key, params) => service.t(namespace, key, params),
   }))
   return I18N_SERVICE.id
+}
+
+/**
+ * I18n-owned built-in provider plugin exposing caller-bound `i18n:registry`.
+ */
+export function createI18nProvider(options: I18nProviderOptions = {}): CoworkerPlugin {
+  const service: I18nService = options.service ?? {
+    register: (namespace, dictionaries) => registerPluginCatalog(namespace, dictionaries),
+    t: (namespace, key, params) => trPlugin(namespace, key, params),
+  }
+
+  return {
+    manifest: {
+      id: I18N_PROVIDER_PLUGIN_ID,
+      version: options.version ?? i18nPackageVersion(),
+      apiVersion: PLUGIN_API_VERSION,
+      trustTier: 'builtin',
+      displayName: 'CoWorker I18n Services',
+      description: 'Provides caller-bound plugin localization catalog registration and translation',
+      providesServices: [I18N_SERVICE.id],
+      defaultEnabled: true,
+      critical: true,
+    },
+    apply(ctx) {
+      provideI18nService(ctx, service)
+    },
+  }
 }

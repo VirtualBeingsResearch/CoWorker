@@ -11,6 +11,7 @@ import {
   ChannelProgressCoordinator,
   ChannelRegistry,
   ChannelTrafficStore,
+  createChannelProvider,
   createClientTool,
   createRegistryExtraTokenStore,
   DesktopDispatcher,
@@ -48,6 +49,7 @@ import {
   createBubbleTools,
   createCodeTools,
   createCommunicateTools,
+  createCoreProvider,
   createFileTools,
   createLLMProvider,
   createMainCommunicateAdapter,
@@ -108,7 +110,7 @@ import {
   type WebSearchProviderConfig,
   writeAdminOverrides,
 } from '@coworker/core'
-import { configureLocale, registerPluginCatalog, tr, trPlugin } from '@coworker/i18n'
+import { configureLocale, createI18nProvider, tr } from '@coworker/i18n'
 import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
 import { MemoryEngine } from '@coworker/memory'
 import { CoworkerPluginHost, loadExternalPlugins } from '@coworker/plugin-host'
@@ -119,7 +121,7 @@ import {
   ServerPluginDispatchers,
   WEIXIN_MANAGER_SERVICE,
   createImPlugin,
-  createRuntimeAssemblyPlugin,
+  createServerProvider,
   createWeixinPlugin,
   resolvePromptInstructions,
 } from './plugins/index.js'
@@ -1715,7 +1717,24 @@ export async function createRuntimeFromConfig(
   pluginHostRef = pluginHost
 
   pluginHost.register(
-    createRuntimeAssemblyPlugin({
+    createCoreProvider({
+      toolRegistry: runtime.tools,
+      communicate: destinationRouter,
+      attention: {
+        router: attentionRouter,
+        mailbox,
+        control: attentionControl,
+        ownerExists: (owner) =>
+          owner === 'main' ||
+          (owner.startsWith('sprite:') &&
+            Boolean(spriteManager?.get(owner.slice('sprite:'.length)))),
+      },
+    }),
+  )
+  pluginHost.register(createChannelProvider({ registry: channels }))
+  pluginHost.register(createI18nProvider())
+  pluginHost.register(
+    createServerProvider({
       dispatchers: pluginDispatchers,
       serverInfo: {
         identityName: () => identity.name,
@@ -1726,45 +1745,6 @@ export async function createRuntimeFromConfig(
           const publicEndpoint = imPublicEndpoint ?? normalizeImA2aEndpoint(activeTunnelUrl())
           return [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effectivePort}`]
         },
-      },
-      tools: {
-        register: (tools) => {
-          const names = tools.map((tool) => tool.definition.name)
-          runtime.tools.registerMany(tools)
-          return () => {
-            runtime.tools.unregister(names)
-          }
-        },
-      },
-      communicate: {
-        registerDestination: (provider) => destinationRouter.registerDestination(provider),
-      },
-      attention: {
-        router: attentionRouter,
-        mailbox,
-        control: attentionControl,
-        ownerExists: (owner) =>
-          owner === 'main' ||
-          (owner.startsWith('sprite:') &&
-            Boolean(spriteManager?.get(owner.slice('sprite:'.length)))),
-      },
-      channels: {
-        register: (adapter, opts) => {
-          channels.register(adapter, opts?.management)
-          if (channels.isStarted()) {
-            void channels.startOne(adapter.name).catch((error) => {
-              log.error(`Channel "${adapter.name}" start failed:`, error)
-            })
-          }
-          return async () => {
-            await channels.stopOne(adapter.name)
-            channels.unregister(adapter.name)
-          }
-        },
-      },
-      i18n: {
-        register: (namespace, dictionaries) => registerPluginCatalog(namespace, dictionaries),
-        t: (namespace, key, params) => trPlugin(namespace, key, params),
       },
     }),
   )
