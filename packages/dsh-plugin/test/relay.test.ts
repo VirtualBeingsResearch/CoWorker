@@ -16,7 +16,7 @@ import {
 import { expect, it, vi } from 'vitest'
 import { WebSocket, WebSocketServer } from 'ws'
 import { loadConfig } from '../../core/src/runtime/config.js'
-import { createImRuntime } from '../../core/src/im/runtime.js'
+import { createImRuntime } from '@coworker/im-runtime'
 import { RelayClient } from '../../core/src/relay/client.js'
 import {
   deriveRelayPrivateKey,

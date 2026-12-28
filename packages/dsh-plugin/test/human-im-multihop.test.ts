@@ -17,7 +17,7 @@ import {
   type PeerRoomPostPayload,
 } from '@virtualbeings/im-proto/wire'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createImRuntime } from '../../core/src/im/runtime.js'
+import { createImRuntime } from '@coworker/im-runtime'
 import { HumanImRuntime, type HumanCredentials } from '../src/host/im/runtime.js'
 
 const cleanup: Array<() => Promise<unknown>> = []

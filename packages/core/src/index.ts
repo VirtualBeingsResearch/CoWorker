@@ -20,12 +20,7 @@ export * from './attention/heuristicScorer.js'
 export * from './attention/feedbackScheduler.js'
 export * from './attention/router.js'
 export * from './attention/control.js'
-export * from './im/runtime.js'
-export * from './im/tools.js'
-export {
-  ImAttentionBridge as ImProtoAttentionBridge,
-  createImAttentionBridge,
-} from './im/attentionBridge.js'
+export { shortLocalTime } from './runtime/localTime.js'
 export * from './analytics/analyticsStore.js'
 export * from './context/incomingContent.js'
 export * from './runtime/inboxWatcher.js'

@@ -1,18 +1,4 @@
 export {
-  IM_BRIDGE_SERVICE,
-  IM_PLUGIN_ID,
-  IM_RUNTIME_SERVICE,
-  IM_TOOLS_SERVICE,
-  createImPlugin,
-  type ImPluginOptions,
-} from './imPlugin.js'
-export {
-  normalizeImA2aEndpoint,
-  registerImAdminRoutes,
-  type ImAdminRouteRegistrar,
-  type ImAdminRoutesDeps,
-} from './imAdminRoutes.js'
-export {
   DEFAULT_ADMIN_RESERVED_PREFIXES,
   DEFAULT_PUBLIC_RESERVED_PREFIXES,
   SERVER_PROVIDER_PLUGIN_ID,

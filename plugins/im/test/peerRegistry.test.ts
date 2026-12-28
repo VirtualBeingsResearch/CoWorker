@@ -10,7 +10,7 @@ import {
   type ImNodeIdentityPublic,
 } from '@virtualbeings/im-proto/wire'
 import { describe, expect, it } from 'vitest'
-import { PeerRegistry } from '../src/im/peers.js'
+import { PeerRegistry } from '@coworker/im-runtime'
 
 async function setup() {
   const local = await createImNodeIdentity()

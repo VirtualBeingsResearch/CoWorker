@@ -5,7 +5,6 @@ import type { AttentionControl } from '../attention/control.js'
 import type { Bubble, BubbleStore } from '../bubble/bubble.js'
 import type { IncomingEvent } from '../context/incomingContent.js'
 import type { InboundInterceptor, InboxWatcher } from '../runtime/inboxWatcher.js'
-import { isImDestination, type ImToolService } from '../im/tools.js'
 import { findSpriteBinding, isValidSpriteId, type SpriteManifest } from './sprite.js'
 import type {
   CommunicateDispatcher,
@@ -73,7 +72,6 @@ export function parseInternalAddress(raw: string): InternalAddress | null {
   if (spriteId) return { kind: 'sprite', id: spriteId }
   const bubbleId = parseBubbleParticipantId(text)
   if (bubbleId) return { kind: 'bubble', id: bubbleId }
-  if (isImDestination(text)) return { kind: 'im' }
   return null
 }
 
@@ -491,17 +489,6 @@ function mergeConnections(
   return out
 }
 
-async function deliverToIm(
-  service: ImToolService | null | undefined,
-  actor: string,
-  name: string,
-  request: CommunicateDispatchRequest,
-  workspaceRoot: string,
-): Promise<string> {
-  if (!service) throw new Error(tr('im.unavailable'))
-  return service.send(actor, name, request, { workspaceRoot })
-}
-
 async function deliverToAttentionControl(
   control: AttentionControl,
   ownerId: string,
@@ -522,7 +509,6 @@ export function createMainCommunicateAdapter(options: {
   /** The main line's attention controller, resolved per send. */
   getAttentionControl?: () => AttentionControl | null
   getDestinationRouter?: () => CompositeCommunicateRouter | null
-  getIm?: () => ImToolService | null
   workspaceRoot?: string
   getMainDisplayName?: () => string
   /** Optional metadata-only traffic recorder for in-process deliveries. */
@@ -543,15 +529,6 @@ export function createMainCommunicateAdapter(options: {
       })
       if (routed !== null && routed !== undefined) {
         return routed
-      }
-      if (isImDestination(request.participant_id)) {
-        return deliverToIm(
-          options.getIm?.(),
-          MAIN_PARTICIPANT_ID,
-          options.getMainDisplayName?.() || MAIN_PARTICIPANT_ID,
-          request,
-          options.workspaceRoot ?? '',
-        )
       }
       const spriteId = parseSpriteParticipantId(request.participant_id)
       if (spriteId) {
@@ -600,16 +577,11 @@ export function createMainCommunicateAdapter(options: {
       const router = options.getDestinationRouter?.() ?? null
       const routerConnections = await (router?.listConnections(MAIN_PARTICIPANT_ID) ??
         Promise.resolve([]))
-      const routerOwnsIm = Boolean(router?.match('im:probe'))
-      const imConnections = routerOwnsIm
-        ? []
-        : await (options.getIm?.()?.listConnections(MAIN_PARTICIPANT_ID) ?? Promise.resolve([]))
       return mergeConnections(
         [
           ...spriteConnectionSummaries(manifests),
           ...bubbleConnectionSummaries(options.getBubbles?.()?.listActive() ?? []),
           ...routerConnections,
-          ...imConnections,
         ],
         await options.fallback.listConnections(),
       )
@@ -635,7 +607,6 @@ export function createSpriteCommunicateAdapter(options: {
   /** This sprite's attention controller, resolved per send. */
   getAttentionControl?: () => AttentionControl | null
   getDestinationRouter?: () => CompositeCommunicateRouter | null
-  getIm?: () => ImToolService | null
   workspaceRoot?: string
   /**
    * Resolves a bubble id to a live bubble anywhere in the process. `own` marks
@@ -687,15 +658,6 @@ export function createSpriteCommunicateAdapter(options: {
       })
       if (routed !== null && routed !== undefined) {
         return routed
-      }
-      if (isImDestination(participant)) {
-        return deliverToIm(
-          options.getIm?.(),
-          spriteParticipantId(manifest.id),
-          manifest.name,
-          request,
-          options.workspaceRoot ?? '',
-        )
       }
       if (isHostControlParticipant(participant)) {
         throw new Error(tr('sprite.messaging.control_forbidden', { participant }))
@@ -806,10 +768,6 @@ export function createSpriteCommunicateAdapter(options: {
       const spriteActor = spriteParticipantId(options.spriteId)
       const router = options.getDestinationRouter?.() ?? null
       const routerConnections = await (router?.listConnections(spriteActor) ?? Promise.resolve([]))
-      const routerOwnsIm = Boolean(router?.match('im:probe'))
-      const imConnections = routerOwnsIm
-        ? []
-        : await (options.getIm?.()?.listConnections(spriteActor) ?? Promise.resolve([]))
       const external = (options.host.external.listConnections?.() ?? []).filter((connection) => {
         const participant = connection.participant_id.trim()
         if (
@@ -822,7 +780,7 @@ export function createSpriteCommunicateAdapter(options: {
         if (spriteMayMessage(manifest, participant)) return true
         return options.resolveWebChatReply?.(participant, null)?.allowed === true
       })
-      return mergeConnections([main, ...peers, ...routerConnections, ...imConnections], external)
+      return mergeConnections([main, ...peers, ...routerConnections], external)
     },
   }
 }

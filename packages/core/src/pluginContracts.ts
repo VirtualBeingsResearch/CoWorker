@@ -7,7 +7,7 @@ import {
   type PluginHostContext,
 } from '@coworker/plugin-sdk'
 import type { AttentionControl } from './attention/control.js'
-import type { MailboxStore } from './attention/mailbox.js'
+import type { MailboxMessage, MailboxStore } from './attention/mailbox.js'
 import type { AttentionRouter } from './attention/router.js'
 import { coworkerVersion } from './runtime/version.js'
 import type { CommunicateDispatchRequest, ConnectionSummary } from './tools/communicateTools.js'
@@ -54,6 +54,17 @@ export interface AttentionService {
   readonly mailbox: MailboxStore
   readonly control: AttentionControl
   ownerExists(owner: string): boolean
+  /**
+   * Subscribes to completed `read_unread` operations so channel integrations
+   * can sync read receipts; the returned disposer unsubscribes.
+   */
+  onRead(
+    listener: (
+      ownerId: string,
+      channel: string,
+      messages: readonly MailboxMessage[],
+    ) => Promise<void> | void,
+  ): Dispose
 }
 
 export const PROMPT_INSTRUCTIONS_EXTENSION_POINT =

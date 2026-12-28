@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MAX_PAIRING_REQUEST_BYTES } from '@virtualbeings/im-proto/wire'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createImRuntime, type ImRuntime } from '../../core/src/im/runtime.js'
+import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
 import { HumanImRuntime, type HumanCredentials } from '../src/host/im/runtime.js'
 import { frameOutcome, framePairStatus } from '../src/host/im/transport.js'
 

@@ -4,8 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { decodePairingBundle } from '@virtualbeings/im-proto/wire'
 import { afterEach, expect, it } from 'vitest'
-import { ImAttentionBridge } from '../../core/src/im/attentionBridge.js'
-import { ImToolService } from '../../core/src/im/tools.js'
+import { ImAttentionBridge, ImToolService } from '@coworker/plugin-im'
 import {
   AttentionRouter,
   HeuristicAttentionScorer,
@@ -13,7 +12,7 @@ import {
   MailboxStore,
   ShortTermMemory,
 } from '../../core/src/index.js'
-import { createImRuntime } from '../../core/src/im/runtime.js'
+import { createImRuntime } from '@coworker/im-runtime'
 import { HumanImRuntime, type HumanCredentials } from '../src/host/im/runtime.js'
 
 const cleanups: Array<() => Promise<void>> = []

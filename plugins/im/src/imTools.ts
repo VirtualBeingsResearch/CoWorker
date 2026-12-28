@@ -9,10 +9,10 @@ import type { ImAttachmentManifest } from '@virtualbeings/im-proto/node'
 import type { RoomService, RoomView } from '@virtualbeings/im-proto/node'
 import { RoomError, roomActions } from '@virtualbeings/im-proto/node'
 import { tr } from '@coworker/i18n'
-import type { CommunicateDispatchRequest, ConnectionSummary } from '../tools/communicateTools.js'
-import { RootResolver } from '../tools/builtin.js'
-import { paginateText } from '../tools/paginate.js'
-import type { ImDiagnoseContext, ImRuntime } from './runtime.js'
+import type { CommunicateDispatchRequest, ConnectionSummary } from '@coworker/core'
+import { RootResolver, paginateText } from '@coworker/core'
+import type { ImDiagnoseContext } from '@coworker/im-runtime'
+import type { ImRuntime } from '@coworker/im-runtime'
 
 const RESERVED_IM_PREFIX = /^(?:peer|node|room|room_dm|space|invite|im):/i
 /** Bare `<node_id>:<actor>` missing the `peer:` prefix (e.g. legacy inbox headers). */

@@ -13,11 +13,11 @@ import {
   MailboxStore,
   MockLLMProvider,
   ShortTermMemory,
-  type ImRuntime,
-} from '../src/index.js'
+} from '@coworker/core'
+import type { ImRuntime } from '@coworker/im-runtime'
 import type { NodeEvent, RoomInvite, RoomMessage, RoomView } from '@virtualbeings/im-proto/node'
 import type { PeerEnvelope } from '@virtualbeings/im-proto/wire'
-import { ImAttentionBridge } from '../src/im/attentionBridge.js'
+import { ImAttentionBridge } from '../src/index.js'
 
 const localNode = 'im_aaaaaaaaaaaa'
 const hostNode = 'im_bbbbbbbbbbbb'

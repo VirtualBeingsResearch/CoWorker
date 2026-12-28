@@ -57,6 +57,12 @@ export interface AttentionControlOptions {
   ) => Promise<void> | void
 }
 
+export type AttentionReadListener = (
+  ownerId: string,
+  channel: string,
+  messages: readonly MailboxMessage[],
+) => Promise<void> | void
+
 /** Inline budget for one read; a longer record is written to a file instead. */
 const log = getLogger('core.attention.control')
 
@@ -86,8 +92,9 @@ export class AttentionControl {
   private readonly scheduler: AttentionFeedbackScheduler | null
   private readonly dumpDir: string | null
   private readonly now: () => Date
-  private readonly onRead: AttentionControlOptions['onRead']
+  private readonly onReadCallback: AttentionControlOptions['onRead']
   private readonly renderMessage: AttentionControlOptions['renderMessage']
+  private readonly readListeners = new Set<AttentionReadListener>()
 
   constructor(options: AttentionControlOptions) {
     this.mailbox = options.mailbox
@@ -96,8 +103,20 @@ export class AttentionControl {
     const dumpDir = options.dumpDir?.trim()
     this.dumpDir = dumpDir ? path.resolve(dumpDir) : null
     this.now = options.now ?? (() => new Date())
-    this.onRead = options.onRead
+    this.onReadCallback = options.onRead
     this.renderMessage = options.renderMessage
+  }
+
+  /**
+   * Subscribes to completed `read_unread` operations. Channel integrations
+   * (e.g. the IM plugin) use this to sync read receipts; the returned
+   * disposer unsubscribes.
+   */
+  onRead(listener: AttentionReadListener): () => void {
+    this.readListeners.add(listener)
+    return () => {
+      this.readListeners.delete(listener)
+    }
   }
 
   private inspection(ownerId: string): AttentionInspection {
@@ -180,12 +199,22 @@ export class AttentionControl {
     const result = this.router.readUnread(ownerId, channel, { limit, markRead: true })
     // The read stands, wherever else the channel is kept. What could not be told
     // of it there is said here, and the read is not taken back: the owner has read these.
-    if (this.onRead && result.messages.length > 0) {
-      try {
-        await this.onRead(ownerId, channel, result.messages)
-      } catch (error) {
-        log.warn(`The read of ${channel} could not be told of where the channel is kept`, error)
-        untold = true
+    if (result.messages.length > 0) {
+      if (this.onReadCallback) {
+        try {
+          await this.onReadCallback(ownerId, channel, result.messages)
+        } catch (error) {
+          log.warn(`The read of ${channel} could not be told of where the channel is kept`, error)
+          untold = true
+        }
+      }
+      for (const listener of this.readListeners) {
+        try {
+          await listener(ownerId, channel, result.messages)
+        } catch (error) {
+          log.warn(`The read of ${channel} could not be told of where the channel is kept`, error)
+          untold = true
+        }
       }
     }
     const announcement = result.announcement

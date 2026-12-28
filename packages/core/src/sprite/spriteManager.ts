@@ -20,7 +20,6 @@ import { Identity } from '../context/identity.js'
 import type { IncomingAttachment } from '../context/incomingContent.js'
 import { InteractionLogger } from '../context/interactionLog.js'
 import { getLogger } from '../logger.js'
-import type { ImToolService } from '../im/tools.js'
 import {
   DEFAULT_MAX_ACTIVE_SPRITES,
   assertValidSpriteId,
@@ -176,7 +175,6 @@ export interface SpriteManagerOptions {
   /** Each sprite's own attention controller, resolved when it communicates. */
   getAttentionControl?: () => AttentionControl | null
   getDestinationRouter?: () => CompositeCommunicateRouter | null
-  getIm?: () => ImToolService | null
   /** Registers a newly loaded/created sprite runtime with attention delivery. */
   onRuntimeRegistered?: (handle: SpriteHandle) => void
   /** Releases attention delivery when a sprite is archived or the host stops. */
@@ -1394,7 +1392,6 @@ export class SpriteManager {
         getManifest: () => this.getManifest(manifest.id),
         getAttentionControl: this.options.getAttentionControl,
         getDestinationRouter: this.options.getDestinationRouter,
-        getIm: this.options.getIm,
         // A bubble may open a conversation across runtimes, so a reply reaches
         // it wherever it lives: this sprite's own bubbles get their message
         // pinned as an owner instruction, everyone else's arrive as a peer

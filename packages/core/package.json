@@ -29,7 +29,6 @@
     "@coworker/memory": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",
     "@earendil-works/pi-ai": "^1.10.0",
-    "@virtualbeings/im-proto": "workspace:*",
     "croner": "^11.1.0",
     "qrcode": "^1.5.4",
     "yaml": "^2.9.1"

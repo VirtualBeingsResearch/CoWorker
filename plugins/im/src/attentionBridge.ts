@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
-import type { ImRuntime } from './runtime.js'
+import type { ImRuntime } from '@coworker/im-runtime'
 import {
   formatImAddress,
   parseImAddress,
@@ -17,21 +17,16 @@ import {
   type RoomMessage,
   type RoomView,
 } from '@virtualbeings/im-proto/node'
-import type { IncomingAttachment } from '../context/incomingContent.js'
-import { shortLocalTime } from '../runtime/localTime.js'
-import type { AttentionMode } from '../attention/types.js'
-import type { ImTrafficEvent, ImTrafficRecorder } from './tools.js'
+import type { IncomingAttachment, AttentionMode } from '@coworker/core'
+import { shortLocalTime } from '@coworker/core'
+import type { ImTrafficEvent, ImTrafficRecorder } from './imTools.js'
 import type {
   AttentionChannelAccess,
   AttentionRouter,
   TrayInviteItem,
   TrayNoticeItem,
-} from '../attention/router.js'
-import {
-  matchesOwnerMention,
-  type MailboxMessage,
-  type MailboxStore,
-} from '../attention/mailbox.js'
+} from '@coworker/core'
+import { matchesOwnerMention, type MailboxMessage, type MailboxStore } from '@coworker/core'
 
 const MAX_INLINE_ATTACHMENT_BYTES = 10 * 1024 * 1024
 const PUSH_WAIT_MS = 250

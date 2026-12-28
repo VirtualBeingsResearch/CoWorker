@@ -128,6 +128,7 @@ COPY packages/server-contracts/package.json packages/server-contracts/
 COPY packages/server/package.json packages/server/
 COPY packages/ui/package.json packages/ui/
 COPY plugins/channel-weixin/package.json plugins/channel-weixin/
+COPY plugins/im/package.json plugins/im/
 COPY plugins/tool-browser/package.json plugins/tool-browser/
 COPY plugins/tool-code-exec/package.json plugins/tool-code-exec/
 COPY plugins/tool-web-search/package.json plugins/tool-web-search/

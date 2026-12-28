@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { signHopRequest } from '../../im-proto/src/wire/index.js'
-import { createImRuntime, type ImRuntime } from '../src/im/runtime.js'
+import { signHopRequest } from '@virtualbeings/im-proto/wire'
+import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
 
 const dirs: string[] = []
 const runtimes: ImRuntime[] = []

@@ -6,8 +6,8 @@ import {
   MAX_PAIRING_REQUEST_BYTES,
   signHopRequest,
   signPairingHopProof,
-} from '../../im-proto/src/wire/index.js'
-import { createImRuntime, type ImRuntime } from '../src/im/runtime.js'
+} from '@virtualbeings/im-proto/wire'
+import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
 
 const dirs: string[] = []
 const runtimes: ImRuntime[] = []

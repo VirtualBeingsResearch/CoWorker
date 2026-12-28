@@ -72,10 +72,6 @@ import {
   loadConfig,
   loadDotEnvFile,
   loadExternalProviders,
-  createImRuntime,
-  inspectPairingCode,
-  type ImRuntime,
-  type ImTrafficRecorder,
   defaultModelForType,
   MailboxStore,
   MarkdownAssetLoader,
@@ -122,14 +118,13 @@ import {
   weixinConfigFromSection,
 } from '@coworker/plugin-channel-weixin'
 import {
-  IM_BRIDGE_SERVICE,
-  IM_RUNTIME_SERVICE,
-  IM_TOOLS_SERVICE,
   ServerPluginDispatchers,
-  createImPlugin,
   createServerProvider,
   resolvePromptInstructions,
 } from './plugins/index.js'
+import { createImPlugin, type ImTrafficRecorder } from '@coworker/plugin-im'
+import { createImRuntime, inspectPairingCode } from '@coworker/im-runtime'
+import { detectTailscaleHttpsCandidates } from './tailscale.js'
 import { resolveRunningBuild } from './buildStamp.js'
 import {
   createEmbedder,
@@ -508,7 +503,6 @@ export async function createRuntimeFromConfig(
   attentionFeedback: AttentionFeedbackScheduler
   attentionRouter: AttentionRouter
   attentionControl: AttentionControl
-  im: ImRuntime | undefined
   pluginHost: CoworkerPluginHost
   pluginDispatchers: ServerPluginDispatchers
   getImPublicEndpoint: () => string | null
@@ -1110,8 +1104,6 @@ export async function createRuntimeFromConfig(
     scheduler: attentionFeedback,
     // Oversized unread reads land here so the transcript keeps only a preview.
     dumpDir: path.join(config.dataDir, 'outbox'),
-    onRead: (ownerId, channel, messages) =>
-      pluginHostRef?.getService(IM_BRIDGE_SERVICE)?.syncReadReceipt(ownerId, channel, messages),
   })
   runtime.addCloseHook(() => {
     attentionRouter.shutdown()
@@ -1256,7 +1248,6 @@ export async function createRuntimeFromConfig(
     getBubbles: () => bubbles.store,
     getAttentionControl: () => attentionControl,
     getDestinationRouter: () => destinationRouter,
-    getIm: () => pluginHostRef?.getService(IM_TOOLS_SERVICE) ?? null,
     getMainDisplayName: () => identity.name,
     recordTraffic: (entry) =>
       trafficStore.record({
@@ -1459,7 +1450,6 @@ export async function createRuntimeFromConfig(
     handoffMatcher,
     getAttentionControl: () => attentionControl,
     getDestinationRouter: () => destinationRouter,
-    getIm: () => pluginHostRef?.getService(IM_TOOLS_SERVICE) ?? null,
     onRuntimeRegistered: registerSpriteAttention,
     onRuntimeUnregistered: (spriteId) => {
       attentionRouter.unregisterOwner(spriteParticipantId(spriteId))
@@ -1740,6 +1730,7 @@ export async function createRuntimeFromConfig(
         router: attentionRouter,
         mailbox,
         control: attentionControl,
+        onRead: (listener) => attentionControl.onRead(listener),
         ownerExists: (owner) =>
           owner === 'main' ||
           (owner.startsWith('sprite:') &&
@@ -1779,6 +1770,7 @@ export async function createRuntimeFromConfig(
       getTunnelUrl: activeTunnelUrl,
       getImPublicEndpoint,
       setImPublicEndpoint,
+      detectEndpointCandidates: detectTailscaleHttpsCandidates,
     }),
   )
   // Bridge the legacy top-level `weixin.*` section onto the plugin's SDK v2
@@ -1840,9 +1832,6 @@ export async function createRuntimeFromConfig(
     attentionFeedback,
     attentionRouter,
     attentionControl,
-    get im() {
-      return pluginHost.getService(IM_RUNTIME_SERVICE)
-    },
     pluginHost,
     pluginDispatchers,
     getImPublicEndpoint,
@@ -2357,11 +2346,8 @@ async function main(): Promise<void> {
     mailbox,
     attentionRouter,
     attentionControl,
-    im,
     pluginHost,
     pluginDispatchers,
-    getImPublicEndpoint,
-    setImPublicEndpoint,
     relayClient,
     tunnelManager,
     memoryDbPath,
@@ -2409,11 +2395,8 @@ async function main(): Promise<void> {
     mailbox,
     attentionRouter,
     attentionControl,
-    im,
     pluginHost,
     pluginDispatchers,
-    getImPublicEndpoint,
-    setImPublicEndpoint,
     relayClient,
     tunnelManager,
     auditStore,

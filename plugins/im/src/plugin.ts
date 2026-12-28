@@ -1,32 +1,29 @@
 import {
   ATTENTION_SERVICE,
   COMMUNICATE_SERVICE,
-  ImProtoAttentionBridge,
-  ImToolService,
   PROMPT_INSTRUCTIONS_EXTENSION_POINT,
   coworkerVersion,
-  createImRuntime,
-  type ImRuntime,
-  type ImTrafficRecorder,
   type RelayClient,
   type TunnelManager,
 } from '@coworker/core'
+import type { execFile } from 'node:child_process'
+import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
 import { tr } from '@coworker/i18n'
 import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
   PUBLIC_HTTP_SERVICE,
   SERVER_RUNTIME_INFO_SERVICE,
+  STATUS_FIELDS_EXTENSION_POINT,
+  type NetworkEndpointCandidate,
 } from '@coworker/server-contracts'
-import { ackImFramesRequest, receiveImFrameRequest, streamImFramesRequest } from '../imRoutes.js'
-import type { detectTailscaleHttpsCandidates } from '../tailscale.js'
+import { ImAttentionBridge } from './attentionBridge.js'
+import { ImToolService, type ImTrafficRecorder } from './imTools.js'
+import { ackImFramesRequest, receiveImFrameRequest, streamImFramesRequest } from './imRoutes.js'
 import { registerImAdminRoutes } from './imAdminRoutes.js'
 
 export const IM_PLUGIN_ID = 'builtin:im'
 export const IM_RUNTIME_SERVICE = defineServiceToken<ImRuntime>('builtin:im.runtime')
-export const IM_TOOLS_SERVICE = defineServiceToken<ImToolService>('builtin:im.tools')
-export const IM_BRIDGE_SERVICE = defineServiceToken<ImProtoAttentionBridge>('builtin:im.bridge')
-
 export interface ImPluginOptions {
   /** Root CoWorker data directory (keeps existing IM identity and SQLite paths unchanged). */
   readonly imDataDir: string
@@ -36,7 +33,10 @@ export interface ImPluginOptions {
   readonly getTunnelUrl?: () => string
   readonly getImPublicEndpoint?: () => string | null
   readonly setImPublicEndpoint?: (endpoint: string | null) => void
-  readonly detectEndpointCandidates?: typeof detectTailscaleHttpsCandidates
+  /** Probes extra public endpoint candidates (e.g. Tailscale HTTPS) for the network panel. */
+  readonly detectEndpointCandidates?: (
+    execFileImpl?: typeof execFile,
+  ) => Promise<NetworkEndpointCandidate[]>
 }
 
 export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
@@ -55,7 +55,7 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         COMMUNICATE_SERVICE.id,
       ],
       optionalRequires: [ATTENTION_SERVICE.id],
-      providesServices: [IM_RUNTIME_SERVICE.id, IM_TOOLS_SERVICE.id, IM_BRIDGE_SERVICE.id],
+      providesServices: [IM_RUNTIME_SERVICE.id],
       defaultEnabled: true,
     },
     async apply(ctx) {
@@ -74,14 +74,24 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
       ctx.effect(() => () => im.close(), 'im:runtime')
 
       if (attention) {
-        const bridge = new ImProtoAttentionBridge({
+        const bridge = new ImAttentionBridge({
           runtime: im,
           router: attention.router,
           mailbox: attention.mailbox,
           ...(options.traffic ? { traffic: options.traffic } : {}),
         })
         ctx.effect(() => () => bridge.close(), 'im:attention-bridge')
-        ctx.services.provide(IM_BRIDGE_SERVICE, bridge)
+        // Read receipts flow through the attention service's subscription API
+        // instead of exposing the bridge as a service token.
+        if (attention.onRead) {
+          ctx.effect(
+            () =>
+              attention.onRead!((ownerId, channel, messages) =>
+                bridge.syncReadReceipt(ownerId, channel, messages),
+              ),
+            'im:read-receipts',
+          )
+        }
       }
 
       const imTools = new ImToolService({
@@ -147,7 +157,8 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         getTunnelUrl: options.getTunnelUrl,
         getImPublicEndpoint: options.getImPublicEndpoint,
         setImPublicEndpoint: options.setImPublicEndpoint,
-        detectEndpointCandidates: options.detectEndpointCandidates,
+        detectEndpointCandidates:
+          options.detectEndpointCandidates ?? (async () => [] as NetworkEndpointCandidate[]),
       })
 
       ctx.extensionPoints.contribute(
@@ -158,9 +169,18 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         },
         { key: IM_PLUGIN_ID, priority: 0 },
       )
+      // Publish the IM node id on /status for every visibility branch.
+      ctx.extensionPoints.contribute(
+        STATUS_FIELDS_EXTENSION_POINT,
+        {
+          key: 'node_id',
+          visibility: ['public_unauthenticated', 'public_authenticated', 'no_token'],
+          resolve: () => im.publicIdentity.node_id,
+        },
+        { key: IM_PLUGIN_ID, priority: 0 },
+      )
 
       ctx.services.provide(IM_RUNTIME_SERVICE, im)
-      ctx.services.provide(IM_TOOLS_SERVICE, imTools)
     },
   }
 }

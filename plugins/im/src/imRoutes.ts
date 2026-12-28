@@ -1,5 +1,4 @@
-import type { Context } from 'hono'
-import type { ImRuntime } from '@coworker/core'
+import type { ImRuntime } from '@coworker/im-runtime'
 import { MAX_PAIRING_REQUEST_BYTES } from '@virtualbeings/im-proto/wire'
 import { tr } from '@coworker/i18n'
 
@@ -22,18 +21,6 @@ function isLoopbackRequest(headers: Headers, remoteAddress?: string): boolean {
   }
   const addr = (remoteAddress ?? '').toLowerCase()
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
-}
-
-function remoteAddressFromContext(c: Context): string | undefined {
-  const bindings = c.env as
-    | {
-        incoming?: { socket?: { remoteAddress?: string } }
-        server?: { incoming?: { socket?: { remoteAddress?: string } } }
-      }
-    | undefined
-  return (
-    bindings?.incoming?.socket?.remoteAddress ?? bindings?.server?.incoming?.socket?.remoteAddress
-  )
 }
 
 async function readBoundedBody(request: Request, limit: number): Promise<Uint8Array | null> {
@@ -130,12 +117,6 @@ export async function receiveImFrameRequest(
     const responseStatus = status >= 400 && status <= 599 ? status : 500
     return jsonResponse({ error: { code, message } }, responseStatus)
   }
-}
-
-export async function receiveImFrame(c: Context, im?: ImRuntime): Promise<Response> {
-  return receiveImFrameRequest(c.req.raw, im, {
-    remoteAddress: remoteAddressFromContext(c),
-  })
 }
 
 const MAX_IM_ACK_BYTES = 64 * 1024
@@ -240,10 +221,6 @@ export async function streamImFramesRequest(request: Request, im?: ImRuntime): P
   })
 }
 
-export async function streamImFrames(c: Context, im?: ImRuntime): Promise<Response> {
-  return streamImFramesRequest(c.req.raw, im)
-}
-
 /** Explicit Ed25519-signed acknowledgement for frames delivered over GET /a2a/stream. */
 export async function ackImFramesRequest(request: Request, im?: ImRuntime): Promise<Response> {
   if (!im) {
@@ -298,8 +275,4 @@ export async function ackImFramesRequest(request: Request, im?: ImRuntime): Prom
     (parsed as { event_ids: string[] }).event_ids,
   )
   return jsonResponse({ ok: true, acked: result.acked }, 200)
-}
-
-export async function ackImFrames(c: Context, im?: ImRuntime): Promise<Response> {
-  return ackImFramesRequest(c.req.raw, im)
 }

@@ -1,14 +1,13 @@
 import {
   isValidSpriteId,
   type AttentionControl,
-  type ImRuntime,
   type RelayClient,
   type TunnelManager,
 } from '@coworker/core'
+import type { ImRuntime } from '@coworker/im-runtime'
 import { tr } from '@coworker/i18n'
 import type { Dispose } from '@coworker/plugin-sdk'
 import type { PluginHttpRoute } from '@coworker/server-contracts'
-import { detectTailscaleHttpsCandidates } from '../tailscale.js'
 
 export interface ImAdminRouteRegistrar {
   registerRoute(route: Omit<PluginHttpRoute, 'allowBeforeSetup'>): Dispose
@@ -23,7 +22,10 @@ export interface ImAdminRoutesDeps {
   getTunnelUrl?: () => string
   getImPublicEndpoint?: () => string | null
   setImPublicEndpoint?: (endpoint: string | null) => void
-  detectEndpointCandidates?: typeof detectTailscaleHttpsCandidates
+  /** Probes extra public endpoint candidates (e.g. Tailscale HTTPS); injected by the host assembly. */
+  detectEndpointCandidates: () => Promise<
+    ReadonlyArray<{ kind: string; label: string; url: string }>
+  >
 }
 
 function json(body: unknown, status = 200): Response {
@@ -235,8 +237,9 @@ export function registerImAdminRoutes(
       : autoTunnelEndpoint
         ? 'tunnel'
         : 'none'
-    const detect = deps.detectEndpointCandidates ?? detectTailscaleHttpsCandidates
-    const tailscaleCandidates = (await detect()).filter((c) => c.url !== effectiveEndpoint)
+    const tailscaleCandidates = (await deps.detectEndpointCandidates()).filter(
+      (c) => c.url !== effectiveEndpoint,
+    )
     const candidates = [
       ...(autoTunnelEndpoint && manualEndpoint && manualEndpoint !== autoTunnelEndpoint
         ? [

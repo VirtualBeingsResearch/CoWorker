@@ -29,7 +29,6 @@ import type {
   AttentionRuleInput,
   CommunicationTokenRegistry,
   MailboxStore,
-  ImRuntime,
 } from '@coworker/core'
 import {
   isAttentionMode,
@@ -62,12 +61,8 @@ import { runMigrationPreflight } from '@coworker/migrate'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
-import { ackImFrames, receiveImFrame, streamImFrames } from './imRoutes.js'
-import { PluginHttpDispatcher } from './plugins/dispatchers/httpDispatcher.js'
-import { registerImAdminRoutes } from './plugins/imAdminRoutes.js'
-import { IM_RUNTIME_SERVICE } from './plugins/imPlugin.js'
+import { STATUS_FIELDS_EXTENSION_POINT, type StatusVisibility } from '@coworker/server-contracts'
 import type { ServerPluginDispatchers } from './plugins/serverRuntimeDispatchers.js'
-import type { detectTailscaleHttpsCandidates } from './tailscale.js'
 import type { AdminAuditStore } from './auditLog.js'
 import type { WebSearchProviderConfig } from '@coworker/plugin-tool-web-search'
 import {
@@ -183,11 +178,7 @@ export interface ServerAppOptions {
   relayClient?: RelayClient
   tunnelManager?: TunnelManager
   getTunnelUrl?: () => string
-  getImPublicEndpoint?: () => string | null
-  setImPublicEndpoint?: (endpoint: string | null) => void
-  detectEndpointCandidates?: typeof detectTailscaleHttpsCandidates
   bootstrapReconnectProof?: string
-  im?: ImRuntime
   pluginHost?: CoworkerPluginHost
   pluginDispatchers?: ServerPluginDispatchers
   onWebSearchChange?: (next: WebSearchProviderConfig) => void | Promise<void>
@@ -430,16 +421,33 @@ export function createApp(options: ServerAppOptions): Hono {
   app.get('/status', (c) => {
     const s = runtime.state
     const lifecycle = s.is_sleeping ? 'sleeping' : s.is_running ? 'running' : 'idle'
-    const liveIm = options.pluginHost
-      ? options.pluginHost.getService(IM_RUNTIME_SERVICE)
-      : options.im
+    // Extension-point-driven status fields. Only trusted builtin contributors
+    // may publish public keys; core keys stay locked per visibility branch.
+    const statusFields = options.pluginHost
+      ? options.pluginHost.extensionPoints
+          .listEntries(STATUS_FIELDS_EXTENSION_POINT)
+          .filter((entry) => entry.pluginId === 'builtin:im')
+      : []
+    const resolveStatusField = (key: string, visibility: StatusVisibility): unknown => {
+      for (const entry of statusFields) {
+        const contribution = entry.contribution
+        if (contribution.key !== key || !contribution.visibility.includes(visibility)) continue
+        try {
+          return contribution.resolve()
+        } catch {
+          return undefined
+        }
+      }
+      return undefined
+    }
+    const nodeId = (visibility: StatusVisibility) => resolveStatusField('node_id', visibility)
 
     if (tokens.isExplicit) {
       const authenticated = tokens.matches(c.req.header('authorization'))
       if (!authenticated) {
         return c.json({
           status: lifecycle,
-          node_id: liveIm?.publicIdentity.node_id,
+          node_id: nodeId('public_unauthenticated'),
           is_running: s.is_running,
           is_sleeping: s.is_sleeping,
           setup_mode: s.setup_mode,
@@ -456,7 +464,7 @@ export function createApp(options: ServerAppOptions): Hono {
         provider: s.current_provider,
         model: s.current_model,
         cycle_count: s.cycle_count,
-        node_id: liveIm?.publicIdentity.node_id,
+        node_id: nodeId('public_authenticated'),
         setup_mode: s.setup_mode,
         error_state: s.error_state ?? null,
         communication_token_configured: true,
@@ -477,7 +485,7 @@ export function createApp(options: ServerAppOptions): Hono {
       provider: s.current_provider,
       model: s.current_model,
       cycle_count: s.cycle_count,
-      node_id: liveIm?.publicIdentity.node_id,
+      node_id: nodeId('no_token'),
       setup_mode: s.setup_mode,
       error_state: s.error_state ?? null,
       ...(displayName ? { identity: { name: displayName } } : {}),
@@ -1531,35 +1539,6 @@ export function createApp(options: ServerAppOptions): Hono {
     }
   })
 
-  // When no PluginHost is attached (for example direct `createApp({ im })` unit
-  // tests), mount the shared IM admin route table directly behind admin Bearer
-  // auth. In production (`cli.ts`), `builtin:im` owns these routes dynamically.
-  if (!options.pluginHost) {
-    const legacyImAdmin = new PluginHttpDispatcher()
-    registerImAdminRoutes(
-      { registerRoute: (route) => legacyImAdmin.register('legacy:im', route) },
-      {
-        getIm: () => options.im,
-        attentionControl: options.attentionControl,
-        attentionOwnerExists,
-        getRelayClient: () => options.relayClient,
-        getTunnelManager: () => options.tunnelManager,
-        getTunnelUrl: options.getTunnelUrl,
-        getImPublicEndpoint: options.getImPublicEndpoint,
-        setImPublicEndpoint: options.setImPublicEndpoint,
-        detectEndpointCandidates: options.detectEndpointCandidates,
-      },
-    )
-    app.all('/api/admin/im/*', async (c, next) => {
-      const auth = requireAdminAuth(c.req.header('authorization'))
-      if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-      const subPath = c.req.path.slice('/api/admin'.length)
-      const response = await legacyImAdmin.dispatch(c.req.raw, { pathname: subPath })
-      if (response) return response
-      await next()
-    })
-  }
-
   app.post('/api/admin/attention/:owner_id/rollback', async (c) => {
     const auth = requireAdminAuth(c.req.header('authorization'))
     if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
@@ -1699,12 +1678,6 @@ export function createApp(options: ServerAppOptions): Hono {
 
   app.post('/api/triggers/webhook/:token', handleWebhook)
   app.post('/api/triggers/webhook', handleWebhook)
-
-  if (!options.pluginHost) {
-    app.post('/a2a', (c) => receiveImFrame(c, options.im))
-    app.get('/a2a/stream', (c) => streamImFrames(c, options.im))
-    app.post('/a2a/ack', (c) => ackImFrames(c, options.im))
-  }
 
   app.route(
     '/v1',
