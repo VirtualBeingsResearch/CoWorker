@@ -11,6 +11,9 @@ import {
   type ToolDefinition,
   type ToolExecuteOutput,
 } from '@coworker/core'
+import type { WebSearchProviderConfig } from '@coworker/server-contracts'
+
+export type { WebSearchProviderConfig } from '@coworker/server-contracts'
 
 const log = getLogger('plugin.tool-web-search')
 
@@ -81,47 +84,6 @@ function markdownToPlain(markdown: string): string {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-}
-
-export interface WebSearchProviderConfig {
-  strategy?: 'auto' | 'fixed'
-  provider?: string
-  providerOrder?: string[]
-  disabledProviders?: string[]
-  timeoutSeconds?: number
-  ddgsBackend?: string
-  bochaApiKey?: string
-  zhipuApiKey?: string
-  zhipuUseLlmKey?: boolean
-  zhipuApiBase?: string
-  zhipuSearchEngine?: string
-  zhipuContentSize?: string
-  zhipuPrimeApiKey?: string
-  zhipuPrimeUseLlmKey?: boolean
-  zhipuPrimeApiBase?: string
-  zhipuPrimeContentSize?: string
-  zhipuPrimeLocation?: string
-  deepseekApiKey?: string
-  deepseekUseLlmKey?: boolean
-  deepseekApiBase?: string
-  qianfanApiKey?: string
-  qianfanApiBase?: string
-  linkaiApiKey?: string
-  linkaiApiBase?: string
-  anysearchApiKey?: string
-  anysearchAnonymous?: boolean
-  anysearchZone?: string
-  anysearchLanguage?: string
-  serplyApiKey?: string
-  tavilyApiKey?: string
-  tavilySearchDepth?: string
-  searxngBaseUrl?: string
-  searxngLanguage?: string
-  searxngCategories?: string
-  keenableApiKey?: string
-  keenableAnonymous?: boolean
-  llmZhipuApiKey?: string
-  llmDeepseekApiKey?: string
 }
 
 export interface SearchHit {

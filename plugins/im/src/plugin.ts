@@ -47,7 +47,13 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         ADMIN_HTTP_SERVICE.id,
         COMMUNICATE_SERVICE.id,
       ],
-      optionalRequires: [ATTENTION_SERVICE.id],
+      optionalRequires: [
+        ATTENTION_SERVICE.id,
+        // Read-only network snapshots for the admin network view; IM starts
+        // without them and re-resolves per request as relay/tunnel toggle.
+        RELAY_STATUS_SERVICE.id,
+        TUNNEL_STATUS_SERVICE.id,
+      ],
       providesServices: [IM_RUNTIME_SERVICE.id],
       defaultEnabled: true,
     },

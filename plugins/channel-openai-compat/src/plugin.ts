@@ -67,6 +67,10 @@ export interface OpenAiCompatPluginOptions {
   readonly runtime: AgentRuntime
   /** Communication-token registry used for `/v1` bearer auth. */
   readonly tokens: CommunicationTokenRegistry
+  /** Instance data directory hosting the request attachment store. */
+  readonly dataDir?: string
+  /** Directory for persisted channel state; `<dataDir>/memory` unless set. */
+  readonly stateDir?: string
   /** The agent's short-term memory; request slices are pinned there. */
   readonly getShortTerm?: () => ShortTermMemory | null
   /** People store backing `openai:control` token bindings. */
@@ -94,7 +98,7 @@ export function createOpenAiCompatChannelPlugin(
       trustTier: 'builtin',
       displayName: 'OpenAI-Compatible API',
       description: 'OpenAI-compatible /v1 chat completions endpoint with client tool bridge',
-      requires: [CHANNEL_SERVICE.id, TOOL_SERVICE.id],
+      requires: [CHANNEL_SERVICE.id, TOOL_SERVICE.id, PUBLIC_HTTP_SERVICE.id],
       defaultEnabled: true,
     },
     configSchema: openaiCompatConfigSchema,
@@ -104,14 +108,20 @@ export function createOpenAiCompatChannelPlugin(
       const publicHttp = ctx.services.require(PUBLIC_HTTP_SERVICE)
       const live = ctx.config.get()
 
+      // Persisted compatibility paths: fold details live next to the memory
+      // database (`<memoryDb>/openai_details`, as before the plugin migration)
+      // and uploaded attachments under the instance data directory.
       const channel = new OpenAIChannel({
         timeoutMs: Math.max(1, live.timeoutSeconds) * 1000,
         toolResultFoldChars: live.toolResultFoldChars,
-        detailsDir: path.join(ctx.dataDir, 'memory', 'openai_details'),
+        detailsDir: path.join(
+          options.stateDir ?? path.join(ctx.dataDir, 'memory'),
+          'openai_details',
+        ),
       })
       // Images sent with a request are stored under the data directory, not
       // the system temporary directory.
-      channel.setAttachmentsDir(path.join(ctx.dataDir, 'attachments'))
+      channel.setAttachmentsDir(path.join(options.dataDir ?? ctx.dataDir, 'attachments'))
       const shortTerm = options.getShortTerm?.()
       if (shortTerm) channel.setShortTerm(shortTerm)
       channel.setPersonStore(options.getPersonStore?.() ?? null)
@@ -123,6 +133,7 @@ export function createOpenAiCompatChannelPlugin(
       await channels.register(channel)
       ctx.config.onUpdate((next) => {
         channel.setTimeoutSeconds(next.timeoutSeconds)
+        channel.setToolResultFoldChars(next.toolResultFoldChars)
       })
 
       // The `/v1` prefix is reserved for this plugin; the server assembly

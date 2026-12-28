@@ -141,12 +141,14 @@ export function buildRuntimeDiagnostics(options: {
 
 /**
  * Merges `server:runtime.diagnostics` contributions into a diagnostics result.
- * Each entry resolves to one task-like snapshot appended after the core tasks.
+ * Each entry resolves to one task-like snapshot appended after the core tasks;
+ * the aggregate `total` / `pending` counters are updated to stay consistent.
  */
 export function mergeRuntimeDiagnosticContributions(
-  result: { tasks: DiagnosticTaskSnapshot[] },
+  result: { total: number; pending: number; tasks: DiagnosticTaskSnapshot[] },
   entries: ReadonlyArray<{ contribution: RuntimeDiagnosticEntry }>,
-): { tasks: DiagnosticTaskSnapshot[] } {
+): { total: number; pending: number; tasks: DiagnosticTaskSnapshot[] } {
+  const before = result.tasks.length
   for (const { contribution: entry } of entries) {
     let resolved: unknown
     try {
@@ -165,5 +167,7 @@ export function mergeRuntimeDiagnosticContributions(
       details: resolved,
     })
   }
+  result.total += result.tasks.length - before
+  result.pending = result.tasks.filter((t) => !t.done).length
   return result
 }

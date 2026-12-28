@@ -210,8 +210,8 @@ ts_build_stamp="$state_path/.ts-build-stamp"
 
 ts_source_state() {
   {
-    git -C "$workspace_path" rev-parse HEAD:package.json HEAD:pnpm-lock.yaml HEAD:packages HEAD:scripts 2>/dev/null
-    git -C "$workspace_path" status --porcelain -- package.json pnpm-lock.yaml packages scripts 2>/dev/null
+    git -C "$workspace_path" rev-parse HEAD:package.json HEAD:pnpm-lock.yaml HEAD:pnpm-workspace.yaml HEAD:tsconfig.base.json HEAD:packages HEAD:plugins HEAD:scripts 2>/dev/null
+    git -C "$workspace_path" status --porcelain -- package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json packages plugins scripts 2>/dev/null
   } | sha256sum | cut -d' ' -f1
 }
 

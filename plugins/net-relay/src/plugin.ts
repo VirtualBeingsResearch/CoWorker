@@ -28,6 +28,11 @@ export interface NetRelayPluginOptions {
   readonly config: RuntimeConfig
   /** Rotating the relay identity token promotes it to the primary communication token. */
   readonly tokens: CommunicationTokenRegistry
+  /**
+   * Dispatches relay-forwarded HTTP requests into the local app. Handed to the
+   * client on every activation so hot re-enable keeps forwarding working.
+   */
+  readonly dispatchRequest?: (request: Request) => Promise<Response>
   /** Test/assembly override for the client instance. */
   readonly createRelayClient?: (deps: { config: RuntimeConfig }) => RelayClient
   /** Overrides the manifest version; defaults to the workspace version. */
@@ -78,7 +83,12 @@ export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPl
           },
           createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
         })
-      ctx.effect(() => () => void relayClient.disconnect(), 'net-relay:client')
+      ctx.effect(() => () => relayClient.disconnect(), 'net-relay:client')
+      // Wire forwarding on every activation (initial boot, re-enable, reload) so
+      // a freshly created client never runs without its dispatch target.
+      if (options.dispatchRequest) {
+        relayClient.setDispatchRequest(options.dispatchRequest)
+      }
 
       const register = (route: Parameters<typeof adminHttp.registerRoute>[0]) => {
         ctx.effect(() => adminHttp.registerRoute(route), `net-relay:${route.method}:${route.path}`)
@@ -202,6 +212,16 @@ export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPl
         },
         { key: NET_RELAY_PLUGIN_ID, priority: 0 },
       )
+
+      // Start the session on every activation; `start()` no-ops when relay is
+      // disabled by config and `startFromConfig`-style gating happens inside.
+      void ctx
+        .task(() => relayClient.start(), 'net-relay:start')
+        .catch((error: unknown) => {
+          ctx.logger.warn(
+            `Relay client start failed: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        })
     },
   }
 }

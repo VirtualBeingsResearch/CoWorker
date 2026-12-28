@@ -99,6 +99,7 @@ import { configureLocale, createI18nProvider, tr } from '@coworker/i18n'
 import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
 import { MemoryEngine } from '@coworker/memory'
 import { CoworkerPluginHost, loadExternalPlugins } from '@coworker/plugin-host'
+import type { ConfigApplyResult } from '@coworker/plugin-sdk'
 import {
   createWeixinPlugin,
   WEIXIN_PLUGIN_ID,
@@ -109,19 +110,9 @@ import {
   createServerProvider,
   resolvePromptInstructions,
 } from './plugins/index.js'
-import { createImPlugin, type ImTrafficRecorder } from '@coworker/plugin-im'
-import {
-  NET_RELAY_PLUGIN_ID,
-  RELAY_CLIENT_SERVICE,
-  createNetRelayPlugin,
-  type RelayClient,
-} from '@coworker/plugin-net-relay'
-import { NET_TUNNEL_PLUGIN_ID } from '@coworker/plugin-net-tunnel'
-import {
-  TUNNEL_MANAGER_SERVICE,
-  createNetTunnelPlugin,
-  type TunnelManager,
-} from '@coworker/plugin-net-tunnel'
+import { createImPlugin, IM_PLUGIN_ID, type ImTrafficRecorder } from '@coworker/plugin-im'
+import { NET_RELAY_PLUGIN_ID, createNetRelayPlugin } from '@coworker/plugin-net-relay'
+import { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin } from '@coworker/plugin-net-tunnel'
 import { createNetTailscalePlugin } from '@coworker/plugin-net-tailscale'
 import { TUNNEL_STATUS_SERVICE, type TunnelStatusService } from '@coworker/server-contracts'
 import {
@@ -157,6 +148,7 @@ import {
   resolveDesktopRegistryDir,
   webSearchConfigFromSection,
 } from './adminConfigSnapshot.js'
+import { createPluginSectionBridges } from './plugins/channelConfigBridges.js'
 import { AdminAuditStore } from './auditLog.js'
 import { createApp } from './app.js'
 import {
@@ -541,8 +533,12 @@ export async function createRuntimeFromConfig(
     logsDir: string
   }
   startChannels: () => Promise<void>
-  updateWebSearchConfig: (next: WebSearchProviderConfig) => Promise<void> | void
+  updateWebSearchConfig: (
+    next: WebSearchProviderConfig,
+  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
   onBubbleThinkingChange: (thinking: boolean) => void
+  /** Dispatch target the relay plugin forwards into; set once the app exists. */
+  appFetchHandle: { fetch?: (request: Request) => Promise<Response> }
   close: (options?: { reason?: ClosePlaceholdersReason }) => Promise<void>
 }> {
   const inheritedConfig = structuredClone(config)
@@ -1603,6 +1599,14 @@ export async function createRuntimeFromConfig(
     ...wecomConfigFromSection(effective['wecom']),
     ...(pluginConfigs[WECOM_PLUGIN_ID] ?? {}),
   }
+  // Bridge the legacy top-level `weixin.*` section onto the plugin's SDK v2
+  // configuration; hot patches to `weixin.*` flow through
+  // `hooks.onPluginConfigChange` -> `pluginHost.updateConfig` instead of a
+  // bespoke manager hook.
+  pluginConfigs[WEIXIN_PLUGIN_ID] = {
+    ...weixinConfigFromSection(effWeixin, config.weixin),
+    ...(pluginConfigs[WEIXIN_PLUGIN_ID] ?? {}),
+  }
   pluginConfigs[OPENAI_COMPAT_PLUGIN_ID] = {
     ...openaiCompatConfigFromApiSection(effApi, {
       timeoutSeconds:
@@ -1620,10 +1624,16 @@ export async function createRuntimeFromConfig(
   // The `/v1/*` prefix is handed over to the OpenAI-compatible endpoint
   // plugin: only it may register routes under that reserved prefix.
   const pluginDispatchers = new ServerPluginDispatchers({
-    publicReservedOwners: [{ prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID }],
+    publicReservedOwners: [
+      { prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID },
+      // Reserved even while builtin:im is disabled, so no other plugin can
+      // claim the A2A endpoint surface out from under it.
+      { prefix: '/a2a', ownerPluginId: IM_PLUGIN_ID },
+    ],
     adminReservedOwners: [
       { prefix: '/relay', ownerPluginId: NET_RELAY_PLUGIN_ID },
       { prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID },
+      { prefix: '/im', ownerPluginId: IM_PLUGIN_ID },
     ],
   })
   const pluginHost = new CoworkerPluginHost({
@@ -1700,14 +1710,6 @@ export async function createRuntimeFromConfig(
       setImPublicEndpoint,
     }),
   )
-  // Bridge the legacy top-level `weixin.*` section onto the plugin's SDK v2
-  // configuration; hot patches to `weixin.*` flow through
-  // `hooks.onPluginConfigChange` -> `pluginHost.updateConfig` instead of a
-  // bespoke manager hook.
-  pluginConfigs[WEIXIN_PLUGIN_ID] = {
-    ...weixinConfigFromSection(effWeixin, config.weixin),
-    ...(pluginConfigs[WEIXIN_PLUGIN_ID] ?? {}),
-  }
   pluginHost.register(
     createTelegramChannelPlugin({
       dataDir: config.dataDir,
@@ -1726,6 +1728,8 @@ export async function createRuntimeFromConfig(
     createOpenAiCompatChannelPlugin({
       runtime,
       tokens,
+      dataDir: config.dataDir,
+      stateDir: memoryDbPath,
       getShortTerm: () => runtime.shortTerm,
       getPersonStore: () => persons ?? null,
       createExtraTokenStore: () =>
@@ -1741,10 +1745,21 @@ export async function createRuntimeFromConfig(
       workspaceRoot,
     }),
   )
+  // The relay client forwards requests into the Hono app, which is built after
+  // the plugin host starts; hand it over through a holder the assembly fills in
+  // as soon as `app` exists, so every (re)activation of the plugin forwards.
+  const appFetchHandle: { fetch?: (request: Request) => Promise<Response> } = {}
   pluginHost.register(
     createNetRelayPlugin({
       config,
       tokens,
+      dispatchRequest: (request) => {
+        const fetch = appFetchHandle.fetch
+        if (!fetch) {
+          throw new Error('HTTP server is not ready to accept relay-forwarded requests yet')
+        }
+        return fetch(request)
+      },
     }),
   )
   pluginHost.register(
@@ -1799,6 +1814,9 @@ export async function createRuntimeFromConfig(
     attentionControl,
     pluginHost,
     pluginDispatchers,
+    // Filled in by the HTTP entrypoint once the Hono app exists; relay-forwarded
+    // requests dispatch through it (see the net-relay plugin wiring above).
+    appFetchHandle,
     getImPublicEndpoint,
     setImPublicEndpoint,
     auditStore,
@@ -1820,15 +1838,8 @@ export async function createRuntimeFromConfig(
       subconsciousDir: resolvedSubconsciousDir,
       logsDir,
     },
-    updateWebSearchConfig: async (next) => {
-      const result = await pluginHost.updateConfig(
-        TOOL_WEB_SEARCH_PLUGIN_ID,
-        next as Record<string, unknown>,
-      )
-      if (!result.accepted) {
-        throw new Error(result.reason ?? 'Invalid web_search plugin configuration')
-      }
-    },
+    updateWebSearchConfig: async (next) =>
+      pluginHost.updateConfig(TOOL_WEB_SEARCH_PLUGIN_ID, next as Record<string, unknown>),
     onBubbleThinkingChange: (thinking) => {
       liveBubbleThinking = thinking
     },
@@ -2308,6 +2319,7 @@ async function main(): Promise<void> {
     attentionControl,
     pluginHost,
     pluginDispatchers,
+    appFetchHandle,
     memoryDbPath,
     memoryIndexRepair,
     startupIntent,
@@ -2332,6 +2344,12 @@ async function main(): Promise<void> {
     build: runningBuild.kind === 'stamped' ? runningBuild : null,
     buildUnknown: runningBuild.kind === 'unknown',
   })
+
+  // Legacy top-level admin-config sections stay the persisted surface; the
+  // assembly-injected bridges map them onto the channel/compat plugins' SDK v2
+  // configs so hot patches flow through the generic plugin-config update path
+  // and report their per-plugin result in the PATCH response.
+  const pluginSectionBridges = createPluginSectionBridges(config)
 
   const app = createApp({
     config,
@@ -2363,6 +2381,8 @@ async function main(): Promise<void> {
     triggerConfig: runtime.triggerEngine?.config,
     resolvedDirs,
     onWebSearchChange: updateWebSearchConfig,
+    webSearchPluginId: TOOL_WEB_SEARCH_PLUGIN_ID,
+    pluginSectionBridges,
     onBubbleThinkingChange,
     // Served once by GET /api/bootstrap/reconnect so the console that finished
     // setup can prove itself across the restart that follows.
@@ -2370,8 +2390,9 @@ async function main(): Promise<void> {
   })
   // The instance is up: the bootstrap marker has served its purpose.
   if (startupIntent) clearStartupIntent(memoryDbPath)
-  const relayClientRef = pluginHost.getService(RELAY_CLIENT_SERVICE) as RelayClient | undefined
-  relayClientRef?.setDispatchRequest((req) => Promise.resolve(app.fetch(req)))
+  // Relay/tunnel plugins start themselves on activation; the relay only needs
+  // its dispatch target, which exists as soon as the app is built.
+  appFetchHandle.fetch = (request) => Promise.resolve(app.fetch(request))
   const server = serve(
     {
       fetch: app.fetch,
@@ -2437,10 +2458,6 @@ async function main(): Promise<void> {
   })
 
   await startChannels()
-  void (
-    pluginHost.getService(TUNNEL_MANAGER_SERVICE) as TunnelManager | undefined
-  )?.startFromConfig()
-  void relayClientRef?.start()
   runtime.startLoop()
   // Beside the running instance, never on the path that brings it up.
   memoryIndexRepair.start()

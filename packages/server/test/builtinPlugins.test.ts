@@ -8,6 +8,7 @@ import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
 import { createApp } from '../src/app.js'
 import { createRuntimeFromConfig } from '../src/cli.js'
+import { createPluginSectionBridges } from '../src/plugins/channelConfigBridges.js'
 import { OPENAI_COMPAT_PLUGIN_ID } from '@coworker/plugin-channel-openai-compat'
 import { IM_PLUGIN_ID, IM_RUNTIME_SERVICE } from '@coworker/plugin-im'
 import { WEIXIN_PLUGIN_ID } from '@coworker/plugin-channel-weixin'
@@ -97,6 +98,7 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       attentionControl: booted.attentionControl,
       pluginHost: booted.pluginHost,
       pluginDispatchers: booted.pluginDispatchers,
+      pluginSectionBridges: createPluginSectionBridges(config),
       auditStore: booted.auditStore,
       trafficStore: booted.trafficStore,
       interactionLogStore: booted.interactionLogStore,

@@ -18,6 +18,7 @@ import {
   createOpenAICompatService,
 } from '@coworker/plugin-channel-openai-compat'
 import { ServerPluginDispatchers } from '../src/plugins/index.js'
+import { createPluginSectionBridges } from '../src/plugins/channelConfigBridges.js'
 import { TelegramChannelManager } from '@coworker/plugin-channel-telegram'
 import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 import {
@@ -353,6 +354,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       tokens,
       adminToken: 'admin-secret-xyz',
       webDistDir: webDir,
+      pluginSectionBridges: createPluginSectionBridges(config),
     })
 
     const server = await new Promise<Server>((resolve) => {
@@ -457,6 +459,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       onWebSearchChange: (next) => {
         updatedSearchProvider = next.provider ?? ''
       },
+      pluginSectionBridges: createPluginSectionBridges(config),
     })
     const server = await new Promise<Server>((resolve) => {
       const s = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 }, () => {
@@ -606,6 +609,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       eventCollector: booted.eventCollector,
       resolvedDirs: booted.resolvedDirs,
       adminToken: 'persisted-admin-token',
+      pluginSectionBridges: createPluginSectionBridges(config),
     })
     const server = await new Promise<Server>((resolve) => {
       const s = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 }, () => {
@@ -739,6 +743,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       progressCoordinator,
       bubbles,
       adminToken: 'hot-admin-token',
+      pluginSectionBridges: createPluginSectionBridges(config),
     })
     // Admin calls in this suite carry the configured administrator token.
     const adminRequest = (p: string, init?: RequestInit) =>

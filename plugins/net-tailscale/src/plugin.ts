@@ -4,7 +4,7 @@ import {
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
   type NetworkEndpointCandidate,
 } from '@coworker/server-contracts'
-import { detectTailscaleHttpsCandidates } from './tailscale.js'
+import { detectTailscaleHttpsCandidates, type EndpointCandidate } from './tailscale.js'
 
 export { detectTailscaleHttpsCandidates, type EndpointCandidate } from './tailscale.js'
 
@@ -15,6 +15,8 @@ const REFRESH_INTERVAL_MS = 30_000
 export interface NetTailscalePluginOptions {
   /** Overrides the manifest version; defaults to the workspace version. */
   readonly version?: string
+  /** Test/assembly override for the discovery probe. */
+  readonly detectCandidates?: () => Promise<EndpointCandidate[]>
 }
 
 /**
@@ -35,15 +37,26 @@ export function createNetTailscalePlugin(options: NetTailscalePluginOptions = {}
       defaultEnabled: true,
     },
     async apply(ctx) {
-      let latest: NetworkEndpointCandidate | null = null
+      let latest: NetworkEndpointCandidate[] = []
       let stopped = false
+      const detect = options.detectCandidates ?? detectTailscaleHttpsCandidates
       const refresh = async () => {
-        const candidates = await detectTailscaleHttpsCandidates()
-        latest = candidates[0] ?? null
+        const candidates = await detect()
+        // Publish every discovered candidate, best first; consumers rank or
+        // dedupe as needed.
+        latest = candidates.map((candidate) => ({
+          kind: 'tailscale',
+          label: candidate.label,
+          url: candidate.url,
+        }))
       }
       const timer = setInterval(() => {
+        if (stopped) return
         void refresh().catch(() => {})
       }, REFRESH_INTERVAL_MS)
+      // An unref'd timer must not keep the process alive on its own; teardown
+      // still clears it explicitly.
+      timer.unref?.()
       ctx.effect(
         () => () => {
           stopped = true
@@ -57,10 +70,7 @@ export function createNetTailscalePlugin(options: NetTailscalePluginOptions = {}
         NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
         {
           id: NET_TAILSCALE_PLUGIN_ID,
-          resolve: () => {
-            void stopped
-            return latest ? [latest] : []
-          },
+          resolve: () => (stopped ? [] : [...latest]),
         },
         { key: NET_TAILSCALE_PLUGIN_ID, priority: 0 },
       )

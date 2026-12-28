@@ -55,6 +55,7 @@ export function createTelegramChannelPlugin(
       displayName: 'Telegram Channel',
       description: 'Telegram bot long-poll channel adapter with multi-bot hot reload',
       requires: [CHANNEL_SERVICE.id],
+      secretConfigPaths: ['bots.*.bot_token'],
       defaultEnabled: true,
     },
     configSchema: telegramConfigSchema,
@@ -71,8 +72,11 @@ export function createTelegramChannelPlugin(
       // The channels provider wraps registration in a caller-bound effect, so
       // the adapter is revoked (and its bots stopped) with this context.
       await channels.register(manager)
-      ctx.config.onUpdate((next) => {
-        void manager.reconfigure(next.bots)
+      // The host awaits update handlers, so a PATCH only reports the config as
+      // applied once the bots actually reloaded (and reports reconfigure
+      // failures as apply_failed instead of swallowing them).
+      ctx.config.onUpdate(async (next) => {
+        await manager.reconfigure(next.bots)
       })
     },
   }

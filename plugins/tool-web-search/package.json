@@ -17,6 +17,7 @@
     "@coworker/core": "workspace:*",
     "@coworker/i18n": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",
+    "@coworker/server-contracts": "workspace:*",
     "@mozilla/readability": "^0.6.0",
     "linkedom": "^0.18.15",
     "turndown": "^7.2.5"

@@ -232,9 +232,12 @@ export function registerImAdminRoutes(
       : autoTunnelEndpoint
         ? 'tunnel'
         : 'none'
-    const tailscaleCandidates = (await deps.resolveEndpointCandidates()).filter(
-      (c) => c.url !== effectiveEndpoint,
-    )
+    // The tunnel candidate is stitched below with A2A normalization, so the
+    // generic tunnel candidate contributed by builtin:net-tunnel is dropped
+    // here to avoid double-listing the same endpoint.
+    const tailscaleCandidates = (await deps.resolveEndpointCandidates())
+      .filter((c) => c.kind !== 'tunnel')
+      .filter((c) => c.url !== effectiveEndpoint)
     const candidates = [
       ...(autoTunnelEndpoint && manualEndpoint && manualEndpoint !== autoTunnelEndpoint
         ? [

@@ -11,6 +11,7 @@ import {
 import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
+  NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
   RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
   TUNNEL_STATUS_SERVICE,
   type TunnelStatusService,
@@ -90,7 +91,7 @@ export function createNetTunnelPlugin(options: NetTunnelPluginOptions): Coworker
           port: options.port,
           recordPath: path.join(options.dataDir, 'tunnel_child.json'),
         })
-      ctx.effect(() => () => void tunnelManager.stop(), 'net-tunnel:manager')
+      ctx.effect(() => () => tunnelManager.stop(), 'net-tunnel:manager')
 
       const tunnelPrerequisites = () => ({
         communication_token: options.isCommunicationTokenExplicit(),
@@ -307,7 +308,36 @@ export function createNetTunnelPlugin(options: NetTunnelPluginOptions): Coworker
         },
         { key: NET_TUNNEL_PLUGIN_ID, priority: 0 },
       )
+
+      // Publish the active tunnel as a generic endpoint candidate so remote
+      // access views see it without importing host internals. The IM network
+      // view normalizes this URL onto its A2A surface itself.
+      ctx.extensionPoints.contribute(
+        NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
+        {
+          id: NET_TUNNEL_PLUGIN_ID,
+          resolve: () => {
+            const snap = tunnelManager.snapshot()
+            const url = typeof snap['url'] === 'string' ? snap['url'].trim() : ''
+            const phase = String(snap['phase'] ?? 'stopped')
+            if (!url || (phase !== 'running' && phase !== 'starting')) return []
+            return [{ kind: 'tunnel', label: 'Cloudflare Tunnel', url }]
+          },
+        },
+        { key: NET_TUNNEL_PLUGIN_ID, priority: 0 },
+      )
       log.debug?.('net-tunnel plugin applied')
+
+      // Start from config on every activation (initial boot, re-enable, reload);
+      // `startFromConfig` no-ops when no tunnel is configured and reports its
+      // own failures non-fatally.
+      void ctx
+        .task(() => tunnelManager.startFromConfig(), 'net-tunnel:start')
+        .catch((error: unknown) => {
+          ctx.logger.warn(
+            `Tunnel start failed: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        })
     },
   }
 }

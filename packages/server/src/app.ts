@@ -52,6 +52,7 @@ import {
   type WebhookTriggerSource,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
+import type { ConfigApplyResult } from '@coworker/plugin-sdk'
 import { runMigrationPreflight } from '@coworker/migrate'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
@@ -60,10 +61,11 @@ import {
   RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
   STATUS_FIELDS_EXTENSION_POINT,
   type StatusVisibility,
+  type WebSearchProviderConfig,
 } from '@coworker/server-contracts'
 import type { ServerPluginDispatchers } from './plugins/serverRuntimeDispatchers.js'
 import type { AdminAuditStore } from './auditLog.js'
-import type { WebSearchProviderConfig } from '@coworker/plugin-tool-web-search'
+import type { PluginSectionBridge } from './adminConfigSnapshot.js'
 import {
   listAllBackupEntries,
   memoryDbDirOf,
@@ -94,6 +96,24 @@ const PROFILE_README_MAX_CHARS = 200
 const LOG_HISTORY_LIMIT_RANGE = { fallback: 40, min: 0, max: 200 }
 const LOG_HISTORY_DAYS_RANGE = { fallback: 1, min: 1, max: 30 }
 const LOG_HISTORY_LINES_RANGE = { fallback: 2000, min: 0, max: 20_000 }
+
+/** Keys the `/status` route owns itself; plugin contributions may never shadow them. */
+const RESERVED_STATUS_KEYS = new Set<string>([
+  'status',
+  'is_running',
+  'is_sleeping',
+  'provider',
+  'model',
+  'cycle_count',
+  'setup_mode',
+  'error_state',
+  'communication_token_configured',
+  'authenticated',
+  'identity',
+  'providers',
+  'model_config',
+  'usage_stats',
+])
 
 /** Read the model-authored profile readme and decide whether it is due for a refresh. */
 function readProfileReadme(readmePath: string): { readme: string | null; needsUpdate: boolean } {
@@ -176,7 +196,13 @@ export interface ServerAppOptions {
   bootstrapReconnectProof?: string
   pluginHost?: CoworkerPluginHost
   pluginDispatchers?: ServerPluginDispatchers
-  onWebSearchChange?: (next: WebSearchProviderConfig) => void | Promise<void>
+  onWebSearchChange?: (
+    next: WebSearchProviderConfig,
+  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
+  /** Plugin id owning the web-search config; enables result reporting. */
+  webSearchPluginId?: string
+  /** Legacy section -> plugin config bridges applied on hot patches. */
+  pluginSectionBridges?: readonly PluginSectionBridge[]
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
 
@@ -416,17 +442,20 @@ export function createApp(options: ServerAppOptions): Hono {
   app.get('/status', (c) => {
     const s = runtime.state
     const lifecycle = s.is_sleeping ? 'sleeping' : s.is_running ? 'running' : 'idle'
-    // Extension-point-driven status fields. Only trusted builtin contributors
-    // may publish public keys; core keys stay locked per visibility branch.
-    const statusFields = options.pluginHost
-      ? options.pluginHost.extensionPoints
-          .listEntries(STATUS_FIELDS_EXTENSION_POINT)
-          .filter((entry) => entry.pluginId === 'builtin:im')
+    // Extension-point-driven status fields. Every builtin-trusted contributor
+    // may publish fields per visibility branch; core-owned keys are reserved
+    // and claims on them are ignored, so a plugin can never override the
+    // lifecycle/safety fields below. Duplicate keys resolve first-wins.
+    const statusFieldEntries = options.pluginHost
+      ? options.pluginHost.extensionPoints.listEntries(STATUS_FIELDS_EXTENSION_POINT)
       : []
+    const isBuiltinContributor = (pluginId: string): boolean =>
+      options.pluginHost?.getStatus(pluginId)?.trustTier === 'builtin'
     const resolveStatusField = (key: string, visibility: StatusVisibility): unknown => {
-      for (const entry of statusFields) {
+      for (const entry of statusFieldEntries) {
         const contribution = entry.contribution
         if (contribution.key !== key || !contribution.visibility.includes(visibility)) continue
+        if (!isBuiltinContributor(entry.pluginId)) continue
         try {
           return contribution.resolve()
         } catch {
@@ -434,6 +463,22 @@ export function createApp(options: ServerAppOptions): Hono {
         }
       }
       return undefined
+    }
+    const extensionStatusFields = (visibility: StatusVisibility): Record<string, unknown> => {
+      const out: Record<string, unknown> = {}
+      for (const entry of statusFieldEntries) {
+        const contribution = entry.contribution
+        if (!contribution.visibility.includes(visibility)) continue
+        if (!isBuiltinContributor(entry.pluginId)) continue
+        if (RESERVED_STATUS_KEYS.has(contribution.key)) continue
+        if (contribution.key in out) continue
+        try {
+          out[contribution.key] = contribution.resolve()
+        } catch {
+          // A failing contribution stays absent rather than failing /status.
+        }
+      }
+      return out
     }
     const nodeId = (visibility: StatusVisibility) => resolveStatusField('node_id', visibility)
 
@@ -448,6 +493,7 @@ export function createApp(options: ServerAppOptions): Hono {
           setup_mode: s.setup_mode,
           communication_token_configured: true,
           authenticated: false,
+          ...extensionStatusFields('public_unauthenticated'),
         })
       }
       const displayName =
@@ -468,6 +514,7 @@ export function createApp(options: ServerAppOptions): Hono {
         providers: runtime.brain.listProviders(),
         model_config: modelConfigPayload(),
         ...(usageSnap ? { usage_stats: usageSnap } : {}),
+        ...extensionStatusFields('public_authenticated'),
       })
     }
 
@@ -487,6 +534,7 @@ export function createApp(options: ServerAppOptions): Hono {
       providers: runtime.brain.listProviders(),
       model_config: modelConfigPayload(),
       ...(usageSnap ? { usage_stats: usageSnap } : {}),
+      ...extensionStatusFields('no_token'),
     })
   })
 
@@ -1698,6 +1746,8 @@ export function createApp(options: ServerAppOptions): Hono {
       pluginHost: options.pluginHost,
       pluginDispatchers: options.pluginDispatchers,
       onWebSearchChange: options.onWebSearchChange,
+      webSearchPluginId: options.webSearchPluginId,
+      pluginSectionBridges: options.pluginSectionBridges,
       onBubbleThinkingChange: options.onBubbleThinkingChange,
     }),
   )

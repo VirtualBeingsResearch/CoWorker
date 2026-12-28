@@ -57,13 +57,17 @@ import {
   WebhookTriggerSource,
 } from '@coworker/core'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
-import type { WebSearchProviderConfig } from '@coworker/plugin-tool-web-search'
-import { ADMIN_CONFIG_PATCHED_EVENT } from '@coworker/server-contracts'
+import type { ConfigApplyResult } from '@coworker/plugin-sdk'
+import {
+  ADMIN_CONFIG_PATCHED_EVENT,
+  type WebSearchProviderConfig,
+} from '@coworker/server-contracts'
 import type { ServerPluginDispatchers } from '../../plugins/serverRuntimeDispatchers.js'
 import {
   AdminConfigError,
   buildEffectiveConfig,
   type AdminConfigHotHooks,
+  type PluginSectionBridge,
 } from '../../adminConfigSnapshot.js'
 import { AdminAuditStore } from '../../auditLog.js'
 import { locateBackupFile, memoryDbDirOf, resolveBackupSearchDirs } from '../../backupHelpers.js'
@@ -108,7 +112,13 @@ export interface AdminRouterOptions {
   }
   pluginHost?: CoworkerPluginHost
   pluginDispatchers?: ServerPluginDispatchers
-  onWebSearchChange?: (next: WebSearchProviderConfig) => void | Promise<void>
+  onWebSearchChange?: (
+    next: WebSearchProviderConfig,
+  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
+  /** Plugin id owning the web-search config; enables result reporting. */
+  webSearchPluginId?: string
+  /** Legacy section -> plugin config bridges applied on hot patches. */
+  pluginSectionBridges?: readonly PluginSectionBridge[]
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
 
@@ -207,9 +217,11 @@ export function createAdminContext(options: AdminRouterOptions) {
     bubbles,
     progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
     onWebSearchChange: options.onWebSearchChange,
+    webSearchPluginId: options.webSearchPluginId,
     onBubbleThinkingChange: options.onBubbleThinkingChange,
     onPluginConfigChange: (pluginId, next) =>
       pluginHost?.has(pluginId) ? pluginHost.updateConfig(pluginId, next) : undefined,
+    pluginSectionBridges: options.pluginSectionBridges,
     onAdminConfigPatched: (event) => {
       pluginHost?.events.emit(ADMIN_CONFIG_PATCHED_EVENT, event)
     },

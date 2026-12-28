@@ -1,6 +1,5 @@
 import path from 'node:path'
 import type { ConfigApplyResult } from '@coworker/plugin-sdk'
-import type { AdminConfigPatchedEvent } from '@coworker/server-contracts'
 import type {
   ChannelAccessRule,
   ChannelProgressCoordinator,
@@ -32,14 +31,7 @@ import {
   type RuntimeConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
-import { WEIXIN_PLUGIN_ID, weixinConfigFromSection } from '@coworker/plugin-channel-weixin'
-import { TELEGRAM_PLUGIN_ID, telegramConfigFromSection } from '@coworker/plugin-channel-telegram'
-import { WECOM_PLUGIN_ID, wecomConfigFromSection } from '@coworker/plugin-channel-wecom'
-import {
-  OPENAI_COMPAT_PLUGIN_ID,
-  openaiCompatConfigFromApiSection,
-} from '@coworker/plugin-channel-openai-compat'
-import type { WebSearchProviderConfig } from '@coworker/plugin-tool-web-search'
+import type { AdminConfigPatchedEvent, WebSearchProviderConfig } from '@coworker/server-contracts'
 
 const log = getLogger('server.adminConfigSnapshot')
 const memory = log.child('memory')
@@ -199,6 +191,26 @@ function deletePath(obj: Record<string, unknown>, dotPath: string): void {
   if (isRecord(cur)) {
     delete cur[segs[segs.length - 1]!]
   }
+}
+
+/**
+ * Expands a plugin secret path that may contain `*` wildcard segments (matching
+ * every key of a keyed record, e.g. `bots.*.bot_token`) into the concrete leaf
+ * paths that currently exist in `cur`.
+ */
+function expandWildcardPath(cur: unknown, parts: readonly string[], prefix = ''): string[] {
+  const head = parts[0]
+  if (head === undefined) return prefix ? [prefix] : []
+  if (head === '*') {
+    if (!isRecord(cur)) return []
+    const out: string[] = []
+    for (const key of Object.keys(cur)) {
+      out.push(...expandWildcardPath(cur[key], parts.slice(1), prefix ? `${prefix}.${key}` : key))
+    }
+    return out
+  }
+  if (!isRecord(cur)) return []
+  return expandWildcardPath(cur[head], parts.slice(1), prefix ? `${prefix}.${head}` : head)
 }
 
 function collectChangedPaths(before: unknown, after: unknown, prefix = ''): Set<string> {
@@ -812,6 +824,23 @@ export function buildAdminConfigSnapshot(
   }
 }
 
+/**
+ * Assembly-injected bridge from a legacy admin-config surface onto one plugin's
+ * SDK v2 configuration. Keeps `adminConfigSnapshot` free of concrete plugin
+ * imports: the mapping functions live with their plugins and are wired by the
+ * server assembly (`cli.ts`).
+ */
+export interface PluginSectionBridge {
+  /** Target plugin id the mapped config is applied to. */
+  readonly pluginId: string
+  /** Changed config paths (exact or `.`-prefixed) that trigger this bridge. */
+  readonly triggers: readonly string[]
+  /** Label reported in `applied_now`; defaults to the first trigger. */
+  readonly label?: string
+  /** Maps the desired effective config onto the plugin's SDK v2 config. */
+  readonly map: (desiredEffective: JsonObject) => Record<string, unknown>
+}
+
 export interface AdminConfigHotHooks {
   liveConfig?: RuntimeConfig
   adminToken?: string
@@ -819,13 +848,19 @@ export interface AdminConfigHotHooks {
   channels?: ChannelRegistry
   bubbles?: BubbleManager
   progressCoordinator?: ChannelProgressCoordinator
-  onWebSearchChange?: (next: WebSearchProviderConfig) => void | Promise<void>
+  onWebSearchChange?: (
+    next: WebSearchProviderConfig,
+  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
+  /** Plugin id owning the web-search config; enables result reporting. */
+  webSearchPluginId?: string
   onModelPricesChange?: (prices: ModelPriceSpec[]) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
   onPluginConfigChange?: (
     pluginId: string,
     next: Record<string, unknown>,
   ) => Promise<ConfigApplyResult | void> | ConfigApplyResult | void
+  /** Legacy section -> plugin config bridges applied on hot patches. */
+  pluginSectionBridges?: readonly PluginSectionBridge[]
   onAdminConfigPatched?: (event: AdminConfigPatchedEvent) => void
   pluginSecretDescriptors?: ReadonlyArray<{ pluginId: string; relPath: string }>
   onRestartReasons?: (reasons: string[]) => void
@@ -894,7 +929,9 @@ function isHotPath(p: string): boolean {
     p.startsWith('llm.model_prices') ||
     p.startsWith('telegram.') ||
     p.startsWith('wecom.') ||
-    p.startsWith('weixin.')
+    p.startsWith('weixin.') ||
+    p === 'plugins.config' ||
+    p.startsWith('plugins.config.')
   )
 }
 
@@ -1009,14 +1046,21 @@ function sanitizeIncomingChanges(
       for (const { pluginId, relPath } of pluginSecretDescriptors) {
         const incomingPluginCfg = changedPluginConfigs[pluginId]
         if (!isRecord(incomingPluginCfg)) continue
-        const incomingVal = getPath(incomingPluginCfg, relPath)
-        if (incomingVal === '' || incomingVal === null) {
-          const prevPluginCfg = prevPluginConfigs?.[pluginId]
-          const prevVal = isRecord(prevPluginCfg) ? getPath(prevPluginCfg, relPath) : undefined
-          if (typeof prevVal === 'string' && prevVal.trim()) {
-            setPath(incomingPluginCfg, relPath, prevVal)
-          } else {
-            deletePath(incomingPluginCfg, relPath)
+        const prevPluginCfg = prevPluginConfigs?.[pluginId]
+        const concretePaths = relPath.includes('*')
+          ? expandWildcardPath(incomingPluginCfg, relPath.split('.'))
+          : [relPath]
+        for (const concretePath of concretePaths) {
+          const incomingVal = getPath(incomingPluginCfg, concretePath)
+          if (incomingVal === '' || incomingVal === null) {
+            const prevVal = isRecord(prevPluginCfg)
+              ? getPath(prevPluginCfg, concretePath)
+              : undefined
+            if (typeof prevVal === 'string' && prevVal.trim()) {
+              setPath(incomingPluginCfg, concretePath, prevVal)
+            } else {
+              deletePath(incomingPluginCfg, concretePath)
+            }
           }
         }
       }
@@ -1524,27 +1568,10 @@ async function patchAdminConfig(
     }
     appliedNow.push('api.communication_tokens')
   }
-  if (
-    changedPaths.has('api.compat_timeout_seconds') &&
-    typeof desiredApi['compat_timeout_seconds'] === 'number'
-  ) {
-    const nextCompatConfig: Record<string, unknown> = {
-      ...openaiCompatConfigFromApiSection(desiredApi),
-    }
-    const compatResult = await hooks.onPluginConfigChange?.(
-      OPENAI_COMPAT_PLUGIN_ID,
-      nextCompatConfig,
-    )
-    if (compatResult && !compatResult.accepted) {
-      throw new AdminConfigError(
-        422,
-        compatResult.reason ?? `Invalid configuration for plugin "${OPENAI_COMPAT_PLUGIN_ID}"`,
-      )
-    }
-    if (!compatResult || compatResult.applied !== false) {
-      appliedNow.push('api.compat_timeout_seconds')
-    }
-  }
+  // Per-plugin results from every hot plugin-config application below; they
+  // are reported in the PATCH response and drive the outcome of the
+  // ADMIN_CONFIG_PATCHED_EVENT (failed / pending_restart / pending_enable).
+  const pluginResults: Record<string, ConfigApplyResult> = {}
 
   // 5) Channel access policy
   if ([...changedPaths].some((p) => p === 'channel_access' || p.startsWith('channel_access.'))) {
@@ -1563,68 +1590,48 @@ async function patchAdminConfig(
   const sharedSearchLlmKeyChanged =
     changedPaths.has('llm.zhipu_api_key') || changedPaths.has('llm.deepseek_api_key')
   if (webSearchSectionChanged || sharedSearchLlmKeyChanged) {
-    await hooks.onWebSearchChange?.(
+    const wsResult = await hooks.onWebSearchChange?.(
       webSearchConfigFromSection(desiredEffective['web_search'], desiredEffective['llm']),
     )
-    if (webSearchSectionChanged) {
+    if (wsResult) {
+      if (!wsResult.accepted) {
+        throw new AdminConfigError(422, wsResult.reason ?? 'Invalid web_search configuration')
+      }
+      if (hooks.webSearchPluginId) {
+        pluginResults[hooks.webSearchPluginId] = wsResult
+      }
+    }
+    if (webSearchSectionChanged && (!wsResult || wsResult.applied !== false)) {
       appliedNow.push('web_search')
     }
   }
 
-  // 7) Channels (Weixin & Telegram). The legacy `weixin.*` section stays the
-  // persisted surface; it is bridged onto the weixin plugin's SDK v2 config so
-  // hot patches flow through the generic plugin-config update path.
-  if ([...changedPaths].some((p) => p.startsWith('weixin.'))) {
-    const desiredWeixin = isRecord(desiredEffective['weixin']) ? desiredEffective['weixin'] : {}
-    const nextWeixinConfig: Record<string, unknown> = {
-      ...weixinConfigFromSection(desiredWeixin, config.weixin),
-    }
-    const result = await hooks.onPluginConfigChange?.(WEIXIN_PLUGIN_ID, nextWeixinConfig)
+  // 7) Legacy section -> plugin config bridges. The legacy top-level sections
+  // stay the persisted surface; the assembly injects the section mappers
+  // (`pluginSectionBridges`) so hot patches flow through the generic
+  // plugin-config update path and report their per-plugin result.
+  for (const bridge of hooks.pluginSectionBridges ?? []) {
+    const label = bridge.label ?? bridge.triggers[0]!
+    const triggered = bridge.triggers.some(
+      (t) => changedPaths.has(t) || [...changedPaths].some((p) => p.startsWith(`${t}.`)),
+    )
+    if (!triggered) continue
+    const result = await hooks.onPluginConfigChange?.(bridge.pluginId, bridge.map(desiredEffective))
     if (result && !result.accepted) {
       throw new AdminConfigError(
         422,
-        result.reason ?? `Invalid configuration for plugin "${WEIXIN_PLUGIN_ID}"`,
+        result.reason ?? `Invalid configuration for plugin "${bridge.pluginId}"`,
       )
+    }
+    if (result) {
+      pluginResults[bridge.pluginId] = result
     }
     if (!result || result.applied !== false) {
-      appliedNow.push('weixin')
-    }
-  }
-  if ([...changedPaths].some((p) => p.startsWith('telegram.'))) {
-    const desiredTg = isRecord(desiredEffective['telegram']) ? desiredEffective['telegram'] : {}
-    const nextTelegramConfig: Record<string, unknown> = {
-      ...telegramConfigFromSection(desiredTg),
-    }
-    const tgResult = await hooks.onPluginConfigChange?.(TELEGRAM_PLUGIN_ID, nextTelegramConfig)
-    if (tgResult && !tgResult.accepted) {
-      throw new AdminConfigError(
-        422,
-        tgResult.reason ?? `Invalid configuration for plugin "${TELEGRAM_PLUGIN_ID}"`,
-      )
-    }
-    if (!tgResult || tgResult.applied !== false) {
-      appliedNow.push('telegram')
-    }
-  }
-  if ([...changedPaths].some((p) => p.startsWith('wecom.'))) {
-    const desiredWeCom = isRecord(desiredEffective['wecom']) ? desiredEffective['wecom'] : {}
-    const nextWecomConfig: Record<string, unknown> = {
-      ...wecomConfigFromSection(desiredWeCom),
-    }
-    const wcResult = await hooks.onPluginConfigChange?.(WECOM_PLUGIN_ID, nextWecomConfig)
-    if (wcResult && !wcResult.accepted) {
-      throw new AdminConfigError(
-        422,
-        wcResult.reason ?? `Invalid configuration for plugin "${WECOM_PLUGIN_ID}"`,
-      )
-    }
-    if (!wcResult || wcResult.applied !== false) {
-      appliedNow.push('wecom')
+      appliedNow.push(label)
     }
   }
 
   // 8) Plugin runtime config hot-reload (`plugins.config.<pluginId>.*`)
-  const pluginResults: Record<string, ConfigApplyResult> = {}
   const changedPluginConfigPaths = [...changedPaths].filter(
     (p) => p === 'plugins.config' || p.startsWith('plugins.config.'),
   )

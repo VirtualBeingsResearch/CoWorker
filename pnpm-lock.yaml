@@ -108,6 +108,15 @@ importers:
       '@coworker/core':
         specifier: workspace:*
         version: link:../core
+      '@coworker/plugin-channel-openai-compat':
+        specifier: workspace:*
+        version: link:../../plugins/channel-openai-compat
+      '@coworker/plugin-channel-telegram':
+        specifier: workspace:*
+        version: link:../../plugins/channel-telegram
+      '@coworker/plugin-channel-wecom':
+        specifier: workspace:*
+        version: link:../../plugins/channel-wecom
       '@coworker/plugin-channel-weixin':
         specifier: workspace:*
         version: link:../../plugins/channel-weixin
@@ -405,8 +414,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/server-contracts
       hono:
-        specifier: ^4.10.8
-        version: 4.13.28
+        specifier: ^5.0.3
+        version: 5.0.5
 
   plugins/channel-telegram:
     dependencies:
@@ -514,9 +523,6 @@ importers:
 
   plugins/net-tunnel:
     dependencies:
-      '@coworker/channels':
-        specifier: workspace:*
-        version: link:../../packages/channels
       '@coworker/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -578,6 +584,9 @@ importers:
       '@coworker/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@coworker/server-contracts':
+        specifier: workspace:*
+        version: link:../../packages/server-contracts
       '@mozilla/readability':
         specifier: ^0.6.0
         version: 0.6.0
@@ -1918,10 +1927,6 @@ packages:
 
   hermes-parser@0.25.1:
     resolution: {integrity: sha512-6pEjquH3rqaI6cYAXYPcz9MS4rY6R4ngRgrgfDshRptUZIc3lw0MCIJIGDj9++mfySOuPTHB4nrSW99BCvOPIA==}
-
-  hono@4.13.28:
-    resolution: {integrity: sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw==}
-    engines: {node: '>=16.9.0'}
 
   hono@5.0.5:
     resolution: {integrity: sha512-mvf36xYOsOlniL5LK7y1wyFKoF3YjoMDn82/IXNgTsYy9XXkpgr3/sfasrgo+ezNMwFjdS9uTOIjiHvtSztumw==}
@@ -3984,8 +3989,6 @@ snapshots:
   hermes-parser@0.25.1:
     dependencies:
       hermes-estree: 0.25.1
-
-  hono@4.13.28: {}
 
   hono@5.0.5: {}
 

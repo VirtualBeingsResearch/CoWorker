@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -50,6 +51,38 @@ describe('Container image & compose definitions', () => {
     }
 
     expect(compose.services?.coworker?.init).toBe(true)
+  })
+
+  it('copies every workspace manifest and fingerprints plugins/ for container rebuilds', () => {
+    const workspaceManifests = [
+      ...readdirSync(path.join(ROOT, 'packages'), { withFileTypes: true })
+        .filter(
+          (e) => e.isDirectory() && existsSync(path.join(ROOT, 'packages', e.name, 'package.json')),
+        )
+        .map((e) => `packages/${e.name}/package.json`),
+      ...readdirSync(path.join(ROOT, 'plugins'), { withFileTypes: true })
+        .filter(
+          (e) => e.isDirectory() && existsSync(path.join(ROOT, 'plugins', e.name, 'package.json')),
+        )
+        .map((e) => `plugins/${e.name}/package.json`),
+    ]
+    expect(workspaceManifests.length).toBeGreaterThan(0)
+
+    for (const file of ['Dockerfile', '.devcontainer/Dockerfile']) {
+      const dockerfile = readFileSync(path.join(ROOT, file), 'utf8')
+      const missing = workspaceManifests.filter(
+        (manifest) => !dockerfile.includes(`COPY ${manifest} ${path.dirname(manifest)}/`),
+      )
+      expect(missing, `${file} is missing COPY lines for`).toEqual([])
+    }
+
+    // The entrypoint fingerprints the whole TS source tree: a container-managed
+    // checkout that only changes `plugins/*` must still trigger one rebuild.
+    const entrypoint = readFileSync(ENTRYPOINT, 'utf8').replaceAll('\r\n', '\n')
+    const fingerprint = entrypoint.match(/ts_source_state\(\) \{([\s\S]*?)\n\}/)?.[1] ?? ''
+    for (const tree of ['packages', 'plugins', 'pnpm-workspace.yaml', 'tsconfig.base.json']) {
+      expect(fingerprint, `ts_source_state tracks ${tree}`).toContain(tree)
+    }
   })
 
   it('keeps Python 3.14 bookworm base with Node 24, pnpm, Chroma mem0 default, and TS CMD', () => {

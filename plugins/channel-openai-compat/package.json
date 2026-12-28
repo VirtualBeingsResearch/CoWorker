@@ -21,6 +21,6 @@
     "@coworker/im-runtime": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",
     "@coworker/server-contracts": "workspace:*",
-    "hono": "^4.10.8"
+    "hono": "^5.0.3"
   }
 }
