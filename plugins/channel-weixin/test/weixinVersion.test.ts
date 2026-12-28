@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { configureLogging, resetLogging, tr } from '@coworker/core'
 import {
+  WeixinChannelManager,
   CHANNEL_VERSION,
   CLIENT_VERSION,
   FALLBACK_WORKSPACE_VERSION,
@@ -12,7 +13,6 @@ import {
   resolveWorkspaceVersion,
   weixinClientVersion,
 } from '../src/index.js'
-import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '../../..')
@@ -86,7 +86,9 @@ describe('the version the Weixin channel reports', () => {
     const fallback = tr('channel.weixin.version_fallback', {
       fallback: FALLBACK_WORKSPACE_VERSION,
     })
-    expect(lines).toEqual([expect.stringContaining(`| WARNING  | [channels.version] ${fallback}`)])
+    expect(lines).toEqual([
+      expect.stringContaining(`| WARNING  | [plugin.channel-weixin.version] ${fallback}`),
+    ])
   })
 
   it('is what the channel sends to Weixin', async () => {

@@ -70,6 +70,12 @@ export const ENGLISH_PHRASES: Record<string, string> = {
     'The built-in Relay Client reconnects automatically; you can also review the error or reconnect manually.',
   '准备 Relay 地址和 10 分钟内有效的一次性配对码即可开始。':
     'Prepare the Relay URL and a one-time pairing code valid for 10 minutes to get started.',
+  '在“插件管理”页启用后即可回到这里配置。':
+    'Enable the plugin on the Plugin Management page and come back here to configure it.',
+  '{{name}}插件当前已停用，相关端点已下线；启用插件后此页面会自动恢复。':
+    'The {{name}}plugin is currently disabled and its endpoints are offline; this page recovers automatically once the plugin is enabled.',
+  '兼容接口插件（OpenAI-Compatible API）已停用：/v1 接口与 call_client_tool 均不可用，可在“插件管理”页重新启用。':
+    'The OpenAI-compatible API plugin is disabled: the /v1 endpoint and call_client_tool are unavailable. Re-enable it on the Plugin Management page.',
   '桌面端可以使用下方地址连接这台 Coworker。':
     'Desktop can use the configuration below to connect to this Coworker.',
   '内置 Relay Client 会自动重连，本地访问不受影响。':

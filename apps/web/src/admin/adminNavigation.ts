@@ -305,6 +305,7 @@ export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[]
         labelKey: 'web.hub.remote_access',
         groupLabelKey: 'web.hub.connections',
         breadcrumbGroup: true,
+        pluginId: 'builtin:net-relay',
       },
     ],
   },

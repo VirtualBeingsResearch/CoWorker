@@ -3,14 +3,14 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getLogger, tr } from '@coworker/core'
 
-const log = getLogger('channels.version')
+const log = getLogger('plugin.channel-weixin.version')
 
 /** The package whose `version` is the product version (Python `coworker.version.__version__`). */
 const WORKSPACE_PACKAGE_NAME = '@coworker/workspace'
 /**
  * How many directories up to look for it. Both layouts are four levels below
- * the root: `packages/channels/src/shared/` when run from source and
- * `packages/channels/dist/shared/` when compiled.
+ * the root: `plugins/channel-weixin/src/weixin/` when run from source and
+ * `plugins/channel-weixin/dist/weixin/` when compiled.
  */
 const MAX_SEARCH_DEPTH = 8
 

@@ -40,7 +40,13 @@ import {
 import { t, tr, useAdminI18n } from '../i18n/admin'
 import { sectionHref } from './adminNavigation'
 import { HubTabs, useHubNavigate, usePageChrome } from './pageChrome'
-import { usePluginRuntime, WEIXIN_PLUGIN_ID } from './pluginRuntime'
+import {
+  usePluginRuntime,
+  WEIXIN_PLUGIN_ID,
+  CHANNEL_WECOM_PLUGIN_ID,
+  CHANNEL_TELEGRAM_PLUGIN_ID,
+  OPENAI_COMPAT_PLUGIN_ID,
+} from './pluginRuntime'
 import { useLoad, api, Loading, Panel, Field } from './primitives'
 import {
   ConfigurationField,
@@ -143,7 +149,17 @@ function accessRuleCount(value: Json | undefined, channel: string) {
 }
 
 /** The channel transports as compact status cards above the channel card. */
-function ChannelStatusRow({ draft, showWeixin }: { draft: Json; showWeixin: boolean }) {
+function ChannelStatusRow({
+  draft,
+  showWeixin,
+  wecomPluginActive,
+  telegramPluginActive,
+}: {
+  draft: Json
+  showWeixin: boolean
+  wecomPluginActive: boolean
+  telegramPluginActive: boolean
+}) {
   const localRules =
     accessRuleCount(draft.channel_access, 'stream') +
     accessRuleCount(draft.channel_access, 'desktop')
@@ -163,19 +179,21 @@ function ChannelStatusRow({ draft, showWeixin }: { draft: Json; showWeixin: bool
         </header>
         <small>{localRules ? t('{{count}} 条规则', { count: localRules }) : t('未限制')}</small>
       </article>
-      <article className="channel-status-card">
-        <header>
-          <b>{tr('web.hub.wecom')}</b>
-          <Tag shape="pill" tone={wecomActive ? 'accent' : 'neutral'} dot>
-            {t(wecomActive ? '运行中' : '未启用')}
-          </Tag>
-        </header>
-        <small>
-          {wecomBots.length
-            ? t('{{count}} 个 Bot 实例', { count: wecomBots.length })
-            : t('尚未配置 Bot')}
-        </small>
-      </article>
+      {wecomPluginActive && (
+        <article className="channel-status-card">
+          <header>
+            <b>{tr('web.hub.wecom')}</b>
+            <Tag shape="pill" tone={wecomActive ? 'accent' : 'neutral'} dot>
+              {t(wecomActive ? '运行中' : '未启用')}
+            </Tag>
+          </header>
+          <small>
+            {wecomBots.length
+              ? t('{{count}} 个 Bot 实例', { count: wecomBots.length })
+              : t('尚未配置 Bot')}
+          </small>
+        </article>
+      )}
       {showWeixin && (
         <article className="channel-status-card">
           <header>
@@ -187,19 +205,21 @@ function ChannelStatusRow({ draft, showWeixin }: { draft: Json; showWeixin: bool
           <small>{weixinEnabled ? t('扫码连接微信') : t('微信 Claw 已停用')}</small>
         </article>
       )}
-      <article className="channel-status-card">
-        <header>
-          <b>{tr('web.hub.telegram')} Bot</b>
-          <Tag shape="pill" tone={telegramActive ? 'accent' : 'neutral'} dot>
-            {t(telegramActive ? '运行中' : '未启用')}
-          </Tag>
-        </header>
-        <small>
-          {telegramBots.length
-            ? t('{{count}} 个 Bot 实例', { count: telegramBots.length })
-            : t('尚未配置 Bot')}
-        </small>
-      </article>
+      {telegramPluginActive && (
+        <article className="channel-status-card">
+          <header>
+            <b>{tr('web.hub.telegram')} Bot</b>
+            <Tag shape="pill" tone={telegramActive ? 'accent' : 'neutral'} dot>
+              {t(telegramActive ? '运行中' : '未启用')}
+            </Tag>
+          </header>
+          <small>
+            {telegramBots.length
+              ? t('{{count}} 个 Bot 实例', { count: telegramBots.length })
+              : t('尚未配置 Bot')}
+          </small>
+        </article>
+      )}
     </div>
   )
 }
@@ -241,6 +261,8 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const notify = useToast()
   const { isPluginActive, managed: pluginsManaged, loaded: pluginsLoaded } = usePluginRuntime()
   const weixinPluginActive = isPluginActive(WEIXIN_PLUGIN_ID)
+  const wecomPluginActive = isPluginActive(CHANNEL_WECOM_PLUGIN_ID)
+  const telegramPluginActive = isPluginActive(CHANNEL_TELEGRAM_PLUGIN_ID)
   const panelRegistration = settingsPanelRegistration(group)
   const panelPluginId = panelRegistration?.pluginId
   const panelPluginPending = Boolean(panelPluginId && pluginsManaged && !pluginsLoaded)
@@ -289,6 +311,8 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     group,
     wecomCount,
     weixinPluginActive,
+    wecomPluginActive,
+    telegramPluginActive,
     language,
   ])
   useEffect(() => {
@@ -908,7 +932,12 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         className={channelWorkspace ? 'settings-page-wide settings-layout-channels' : ''}
       >
         {group === 'channel_access' && (
-          <ChannelStatusRow draft={draft} showWeixin={weixinPluginActive} />
+          <ChannelStatusRow
+            draft={draft}
+            showWeixin={weixinPluginActive}
+            wecomPluginActive={wecomPluginActive}
+            telegramPluginActive={telegramPluginActive}
+          />
         )}
         {data.pending_restart && (
           <NoticeBanner tone="warning" role="status">
@@ -1135,6 +1164,16 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
           {visibleEntries.map(([key, value]) => renderField(key, value))}
         </div>
       </SettingsCard>
+      {group === 'api' &&
+        pluginsManaged &&
+        pluginsLoaded &&
+        !isPluginActive(OPENAI_COMPAT_PLUGIN_ID) && (
+          <NoticeBanner tone="neutral">
+            {t(
+              '兼容接口插件（OpenAI-Compatible API）已停用：/v1 接口与 call_client_tool 均不可用，可在“插件管理”页重新启用。',
+            )}
+          </NoticeBanner>
+        )}
       {group === 'api' && (
         <ExtraCommunicationTokens
           tokens={

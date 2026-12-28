@@ -9,7 +9,7 @@ import {
   channelActivityPath,
   channelStateDir,
   formatLocalTimestamp,
-} from '../src/index.js'
+} from '@coworker/channels'
 import {
   TelegramChannel,
   TelegramChannelManager,

@@ -15,7 +15,7 @@ import {
   resolveAttachmentMeta,
   sniffMediaFromBuffer,
   type ChannelAdapter,
-} from '../src/index.js'
+} from '@coworker/channels'
 import { decryptWeComFile, splitWeComMarkdown } from '@coworker/plugin-channel-wecom'
 import { TelegramChannelManager, type TelegramBotLike } from '@coworker/plugin-channel-telegram'
 import {

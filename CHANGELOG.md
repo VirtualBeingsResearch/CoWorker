@@ -2,9 +2,6 @@
 
 ## Unreleased
 
-- feat(plugins): migrate browser, code-exec, and web-search tools into `plugins/*` scoped tool plugins (P4)
-- chore(workspace): generalize build, versioning, stamping, Docker, and release tooling to top-level `plugins/*` packages
-
 ## 0.6.1 - 2026-12-25
 
 - docs(release): finalize v0.6.0 changelog (#275)

@@ -13,7 +13,7 @@ import {
   type ChannelAdapter,
   type InboundChannelMessage,
   type OutboundChannelMessage,
-} from '../src/index.js'
+} from '@coworker/channels'
 import { TelegramChannelManager, type TelegramBotLike } from '@coworker/plugin-channel-telegram'
 import { WeComChannelManager, type WeComWebSocketLike } from '@coworker/plugin-channel-wecom'
 import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'

@@ -26,21 +26,21 @@ The CoWorker server manages outer capabilities through a **four-layer business-a
 
 ## Initial Built-in Business Plugins
 
-| Plugin ID | Source | Responsibility |
-| :--- | :--- | :--- |
-| `builtin:im` | `plugins/im` | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*` protocol routes, and `/api/admin/im/*` admin routes; contributes stable-keyed IM prompt guidance to `core:prompt.instructions` and provides `builtin:im.runtime` |
-| `builtin:channel-weixin` | `plugins/channel-weixin` | Owns `WeixinChannelManager`, registers the channel adapter and management provider on `channels:registry`, and supports live enable/disable; the legacy `weixin.*` top-level section is bridged onto the plugin's SDK v2 config by the assembly layer |
-| `builtin:channel-telegram` | `plugins/channel-telegram` | Owns `TelegramChannelManager` (grammy ships with this plugin); the legacy `telegram.*` section is bridged onto the plugin's SDK v2 config |
-| `builtin:channel-wecom` | `plugins/channel-wecom` | Owns `WeComChannelManager` (the `ws` adapter ships with this plugin); the legacy `wecom.*` section (incl. flat-key folding) is bridged onto the plugin's SDK v2 config |
-| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | Owns the reserved `/v1/*` prefix (granted via `reservedOwners` by the assembly) and the `call_client_tool` scoped tool across domains; `api.compat_timeout_seconds` hot patches flow through the plugin config bridge |
-| `builtin:net-relay` | `plugins/net-relay` | Owns the outbound E2EE relay session and the `/api/admin/relay*` management routes; provides the read-only `server:relay_status` snapshot and contributes runtime diagnostics |
-| `builtin:net-tunnel` | `plugins/net-tunnel` | Owns the `cloudflared` supervisor and the `/api/admin/tunnel*` management routes (incl. the endpoint QR); provides the read-only `server:tunnel_status` snapshot |
-| `builtin:net-tailscale` | `plugins/net-tailscale` | Periodically probes Tailscale HTTPS endpoints and publishes candidates on the `server:network.endpoint_candidates` extension point |
-| `builtin:tool-browser` | `plugins/tool-browser` | Owns the shared `BrowserSessionStore` and every `browser_*` tool; Playwright (optional dependency) ships with this plugin, and disabling it removes the tools from all domains and closes all sessions |
-| `builtin:tool-code-exec` | `plugins/tool-code-exec` | Owns `CodeJobRunner` plus `execute_code` / `get_code_result` / `kill_code_job`; builds an independent job runner per `main` / `sprite` / `bubble` scope, and disabling it kills every running job |
-| `builtin:tool-web-search` | `plugins/tool-web-search` | Owns `search_web` / `fetch_url` (Readability + linkedom + Turndown ship with this plugin), reading the live `web_search` config section; disabling it removes the tools from all domains |
+| Plugin ID                       | Source                          | Responsibility                                                                                                                                                                                                                                        |
+| :------------------------------ | :------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `builtin:im`                    | `plugins/im`                    | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*` protocol routes, and `/api/admin/im/*` admin routes; contributes stable-keyed IM prompt guidance to `core:prompt.instructions` and provides `builtin:im.runtime`                 |
+| `builtin:channel-weixin`        | `plugins/channel-weixin`        | Owns `WeixinChannelManager`, registers the channel adapter and management provider on `channels:registry`, and supports live enable/disable; the legacy `weixin.*` top-level section is bridged onto the plugin's SDK v2 config by the assembly layer |
+| `builtin:channel-telegram`      | `plugins/channel-telegram`      | Owns `TelegramChannelManager` (grammy ships with this plugin); the legacy `telegram.*` section is bridged onto the plugin's SDK v2 config                                                                                                             |
+| `builtin:channel-wecom`         | `plugins/channel-wecom`         | Owns `WeComChannelManager` (the `ws` adapter ships with this plugin); the legacy `wecom.*` section (incl. flat-key folding) is bridged onto the plugin's SDK v2 config                                                                                |
+| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | Owns the reserved `/v1/*` prefix (granted via `reservedOwners` by the assembly) and the `call_client_tool` scoped tool across domains; `api.compat_timeout_seconds` hot patches flow through the plugin config bridge                                 |
+| `builtin:net-relay`             | `plugins/net-relay`             | Owns the outbound E2EE relay session and the `/api/admin/relay*` management routes; provides the read-only `server:relay_status` snapshot and contributes runtime diagnostics                                                                         |
+| `builtin:net-tunnel`            | `plugins/net-tunnel`            | Owns the `cloudflared` supervisor and the `/api/admin/tunnel*` management routes (incl. the endpoint QR); provides the read-only `server:tunnel_status` snapshot                                                                                      |
+| `builtin:net-tailscale`         | `plugins/net-tailscale`         | Periodically probes Tailscale HTTPS endpoints and publishes candidates on the `server:network.endpoint_candidates` extension point                                                                                                                    |
+| `builtin:tool-browser`          | `plugins/tool-browser`          | Owns the shared `BrowserSessionStore` and every `browser_*` tool; Playwright (optional dependency) ships with this plugin, and disabling it removes the tools from all domains and closes all sessions                                                |
+| `builtin:tool-code-exec`        | `plugins/tool-code-exec`        | Owns `CodeJobRunner` plus `execute_code` / `get_code_result` / `kill_code_job`; builds an independent job runner per `main` / `sprite` / `bubble` scope, and disabling it kills every running job                                                     |
+| `builtin:tool-web-search`       | `plugins/tool-web-search`       | Owns `search_web` / `fetch_url` (Readability + linkedom + Turndown ship with this plugin), reading the live `web_search` config section; disabling it removes the tools from all domains                                                              |
 
-*(Since Phase 4, the heavy/high-privilege tool plugins live in top-level `plugins/<slug>` workspace packages and `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, or `turndown`; every message channel (Weixin, Telegram, WeCom, the OpenAI-compatible endpoint), IM, and the network layer (Relay, Tunnel, Tailscale) now live in top-level `plugins/*` packages, `@coworker/channels` keeps only `shared/*` and `desktop/*` and no longer depends on `grammy`, and `@coworker/core` no longer depends on `@virtualbeings/im-proto` or `@coworker/im-runtime`.)*
+_(Since Phase 4, the heavy/high-privilege tool plugins live in top-level `plugins/<slug>` workspace packages and `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, or `turndown`; every message channel (Weixin, Telegram, WeCom, the OpenAI-compatible endpoint), IM, and the network layer (Relay, Tunnel, Tailscale) now live in top-level `plugins/*` packages, `@coworker/channels` keeps only `shared/*` and `desktop/*` and no longer depends on `grammy`, and `@coworker/core` no longer depends on `@virtualbeings/im-proto` or `@coworker/im-runtime`.)_
 
 ## Three-Domain Tool Scopes and Heavy Tool Plugins
 
@@ -66,6 +66,23 @@ All admin endpoints require `Authorization: Bearer <ADMIN__TOKEN>`:
 - `PATCH /api/admin/config`: applies `plugins.config.<id>` updates with `plugin_results` (returning `422` without writing disk on validation failure) and broadcasts sanitized `server:admin.config_patched` events after persisting.
 
 In CoWorker Hub, plugin management lives under **Settings → Plugin Extensions → Plugins** (`?section=plugins`), displaying business plugins separately from protected core capability providers and updating navigation, command palette, and plugin-owned settings tabs live.
+
+## Selection & Rollback (Phase 0 record)
+
+The plugin runtime choice is **Cordis 4.0.0-rc.16** (native isolation realms + Fiber lifecycle), encapsulated strictly inside `@coworker/plugin-host`; `@coworker/plugin-sdk` stays zero-dependency and never exposes Cordis types. The decision is tied to an explicit rollback path:
+
+- **Rollback steps**: business plugins depend only on `@coworker/plugin-sdk` and domain contract packages (`@coworker/server-contracts`, `@coworker/channels`, `@coworker/core`). Replacing the host implementation later only touches the dispatcher inside `plugin-host` — the test-double assembly via `ServerPluginDispatchers` is the executable proof of that boundary — with no changes to plugins or the assembly layer.
+- **Architecture guard**: `packages/plugin-host/test/architectureBoundaries.test.ts` continuously enforces SDK zero-dependency, no Cordis leakage, and no concrete-plugin imports in non-assembly server files; regressions fail the suite.
+
+## Migrating from SDK v1 (v1 → v2)
+
+v1 manifests are incompatible; the host rejects any plugin whose `apiVersion !== 2`. Migration checklist:
+
+1. **Rewrite `requires` / `optionalRequires` as service capability token IDs** (e.g. `core:tools`, `server:http`, `channels:registry`, `server:tunnel_status`), never plugin IDs;
+2. **Resolve services via `ctx.services.require/optional/inject`**, and register business state through `provideBound` / caller-bound effects (`ctx.effect(() => dispose, key)`) so registrations revoke automatically when the calling plugin stops;
+3. **Declare configuration as `configSchema` (on the CoworkerPlugin object, not the manifest) and read it via `ctx.config.get()/onUpdate`**; manifest `secretConfigPaths` declares redacted config paths (wildcards such as `bots.*.field` are supported);
+4. **Use `ctx.extensionPoints.define/contribute` for extension points**; `core:prompt.instructions` contributions must carry a stable `key`;
+5. **No production fallbacks in tests**: tests needing doubles inject them at the assembly layer (`ServerPluginDispatchers` / `CoworkerPluginHost` options); plugin packages must not contain production fallbacks.
 
 ## External Local Plugin Security Boundary
 

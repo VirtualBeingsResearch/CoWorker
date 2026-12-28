@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { tr, type ConnectionSummary } from '@coworker/core'
-import { ChannelRegistry, ChannelTrafficStore, type ChannelAdapter } from '../src/index.js'
+import { ChannelRegistry, ChannelTrafficStore, type ChannelAdapter } from '@coworker/channels'
 import {
   TelegramChannel,
   TelegramChannelManager,

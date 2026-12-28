@@ -26,21 +26,21 @@ CoWorker 服务端采用 **「四层业务自治架构」**，以原生 `cordis@
 
 ## 首批内置业务插件
 
-| 插件 ID | 源码位置 | 职责 |
-| :--- | :--- | :--- |
-| `builtin:im` | `plugins/im` | 托管 `ImRuntime`、`ImProtoAttentionBridge`、`ImToolService`、`/a2a*` 协议路由与 `/api/admin/im/*` 管理路由；向 `core:prompt.instructions` 贡献稳定 key 的 IM 提示词指令，并向外提供 `builtin:im.runtime` |
-| `builtin:channel-weixin` | `plugins/channel-weixin` | 托管 `WeixinChannelManager`、通过 `channels:registry` 注册渠道与管理快照，支持运行时热启停；`weixin.*` 顶层配置键经装配层桥接到插件 SDK v2 配置 |
-| `builtin:channel-telegram` | `plugins/channel-telegram` | 托管 `TelegramChannelManager`（grammy 随本插件安装），`telegram.*` 顶层配置段桥接到插件 SDK v2 配置 |
-| `builtin:channel-wecom` | `plugins/channel-wecom` | 托管 `WeComChannelManager`（`ws` 适配随本插件安装），`wecom.*` 顶层配置段（含旧版扁平键折叠）桥接到插件 SDK v2 配置 |
-| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | 拥有 `/v1/*` 保留前缀（装配层授予 `reservedOwners`）与 `call_client_tool` 三域作用域工具；`api.compat_timeout_seconds` 热更新经插件配置桥接 |
-| `builtin:net-relay` | `plugins/net-relay` | 拥有出站 E2EE Relay 会话与 `/api/admin/relay*` 管理路由，提供 `server:relay_status` 只读快照并贡献运行时诊断 |
-| `builtin:net-tunnel` | `plugins/net-tunnel` | 拥有 `cloudflared` 监督器与 `/api/admin/tunnel*` 管理路由（含端点 QR），提供 `server:tunnel_status` 只读快照 |
-| `builtin:net-tailscale` | `plugins/net-tailscale` | 周期探测 Tailscale HTTPS 端点并经 `server:network.endpoint_candidates` 扩展点发布候选 |
-| `builtin:tool-browser` | `plugins/tool-browser` | 托管共享 `BrowserSessionStore` 与全部 `browser_*` 工具；Playwright（可选依赖）随本插件安装，停用即从所有域撤下工具并关闭全部会话 |
-| `builtin:tool-code-exec` | `plugins/tool-code-exec` | 托管 `CodeJobRunner` 与 `execute_code` / `get_code_result` / `kill_code_job`；按 `main` / `sprite` / `bubble` 三域各建独立作业运行器，停用即停掉全部在跑作业 |
-| `builtin:tool-web-search` | `plugins/tool-web-search` | 托管 `search_web` / `fetch_url`（Readability + linkedom + Turndown 随本插件安装），读取实时 `web_search` 配置段；停用即从所有域撤下工具 |
+| 插件 ID                         | 源码位置                        | 职责                                                                                                                                                                                                     |
+| :------------------------------ | :------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `builtin:im`                    | `plugins/im`                    | 托管 `ImRuntime`、`ImProtoAttentionBridge`、`ImToolService`、`/a2a*` 协议路由与 `/api/admin/im/*` 管理路由；向 `core:prompt.instructions` 贡献稳定 key 的 IM 提示词指令，并向外提供 `builtin:im.runtime` |
+| `builtin:channel-weixin`        | `plugins/channel-weixin`        | 托管 `WeixinChannelManager`、通过 `channels:registry` 注册渠道与管理快照，支持运行时热启停；`weixin.*` 顶层配置键经装配层桥接到插件 SDK v2 配置                                                          |
+| `builtin:channel-telegram`      | `plugins/channel-telegram`      | 托管 `TelegramChannelManager`（grammy 随本插件安装），`telegram.*` 顶层配置段桥接到插件 SDK v2 配置                                                                                                      |
+| `builtin:channel-wecom`         | `plugins/channel-wecom`         | 托管 `WeComChannelManager`（`ws` 适配随本插件安装），`wecom.*` 顶层配置段（含旧版扁平键折叠）桥接到插件 SDK v2 配置                                                                                      |
+| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | 拥有 `/v1/*` 保留前缀（装配层授予 `reservedOwners`）与 `call_client_tool` 三域作用域工具；`api.compat_timeout_seconds` 热更新经插件配置桥接                                                              |
+| `builtin:net-relay`             | `plugins/net-relay`             | 拥有出站 E2EE Relay 会话与 `/api/admin/relay*` 管理路由，提供 `server:relay_status` 只读快照并贡献运行时诊断                                                                                             |
+| `builtin:net-tunnel`            | `plugins/net-tunnel`            | 拥有 `cloudflared` 监督器与 `/api/admin/tunnel*` 管理路由（含端点 QR），提供 `server:tunnel_status` 只读快照                                                                                             |
+| `builtin:net-tailscale`         | `plugins/net-tailscale`         | 周期探测 Tailscale HTTPS 端点并经 `server:network.endpoint_candidates` 扩展点发布候选                                                                                                                    |
+| `builtin:tool-browser`          | `plugins/tool-browser`          | 托管共享 `BrowserSessionStore` 与全部 `browser_*` 工具；Playwright（可选依赖）随本插件安装，停用即从所有域撤下工具并关闭全部会话                                                                         |
+| `builtin:tool-code-exec`        | `plugins/tool-code-exec`        | 托管 `CodeJobRunner` 与 `execute_code` / `get_code_result` / `kill_code_job`；按 `main` / `sprite` / `bubble` 三域各建独立作业运行器，停用即停掉全部在跑作业                                             |
+| `builtin:tool-web-search`       | `plugins/tool-web-search`       | 托管 `search_web` / `fetch_url`（Readability + linkedom + Turndown 随本插件安装），读取实时 `web_search` 配置段；停用即从所有域撤下工具                                                                  |
 
-*(注：自 Phase 4 起重型/高权限工具插件已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability` 与 `turndown`；全部消息信道（微信、Telegram、企业微信、OpenAI 兼容端点）、IM 与网络层（Relay、Tunnel、Tailscale）均已迁出至顶层 `plugins/*` 包，`@coworker/channels` 仅保留 `shared/*` 与 `desktop/*` 并卸掉 `grammy`，`@coworker/core` 不再依赖 `@virtualbeings/im-proto` 与 `@coworker/im-runtime`。)*
+_(注：自 Phase 4 起重型/高权限工具插件已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability` 与 `turndown`；全部消息信道（微信、Telegram、企业微信、OpenAI 兼容端点）、IM 与网络层（Relay、Tunnel、Tailscale）均已迁出至顶层 `plugins/*` 包，`@coworker/channels` 仅保留 `shared/*` 与 `desktop/*` 并卸掉 `grammy`，`@coworker/core` 不再依赖 `@virtualbeings/im-proto` 与 `@coworker/im-runtime`。)_
 
 ## 三域工具作用域与重型工具插件
 
@@ -66,6 +66,23 @@ CoWorker 服务端采用 **「四层业务自治架构」**，以原生 `cordis@
 - `PATCH /api/admin/config`：支持按插件路由 `plugins.config.<id>` 热更新并返回 `plugin_results`（校验失败返回 `422` 且不覆盖磁盘配置），持久化后广播脱敏的 `server:admin.config_patched`。
 
 在 Web 搭档中枢中，插件管理位于 **设置 → 插件扩展 → 插件管理**（`?section=plugins`），将「运行时插件列表」与「核心能力提供者（受保护不可停用）」清晰分区展示，并实时联动导航项、命令面板与设置 Tab 显隐。
+
+## 选型与回退（Phase 0 记录）
+
+插件运行时选型采用 **Cordis 4.0.0-rc.16**（原生隔离域 + Fiber 生命周期），封装严格限制在 `@coworker/plugin-host` 内；`@coworker/plugin-sdk` 保持零依赖，不暴露 Cordis 类型。这一决定与回退路径绑定：
+
+- **回退步骤**：业务插件只依赖 `@coworker/plugin-sdk` 与 domain 契约包（`@coworker/server-contracts`、`@coworker/channels`、`@coworker/core`），若未来需要更换宿主实现，仅需替换 `plugin-host` 内部的调度实现（`ServerPluginDispatchers` 的测试替身装配方式即为该边界的可执行证明），插件与装配层代码无需改动。
+- **架构守卫**：`packages/plugin-host/test/architectureBoundaries.test.ts` 持续验证 SDK 零依赖、Cordis 不外泄、server 非装配文件不导入具体插件包等约束；回归即失败。
+
+## 从 SDK v1 迁移（v1 → v2）
+
+v1 插件清单与 v2 不兼容，宿主会拒载 `apiVersion !== 2` 的插件。迁移要点：
+
+1. **`requires` / `optionalRequires` 改写为服务能力令牌 ID**（如 `core:tools`、`server:http`、`channels:registry`、`server:tunnel_status`），不再引用插件 ID；
+2. **服务获取改为 `ctx.services.require/optional/inject`**，业务注册一律通过 `provideBound` / caller-bound 效果（`ctx.effect(() => dispose, key)`），使注册随调用方插件停用自动撤销；
+3. **配置改为 `configSchema`（挂载在 CoworkerPlugin 对象，而非 manifest）+ `ctx.config.get()/onUpdate`**；manifest 上的 `secretConfigPaths` 声明需要脱敏的配置路径（支持 `bots.*.field` 通配）；
+4. **扩展点改为 `ctx.extensionPoints.define/contribute`**，`core:prompt.instructions` 贡献必须携带稳定 `key`；
+5. **测试不回退到生产兜底**：需要替身的测试在装配层（`ServerPluginDispatchers` / `CoworkerPluginHost` 选项）注入，业务插件包内不得包含生产 fallback。
 
 ## 外部本地插件安全边界
 

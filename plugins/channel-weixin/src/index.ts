@@ -1,4 +1,13 @@
 export {
+  CHANNEL_VERSION,
+  CLIENT_VERSION,
+  FALLBACK_WORKSPACE_VERSION,
+  findWorkspaceVersion,
+  resolveWorkspaceVersion,
+  weixinClientVersion,
+} from './weixin/version.js'
+
+export {
   WEIXIN_PLUGIN_CONFIG_DEFAULTS,
   weixinConfigFromSection,
   type WeixinPluginRuntimeConfig,

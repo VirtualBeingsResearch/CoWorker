@@ -30,7 +30,7 @@ import {
   safeUploadError,
 } from '@coworker/channels'
 // The product version is read from the workspace package.json at start-up.
-import { CHANNEL_VERSION, CLIENT_VERSION } from '@coworker/channels'
+import { CHANNEL_VERSION, CLIENT_VERSION } from './version.js'
 import {
   aesEcbPaddedSize,
   decryptWeixinMedia,
