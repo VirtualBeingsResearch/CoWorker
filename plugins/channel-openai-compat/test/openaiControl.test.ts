@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { ChannelRegistry } from '@coworker/channels'
 import { CommunicationTokenRegistry, PersonStore, tr } from '@coworker/core'
 import {
-  ChannelRegistry,
   CONTROL_PARTICIPANT_ID,
   InMemoryExtraTokenStore,
   OpenAIChannel,

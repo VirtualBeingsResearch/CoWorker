@@ -5,10 +5,6 @@ import type {
   ChannelAccessRule,
   ChannelProgressCoordinator,
   ChannelRegistry,
-  TelegramBotEntry,
-  TelegramChannelManager,
-  WeComBotEntry,
-  WeComChannelManager,
 } from '@coworker/channels'
 import {
   createLLMProvider,
@@ -37,6 +33,12 @@ import {
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { WEIXIN_PLUGIN_ID, weixinConfigFromSection } from '@coworker/plugin-channel-weixin'
+import { TELEGRAM_PLUGIN_ID, telegramConfigFromSection } from '@coworker/plugin-channel-telegram'
+import { WECOM_PLUGIN_ID, wecomConfigFromSection } from '@coworker/plugin-channel-wecom'
+import {
+  OPENAI_COMPAT_PLUGIN_ID,
+  openaiCompatConfigFromApiSection,
+} from '@coworker/plugin-channel-openai-compat'
 import type { WebSearchProviderConfig } from '@coworker/plugin-tool-web-search'
 
 const log = getLogger('server.adminConfigSnapshot')
@@ -817,10 +819,7 @@ export interface AdminConfigHotHooks {
   channels?: ChannelRegistry
   bubbles?: BubbleManager
   progressCoordinator?: ChannelProgressCoordinator
-  telegramManager?: TelegramChannelManager
-  wecomManager?: WeComChannelManager
   onWebSearchChange?: (next: WebSearchProviderConfig) => void | Promise<void>
-  onCompatTimeoutChange?: (seconds: number) => void
   onModelPricesChange?: (prices: ModelPriceSpec[]) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
   onPluginConfigChange?: (
@@ -1529,8 +1528,22 @@ async function patchAdminConfig(
     changedPaths.has('api.compat_timeout_seconds') &&
     typeof desiredApi['compat_timeout_seconds'] === 'number'
   ) {
-    hooks.onCompatTimeoutChange?.(desiredApi['compat_timeout_seconds'])
-    appliedNow.push('api.compat_timeout_seconds')
+    const nextCompatConfig: Record<string, unknown> = {
+      ...openaiCompatConfigFromApiSection(desiredApi),
+    }
+    const compatResult = await hooks.onPluginConfigChange?.(
+      OPENAI_COMPAT_PLUGIN_ID,
+      nextCompatConfig,
+    )
+    if (compatResult && !compatResult.accepted) {
+      throw new AdminConfigError(
+        422,
+        compatResult.reason ?? `Invalid configuration for plugin "${OPENAI_COMPAT_PLUGIN_ID}"`,
+      )
+    }
+    if (!compatResult || compatResult.applied !== false) {
+      appliedNow.push('api.compat_timeout_seconds')
+    }
   }
 
   // 5) Channel access policy
@@ -1579,18 +1592,35 @@ async function patchAdminConfig(
   }
   if ([...changedPaths].some((p) => p.startsWith('telegram.'))) {
     const desiredTg = isRecord(desiredEffective['telegram']) ? desiredEffective['telegram'] : {}
-    const bots = isRecord(desiredTg['bots'])
-      ? (desiredTg['bots'] as Record<string, TelegramBotEntry>)
-      : {}
-    await hooks.telegramManager?.reconfigure(bots)
-    appliedNow.push('telegram')
+    const nextTelegramConfig: Record<string, unknown> = {
+      ...telegramConfigFromSection(desiredTg),
+    }
+    const tgResult = await hooks.onPluginConfigChange?.(TELEGRAM_PLUGIN_ID, nextTelegramConfig)
+    if (tgResult && !tgResult.accepted) {
+      throw new AdminConfigError(
+        422,
+        tgResult.reason ?? `Invalid configuration for plugin "${TELEGRAM_PLUGIN_ID}"`,
+      )
+    }
+    if (!tgResult || tgResult.applied !== false) {
+      appliedNow.push('telegram')
+    }
   }
   if ([...changedPaths].some((p) => p.startsWith('wecom.'))) {
     const desiredWeCom = isRecord(desiredEffective['wecom']) ? desiredEffective['wecom'] : {}
-    const folded = foldLegacyWeComConfig(desiredWeCom)
-    const bots = isRecord(folded['bots']) ? (folded['bots'] as Record<string, WeComBotEntry>) : {}
-    await hooks.wecomManager?.reconfigure(bots)
-    appliedNow.push('wecom')
+    const nextWecomConfig: Record<string, unknown> = {
+      ...wecomConfigFromSection(desiredWeCom),
+    }
+    const wcResult = await hooks.onPluginConfigChange?.(WECOM_PLUGIN_ID, nextWecomConfig)
+    if (wcResult && !wcResult.accepted) {
+      throw new AdminConfigError(
+        422,
+        wcResult.reason ?? `Invalid configuration for plugin "${WECOM_PLUGIN_ID}"`,
+      )
+    }
+    if (!wcResult || wcResult.applied !== false) {
+      appliedNow.push('wecom')
+    }
   }
 
   // 8) Plugin runtime config hot-reload (`plugins.config.<pluginId>.*`)

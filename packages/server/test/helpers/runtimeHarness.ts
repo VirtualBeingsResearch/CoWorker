@@ -5,9 +5,14 @@ import {
   ChannelAccessPolicy,
   ChannelRegistry,
   ChannelTrafficStore,
-  OpenAIChannel,
   type ChannelAccessRule,
 } from '@coworker/channels'
+import {
+  OPENAI_COMPAT_PLUGIN_ID,
+  OpenAIChannel,
+  createOpenAICompatService,
+} from '@coworker/plugin-channel-openai-compat'
+import { ServerPluginDispatchers } from '../../src/plugins/index.js'
 import {
   AgentRuntime,
   Brain,
@@ -130,6 +135,27 @@ export function mountApp(
   harness: Harness,
   extra: Partial<Parameters<typeof createApp>[0]> = {},
 ): ReturnType<typeof createApp> {
+  // `/v1` is plugin-owned in production: assemble the OpenAI-compat dispatcher
+  // unless the caller provides its own plugin dispatchers.
+  const { pluginDispatchers: extraDispatchers, ...rest } = extra
+  const pluginDispatchers =
+    extraDispatchers ??
+    (() => {
+      const dispatchers = new ServerPluginDispatchers({
+        publicReservedOwners: [{ prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID }],
+      })
+      const service = createOpenAICompatService({
+        runtime: harness.runtime,
+        tokens: harness.tokens,
+        openaiChannel: harness.openaiChannel,
+      })
+      dispatchers.publicHttp.register(OPENAI_COMPAT_PLUGIN_ID, {
+        method: 'ALL',
+        path: '/v1/*',
+        handler: ({ request }) => service.fetch(request),
+      })
+      return dispatchers
+    })()
   return createApp({
     config: harness.config,
     runtime: harness.runtime,
@@ -137,9 +163,9 @@ export function mountApp(
     streamHub: harness.streamHub,
     channels: harness.channels,
     trafficStore: harness.traffic,
-    openaiChannel: harness.openaiChannel,
+    pluginDispatchers,
     adminToken: harness.adminToken,
-    ...extra,
+    ...rest,
   })
 }
 

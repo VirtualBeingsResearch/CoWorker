@@ -7,17 +7,15 @@ import {
   ChannelDeliveryError,
   ChannelProgressCoordinator,
   ChannelRegistry,
-  TelegramChannelManager,
-  WeComChannelManager,
   cutPointNote,
   partialDeliveryNote,
   sendFailedError,
   type ChannelAdapter,
   type InboundChannelMessage,
   type OutboundChannelMessage,
-  type TelegramBotLike,
-  type WeComWebSocketLike,
 } from '../src/index.js'
+import { TelegramChannelManager, type TelegramBotLike } from '@coworker/plugin-channel-telegram'
+import { WeComChannelManager, type WeComWebSocketLike } from '@coworker/plugin-channel-wecom'
 import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 
 const tmpDirs: string[] = []

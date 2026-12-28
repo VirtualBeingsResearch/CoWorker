@@ -30,11 +30,14 @@ CoWorker 服务端采用 **「四层业务自治架构」**，以原生 `cordis@
 | :--- | :--- | :--- |
 | `builtin:im` | `plugins/im` | 托管 `ImRuntime`、`ImProtoAttentionBridge`、`ImToolService`、`/a2a*` 协议路由与 `/api/admin/im/*` 管理路由；向 `core:prompt.instructions` 贡献稳定 key 的 IM 提示词指令，并向外提供 `builtin:im.runtime` |
 | `builtin:channel-weixin` | `plugins/channel-weixin` | 托管 `WeixinChannelManager`、通过 `channels:registry` 注册渠道与管理快照，支持运行时热启停；`weixin.*` 顶层配置键经装配层桥接到插件 SDK v2 配置 |
+| `builtin:channel-telegram` | `plugins/channel-telegram` | 托管 `TelegramChannelManager`（grammy 随本插件安装），`telegram.*` 顶层配置段桥接到插件 SDK v2 配置 |
+| `builtin:channel-wecom` | `plugins/channel-wecom` | 托管 `WeComChannelManager`（`ws` 适配随本插件安装），`wecom.*` 顶层配置段（含旧版扁平键折叠）桥接到插件 SDK v2 配置 |
+| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | 拥有 `/v1/*` 保留前缀（装配层授予 `reservedOwners`）与 `call_client_tool` 三域作用域工具；`api.compat_timeout_seconds` 热更新经插件配置桥接 |
 | `builtin:tool-browser` | `plugins/tool-browser` | 托管共享 `BrowserSessionStore` 与全部 `browser_*` 工具；Playwright（可选依赖）随本插件安装，停用即从所有域撤下工具并关闭全部会话 |
 | `builtin:tool-code-exec` | `plugins/tool-code-exec` | 托管 `CodeJobRunner` 与 `execute_code` / `get_code_result` / `kill_code_job`；按 `main` / `sprite` / `bubble` 三域各建独立作业运行器，停用即停掉全部在跑作业 |
 | `builtin:tool-web-search` | `plugins/tool-web-search` | 托管 `search_web` / `fetch_url`（Readability + linkedom + Turndown 随本插件安装），读取实时 `web_search` 配置段；停用即从所有域撤下工具 |
 
-*(注：自 Phase 4 起重型/高权限工具插件已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability` 与 `turndown`；微信信道与 IM 已分别迁出至 `plugins/channel-weixin` 与 `plugins/im`，`@coworker/core` 不再依赖 `@virtualbeings/im-proto`。)*
+*(注：自 Phase 4 起重型/高权限工具插件已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability` 与 `turndown`；全部消息信道（微信、Telegram、企业微信、OpenAI 兼容端点）与 IM 均已迁出至顶层 `plugins/*` 包，`@coworker/channels` 仅保留 `shared/*` 与 `desktop/*` 并卸掉 `grammy`，`@coworker/core` 不再依赖 `@virtualbeings/im-proto`。)*
 
 ## 三域工具作用域与重型工具插件
 

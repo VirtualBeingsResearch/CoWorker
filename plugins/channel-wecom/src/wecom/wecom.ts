@@ -1,13 +1,13 @@
 import { getLogger, tr, type ConnectionSummary } from '@coworker/core'
-import { sendFailedError } from '../shared/delivery.js'
-import { invokeInboundSafely } from '../shared/types.js'
+import { sendFailedError } from '@coworker/channels'
+import { invokeInboundSafely } from '@coworker/channels'
 import type {
   ChannelAdapter,
   ChannelCapabilities,
   ChannelStatusSnapshot,
   InboundHandler,
   OutboundChannelMessage,
-} from '../shared/types.js'
+} from '@coworker/channels'
 
 const log = getLogger('channels.wecom')
 

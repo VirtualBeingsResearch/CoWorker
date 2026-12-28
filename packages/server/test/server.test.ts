@@ -10,12 +10,15 @@ import WebSocket from 'ws'
 import {
   ChannelProgressCoordinator,
   ChannelRegistry,
-  OpenAIChannel,
-  TelegramChannelManager,
-  WeComChannelManager,
   type ChannelAdapter,
-  type WeComWebSocketLike,
 } from '@coworker/channels'
+import {
+  OPENAI_COMPAT_PLUGIN_ID,
+  OpenAIChannel,
+  createOpenAICompatService,
+} from '@coworker/plugin-channel-openai-compat'
+import { ServerPluginDispatchers } from '../src/plugins/index.js'
+import { TelegramChannelManager } from '@coworker/plugin-channel-telegram'
 import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 import {
   AgentRuntime,
@@ -127,13 +130,25 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const tokens = new CommunicationTokenRegistry({ primaryToken: 'secret-token-123456' })
     const streamHub = new StreamHub()
 
+    // `/v1` is plugin-owned in production: assemble the dispatcher the way the
+    // OpenAI-compat plugin does.
+    const dispatchers = new ServerPluginDispatchers({
+      publicReservedOwners: [{ prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID }],
+    })
+    const compatService = createOpenAICompatService({ runtime, tokens, openaiChannel })
+    dispatchers.publicHttp.register(OPENAI_COMPAT_PLUGIN_ID, {
+      method: 'ALL',
+      path: '/v1/*',
+      handler: ({ request }) => compatService.fetch(request),
+    })
+
     const app = createApp({
       config,
       runtime,
       tokens,
       streamHub,
       channels,
-      openaiChannel,
+      pluginDispatchers: dispatchers,
       adminToken: 'slice3-admin-token',
       getTunnelUrl: () => 'https://demo.trycloudflare.com',
     })
@@ -398,8 +413,6 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       runtime,
       tokens,
       channels,
-      openaiChannel,
-      telegramManager,
       adminToken: 'cfg-admin-token',
       onWebSearchChange: (next) => {
         updatedSearchProvider = next.provider ?? ''
@@ -495,7 +508,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     // Hot-applied effects in running instances
     expect(brain.getMaxTokens()).toBe(16384)
     expect(runtime.state.paused).toBe(true)
-    expect(openaiChannel.timeoutMs).toBe(90_000)
+    // Note: without a plugin host there is no OpenAI-compat plugin instance to
+    // hot-apply `api.compat_timeout_seconds` into; plugin-backed hot apply is
+    // covered by builtinPlugins.test.ts.
     expect(tokens.matches('Bearer new-comm-secret')).toBe(true)
     expect(updatedSearchProvider).toBe('tavily')
     expect(channels.access.allows('telegram', 'inbound', 'tg:default:42')).toBe(true)
@@ -522,34 +537,36 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       JSON.stringify({ admin: { token: 'persisted-admin-token' } }, null, 2),
       'utf8',
     )
-    const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
-    const store = new InMemoryMemoryStore()
-    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
-    await memory.init()
-
-    const brain = new Brain()
-    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
-    const runtime = new AgentRuntime({ brain, memory })
-    const channels = new ChannelRegistry()
-    const wecomManager = new WeComChannelManager({
-      dataDir,
-      createWebSocket: (): WeComWebSocketLike => ({
-        readyState: 1,
-        send() {},
-        close() {},
-        addEventListener() {},
-      }),
+    const prevMock = process.env['COWORKER_ENABLE_MOCK_PROVIDER']
+    process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = '1'
+    const config = loadConfig({
+      COWORKER_PROFILE: 'desktop',
+      COWORKER_DATA_DIR: dataDir,
+      COWORKER_ENABLE_MOCK_PROVIDER: '1',
+      MEMORY__BACKEND: 'file',
     })
-    channels.register(wecomManager)
-    await channels.startAll(async () => {})
-    const tokens = new CommunicationTokenRegistry({ primaryToken: 'wc-tok' })
+    // The WeCom bots hot-apply through the channel plugin now, so this boots
+    // the full plugin host instead of a manually wired channel registry.
+    const booted = await createRuntimeFromConfig(config)
 
     const app = createApp({
       config,
-      runtime,
-      tokens,
-      channels,
-      wecomManager,
+      inheritedConfig: booted.inheritedConfig,
+      runtime: booted.runtime,
+      tokens: booted.tokens,
+      streamHub: booted.streamHub,
+      channels: booted.channels,
+      progressCoordinator: booted.progressCoordinator,
+      pluginHost: booted.pluginHost,
+      pluginDispatchers: booted.pluginDispatchers,
+      relayClient: booted.relayClient,
+      tunnelManager: booted.tunnelManager,
+      workspaceRoot: booted.workspaceRoot,
+      auditStore: booted.auditStore,
+      trafficStore: booted.trafficStore,
+      interactionLogStore: booted.interactionLogStore,
+      eventCollector: booted.eventCollector,
+      resolvedDirs: booted.resolvedDirs,
       adminToken: 'persisted-admin-token',
     })
     const server = await new Promise<Server>((resolve) => {
@@ -565,11 +582,19 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       authorization: 'Bearer persisted-admin-token',
     }
 
+    const wecomStatus = async (): Promise<Record<string, unknown> | undefined> => {
+      const res = await fetch(`${baseUrl}/api/admin/channels`, { headers: authHeaders })
+      const body = (await res.json()) as {
+        channels: Array<{ name: string; details: Record<string, unknown> }>
+      }
+      return body.channels.find((entry) => entry.name === 'wecom')?.details
+    }
+
     cleanups.push(async () => {
-      await channels.stopAll()
+      if (prevMock === undefined) delete process.env['COWORKER_ENABLE_MOCK_PROVIDER']
+      else process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = prevMock
       server.close()
-      runtime.close()
-      await memory.close()
+      await booted.close()
       rmSync(tmp, { recursive: true, force: true })
     })
 
@@ -593,11 +618,10 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(addRes.status).toBe(200)
     const added = (await addRes.json()) as { applied_now: string[] }
     expect(added.applied_now).toContain('wecom')
-    expect(wecomManager.status().details).toMatchObject({
-      accounts: 1,
-      active: 1,
-      instances: ['corp'],
-    })
+    // The plugin-owned manager connects over real WebSockets, so only the
+    // configured-account view is asserted here (socket lifecycle lives in the
+    // injectable wecomAlignment/wecomReconnect suites).
+    expect(await wecomStatus()).toMatchObject({ accounts: 1 })
 
     // Verify admin.token was NOT stripped by sparseAdminOverrides
     const savedAfterAdd = JSON.parse(
@@ -626,7 +650,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       body: JSON.stringify({ changes: { wecom: { bots: {} } } }),
     })
     expect(rmRes.status).toBe(200)
-    expect(wecomManager.status().details).toMatchObject({ accounts: 0, active: 0, instances: [] })
+    expect(await wecomStatus()).toMatchObject({ accounts: 0 })
   })
 
   it('hot-reloads channel_progress, bubble_max_concurrent, concurrency_hint, model_prices, mem0_llm, and weixin limits', async () => {
@@ -675,7 +699,6 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       tokens,
       channels,
       progressCoordinator,
-      telegramManager,
       bubbles,
       adminToken: 'hot-admin-token',
     })
@@ -872,7 +895,10 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(booted.runtime.shortTerm.compressRatio).toBe(0.4)
     expect(booted.runtime.shortTerm.treeEnabled).toBe(false)
     expect(booted.bubbles.maxConcurrent).toBe(6)
-    expect(booted.openaiChannel.toolResultFoldChars).toBe(1234)
+    const openaiStatus = booted.pluginHost
+      .listStatuses()
+      .find((plugin) => plugin.id === OPENAI_COMPAT_PLUGIN_ID)
+    expect(openaiStatus?.appliedConfig).toMatchObject({ toolResultFoldChars: 1234 })
     expect(booted.progressCoordinator.getConfig()).toEqual({
       enabled: true,
       replyReminderSeconds: 25,
@@ -915,9 +941,6 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       tokens: booted.tokens,
       channels: booted.channels,
       progressCoordinator: booted.progressCoordinator,
-      openaiChannel: booted.openaiChannel,
-      telegramManager: booted.telegramManager,
-      wecomManager: booted.wecomManager,
       streamHub: booted.streamHub,
       alarms: booted.alarms,
       bubbles: booted.bubbles,
@@ -2417,9 +2440,6 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       streamHub: booted.streamHub,
       channels: booted.channels,
       progressCoordinator: booted.progressCoordinator,
-      openaiChannel: booted.openaiChannel,
-      telegramManager: booted.telegramManager,
-      wecomManager: booted.wecomManager,
       alarms: booted.alarms,
       bubbles: booted.bubbles,
       subconscious: booted.subconscious,

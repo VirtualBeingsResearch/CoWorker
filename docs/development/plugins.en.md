@@ -30,11 +30,14 @@ The CoWorker server manages outer capabilities through a **four-layer business-a
 | :--- | :--- | :--- |
 | `builtin:im` | `plugins/im` | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*` protocol routes, and `/api/admin/im/*` admin routes; contributes stable-keyed IM prompt guidance to `core:prompt.instructions` and provides `builtin:im.runtime` |
 | `builtin:channel-weixin` | `plugins/channel-weixin` | Owns `WeixinChannelManager`, registers the channel adapter and management provider on `channels:registry`, and supports live enable/disable; the legacy `weixin.*` top-level section is bridged onto the plugin's SDK v2 config by the assembly layer |
+| `builtin:channel-telegram` | `plugins/channel-telegram` | Owns `TelegramChannelManager` (grammy ships with this plugin); the legacy `telegram.*` section is bridged onto the plugin's SDK v2 config |
+| `builtin:channel-wecom` | `plugins/channel-wecom` | Owns `WeComChannelManager` (the `ws` adapter ships with this plugin); the legacy `wecom.*` section (incl. flat-key folding) is bridged onto the plugin's SDK v2 config |
+| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | Owns the reserved `/v1/*` prefix (granted via `reservedOwners` by the assembly) and the `call_client_tool` scoped tool across domains; `api.compat_timeout_seconds` hot patches flow through the plugin config bridge |
 | `builtin:tool-browser` | `plugins/tool-browser` | Owns the shared `BrowserSessionStore` and every `browser_*` tool; Playwright (optional dependency) ships with this plugin, and disabling it removes the tools from all domains and closes all sessions |
 | `builtin:tool-code-exec` | `plugins/tool-code-exec` | Owns `CodeJobRunner` plus `execute_code` / `get_code_result` / `kill_code_job`; builds an independent job runner per `main` / `sprite` / `bubble` scope, and disabling it kills every running job |
 | `builtin:tool-web-search` | `plugins/tool-web-search` | Owns `search_web` / `fetch_url` (Readability + linkedom + Turndown ship with this plugin), reading the live `web_search` config section; disabling it removes the tools from all domains |
 
-*(Since Phase 4, the heavy/high-privilege tool plugins live in top-level `plugins/<slug>` workspace packages and `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, or `turndown`; the Weixin channel and IM now live in `plugins/channel-weixin` and `plugins/im`, and `@coworker/core` no longer depends on `@virtualbeings/im-proto`.)*
+*(Since Phase 4, the heavy/high-privilege tool plugins live in top-level `plugins/<slug>` workspace packages and `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, or `turndown`; every message channel (Weixin, Telegram, WeCom, the OpenAI-compatible endpoint) and IM now live in top-level `plugins/*` packages, `@coworker/channels` keeps only `shared/*` and `desktop/*` and no longer depends on `grammy`, and `@coworker/core` no longer depends on `@virtualbeings/im-proto`.)*
 
 ## Three-Domain Tool Scopes and Heavy Tool Plugins
 

@@ -8,6 +8,7 @@ import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
 import { createApp } from '../src/app.js'
 import { createRuntimeFromConfig } from '../src/cli.js'
+import { OPENAI_COMPAT_PLUGIN_ID } from '@coworker/plugin-channel-openai-compat'
 import { IM_PLUGIN_ID, IM_RUNTIME_SERVICE } from '@coworker/plugin-im'
 import { WEIXIN_PLUGIN_ID } from '@coworker/plugin-channel-weixin'
 
@@ -87,9 +88,6 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       desktopDispatcher: booted.desktopDispatcher,
       channels: booted.channels,
       progressCoordinator: booted.progressCoordinator,
-      openaiChannel: booted.openaiChannel,
-      telegramManager: booted.telegramManager,
-      wecomManager: booted.wecomManager,
       alarms: booted.alarms,
       bubbles: booted.bubbles,
       subconscious: booted.subconscious,
@@ -241,6 +239,19 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
         max_download_mb: 88,
         upload_timeout_seconds: 44,
       })
+
+      // 6. Hot-patching `api.compat_timeout_seconds` reconfigures the
+      // OpenAI-compat plugin through the same generic config path.
+      const patchCompat = await app.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({ changes: { api: { compat_timeout_seconds: 90 } } }),
+      })
+      expect(patchCompat.status).toBe(200)
+      const compatStatus = booted.pluginHost
+        .listStatuses()
+        .find((plugin) => plugin.id === OPENAI_COMPAT_PLUGIN_ID)
+      expect(compatStatus?.appliedConfig).toMatchObject({ timeoutSeconds: 90 })
     } finally {
       await booted.close()
     }

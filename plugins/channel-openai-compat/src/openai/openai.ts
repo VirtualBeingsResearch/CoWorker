@@ -2,8 +2,8 @@ import { randomBytes } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { tr, type ConnectionSummary, type IncomingAttachment, type Tool } from '@coworker/core'
-import { ChannelActivityStore } from '../shared/activity.js'
-import { DetailStore } from '../shared/detailStore.js'
+import { ChannelActivityStore } from '@coworker/channels'
+import { DetailStore } from '@coworker/channels'
 import {
   imageAttachmentsFromMessages,
   inlineAttachment,
@@ -43,7 +43,7 @@ import type {
   ChannelStatusSnapshot,
   InboundHandler,
   OutboundChannelMessage,
-} from '../shared/types.js'
+} from '@coworker/channels'
 
 interface ControlResult {
   content: string

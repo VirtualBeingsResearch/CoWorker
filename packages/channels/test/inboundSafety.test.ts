@@ -8,15 +8,16 @@ import {
   ChannelAccessPolicy,
   ChannelRegistry,
   ChannelTrafficStore,
-  TelegramChannel,
-  WeComChannelManager,
   type ChannelAdapter,
   type InboundChannelMessage,
   type InboundHandler,
+} from '../src/index.js'
+import {
+  TelegramChannel,
   type TelegramBotLike,
   type TelegramUpdateLike,
-  type WeComWebSocketLike,
-} from '../src/index.js'
+} from '@coworker/plugin-channel-telegram'
+import { WeComChannelManager, type WeComWebSocketLike } from '@coworker/plugin-channel-wecom'
 import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 
 const DENIED_REPLY = tr('channel.access.inbound_denied_reply')

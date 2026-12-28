@@ -1,5 +1,5 @@
 import { getLogger, tr, type ConnectionSummary } from '@coworker/core'
-import { ChannelActivityStore, channelActivityPath } from '../shared/activity.js'
+import { ChannelActivityStore, channelActivityPath } from '@coworker/channels'
 import { TelegramChannel, parseTelegramParticipant, type TelegramBotLike } from './telegram.js'
 import type {
   ChannelAccessController,
@@ -10,7 +10,7 @@ import type {
   InboundHandler,
   OutboundChannelMessage,
   ProgressTransport,
-} from '../shared/types.js'
+} from '@coworker/channels'
 
 const log = getLogger('channels.telegramManager')
 

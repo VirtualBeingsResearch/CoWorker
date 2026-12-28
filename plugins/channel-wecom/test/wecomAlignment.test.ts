@@ -7,6 +7,8 @@ import {
   CHANNEL_UPLOAD_SOURCE,
   ChannelProgressCoordinator,
   ChannelRegistry,
+} from '@coworker/channels'
+import {
   WeComChannelManager,
   frameContent,
   quotePrefix,

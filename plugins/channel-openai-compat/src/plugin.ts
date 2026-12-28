@@ -1,0 +1,156 @@
+import path from 'node:path'
+import { CHANNEL_SERVICE } from '@coworker/channels'
+import {
+  TOOL_SERVICE,
+  coworkerVersion,
+  type AgentRuntime,
+  type CommunicationTokenRegistry,
+  type PersonStore,
+  type ShortTermMemory,
+} from '@coworker/core'
+import {
+  PLUGIN_API_VERSION,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
+import { PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
+import {
+  OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS,
+  type OpenAiCompatPluginRuntimeConfig,
+} from './config.js'
+import { OpenAIChannel, createClientTool } from './openai/openai.js'
+import type { ExtraTokenStore } from './openai/openaiTokens.js'
+import { createOpenAICompatService } from './openaiCompat.js'
+
+export { OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS, openaiCompatConfigFromApiSection } from './config.js'
+export type { OpenAiCompatPluginRuntimeConfig } from './config.js'
+
+export const OPENAI_COMPAT_PLUGIN_ID = 'builtin:channel-openai-compat'
+
+const openaiCompatConfigSchema: PluginConfigSchema<OpenAiCompatPluginRuntimeConfig> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) {
+      return { ok: true, value: { ...OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS } }
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'openai-compat plugin configuration must be an object' }
+    }
+    const rec = raw as Record<string, unknown>
+    const pick = (key: string, fallback: number, min: number, max: number): number | string => {
+      const value = rec[key]
+      if (value === undefined) return fallback
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+        return `${key} must be a finite number between ${min} and ${max}`
+      }
+      return Math.floor(value)
+    }
+    const timeoutSeconds = pick(
+      'timeoutSeconds',
+      OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS.timeoutSeconds,
+      1,
+      3600,
+    )
+    if (typeof timeoutSeconds === 'string') return { ok: false, reason: timeoutSeconds }
+    const toolResultFoldChars = pick(
+      'toolResultFoldChars',
+      OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS.toolResultFoldChars,
+      1,
+      1_000_000,
+    )
+    if (typeof toolResultFoldChars === 'string') return { ok: false, reason: toolResultFoldChars }
+    return { ok: true, value: { timeoutSeconds, toolResultFoldChars } }
+  },
+}
+
+export interface OpenAiCompatPluginOptions {
+  /** The agent runtime serving `/v1` turns (pinned slices, usage, stepping). */
+  readonly runtime: AgentRuntime
+  /** Communication-token registry used for `/v1` bearer auth. */
+  readonly tokens: CommunicationTokenRegistry
+  /** The agent's short-term memory; request slices are pinned there. */
+  readonly getShortTerm?: () => ShortTermMemory | null
+  /** People store backing `openai:control` token bindings. */
+  readonly getPersonStore?: () => PersonStore | null
+  /** Builds the extra communication-token store the channel may write. */
+  readonly createExtraTokenStore?: () => ExtraTokenStore
+  /** Overrides the manifest version; defaults to the workspace version. */
+  readonly version?: string
+}
+
+/**
+ * OpenAI-compatible `/v1` endpoint plugin. It owns the `OpenAIChannel` that
+ * serves both the HTTP API and the `call_client_tool` tool across the
+ * `main`/`sprite` tool scopes; stopping the plugin revokes the channel, the
+ * `/v1` routes, and the client tool from every domain.
+ */
+export function createOpenAiCompatChannelPlugin(
+  options: OpenAiCompatPluginOptions,
+): CoworkerPlugin<OpenAiCompatPluginRuntimeConfig> {
+  return {
+    manifest: {
+      id: OPENAI_COMPAT_PLUGIN_ID,
+      version: options.version ?? coworkerVersion(),
+      apiVersion: PLUGIN_API_VERSION,
+      trustTier: 'builtin',
+      displayName: 'OpenAI-Compatible API',
+      description: 'OpenAI-compatible /v1 chat completions endpoint with client tool bridge',
+      requires: [CHANNEL_SERVICE.id, TOOL_SERVICE.id],
+      defaultEnabled: true,
+    },
+    configSchema: openaiCompatConfigSchema,
+    async apply(ctx) {
+      const channels = ctx.services.require(CHANNEL_SERVICE)
+      const tools = ctx.services.require(TOOL_SERVICE)
+      const publicHttp = ctx.services.require(PUBLIC_HTTP_SERVICE)
+      const live = ctx.config.get()
+
+      const channel = new OpenAIChannel({
+        timeoutMs: Math.max(1, live.timeoutSeconds) * 1000,
+        toolResultFoldChars: live.toolResultFoldChars,
+        detailsDir: path.join(ctx.dataDir, 'memory', 'openai_details'),
+      })
+      // Images sent with a request are stored under the data directory, not
+      // the system temporary directory.
+      channel.setAttachmentsDir(path.join(ctx.dataDir, 'attachments'))
+      const shortTerm = options.getShortTerm?.()
+      if (shortTerm) channel.setShortTerm(shortTerm)
+      channel.setPersonStore(options.getPersonStore?.() ?? null)
+      const extraTokenStore = options.createExtraTokenStore?.()
+      if (extraTokenStore) channel.setExtraTokenStore(extraTokenStore)
+
+      // The channels provider wraps registration in a caller-bound effect, so
+      // the adapter is revoked with this context.
+      await channels.register(channel)
+      ctx.config.onUpdate((next) => {
+        channel.setTimeoutSeconds(next.timeoutSeconds)
+      })
+
+      // The `/v1` prefix is reserved for this plugin; the server assembly
+      // grants the ownership rule on the public dispatcher.
+      const service = createOpenAICompatService({
+        runtime: options.runtime,
+        tokens: options.tokens,
+        openaiChannel: channel,
+      })
+      publicHttp.registerRoute({
+        method: 'ALL',
+        path: '/v1/*',
+        handler: ({ request }) => service.fetch(request),
+      })
+
+      // `call_client_tool` exists per tool scope; its native-name guard reads
+      // the scope's own registry through the injected `toolNames` accessor.
+      if (!tools.registerScopedFactory) {
+        throw new Error('TOOL_SERVICE does not expose registerScopedFactory')
+      }
+      tools.registerScopedFactory((scope) => {
+        if (scope.kind === 'bubble') {
+          // Bubbles derive the main line's registry and inherit its tool.
+          return null
+        }
+        const clientTool = createClientTool(channel, () => new Set(scope.toolNames?.() ?? []))
+        return { tools: [clientTool] }
+      })
+    },
+  }
+}

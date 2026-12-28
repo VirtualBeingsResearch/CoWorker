@@ -23,10 +23,12 @@ const SETTINGS_PANELS: Record<string, SettingsPanelRegistration> = {
   telegram: {
     label: 'Telegram',
     component: TelegramSettingsPanel,
+    pluginId: 'builtin:channel-telegram',
   },
   wecom: {
     label: '企业微信',
     component: WeComSettingsPanel,
+    pluginId: 'builtin:channel-wecom',
   },
 }
 

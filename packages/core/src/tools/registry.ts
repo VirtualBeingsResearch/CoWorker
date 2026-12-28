@@ -394,6 +394,13 @@ export type ToolScopeKind = 'main' | 'sprite' | 'bubble'
 export interface ToolScopeContext {
   readonly kind: ToolScopeKind
   readonly scopeId: string
+  /**
+   * Names of the tools currently defined by this scope's own registry (before
+   * factory bundles register). Scoped factories use it to guard tool names
+   * that must not be shadowed by client-supplied calls. Injected automatically
+   * by `ToolScopeRegistry.openScope`; callers may override it.
+   */
+  readonly toolNames?: () => ReadonlySet<string>
   readonly workspaceRoot?: string
   readonly dataDir?: string
   readonly signal?: AbortSignal
@@ -417,6 +424,10 @@ export interface ToolScopeContext {
    * jobs (for example a bubble, which runs no trigger engine).
    */
   readonly codeJobDone?: (snapshot: CodeJobDoneSnapshot) => void
+}
+
+function defaultScopeToolNames(target: ToolRegistry): () => ReadonlySet<string> {
+  return () => new Set(target.definitions().map((definition) => definition.name))
 }
 
 export interface ScopedToolBundle {
@@ -556,7 +567,10 @@ export class ToolScopeRegistry {
     factory: ScopedToolFactory,
     entry: ActiveScopeEntry,
   ): ActiveFactoryBinding | undefined {
-    const bundle = factory(entry.scope)
+    const bundle = factory({
+      ...entry.scope,
+      toolNames: entry.scope.toolNames ?? defaultScopeToolNames(entry.target),
+    })
     if (!bundle) return undefined
     const names = bundle.tools.map((t) => t.definition.name)
     if (names.length > 0) {

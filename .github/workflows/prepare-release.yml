@@ -129,6 +129,9 @@ jobs:
             packages/server-contracts/package.json \
             packages/server/package.json \
             packages/ui/package.json \
+            plugins/channel-openai-compat/package.json \
+            plugins/channel-telegram/package.json \
+            plugins/channel-wecom/package.json \
             plugins/channel-weixin/package.json \
             plugins/im/package.json \
             plugins/tool-browser/package.json \

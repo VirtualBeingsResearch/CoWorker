@@ -11,7 +11,7 @@ import {
   OpenAIChannel,
   type OpenAICompletion,
   type OpenAITurn,
-} from '@coworker/channels'
+} from './openai/openai.js'
 import { OpenAIChatCompletionRequestSchema } from '@coworker/contracts'
 import type { AgentRuntime, CommunicationTokenRegistry, IncomingAttachment } from '@coworker/core'
 import { tr } from '@coworker/i18n'
@@ -222,6 +222,24 @@ function completionBody(model: string, completion: OpenAICompletion) {
       },
     ],
     usage: completion.usage,
+  }
+}
+
+/**
+ * `/v1`-prefixed view of the OpenAI-compatible router. The plugin registers
+ * this against the reserved `/v1/*` public route; tests mount the relative
+ * `createOpenAICompatRouter` directly.
+ */
+export function createOpenAICompatService(
+  options: Parameters<typeof createOpenAICompatRouter>[0],
+): { fetch(request: Request): Promise<Response> } {
+  const router = createOpenAICompatRouter(options)
+  return {
+    async fetch(request: Request): Promise<Response> {
+      const url = new URL(request.url)
+      url.pathname = url.pathname.replace(/^\/v1(?=\/|$)/u, '') || '/'
+      return router.fetch(new Request(url, request))
+    },
   }
 }
 

@@ -8,7 +8,7 @@ import {
   resetLogging,
 } from '@coworker/core'
 import { createApp } from '../src/app.js'
-import { createHarness } from './helpers/runtimeHarness.js'
+import { createHarness, mountApp } from './helpers/runtimeHarness.js'
 
 const jsonHeaders = { 'content-type': 'application/json' }
 
@@ -330,15 +330,7 @@ describe('setup-mode redirect is always wired', () => {
   it('leaves routes alone and serves /v1/models once setup is complete', async () => {
     const harness = await createHarness()
     cleanups.push(() => harness.close())
-    const app = createApp({
-      config: harness.config,
-      runtime: harness.runtime,
-      tokens: harness.tokens,
-      streamHub: harness.streamHub,
-      channels: harness.channels,
-      trafficStore: harness.traffic,
-      openaiChannel: harness.openaiChannel,
-    })
+    const app = mountApp(harness)
     const status = await app.request('/status')
     expect(status.status).toBe(200)
     const models = await app.request('/v1/models', {

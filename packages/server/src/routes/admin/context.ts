@@ -7,9 +7,6 @@ import type {
   ChannelProgressCoordinator,
   ChannelRegistry,
   ChannelTrafficStore,
-  OpenAIChannel,
-  TelegramChannelManager,
-  WeComChannelManager,
 } from '@coworker/channels'
 import {
   type AgentRuntime,
@@ -96,9 +93,6 @@ export interface AdminRouterOptions {
   streamHub: StreamHub
   channels?: ChannelRegistry
   progressCoordinator?: ChannelProgressCoordinator
-  openaiChannel?: OpenAIChannel
-  telegramManager?: TelegramChannelManager
-  wecomManager?: WeComChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
@@ -170,9 +164,6 @@ export function createAdminContext(options: AdminRouterOptions) {
     streamHub,
     channels,
     progressCoordinator,
-    openaiChannel,
-    telegramManager,
-    wecomManager,
     relayClient,
     tunnelManager,
     pluginHost,
@@ -225,8 +216,6 @@ export function createAdminContext(options: AdminRouterOptions) {
     channels,
     bubbles,
     progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
-    telegramManager,
-    wecomManager,
     onWebSearchChange: options.onWebSearchChange,
     onBubbleThinkingChange: options.onBubbleThinkingChange,
     onPluginConfigChange: (pluginId, next) =>
@@ -235,7 +224,6 @@ export function createAdminContext(options: AdminRouterOptions) {
       pluginHost?.events.emit(ADMIN_CONFIG_PATCHED_EVENT, event)
     },
     pluginSecretDescriptors: pluginHost?.listSecretConfigDescriptors(),
-    onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
     // Reasons accumulate across patches: a path that still differs from the
     // running process keeps requiring a restart until the process restarts,
     // even when a later patch only touches hot-reloadable values.
@@ -1113,9 +1101,6 @@ export function createAdminContext(options: AdminRouterOptions) {
     streamHub,
     channels,
     progressCoordinator,
-    openaiChannel,
-    telegramManager,
-    wecomManager,
     relayClient,
     tunnelManager,
     pluginHost,

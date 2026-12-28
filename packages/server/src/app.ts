@@ -17,9 +17,6 @@ import {
   type ChannelProgressCoordinator,
   type ChannelRegistry,
   type ChannelTrafficStore,
-  type OpenAIChannel,
-  type TelegramChannelManager,
-  type WeComChannelManager,
 } from '@coworker/channels'
 import type {
   AgentRuntime,
@@ -71,7 +68,6 @@ import {
   resolveBackupSearchDirs,
   restoreEmergencyBackup,
 } from './backupHelpers.js'
-import { createOpenAICompatRouter } from './openaiCompat.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { mountStaticSpa } from './staticSpa.js'
 import {
@@ -148,9 +144,6 @@ export interface ServerAppOptions {
   desktopDispatcher?: DesktopDispatcher
   channels?: ChannelRegistry
   progressCoordinator?: ChannelProgressCoordinator
-  openaiChannel?: OpenAIChannel
-  telegramManager?: TelegramChannelManager
-  wecomManager?: WeComChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
@@ -1680,14 +1673,6 @@ export function createApp(options: ServerAppOptions): Hono {
   app.post('/api/triggers/webhook', handleWebhook)
 
   app.route(
-    '/v1',
-    createOpenAICompatRouter({
-      runtime,
-      tokens,
-      openaiChannel: options.openaiChannel,
-    }),
-  )
-  app.route(
     '/api/admin',
     createAdminRouter({
       config,
@@ -1697,9 +1682,6 @@ export function createApp(options: ServerAppOptions): Hono {
       streamHub,
       channels: options.channels,
       progressCoordinator: options.progressCoordinator,
-      openaiChannel: options.openaiChannel,
-      telegramManager: options.telegramManager,
-      wecomManager: options.wecomManager,
       alarms: options.alarms,
       bubbles: options.bubbles,
       subconscious: options.subconscious,

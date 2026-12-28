@@ -2,13 +2,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { ChannelRegistry } from '@coworker/channels'
 import {
-  ChannelRegistry,
-  createClientTool,
+  OPENAI_COMPAT_PLUGIN_ID,
   OpenAIChannel,
-  TelegramChannel,
-  type TelegramBotLike,
-} from '@coworker/channels'
+  createClientTool,
+  createOpenAICompatService,
+} from '@coworker/plugin-channel-openai-compat'
+import { ServerPluginDispatchers } from '../src/plugins/index.js'
+import { TelegramChannel, type TelegramBotLike } from '@coworker/plugin-channel-telegram'
 import {
   AgentRuntime,
   AlarmStore,
@@ -164,7 +166,18 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
 
     const tokens = new CommunicationTokenRegistry({ primaryToken: 'tok-parity-123' })
     const config = loadConfig({ COWORKER_PROFILE: 'desktop' })
-    const app = createApp({ config, runtime, tokens, channels, openaiChannel })
+    // `/v1` is plugin-owned in production: assemble the dispatcher the way
+    // the OpenAI-compat plugin does.
+    const dispatchers = new ServerPluginDispatchers({
+      publicReservedOwners: [{ prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID }],
+    })
+    const compatService = createOpenAICompatService({ runtime, tokens, openaiChannel })
+    dispatchers.publicHttp.register(OPENAI_COMPAT_PLUGIN_ID, {
+      method: 'ALL',
+      path: '/v1/*',
+      handler: ({ request }) => compatService.fetch(request),
+    })
+    const app = createApp({ config, runtime, tokens, channels, pluginDispatchers: dispatchers })
 
     // 1. Client tool dispatch returns finish_reason="tool_calls"
     const ctRes = await app.request('/v1/chat/completions', {

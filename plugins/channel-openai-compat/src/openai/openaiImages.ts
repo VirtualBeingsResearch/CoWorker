@@ -1,5 +1,5 @@
 import { tr, type IncomingAttachment } from '@coworker/core'
-import { saveInboundAttachment } from '../shared/attachments.js'
+import { saveInboundAttachment } from '@coworker/channels'
 
 /** One chat-completions message as the channel reads it. */
 export interface OpenAIMessageLike {

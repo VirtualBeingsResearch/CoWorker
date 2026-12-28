@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { InboundChannelMessage } from '@coworker/channels'
 import { tr } from '@coworker/i18n'
 import { createOpenAICompatRouter } from '../src/openaiCompat.js'
-import { createHarness } from './helpers/runtimeHarness.js'
+import { createHarness } from '../../../packages/server/test/helpers/runtimeHarness.js'
 
 const PNG_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='

@@ -6,20 +6,21 @@ import { configureLogging, resetLogging, tr } from '@coworker/core'
 import {
   ChannelActivityStore,
   ChannelRegistry,
+  channelActivityPath,
+  channelStateDir,
+  formatLocalTimestamp,
+} from '../src/index.js'
+import {
   TelegramChannel,
   TelegramChannelManager,
   TelegramState,
   TelegramStateStore,
-  WeComChannelManager,
-  channelActivityPath,
-  channelStateDir,
-  formatLocalTimestamp,
   telegramStatePath,
   type TelegramBotLike,
   type TelegramChatLike,
   type TelegramUpdateLike,
-  type WeComWebSocketLike,
-} from '../src/index.js'
+} from '@coworker/plugin-channel-telegram'
+import { WeComChannelManager, type WeComWebSocketLike } from '@coworker/plugin-channel-wecom'
 import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 
 const tmpDirs: string[] = []

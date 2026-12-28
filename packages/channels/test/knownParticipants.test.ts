@@ -3,19 +3,19 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { tr, type ConnectionSummary } from '@coworker/core'
+import { ChannelRegistry, ChannelTrafficStore, type ChannelAdapter } from '../src/index.js'
 import {
-  ChannelRegistry,
-  ChannelTrafficStore,
-  OpenAIChannel,
   TelegramChannel,
   TelegramChannelManager,
+  type TelegramBotLike,
+} from '@coworker/plugin-channel-telegram'
+import {
   WeComChannel,
   WeComChannelManager,
-  type ChannelAdapter,
-  type TelegramBotLike,
   type WeComSdkClientLike,
   type WeComWebSocketLike,
-} from '../src/index.js'
+} from '@coworker/plugin-channel-wecom'
+import { OpenAIChannel } from '@coworker/plugin-channel-openai-compat'
 import { WeixinChannel, WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 
 const tmpDirs: string[] = []

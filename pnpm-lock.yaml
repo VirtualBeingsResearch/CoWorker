@@ -96,9 +96,6 @@ importers:
       '@coworker/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
-      grammy:
-        specifier: ^1.48.0
-        version: 1.48.0
 
   packages/conformance:
     dependencies:
@@ -279,6 +276,15 @@ importers:
       '@coworker/migrate':
         specifier: workspace:*
         version: link:../migrate
+      '@coworker/plugin-channel-openai-compat':
+        specifier: workspace:*
+        version: link:../../plugins/channel-openai-compat
+      '@coworker/plugin-channel-telegram':
+        specifier: workspace:*
+        version: link:../../plugins/channel-telegram
+      '@coworker/plugin-channel-wecom':
+        specifier: workspace:*
+        version: link:../../plugins/channel-wecom
       '@coworker/plugin-channel-weixin':
         specifier: workspace:*
         version: link:../../plugins/channel-weixin
@@ -362,6 +368,64 @@ importers:
       react-dom:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
+
+  plugins/channel-openai-compat:
+    dependencies:
+      '@coworker/channels':
+        specifier: workspace:*
+        version: link:../../packages/channels
+      '@coworker/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@coworker/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@coworker/server-contracts':
+        specifier: workspace:*
+        version: link:../../packages/server-contracts
+      hono:
+        specifier: ^4.10.8
+        version: 4.13.28
+
+  plugins/channel-telegram:
+    dependencies:
+      '@coworker/channels':
+        specifier: workspace:*
+        version: link:../../packages/channels
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      grammy:
+        specifier: ^1.48.0
+        version: 1.48.0
+
+  plugins/channel-wecom:
+    dependencies:
+      '@coworker/channels':
+        specifier: workspace:*
+        version: link:../../packages/channels
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      ws:
+        specifier: ^8.23.2
+        version: 8.23.4
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
 
   plugins/channel-weixin:
     dependencies:
@@ -1784,6 +1848,10 @@ packages:
 
   hermes-parser@0.25.1:
     resolution: {integrity: sha512-6pEjquH3rqaI6cYAXYPcz9MS4rY6R4ngRgrgfDshRptUZIc3lw0MCIJIGDj9++mfySOuPTHB4nrSW99BCvOPIA==}
+
+  hono@4.13.28:
+    resolution: {integrity: sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw==}
+    engines: {node: '>=16.9.0'}
 
   hono@5.0.5:
     resolution: {integrity: sha512-mvf36xYOsOlniL5LK7y1wyFKoF3YjoMDn82/IXNgTsYy9XXkpgr3/sfasrgo+ezNMwFjdS9uTOIjiHvtSztumw==}
@@ -3846,6 +3914,8 @@ snapshots:
   hermes-parser@0.25.1:
     dependencies:
       hermes-estree: 0.25.1
+
+  hono@4.13.28: {}
 
   hono@5.0.5: {}
 

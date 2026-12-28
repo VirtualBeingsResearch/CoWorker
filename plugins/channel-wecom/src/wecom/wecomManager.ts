@@ -8,19 +8,19 @@ import {
   type ConnectionSummary,
   type IncomingAttachment,
 } from '@coworker/core'
-import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from '../shared/access.js'
+import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from '@coworker/channels'
 import {
   resolveAttachmentMeta,
   safeAttachmentFilename,
   saveInboundAttachment,
-} from '../shared/attachments.js'
-import { ChannelActivityStore, channelActivityPath, channelStateDir } from '../shared/activity.js'
-import { ChannelDeliveryError, describeSendError, sendFailedError } from '../shared/delivery.js'
+} from '@coworker/channels'
+import { ChannelActivityStore, channelActivityPath, channelStateDir } from '@coworker/channels'
+import { ChannelDeliveryError, describeSendError, sendFailedError } from '@coworker/channels'
 import {
   partialDeliveryNote,
   tailDeliveryComplete,
   type ProgressTailDelivery,
-} from '../shared/progress.js'
+} from '@coworker/channels'
 import {
   AttachmentValidationError,
   UploadTracker,
@@ -29,7 +29,7 @@ import {
   pushUploadStatus,
   resolveOutboundAttachmentPath,
   safeUploadError,
-} from '../shared/outboundUpload.js'
+} from '@coworker/channels'
 import {
   downloadFailureNotice,
   frameContent,
@@ -45,7 +45,7 @@ import type {
   InboundHandler,
   OutboundChannelMessage,
   ProgressTransport,
-} from '../shared/types.js'
+} from '@coworker/channels'
 
 const log = getLogger('channels.wecomManager')
 

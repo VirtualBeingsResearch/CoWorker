@@ -14,6 +14,11 @@ import {
 } from '@coworker/core'
 import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { createApp, StreamHub } from '../src/index.js'
+import { ServerPluginDispatchers } from '../src/plugins/index.js'
+import {
+  OPENAI_COMPAT_PLUGIN_ID,
+  createOpenAICompatService,
+} from '@coworker/plugin-channel-openai-compat'
 
 describe('@coworker/server adversarial security & boundary torture tests', () => {
   const cleanups: Array<() => Promise<void>> = []
@@ -48,11 +53,23 @@ describe('@coworker/server adversarial security & boundary torture tests', () =>
       explicit: Boolean(opts.token),
     })
     const streamHub = new StreamHub()
+    // `/v1` is plugin-owned in production: assemble the dispatcher the way the
+    // OpenAI-compat plugin does.
+    const dispatchers = new ServerPluginDispatchers({
+      publicReservedOwners: [{ prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID }],
+    })
+    const compatService = createOpenAICompatService({ runtime, tokens })
+    dispatchers.publicHttp.register(OPENAI_COMPAT_PLUGIN_ID, {
+      method: 'ALL',
+      path: '/v1/*',
+      handler: ({ request }) => compatService.fetch(request),
+    })
     const app = createApp({
       config,
       runtime,
       tokens,
       streamHub,
+      pluginDispatchers: dispatchers,
       adminToken: opts.adminToken,
       webDistDir: webDir,
     })

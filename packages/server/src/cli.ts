@@ -12,18 +12,10 @@ import {
   ChannelRegistry,
   ChannelTrafficStore,
   createChannelProvider,
-  createClientTool,
-  createRegistryExtraTokenStore,
   DesktopDispatcher,
   DesktopRegistry,
-  OpenAIChannel,
-  TelegramChannelManager,
-  WeComChannelManager,
   type ChannelAccessRule,
   type ClosePlaceholdersReason,
-  type TelegramBotEntry,
-  type WeComBotEntry,
-  type WeComWebSocketLike,
 } from '@coworker/channels'
 import {
   AgentRuntime,
@@ -60,7 +52,6 @@ import {
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS,
   effectiveAdminToken,
   effectiveCommunicationToken,
-  foldLegacyWeComConfig,
   getLogger,
   HeuristicAttentionScorer,
   Identity,
@@ -123,6 +114,22 @@ import {
   resolvePromptInstructions,
 } from './plugins/index.js'
 import { createImPlugin, type ImTrafficRecorder } from '@coworker/plugin-im'
+import {
+  TELEGRAM_PLUGIN_ID,
+  createTelegramChannelPlugin,
+  telegramConfigFromSection,
+} from '@coworker/plugin-channel-telegram'
+import {
+  WECOM_PLUGIN_ID,
+  createWeComChannelPlugin,
+  wecomConfigFromSection,
+} from '@coworker/plugin-channel-wecom'
+import {
+  OPENAI_COMPAT_PLUGIN_ID,
+  createOpenAiCompatChannelPlugin,
+  createRegistryExtraTokenStore,
+  openaiCompatConfigFromApiSection,
+} from '@coworker/plugin-channel-openai-compat'
 import { createImRuntime, inspectPairingCode } from '@coworker/im-runtime'
 import { detectTailscaleHttpsCandidates } from './tailscale.js'
 import { resolveRunningBuild } from './buildStamp.js'
@@ -489,9 +496,6 @@ export async function createRuntimeFromConfig(
   tokens: CommunicationTokenRegistry
   channels: ChannelRegistry
   progressCoordinator: ChannelProgressCoordinator
-  openaiChannel: OpenAIChannel
-  telegramManager: TelegramChannelManager
-  wecomManager: WeComChannelManager
   streamHub: StreamHub
   desktopRegistry: DesktopRegistry
   desktopDispatcher: DesktopDispatcher
@@ -551,7 +555,6 @@ export async function createRuntimeFromConfig(
   const effMemory = asRec(effective['memory'])
   const effAgent = asRec(effective['agent'])
   const effApi = asRec(effective['api'])
-  const effWeCom = foldLegacyWeComConfig(asRec(effective['wecom']))
   const effWeixin = asRec(effective['weixin'])
   const effTelegram = asRec(effective['telegram'])
   const effDesktopUpdates = asRec(effective['desktop_updates'])
@@ -785,81 +788,8 @@ export async function createRuntimeFromConfig(
   )
   const channels = new ChannelRegistry(accessPolicy, trafficStore)
 
-  const compatTimeoutSec =
-    typeof effApi['compat_timeout_seconds'] === 'number'
-      ? effApi['compat_timeout_seconds']
-      : config.api.compatTimeoutSeconds
-  const compatFoldChars =
-    typeof effApi['compat_tool_result_fold_chars'] === 'number'
-      ? effApi['compat_tool_result_fold_chars']
-      : config.api.compatToolResultFoldChars
-  const openaiChannel = new OpenAIChannel({
-    timeoutMs: Math.max(1, compatTimeoutSec) * 1000,
-    toolResultFoldChars: compatFoldChars,
-    detailsDir: path.join(config.dataDir, 'memory', 'openai_details'),
-  })
-  // Images sent with a request are stored under the data directory, not the
-  // system temporary directory.
-  openaiChannel.setAttachmentsDir(path.join(config.dataDir, 'attachments'))
-
-  const telegramBots = asRec(effTelegram['bots']) as Record<string, TelegramBotEntry>
-  const telegramManager = new TelegramChannelManager({
-    dataDir: config.dataDir,
-    stateDir: memoryDbPath,
-    workspaceRoot,
-    bots: telegramBots,
-  })
-
-  const wecomBots = asRec(effWeCom['bots']) as Record<string, WeComBotEntry>
-  const wecomManager = new WeComChannelManager({
-    dataDir: config.dataDir,
-    stateDir: memoryDbPath,
-    workspaceRoot,
-    bots: wecomBots,
-    createWebSocket: (url): WeComWebSocketLike => {
-      const socket = new WebSocket(url)
-      return {
-        get readyState() {
-          return socket.readyState
-        },
-        send(data) {
-          socket.send(data)
-        },
-        close(code, reason) {
-          socket.close(code, reason)
-        },
-        // `never` keeps the handler assignable to every overload of the interface.
-        addEventListener(
-          type: 'open' | 'message' | 'close' | 'error',
-          listener: (evt: never) => void,
-        ) {
-          const emit = listener as (evt: unknown) => void
-          if (type === 'open') {
-            socket.on('open', () => emit(undefined))
-          } else if (type === 'message') {
-            socket.on('message', (data) =>
-              emit({ data: Buffer.isBuffer(data) ? data.toString('utf8') : String(data) }),
-            )
-          } else if (type === 'close') {
-            socket.on('close', (code, reason) =>
-              emit({
-                code,
-                reason: Buffer.isBuffer(reason) ? reason.toString('utf8') : String(reason ?? ''),
-              }),
-            )
-          } else if (type === 'error') {
-            socket.on('error', (err) => emit(err))
-          }
-        },
-      }
-    },
-  })
-
   const streamAdapter = new StreamChannelAdapter(streamHub, workspaceRoot)
   channels.register(streamAdapter)
-  channels.register(openaiChannel)
-  channels.register(telegramManager)
-  channels.register(wecomManager)
 
   const skillsDirRaw = String(effAgent['skills_dir'] || '.coworker/skills').trim()
   const palacesDirRaw = String(effAgent['palaces_dir'] || '.coworker/palaces').trim()
@@ -1295,7 +1225,6 @@ export async function createRuntimeFromConfig(
 
   for (const t of [
     ...createCommunicateTools(mainCommunicateAdapter),
-    createClientTool(openaiChannel, () => new Set(runtime.tools.definitions().map((d) => d.name))),
     // Screenshots, attachments, and memory snapshots live in the data
     // directory, so the file tools may read and write there as well.
     ...createFileTools(workspaceRoot, { extraRoots: [config.dataDir] }),
@@ -1464,14 +1393,6 @@ export async function createRuntimeFromConfig(
     locale: effectiveLocale,
     persons,
     toolScopes,
-    // Channel-backed tools need the live channel instance; their native-name
-    // guard must consult this sprite's registry, not the main line's.
-    toolFactory: (context) => [
-      createClientTool(
-        openaiChannel,
-        () => new Set(context.runtime.tools.definitions().map((definition) => definition.name)),
-      ),
-    ],
     skills: skillsLoader,
     palaces: palacesLoader,
     skillsDir: resolvedSkillsDir,
@@ -1580,16 +1501,6 @@ export async function createRuntimeFromConfig(
     explicit: rawApiCommToken.length > 0,
     extraTokens,
   })
-  // The channel pins request slices in the agent's short-term memory, resolves
-  // people for `openai:control` token bindings, and issues tokens that survive
-  // a restart.
-  openaiChannel.setShortTerm(runtime.shortTerm)
-  openaiChannel.setPersonStore(persons ?? null)
-  openaiChannel.setExtraTokenStore(
-    createRegistryExtraTokenStore(tokens, {
-      onChange: (snapshot) => persistExtraCommunicationTokens(config, snapshot),
-    }),
-  )
   if (rawApiCommToken) {
     config.api.communicationToken = rawApiCommToken
   }
@@ -1693,8 +1604,35 @@ export async function createRuntimeFromConfig(
     ...(initialWebSearchConfig as Record<string, unknown>),
     ...(pluginConfigs[TOOL_WEB_SEARCH_PLUGIN_ID] ?? {}),
   }
+  // Bridge the legacy top-level channel sections onto the channel plugins'
+  // SDK v2 configuration; hot patches flow through `onPluginConfigChange`.
+  pluginConfigs[TELEGRAM_PLUGIN_ID] = {
+    ...telegramConfigFromSection(effTelegram),
+    ...(pluginConfigs[TELEGRAM_PLUGIN_ID] ?? {}),
+  }
+  pluginConfigs[WECOM_PLUGIN_ID] = {
+    ...wecomConfigFromSection(effective['wecom']),
+    ...(pluginConfigs[WECOM_PLUGIN_ID] ?? {}),
+  }
+  pluginConfigs[OPENAI_COMPAT_PLUGIN_ID] = {
+    ...openaiCompatConfigFromApiSection(effApi, {
+      timeoutSeconds:
+        typeof effApi['compat_timeout_seconds'] === 'number'
+          ? effApi['compat_timeout_seconds']
+          : config.api.compatTimeoutSeconds,
+      toolResultFoldChars:
+        typeof effApi['compat_tool_result_fold_chars'] === 'number'
+          ? effApi['compat_tool_result_fold_chars']
+          : config.api.compatToolResultFoldChars,
+    }),
+    ...(pluginConfigs[OPENAI_COMPAT_PLUGIN_ID] ?? {}),
+  }
 
-  const pluginDispatchers = new ServerPluginDispatchers()
+  // The `/v1/*` prefix is handed over to the OpenAI-compatible endpoint
+  // plugin: only it may register routes under that reserved prefix.
+  const pluginDispatchers = new ServerPluginDispatchers({
+    publicReservedOwners: [{ prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID }],
+  })
   const pluginHost = new CoworkerPluginHost({
     dataDir: config.dataDir,
     workspaceRoot,
@@ -1782,6 +1720,32 @@ export async function createRuntimeFromConfig(
     ...(pluginConfigs[WEIXIN_PLUGIN_ID] ?? {}),
   }
   pluginHost.register(
+    createTelegramChannelPlugin({
+      dataDir: config.dataDir,
+      stateDir: memoryDbPath,
+      workspaceRoot,
+    }),
+  )
+  pluginHost.register(
+    createWeComChannelPlugin({
+      dataDir: config.dataDir,
+      stateDir: memoryDbPath,
+      workspaceRoot,
+    }),
+  )
+  pluginHost.register(
+    createOpenAiCompatChannelPlugin({
+      runtime,
+      tokens,
+      getShortTerm: () => runtime.shortTerm,
+      getPersonStore: () => persons ?? null,
+      createExtraTokenStore: () =>
+        createRegistryExtraTokenStore(tokens, {
+          onChange: (snapshot) => persistExtraCommunicationTokens(config, snapshot),
+        }),
+    }),
+  )
+  pluginHost.register(
     createWeixinPlugin({
       dataDir: config.dataDir,
       stateDir: memoryDbPath,
@@ -1814,9 +1778,6 @@ export async function createRuntimeFromConfig(
     tokens,
     channels,
     progressCoordinator,
-    openaiChannel,
-    telegramManager,
-    wecomManager,
     streamHub,
     desktopRegistry,
     desktopDispatcher,
@@ -2333,9 +2294,6 @@ async function main(): Promise<void> {
     tokens,
     channels,
     progressCoordinator,
-    openaiChannel,
-    telegramManager,
-    wecomManager,
     streamHub,
     desktopRegistry,
     desktopDispatcher,
@@ -2385,9 +2343,6 @@ async function main(): Promise<void> {
     desktopDispatcher,
     channels,
     progressCoordinator,
-    openaiChannel,
-    telegramManager,
-    wecomManager,
     alarms,
     bubbles,
     subconscious,

@@ -1,0 +1,16 @@
+export {
+  OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS,
+  openaiCompatConfigFromApiSection,
+  type OpenAiCompatPluginRuntimeConfig,
+} from './config.js'
+export {
+  OPENAI_COMPAT_PLUGIN_ID,
+  createOpenAiCompatChannelPlugin,
+  type OpenAiCompatPluginOptions,
+} from './plugin.js'
+export * from './openai/openai.js'
+export * from './openai/openaiTokens.js'
+export * from './openai/openaiImages.js'
+export * from './openai/openaiConversation.js'
+export * from './openai/openaiPromptPins.js'
+export { createOpenAICompatRouter, createOpenAICompatService } from './openaiCompat.js'
