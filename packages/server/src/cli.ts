@@ -110,6 +110,7 @@ import { createToolBrowserPlugin } from '@coworker/plugin-tool-browser'
 import { createToolCodeExecPlugin } from '@coworker/plugin-tool-code-exec'
 import {
   createToolWebSearchPlugin,
+  TOOL_WEB_SEARCH_PLUGIN_ID,
   type WebSearchProviderConfig,
 } from '@coworker/plugin-tool-web-search'
 import { configureLocale, createI18nProvider, tr } from '@coworker/i18n'
@@ -534,7 +535,7 @@ export async function createRuntimeFromConfig(
     logsDir: string
   }
   startChannels: () => Promise<void>
-  updateWebSearchConfig: (next: WebSearchProviderConfig) => void
+  updateWebSearchConfig: (next: WebSearchProviderConfig) => Promise<void> | void
   onBubbleThinkingChange: (thinking: boolean) => void
   close: (options?: { reason?: ClosePlaceholdersReason }) => Promise<void>
 }> {
@@ -1210,7 +1211,10 @@ export async function createRuntimeFromConfig(
   })
   channels.setProgressCoordinator(progressCoordinator)
 
-  let liveWebSearchConfig = webSearchConfigFromSection(effective['web_search'], effective['llm'])
+  const initialWebSearchConfig = webSearchConfigFromSection(
+    effective['web_search'],
+    effective['llm'],
+  )
   let liveBubbleThinking =
     typeof effAgent['bubble_thinking'] === 'boolean' ? effAgent['bubble_thinking'] : true
   const bubbleToolsEnabled = liveBubbleThinking
@@ -1707,6 +1711,12 @@ export async function createRuntimeFromConfig(
       pluginConfigs[pluginId] = { ...cfg }
     }
   }
+  // Bridge top-level `web_search.*` (and shared LLM search keys) into SDK v2
+  // plugin configuration so `builtin:tool-web-search` consumes `ctx.config`.
+  pluginConfigs[TOOL_WEB_SEARCH_PLUGIN_ID] = {
+    ...(initialWebSearchConfig as Record<string, unknown>),
+    ...(pluginConfigs[TOOL_WEB_SEARCH_PLUGIN_ID] ?? {}),
+  }
 
   const pluginDispatchers = new ServerPluginDispatchers()
   const pluginHost = new CoworkerPluginHost({
@@ -1755,7 +1765,7 @@ export async function createRuntimeFromConfig(
   // one removes its tools from every domain and stops its backing resources.
   pluginHost.register(createToolBrowserPlugin())
   pluginHost.register(createToolCodeExecPlugin())
-  pluginHost.register(createToolWebSearchPlugin({ getSearchConfig: () => liveWebSearchConfig }))
+  pluginHost.register(createToolWebSearchPlugin())
   pluginHost.register(createChannelProvider({ registry: channels }))
   pluginHost.register(createI18nProvider())
   pluginHost.register(
@@ -1889,8 +1899,14 @@ export async function createRuntimeFromConfig(
       subconsciousDir: resolvedSubconsciousDir,
       logsDir,
     },
-    updateWebSearchConfig: (next) => {
-      liveWebSearchConfig = next
+    updateWebSearchConfig: async (next) => {
+      const result = await pluginHost.updateConfig(
+        TOOL_WEB_SEARCH_PLUGIN_ID,
+        next as Record<string, unknown>,
+      )
+      if (!result.accepted) {
+        throw new Error(result.reason ?? 'Invalid web_search plugin configuration')
+      }
     },
     onBubbleThinkingChange: (thinking) => {
       liveBubbleThinking = thinking

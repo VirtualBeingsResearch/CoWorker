@@ -28,8 +28,8 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 # Cache optional Chroma/mem0 Python dependencies and Chromium browser deps.
 WORKDIR /tmp/coworker-dependencies
 COPY pyproject.toml uv.lock package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY packages/core/package.json packages/core/
+COPY plugins/tool-browser/package.json plugins/tool-browser/
 RUN uv sync --frozen --no-install-project --extra chroma \
-    && pnpm --filter @coworker/core install --frozen-lockfile \
+    && pnpm --filter @coworker/plugin-tool-browser install --frozen-lockfile \
     && pnpm run browser:install --with-deps chromium \
     && chown -R vscode:vscode /opt/venv /opt/ms-playwright /opt/pnpm-store

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -33,9 +33,29 @@ const PACKAGE_MANIFESTS = [
   'packages/logging/package.json',
   'packages/memory/package.json',
   'packages/migrate/package.json',
+  'packages/plugin-host/package.json',
+  'packages/plugin-sdk/package.json',
+  'packages/server-contracts/package.json',
   'packages/server/package.json',
   'packages/ui/package.json',
 ]
+
+const PLUGIN_MANIFESTS = [
+  'plugins/tool-browser/package.json',
+  'plugins/tool-code-exec/package.json',
+  'plugins/tool-web-search/package.json',
+]
+
+function workspaceGroupManifests(group: 'packages' | 'plugins'): string[] {
+  const dir = path.join(ROOT, group)
+  if (!existsSync(dir)) return []
+  return readdirSync(dir, { withFileTypes: true })
+    .filter(
+      (entry) => entry.isDirectory() && existsSync(path.join(dir, entry.name, 'package.json')),
+    )
+    .map((entry) => `${group}/${entry.name}/package.json`)
+    .sort()
+}
 
 const WORKFLOWS = [
   'ci.yml',
@@ -102,7 +122,8 @@ describe('CI and Release GitHub Workflows', () => {
     expect(workflow).toContain('gh pr create')
     expect(workflow).toContain('gh workflow run ci.yml --repo "$GITHUB_REPOSITORY"')
     expect(workflow).toContain('Refusing generated change outside the version file allowlist')
-    expect(PACKAGE_MANIFESTS).toHaveLength(13)
+    expect(PACKAGE_MANIFESTS).toEqual(workspaceGroupManifests('packages'))
+    expect(PLUGIN_MANIFESTS).toEqual(workspaceGroupManifests('plugins'))
     const allowlist = releaseAllowlist(workflow)
     expect(allowlist).toEqual(
       expect.arrayContaining([
@@ -110,12 +131,14 @@ describe('CI and Release GitHub Workflows', () => {
         'package.json',
         'apps/web/package.json',
         ...PACKAGE_MANIFESTS,
+        ...PLUGIN_MANIFESTS,
         'pyproject.toml',
         'uv.lock',
         'CHANGELOG.md',
       ]),
     )
     expect(allowlist.filter((entry) => entry.startsWith('packages/'))).toEqual(PACKAGE_MANIFESTS)
+    expect(allowlist.filter((entry) => entry.startsWith('plugins/'))).toEqual(PLUGIN_MANIFESTS)
     expect(allowlist).not.toContain('web/package.json')
     expect(allowlist).not.toContain('web/package-lock.json')
     expect(workflow).not.toMatch(/^\s*web\/package(?:-lock)?\.json\s*\\?$/m)

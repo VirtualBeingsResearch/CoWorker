@@ -17,8 +17,11 @@ test('Admin Plugins page copy and IM disabled fallback have English catalog cove
   assert.match(page, /ConfirmDialog/)
   assert.match(roomsPage, /sectionHref\('plugins'\)/)
   const registrySource = await read('../src/admin/settings/registry.ts')
+  const navSource = await read('../src/admin/adminNavigation.ts')
   assert.equal(sectionPluginId('attention'), 'builtin:im')
   assert.match(registrySource, /weixin:\s*\{[\s\S]*pluginId:\s*'builtin:channel-weixin'/)
+  assert.match(registrySource, /web_search:\s*\{[\s\S]*pluginId:\s*'builtin:tool-web-search'/)
+  assert.match(navSource, /group:\s*'web_search'[\s\S]*pluginId:\s*'builtin:tool-web-search'/)
   for (const phrase of [
     '插件管理',
     '管理外围插件状态、依赖链与运行时启停',
@@ -243,6 +246,7 @@ test(
 
       let imActive = true
       let weixinActive = true
+      let webSearchActive = true
       const requestedPaths = []
       const pageErrors = []
       page.on('pageerror', (error) => pageErrors.push(error))
@@ -281,6 +285,7 @@ test(
                 weixin: { enabled: true },
                 wecom: { bots: {} },
                 telegram: { bots: {} },
+                web_search: { strategy: 'auto', provider: 'ddgs' },
                 api: {},
               },
               overrides: {},
@@ -327,6 +332,22 @@ test(
                   providesServices: ['builtin:channel-weixin.manager'],
                   definesExtensionPoints: [],
                 },
+                {
+                  id: 'builtin:tool-web-search',
+                  version: '0.6.1',
+                  trustTier: 'builtin',
+                  displayName: 'Web Search Tools',
+                  state: webSearchActive ? 'active' : 'disabled',
+                  enabled: webSearchActive,
+                  critical: false,
+                  parentId: null,
+                  children: [],
+                  requires: ['core:tools'],
+                  optionalRequires: [],
+                  cascadeDependents: [],
+                  providesServices: [],
+                  definesExtensionPoints: [],
+                },
               ],
             },
           })
@@ -345,6 +366,18 @@ test(
           weixinActive = false
           return route.fulfill({
             json: { plugin: { id: 'builtin:channel-weixin', state: 'disabled' }, cascaded: [] },
+          })
+        }
+        if (url.pathname === '/api/admin/plugins/builtin%3Atool-web-search/disable') {
+          webSearchActive = false
+          return route.fulfill({
+            json: { plugin: { id: 'builtin:tool-web-search', state: 'disabled' }, cascaded: [] },
+          })
+        }
+        if (url.pathname === '/api/admin/plugins/builtin%3Atool-web-search/enable') {
+          webSearchActive = true
+          return route.fulfill({
+            json: { plugin: { id: 'builtin:tool-web-search', state: 'active' } },
           })
         }
         return route.fulfill({ json: {} })
@@ -368,12 +401,15 @@ test(
       await page.getByRole('button', { name: '停用' }).first().click()
       await page.getByText('已停用插件 builtin:channel-weixin').waitFor()
 
+      await page.getByRole('button', { name: '停用' }).first().click()
+      await page.getByText('已停用插件 builtin:tool-web-search').waitFor()
+
       // Navigate back to Hub overview via back button (in-app navigation, no page reload)
       await page.locator('.admin-back-link').click()
       await sidebar.getByText('生命总览', { exact: true }).waitFor()
       assert.equal(await sidebar.getByText('协作网络', { exact: true }).count(), 0)
 
-      // Navigate to channels via Settings -> 消息信道: 微信 Claw tab & card are gone.
+      // Navigate to channels via Settings -> 消息信道: 微信 Claw tab & card are gone, and 联网搜索 nav is hidden.
       await page.goto('http://hub-plugins.test/admin?section=settings&group=channel_access')
       await page.getByRole('tab', { name: '信道访问规则' }).waitFor()
       assert.equal(await page.getByRole('tab', { name: '微信 Claw' }).count(), 0)
@@ -381,8 +417,12 @@ test(
         await page.locator('.channel-status-card').filter({ hasText: '微信 Claw' }).count(),
         0,
       )
+      assert.equal(
+        await page.locator('.admin-sidebar').getByText('联网搜索', { exact: true }).count(),
+        0,
+      )
 
-      // Direct URL to disabled IM & Weixin pages renders clean fallback without hitting 404 endpoints.
+      // Direct URL to disabled IM, Weixin & Web Search pages renders clean fallback without hitting 404 endpoints.
       requestedPaths.length = 0
       await page.goto('http://hub-plugins.test/admin?section=attention')
       await page.getByText('IM 插件未启用或暂不可用').waitFor()
@@ -391,6 +431,9 @@ test(
       await page.goto('http://hub-plugins.test/admin?section=settings&group=weixin')
       await page.getByText(/builtin:channel-weixin/).waitFor()
       assert.equal(requestedPaths.includes('/api/admin/channels/weixin/management'), false)
+
+      await page.goto('http://hub-plugins.test/admin?section=settings&group=web_search')
+      await page.getByText(/builtin:tool-web-search/).waitFor()
 
       // 3. Re-enable builtin:im -> 协作网络 returns immediately in sidebar.
       await page.getByRole('button', { name: '前往插件管理' }).click()

@@ -4,15 +4,63 @@ import {
   type ScopedToolFactory,
   type ToolScopeContext,
 } from '@coworker/core'
-import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import {
+  PLUGIN_API_VERSION,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
 import { createWebTools, type WebSearchProviderConfig } from './webTools.js'
 
 export const TOOL_WEB_SEARCH_PLUGIN_ID = 'builtin:tool-web-search'
 
+const WEB_SEARCH_SECRET_PATHS = [
+  'bochaApiKey',
+  'zhipuApiKey',
+  'zhipuPrimeApiKey',
+  'deepseekApiKey',
+  'qianfanApiKey',
+  'linkaiApiKey',
+  'anysearchApiKey',
+  'serplyApiKey',
+  'tavilyApiKey',
+  'keenableApiKey',
+  'llmZhipuApiKey',
+  'llmDeepseekApiKey',
+] as const
+
+const webSearchPluginConfigSchema: PluginConfigSchema<WebSearchProviderConfig> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) {
+      return { ok: true, value: {} }
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'web_search plugin configuration must be an object' }
+    }
+    const rec = raw as Record<string, unknown>
+    if (
+      rec['strategy'] !== undefined &&
+      rec['strategy'] !== 'auto' &&
+      rec['strategy'] !== 'fixed'
+    ) {
+      return { ok: false, reason: 'strategy must be "auto" or "fixed"' }
+    }
+    if (
+      rec['timeoutSeconds'] !== undefined &&
+      (typeof rec['timeoutSeconds'] !== 'number' ||
+        !Number.isFinite(rec['timeoutSeconds']) ||
+        rec['timeoutSeconds'] <= 0)
+    ) {
+      return { ok: false, reason: 'timeoutSeconds must be a positive finite number' }
+    }
+    return { ok: true, value: { ...rec } as WebSearchProviderConfig }
+  },
+}
+
 export interface ToolWebSearchPluginOptions {
   /**
-   * Live reader of the effective `web_search` configuration section. Read on
-   * every call, so an admin patch applies without re-registering the tools.
+   * Optional live reader of the effective `web_search` configuration section.
+   * When omitted, the plugin reads its SDK v2 configuration via `ctx.config.get()`
+   * and tracks live updates through `ctx.config.onUpdate()` without re-registering tools.
    */
   readonly getSearchConfig?: () => WebSearchProviderConfig
   /** Fetch implementation used by the tools; defaults to `globalThis.fetch`. */
@@ -58,7 +106,7 @@ function createScopeBundle(
  */
 export function createToolWebSearchPlugin(
   options: ToolWebSearchPluginOptions = {},
-): CoworkerPlugin {
+): CoworkerPlugin<WebSearchProviderConfig> {
   return {
     manifest: {
       id: TOOL_WEB_SEARCH_PLUGIN_ID,
@@ -68,14 +116,26 @@ export function createToolWebSearchPlugin(
       displayName: 'Web Search Tools',
       description: 'search_web / fetch_url backed by the configured web_search providers',
       requires: [TOOL_SERVICE.id],
+      secretConfigPaths: [...WEB_SEARCH_SECRET_PATHS],
       defaultEnabled: true,
     },
+    configSchema: webSearchPluginConfigSchema,
     apply(ctx) {
       const tools = ctx.services.require(TOOL_SERVICE)
       if (!tools.registerScopedFactory) {
         throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')
       }
-      tools.registerScopedFactory(createWebSearchScopeFactory(options))
+      let liveConfig: WebSearchProviderConfig = ctx.config.get()
+      ctx.config.onUpdate((next) => {
+        liveConfig = next
+      })
+      const getSearchConfig = options.getSearchConfig ?? (() => liveConfig)
+      tools.registerScopedFactory(
+        createWebSearchScopeFactory({
+          ...options,
+          getSearchConfig,
+        }),
+      )
     },
   }
 }

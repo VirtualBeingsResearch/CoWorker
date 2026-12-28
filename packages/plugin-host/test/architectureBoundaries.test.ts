@@ -195,14 +195,25 @@ describe('Four-layer plugin architecture boundary guards', () => {
         'cordis',
         '@cordisjs/core',
       ]
-      for (const entry of fs.readdirSync(PLUGINS_DIR, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue
-        const pluginDir = path.join(PLUGINS_DIR, entry.name)
+      const pluginDirs = fs
+        .readdirSync(PLUGINS_DIR, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => path.join(PLUGINS_DIR, entry.name))
+      const allPluginPackageNames = new Set(
+        pluginDirs
+          .map((dir) => path.join(dir, 'package.json'))
+          .filter((pkgPath) => fs.existsSync(pkgPath))
+          .map((pkgPath) => readJson<PackageManifest>(pkgPath).name)
+          .filter((name): name is string => typeof name === 'string'),
+      )
+
+      for (const pluginDir of pluginDirs) {
         const pkgPath = path.join(pluginDir, 'package.json')
         if (!fs.existsSync(pkgPath)) continue
         const pkg = readJson<PackageManifest>(pkgPath)
         const deps = allManifestDeps(pkg)
-        for (const forbidden of forbiddenPluginDeps) {
+        const peerPluginNames = [...allPluginPackageNames].filter((name) => name !== pkg.name)
+        for (const forbidden of [...forbiddenPluginDeps, ...peerPluginNames]) {
           expect(deps, `${pkg.name} must not depend on ${forbidden}`).not.toContain(forbidden)
         }
         for (const file of collectSourceFiles(path.join(pluginDir, 'src'), [
@@ -212,15 +223,45 @@ describe('Four-layer plugin architecture boundary guards', () => {
         ])) {
           for (const spec of extractSpecifiers(fs.readFileSync(file, 'utf8'))) {
             expect(
-              forbiddenPluginDeps.some((f) => spec === f || spec.startsWith(`${f}/`)),
+              [...forbiddenPluginDeps, ...peerPluginNames].some(
+                (f) => spec === f || spec.startsWith(`${f}/`),
+              ),
               `${path.relative(REPO_ROOT, file)} imported forbidden ${spec}`,
             ).toBe(false)
             expect(
-              spec.includes('/packages/server/') || spec.includes('/packages/plugin-host/'),
+              spec.includes('/packages/server/') ||
+                spec.includes('/packages/plugin-host/') ||
+                spec.includes('/plugins/'),
               `${path.relative(REPO_ROOT, file)} escaped via relative path ${spec}`,
             ).toBe(false)
           }
         }
+      }
+    }
+
+    // Phase 4 slim-core guard: heavy tool payloads must stay out of @coworker/core.
+    const coreDir = path.join(PACKAGES_DIR, 'core')
+    const corePkg = readJson<PackageManifest>(path.join(coreDir, 'package.json'))
+    const coreDeps = allManifestDeps(corePkg)
+    const migratedHeavyDeps = [
+      'playwright',
+      'playwright-core',
+      'linkedom',
+      '@mozilla/readability',
+      'turndown',
+    ]
+    for (const heavy of migratedHeavyDeps) {
+      expect(
+        coreDeps,
+        `@coworker/core must not depend on migrated tool dep ${heavy}`,
+      ).not.toContain(heavy)
+    }
+    for (const file of collectSourceFiles(path.join(coreDir, 'src'), ['.ts', '.mts'])) {
+      for (const spec of extractSpecifiers(fs.readFileSync(file, 'utf8'))) {
+        expect(
+          migratedHeavyDeps.some((dep) => spec === dep || spec.startsWith(`${dep}/`)),
+          `${path.relative(REPO_ROOT, file)} must not import migrated tool dep ${spec}`,
+        ).toBe(false)
       }
     }
   })

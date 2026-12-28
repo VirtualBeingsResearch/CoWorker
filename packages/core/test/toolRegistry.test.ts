@@ -435,4 +435,53 @@ describe('ToolRegistry error reporting is localized (T12)', () => {
     await otherHandle.dispose()
     await bubbleHandle.dispose()
   })
+
+  it('ToolScopeRegistry shares in-flight async disposal so concurrent callers both await completion once', async () => {
+    const scopeRegistry = new ToolScopeRegistry()
+    const mainTools = new ToolRegistry()
+    let disposeCalls = 0
+    let finished = false
+    let releaseDispose!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseDispose = resolve
+    })
+
+    const unregisterFactory = scopeRegistry.registerFactory(() => ({
+      tools: [echoTool('slow_tool', 'ok')],
+      dispose: async () => {
+        disposeCalls += 1
+        await gate
+        finished = true
+      },
+    }))
+
+    const handle = scopeRegistry.openScope({ kind: 'main', scopeId: 'main' }, mainTools)
+    expect(mainTools.has('slow_tool')).toBe(true)
+
+    // Start scope disposal first, then immediately unregister the factory while disposal is still pending.
+    let scopeResolved = false
+    let factoryResolved = false
+    const pScope = handle.dispose().then(() => {
+      scopeResolved = true
+    })
+    // Tool is already removed synchronously before the async bundle teardown finishes.
+    expect(mainTools.has('slow_tool')).toBe(false)
+
+    const pFactory = unregisterFactory().then(() => {
+      factoryResolved = true
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(disposeCalls).toBe(1)
+    expect(scopeResolved).toBe(false)
+    expect(factoryResolved).toBe(false)
+    expect(finished).toBe(false)
+
+    releaseDispose()
+    await Promise.all([pScope, pFactory])
+    expect(disposeCalls).toBe(1)
+    expect(finished).toBe(true)
+    expect(scopeResolved).toBe(true)
+    expect(factoryResolved).toBe(true)
+  })
 })

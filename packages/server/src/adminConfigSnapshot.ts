@@ -825,7 +825,7 @@ export interface AdminConfigHotHooks {
     maxUploadMb: number
     uploadTimeoutSeconds: number
   }) => Promise<void> | void
-  onWebSearchChange?: (next: WebSearchProviderConfig) => void
+  onWebSearchChange?: (next: WebSearchProviderConfig) => void | Promise<void>
   onCompatTimeoutChange?: (seconds: number) => void
   onModelPricesChange?: (prices: ModelPriceSpec[]) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
@@ -1549,12 +1549,19 @@ async function patchAdminConfig(
     appliedNow.push('channel_access')
   }
 
-  // 6) Web search hot-reload
-  if ([...changedPaths].some((p) => p === 'web_search' || p.startsWith('web_search.'))) {
-    hooks.onWebSearchChange?.(
+  // 6) Web search hot-reload (also refreshes shared LLM keys when zhipu/deepseek keys change)
+  const webSearchSectionChanged = [...changedPaths].some(
+    (p) => p === 'web_search' || p.startsWith('web_search.'),
+  )
+  const sharedSearchLlmKeyChanged =
+    changedPaths.has('llm.zhipu_api_key') || changedPaths.has('llm.deepseek_api_key')
+  if (webSearchSectionChanged || sharedSearchLlmKeyChanged) {
+    await hooks.onWebSearchChange?.(
       webSearchConfigFromSection(desiredEffective['web_search'], desiredEffective['llm']),
     )
-    appliedNow.push('web_search')
+    if (webSearchSectionChanged) {
+      appliedNow.push('web_search')
+    }
   }
 
   // 7) Channels (Weixin & Telegram)

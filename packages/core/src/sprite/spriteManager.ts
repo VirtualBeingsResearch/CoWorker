@@ -1608,94 +1608,101 @@ export class SpriteManager {
         registry,
       ) ?? null
 
-    const context: SpriteToolContext = {
-      manifest,
-      directory,
-      runtime,
-      brain,
-      memory,
-      alarms,
-      tasks,
-      bubbles,
-      skills: this.options.skills ?? null,
-      palaces: this.options.palaces ?? null,
-      workspaceRoot: workspacePath,
-    }
-    const tools = new Map<string, Tool>()
-    for (const tool of this.defaultTools(context)) {
-      tools.set(tool.definition.name, tool)
-    }
-    if (this.options.toolFactory) {
-      for (const tool of this.options.toolFactory(context)) {
+    try {
+      const context: SpriteToolContext = {
+        manifest,
+        directory,
+        runtime,
+        brain,
+        memory,
+        alarms,
+        tasks,
+        bubbles,
+        skills: this.options.skills ?? null,
+        palaces: this.options.palaces ?? null,
+        workspaceRoot: workspacePath,
+      }
+      const tools = new Map<string, Tool>()
+      for (const tool of this.defaultTools(context)) {
         tools.set(tool.definition.name, tool)
       }
-    }
-    for (const tool of tools.values()) {
-      if (SPRITE_FORBIDDEN_TOOLS.has(tool.definition.name)) continue
-      if (registry.get(tool.definition.name)) continue
-      registry.register(tool)
-    }
-
-    const subconscious = new SubconsciousScheduler({
-      bubbleStore: bubbles.store,
-      brain,
-      toolRegistry: registry,
-      promptBuilder,
-      inbox: runtime.inboxWatcher,
-      logsDir: spriteLogsDir(this.dataDir, id),
-      interactionLog,
-      statePath: path.join(spriteLogsDir(this.dataDir, id), 'subconscious_state.json'),
-      taskStore: tasks,
-      palaces: this.options.palaces ?? null,
-      memory,
-      modeLoader: this.modeLoaderFor(manifest),
-      skillsDir: this.options.skillsDir ?? null,
-      thinking: true,
-      summarizeBeforeCompress: true,
-      workspaceRoot: workspacePath,
-      usageStats,
-      toolScopes: this.options.toolScopes ?? null,
-      imageMaxDimension: this.options.imageMaxDimension,
-      codeHardTimeoutMs: this.options.codeHardTimeoutMs,
-      shortTermOptions: {
-        maxTokens: this.options.shortTermMaxTokens,
-        compressRatio: this.options.compressRatio,
-        treeEnabled: this.options.treeEnabled,
-        treeSpineCapFraction: this.options.treeSpineCapFraction,
-        treeMergeReachDepth: this.options.treeMergeReachDepth,
-        summaryBudgetRetries: this.options.summaryBudgetRetries,
-        summaryBudgetTolerance: this.options.summaryBudgetTolerance,
-      },
-    })
-    runtime.setSubconscious(subconscious)
-
-    if (seed.seedContext && seed.seedContext.length > 0) {
-      for (const message of seed.seedContext) {
-        runtime.shortTerm.append({
-          ...message,
-          timestamp: message.timestamp ?? new Date().toISOString(),
-        })
+      if (this.options.toolFactory) {
+        for (const tool of this.options.toolFactory(context)) {
+          tools.set(tool.definition.name, tool)
+        }
       }
-    }
-    // Write the initial (or restored) short-term snapshot and model state so
-    // the layout is complete before the first event arrives.
-    runtime.syncModelState()
+      for (const tool of tools.values()) {
+        if (SPRITE_FORBIDDEN_TOOLS.has(tool.definition.name)) continue
+        if (registry.get(tool.definition.name)) continue
+        registry.register(tool)
+      }
 
-    return {
-      manifest,
-      directory,
-      workspacePath,
-      runtime,
-      toolScope,
-      brain,
-      memory,
-      bubbles,
-      alarms,
-      tasks,
-      interactionLog,
-      usageStats,
-      promptBuilder,
-      subconscious,
+      const subconscious = new SubconsciousScheduler({
+        bubbleStore: bubbles.store,
+        brain,
+        toolRegistry: registry,
+        promptBuilder,
+        inbox: runtime.inboxWatcher,
+        logsDir: spriteLogsDir(this.dataDir, id),
+        interactionLog,
+        statePath: path.join(spriteLogsDir(this.dataDir, id), 'subconscious_state.json'),
+        taskStore: tasks,
+        palaces: this.options.palaces ?? null,
+        memory,
+        modeLoader: this.modeLoaderFor(manifest),
+        skillsDir: this.options.skillsDir ?? null,
+        thinking: true,
+        summarizeBeforeCompress: true,
+        workspaceRoot: workspacePath,
+        usageStats,
+        toolScopes: this.options.toolScopes ?? null,
+        imageMaxDimension: this.options.imageMaxDimension,
+        codeHardTimeoutMs: this.options.codeHardTimeoutMs,
+        shortTermOptions: {
+          maxTokens: this.options.shortTermMaxTokens,
+          compressRatio: this.options.compressRatio,
+          treeEnabled: this.options.treeEnabled,
+          treeSpineCapFraction: this.options.treeSpineCapFraction,
+          treeMergeReachDepth: this.options.treeMergeReachDepth,
+          summaryBudgetRetries: this.options.summaryBudgetRetries,
+          summaryBudgetTolerance: this.options.summaryBudgetTolerance,
+        },
+      })
+      runtime.setSubconscious(subconscious)
+
+      if (seed.seedContext && seed.seedContext.length > 0) {
+        for (const message of seed.seedContext) {
+          runtime.shortTerm.append({
+            ...message,
+            timestamp: message.timestamp ?? new Date().toISOString(),
+          })
+        }
+      }
+      // Write the initial (or restored) short-term snapshot and model state so
+      // the layout is complete before the first event arrives.
+      runtime.syncModelState()
+
+      return {
+        manifest,
+        directory,
+        workspacePath,
+        runtime,
+        toolScope,
+        brain,
+        memory,
+        bubbles,
+        alarms,
+        tasks,
+        interactionLog,
+        usageStats,
+        promptBuilder,
+        subconscious,
+      }
+    } catch (err) {
+      void toolScope?.dispose().catch((disposeErr) => {
+        log.warn(`Sprite ${manifest.id} tool scope rollback failed:`, disposeErr)
+      })
+      throw err
     }
   }
 }

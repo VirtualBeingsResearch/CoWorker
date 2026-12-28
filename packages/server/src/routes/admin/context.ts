@@ -125,7 +125,7 @@ export interface AdminRouterOptions {
   pluginHost?: CoworkerPluginHost
   pluginDispatchers?: ServerPluginDispatchers
   getTunnelUrl?: () => string
-  onWebSearchChange?: (next: WebSearchProviderConfig) => void
+  onWebSearchChange?: (next: WebSearchProviderConfig) => void | Promise<void>
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
 

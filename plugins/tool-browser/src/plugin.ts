@@ -7,13 +7,15 @@ import {
   type ToolScopeContext,
 } from '@coworker/core'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
-import { BrowserSessionStore, createBrowserTools } from './browserTools.js'
+import { BrowserSessionStore, createBrowserTools, type BrowserDriver } from './browserTools.js'
 
 export const TOOL_BROWSER_PLUGIN_ID = 'builtin:tool-browser'
 
 export interface ToolBrowserPluginOptions {
   /** Overrides the manifest version; defaults to the workspace version. */
   readonly version?: string
+  /** Optional driver override (primarily for tests); defaults to lazy Playwright loading. */
+  readonly driver?: BrowserDriver
 }
 
 /**
@@ -28,8 +30,8 @@ function createScopeBundle(store: BrowserSessionStore, scope: ToolScopeContext):
   if (scope.kind === 'bubble') {
     return {
       tools: [],
-      dispose: () => {
-        void store.closeByOwner(scope.scopeId)
+      dispose: async () => {
+        await store.closeByOwner(scope.scopeId)
       },
     }
   }
@@ -39,8 +41,8 @@ function createScopeBundle(store: BrowserSessionStore, scope: ToolScopeContext):
       imageMaxDimension: scope.imageMaxDimension,
       ...(owner ? { defaultOwner: owner } : {}),
     }),
-    dispose: () => {
-      void store.closeByOwner(owner ?? 'main')
+    dispose: async () => {
+      await store.closeByOwner(owner ?? 'main')
     },
   }
 }
@@ -88,11 +90,13 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
       }
       const { factory, dispose } = createBrowserScopeFactory({
         screenshotsDir: path.join(ctx.dataDir, 'browser_screenshots'),
+        ...(options.driver ? { driver: options.driver } : {}),
       })
+      // Host cleanups run strictly LIFO: register store teardown BEFORE the
+      // scoped factory so disabling/shutting down unregisters all `browser_*`
+      // tools and awaits per-scope session closes before stopping the store.
+      ctx.effect(() => dispose, 'browser:session-store')
       tools.registerScopedFactory(factory)
-      // Sessions must never outlive the plugin: this runs on disable and on
-      // host shutdown, after every scope binding has already released its own.
-      return dispose
     },
   }
 }

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CodeJobEventHub, ToolRegistry, ToolScopeRegistry } from '@coworker/core'
 import { PLUGIN_API_VERSION, validatePluginManifest } from '@coworker/plugin-sdk'
 import {
@@ -14,7 +14,7 @@ const dirs: string[] = []
 afterEach(() => {
   while (dirs.length > 0) {
     const dir = dirs.pop()
-    if (dir) rmSync(dir, { recursive: true, force: true })
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })
 
@@ -119,9 +119,8 @@ describe('builtin:tool-code-exec scoped factory', () => {
       code: 'setTimeout(() => {}, 10_000)',
     })
     const spriteJobId = jobIdOf(started.content)
-    spriteRegistry.invoke('s2', 'kill_code_job', { job_id: spriteJobId })
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    expect(spriteJobs).toEqual([spriteJobId])
+    await spriteRegistry.invoke('s2', 'kill_code_job', { job_id: spriteJobId })
+    await vi.waitFor(() => expect(spriteJobs).toEqual([spriteJobId]), { timeout: 5_000 })
     await spriteHandle.dispose()
   })
 })

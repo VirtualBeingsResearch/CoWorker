@@ -192,7 +192,7 @@ export interface ServerAppOptions {
   im?: ImRuntime
   pluginHost?: CoworkerPluginHost
   pluginDispatchers?: ServerPluginDispatchers
-  onWebSearchChange?: (next: WebSearchProviderConfig) => void
+  onWebSearchChange?: (next: WebSearchProviderConfig) => void | Promise<void>
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
 

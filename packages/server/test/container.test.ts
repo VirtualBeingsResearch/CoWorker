@@ -176,6 +176,11 @@ describe('Chromium installer', () => {
       expect(read(file), file).toContain('pnpm run browser:install --with-deps chromium')
       expect(read(file), file).not.toContain('pnpm exec playwright')
     }
+    const devcontainer = read('.devcontainer/Dockerfile')
+    expect(devcontainer).toContain('COPY plugins/tool-browser/package.json plugins/tool-browser/')
+    expect(devcontainer).toContain(
+      'pnpm --filter @coworker/plugin-tool-browser install --frozen-lockfile',
+    )
     for (const file of ['CONTRIBUTING.md', 'CONTRIBUTING.en.md', 'README.md', 'README.en.md']) {
       const text = read(file)
       expect(text, file).toContain('pnpm run browser:install chromium')

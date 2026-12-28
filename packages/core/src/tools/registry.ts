@@ -436,13 +436,14 @@ interface ActiveFactoryBinding {
   readonly names: string[]
   readonly target: ToolRegistry
   readonly disposeBundle?: () => void | Promise<void>
-  disposed: boolean
+  disposePromise?: Promise<void>
 }
 
 interface ActiveScopeEntry {
   readonly scope: ToolScopeContext
   readonly target: ToolRegistry
   readonly bindings: Map<number, ActiveFactoryBinding>
+  readonly inFlightDisposals: Set<Promise<void>>
   closed: boolean
 }
 
@@ -455,6 +456,7 @@ interface ActiveScopeEntry {
 export class ToolScopeRegistry {
   private readonly factories = new Map<number, ScopedToolFactory>()
   private readonly scopes = new Map<string, ActiveScopeEntry>()
+  private readonly inFlightByFactory = new Map<number, Set<Promise<void>>>()
   private nextFactoryId = 1
 
   registerFactory(factory: ScopedToolFactory): () => Promise<void> {
@@ -471,7 +473,7 @@ export class ToolScopeRegistry {
       for (let i = attached.length - 1; i >= 0; i -= 1) {
         const { entry, binding } = attached[i]!
         entry.bindings.delete(factoryId)
-        void this.teardownBinding(binding).catch((err) => {
+        void this.teardownBinding(entry, binding).catch((err) => {
           log.warn(`Rollback teardown failed for scoped tool factory #${factoryId}:`, err)
         })
       }
@@ -488,7 +490,13 @@ export class ToolScopeRegistry {
         const binding = entry.bindings.get(factoryId)
         if (binding) {
           entry.bindings.delete(factoryId)
-          disposals.push(this.teardownBinding(binding))
+          disposals.push(this.teardownBinding(entry, binding))
+        }
+      }
+      const inFlight = this.inFlightByFactory.get(factoryId)
+      if (inFlight) {
+        for (const pending of inFlight) {
+          if (!disposals.includes(pending)) disposals.push(pending)
         }
       }
       await Promise.all(disposals)
@@ -504,6 +512,7 @@ export class ToolScopeRegistry {
       scope,
       target,
       bindings: new Map(),
+      inFlightDisposals: new Set(),
       closed: false,
     }
     const attached: ActiveFactoryBinding[] = []
@@ -516,22 +525,28 @@ export class ToolScopeRegistry {
       entry.closed = true
       entry.bindings.clear()
       for (let i = attached.length - 1; i >= 0; i -= 1) {
-        void this.teardownBinding(attached[i]!).catch((err) => {
+        void this.teardownBinding(entry, attached[i]!).catch((err) => {
           log.warn(`Rollback teardown failed while opening tool scope "${key}":`, err)
         })
       }
       throw error
     }
     this.scopes.set(key, entry)
+    let scopeDisposePromise: Promise<void> | null = null
     return {
       scope,
-      dispose: async () => {
-        if (entry.closed) return
+      dispose: () => {
+        if (scopeDisposePromise) return scopeDisposePromise
         entry.closed = true
         this.scopes.delete(key)
         const bindings = [...entry.bindings.values()]
         entry.bindings.clear()
-        await Promise.all(bindings.map((b) => this.teardownBinding(b)))
+        const disposals = bindings.map((b) => this.teardownBinding(entry, b))
+        for (const pending of entry.inFlightDisposals) {
+          if (!disposals.includes(pending)) disposals.push(pending)
+        }
+        scopeDisposePromise = Promise.all(disposals).then(() => undefined)
+        return scopeDisposePromise
       },
     }
   }
@@ -561,20 +576,38 @@ export class ToolScopeRegistry {
       names,
       target: entry.target,
       ...(bundle.dispose ? { disposeBundle: bundle.dispose } : {}),
-      disposed: false,
     }
     entry.bindings.set(factoryId, binding)
     return binding
   }
 
-  private async teardownBinding(binding: ActiveFactoryBinding): Promise<void> {
-    if (binding.disposed) return
-    binding.disposed = true
+  private teardownBinding(entry: ActiveScopeEntry, binding: ActiveFactoryBinding): Promise<void> {
+    if (binding.disposePromise) return binding.disposePromise
     if (binding.names.length > 0) {
       binding.target.unregister(binding.names)
     }
-    if (binding.disposeBundle) {
-      await binding.disposeBundle()
+    const task = (async () => {
+      if (binding.disposeBundle) {
+        await binding.disposeBundle()
+      }
+    })()
+    binding.disposePromise = task
+    entry.inFlightDisposals.add(task)
+    let factorySet = this.inFlightByFactory.get(binding.factoryId)
+    if (!factorySet) {
+      factorySet = new Set()
+      this.inFlightByFactory.set(binding.factoryId, factorySet)
     }
+    factorySet.add(task)
+    void task
+      .finally(() => {
+        entry.inFlightDisposals.delete(task)
+        factorySet.delete(task)
+        if (factorySet.size === 0) {
+          this.inFlightByFactory.delete(binding.factoryId)
+        }
+      })
+      .catch(() => undefined)
+    return task
   }
 }

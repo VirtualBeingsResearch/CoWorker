@@ -719,4 +719,45 @@ describe('sprite runtime host', () => {
       typeof missingSpriteScope === 'string' ? missingSpriteScope : missingSpriteScope.content,
     ).toContain('sprite:<id>')
   })
+
+  it('rolls back the opened sprite tool scope if sprite assembly fails mid-load', async () => {
+    const dataDir = tempDir()
+    const memory = await createMemory(dataDir)
+    const brain = createBrain([])
+    const toolScopes = new ToolScopeRegistry()
+    const disposedScopes: string[] = []
+    toolScopes.registerFactory((scope) => ({
+      tools: [],
+      dispose: () => {
+        disposedScopes.push(`${scope.kind}:${scope.scopeId}`)
+      },
+    }))
+
+    let failOnce = true
+    const manager = createManager({
+      dataDir,
+      memory,
+      brain,
+      startLoops: false,
+      managerOptions: {
+        toolScopes,
+        toolFactory: () => {
+          if (failOnce) {
+            failOnce = false
+            throw new Error('injected toolFactory failure')
+          }
+          return []
+        },
+      },
+    })
+
+    expect(() => manager.create({ name: 'Flaky Sprite' })).toThrow(/injected toolFactory failure/)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(disposedScopes).toHaveLength(1)
+
+    // Because the failed load released its tool scope, loading the persisted sprite succeeds cleanly.
+    const restored = manager.loadAll()
+    expect(restored).toHaveLength(1)
+    expect(restored[0]?.name).toBe('Flaky Sprite')
+  })
 })
