@@ -13,25 +13,27 @@ import {
   ChannelRegistry,
   ChannelTrafficStore,
   decryptWeComFile,
-  decryptWeixinMedia,
-  encryptWeixinMedia,
   OpenAIChannel,
   parseContentDispositionFilename,
-  renderWeixinLoginQr,
   resolveAttachmentMeta,
-  resolveWeixinMediaKey,
   sniffMediaFromBuffer,
   splitWeComMarkdown,
   TelegramChannel,
   TelegramChannelManager,
   WeComChannel,
   WeComChannelManager,
-  WeixinChannel,
-  WeixinChannelManager,
   type ChannelAdapter,
   type TelegramBotLike,
   type WeComWebSocketLike,
 } from '../src/index.js'
+import {
+  WeixinChannel,
+  WeixinChannelManager,
+  decryptWeixinMedia,
+  encryptWeixinMedia,
+  renderWeixinLoginQr,
+  resolveWeixinMediaKey,
+} from '@coworker/plugin-channel-weixin'
 
 // Every Telegram message now starts with the channel-owned chat header.
 const privateHeader = () =>

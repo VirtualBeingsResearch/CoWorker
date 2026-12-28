@@ -8,11 +8,11 @@ import {
   CHANNEL_VERSION,
   CLIENT_VERSION,
   FALLBACK_WORKSPACE_VERSION,
-  WeixinChannelManager,
   findWorkspaceVersion,
   resolveWorkspaceVersion,
   weixinClientVersion,
 } from '../src/index.js'
+import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '../../..')

@@ -36,6 +36,7 @@ import {
   type RuntimeConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
+import { WEIXIN_PLUGIN_ID, weixinConfigFromSection } from '@coworker/plugin-channel-weixin'
 import type { WebSearchProviderConfig } from '@coworker/plugin-tool-web-search'
 
 const log = getLogger('server.adminConfigSnapshot')
@@ -818,13 +819,6 @@ export interface AdminConfigHotHooks {
   progressCoordinator?: ChannelProgressCoordinator
   telegramManager?: TelegramChannelManager
   wecomManager?: WeComChannelManager
-  onWeixinEnabledChange?: (enabled: boolean) => Promise<void> | void
-  onWeixinConfigChange?: (next: {
-    enabled: boolean
-    maxDownloadMb: number
-    maxUploadMb: number
-    uploadTimeoutSeconds: number
-  }) => Promise<void> | void
   onWebSearchChange?: (next: WebSearchProviderConfig) => void | Promise<void>
   onCompatTimeoutChange?: (seconds: number) => void
   onModelPricesChange?: (prices: ModelPriceSpec[]) => void
@@ -1564,36 +1558,24 @@ async function patchAdminConfig(
     }
   }
 
-  // 7) Channels (Weixin & Telegram)
+  // 7) Channels (Weixin & Telegram). The legacy `weixin.*` section stays the
+  // persisted surface; it is bridged onto the weixin plugin's SDK v2 config so
+  // hot patches flow through the generic plugin-config update path.
   if ([...changedPaths].some((p) => p.startsWith('weixin.'))) {
     const desiredWeixin = isRecord(desiredEffective['weixin']) ? desiredEffective['weixin'] : {}
-    const enabled =
-      typeof desiredWeixin['enabled'] === 'boolean'
-        ? desiredWeixin['enabled']
-        : config.weixin.enabled
-    const maxDownloadMb =
-      typeof desiredWeixin['max_download_mb'] === 'number'
-        ? desiredWeixin['max_download_mb']
-        : config.weixin.maxDownloadMb
-    const maxUploadMb =
-      typeof desiredWeixin['max_upload_mb'] === 'number'
-        ? desiredWeixin['max_upload_mb']
-        : config.weixin.maxUploadMb
-    const uploadTimeoutSeconds =
-      typeof desiredWeixin['upload_timeout_seconds'] === 'number'
-        ? desiredWeixin['upload_timeout_seconds']
-        : config.weixin.uploadTimeoutSeconds
-    if (hooks.onWeixinConfigChange) {
-      await hooks.onWeixinConfigChange({
-        enabled,
-        maxDownloadMb,
-        maxUploadMb,
-        uploadTimeoutSeconds,
-      })
-    } else if (typeof desiredWeixin['enabled'] === 'boolean') {
-      await hooks.onWeixinEnabledChange?.(desiredWeixin['enabled'])
+    const nextWeixinConfig: Record<string, unknown> = {
+      ...weixinConfigFromSection(desiredWeixin, config.weixin),
     }
-    appliedNow.push('weixin')
+    const result = await hooks.onPluginConfigChange?.(WEIXIN_PLUGIN_ID, nextWeixinConfig)
+    if (result && !result.accepted) {
+      throw new AdminConfigError(
+        422,
+        result.reason ?? `Invalid configuration for plugin "${WEIXIN_PLUGIN_ID}"`,
+      )
+    }
+    if (!result || result.applied !== false) {
+      appliedNow.push('weixin')
+    }
   }
   if ([...changedPaths].some((p) => p.startsWith('telegram.'))) {
     const desiredTg = isRecord(desiredEffective['telegram']) ? desiredEffective['telegram'] : {}

@@ -27,6 +27,7 @@
     "@coworker/plugin-host": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",
     "@coworker/server-contracts": "workspace:*",
+    "@coworker/plugin-channel-weixin": "workspace:*",
     "@coworker/plugin-tool-browser": "workspace:*",
     "@coworker/plugin-tool-code-exec": "workspace:*",
     "@coworker/plugin-tool-web-search": "workspace:*",

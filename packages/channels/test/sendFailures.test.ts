@@ -9,7 +9,6 @@ import {
   ChannelRegistry,
   TelegramChannelManager,
   WeComChannelManager,
-  WeixinChannelManager,
   cutPointNote,
   partialDeliveryNote,
   sendFailedError,
@@ -19,6 +18,7 @@ import {
   type TelegramBotLike,
   type WeComWebSocketLike,
 } from '../src/index.js'
+import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 
 const tmpDirs: string[] = []
 

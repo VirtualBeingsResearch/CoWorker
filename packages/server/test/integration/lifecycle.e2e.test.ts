@@ -67,7 +67,6 @@ describe('E2E: Full HTTP lifecycle, SPA serving, backups/backfill, and JSON pers
       openaiChannel: booted.openaiChannel,
       telegramManager: booted.telegramManager,
       wecomManager: booted.wecomManager,
-      weixinManager: booted.weixinManager,
       alarms: booted.alarms,
       bubbles: booted.bubbles,
       subconscious: booted.subconscious,

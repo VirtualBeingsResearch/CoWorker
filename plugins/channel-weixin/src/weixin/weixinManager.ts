@@ -11,15 +11,15 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { getLogger, tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
-import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from '../shared/access.js'
-import { ChannelActivityStore, channelActivityPath, channelStateDir } from '../shared/activity.js'
-import { ChannelDeliveryError, sendFailedError } from '../shared/delivery.js'
+import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from '@coworker/channels'
+import { ChannelActivityStore, channelActivityPath, channelStateDir } from '@coworker/channels'
+import { ChannelDeliveryError, sendFailedError } from '@coworker/channels'
 import {
   ATTACHMENT_EXT_TO_MIME,
   resolveAttachmentMeta,
   safeAttachmentFilename,
   saveInboundAttachment,
-} from '../shared/attachments.js'
+} from '@coworker/channels'
 import {
   AttachmentValidationError,
   UploadTracker,
@@ -28,9 +28,9 @@ import {
   pushUploadStatus,
   resolveOutboundAttachmentPath,
   safeUploadError,
-} from '../shared/outboundUpload.js'
+} from '@coworker/channels'
 // The product version is read from the workspace package.json at start-up.
-import { CHANNEL_VERSION, CLIENT_VERSION } from '../shared/version.js'
+import { CHANNEL_VERSION, CLIENT_VERSION } from '@coworker/channels'
 import {
   aesEcbPaddedSize,
   decryptWeixinMedia,
@@ -46,7 +46,7 @@ import type {
   ChannelStatusSnapshot,
   InboundHandler,
   OutboundChannelMessage,
-} from '../shared/types.js'
+} from '@coworker/channels'
 
 const log = getLogger('channels.weixinManager')
 

@@ -29,12 +29,12 @@ CoWorker 服务端采用 **「四层业务自治架构」**，以原生 `cordis@
 | 插件 ID | 源码位置 | 职责 |
 | :--- | :--- | :--- |
 | `builtin:im` | `packages/server/src/plugins/imPlugin.ts` | 托管 `ImRuntime`、`ImProtoAttentionBridge`、`ImToolService`、`/a2a*` 协议路由与 `/api/admin/im/*` 管理路由；向 `core:prompt.instructions` 贡献稳定 key 的 IM 提示词指令，并向外提供 `builtin:im.runtime` |
-| `builtin:channel-weixin` | `packages/server/src/plugins/weixinPlugin.ts` | 托管 `WeixinChannelManager`、通过 `channels:registry` 注册渠道与管理快照，支持运行时热启停 |
+| `builtin:channel-weixin` | `plugins/channel-weixin` | 托管 `WeixinChannelManager`、通过 `channels:registry` 注册渠道与管理快照，支持运行时热启停；`weixin.*` 顶层配置键经装配层桥接到插件 SDK v2 配置 |
 | `builtin:tool-browser` | `plugins/tool-browser` | 托管共享 `BrowserSessionStore` 与全部 `browser_*` 工具；Playwright（可选依赖）随本插件安装，停用即从所有域撤下工具并关闭全部会话 |
 | `builtin:tool-code-exec` | `plugins/tool-code-exec` | 托管 `CodeJobRunner` 与 `execute_code` / `get_code_result` / `kill_code_job`；按 `main` / `sprite` / `bubble` 三域各建独立作业运行器，停用即停掉全部在跑作业 |
 | `builtin:tool-web-search` | `plugins/tool-web-search` | 托管 `search_web` / `fetch_url`（Readability + linkedom + Turndown 随本插件安装），读取实时 `web_search` 配置段；停用即从所有域撤下工具 |
 
-*(注：自 Phase 4 起重型/高权限工具插件已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability` 与 `turndown`；IM 与微信信道仍位于 `packages/server`，将在后续阶段迁出。)*
+*(注：自 Phase 4 起重型/高权限工具插件已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability` 与 `turndown`；微信信道已迁出至 `plugins/channel-weixin`，IM 仍位于 `packages/server`，将在其迁移阶段迁出。)*
 
 ## 三域工具作用域与重型工具插件
 

@@ -41,6 +41,7 @@ const PACKAGE_MANIFESTS = [
 ]
 
 const PLUGIN_MANIFESTS = [
+  'plugins/channel-weixin/package.json',
   'plugins/tool-browser/package.json',
   'plugins/tool-code-exec/package.json',
   'plugins/tool-web-search/package.json',

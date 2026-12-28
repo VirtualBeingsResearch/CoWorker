@@ -8,12 +8,8 @@ import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
 import { createApp } from '../src/app.js'
 import { createRuntimeFromConfig } from '../src/cli.js'
-import {
-  IM_BRIDGE_SERVICE,
-  IM_PLUGIN_ID,
-  IM_RUNTIME_SERVICE,
-  WEIXIN_PLUGIN_ID,
-} from '../src/plugins/index.js'
+import { WEIXIN_PLUGIN_ID } from '@coworker/plugin-channel-weixin'
+import { IM_BRIDGE_SERVICE, IM_PLUGIN_ID, IM_RUNTIME_SERVICE } from '../src/plugins/index.js'
 
 const ADMIN_TOKEN = 'builtin-plugin-test-token'
 const AUTH = { authorization: `Bearer ${ADMIN_TOKEN}` }
@@ -94,7 +90,6 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       openaiChannel: booted.openaiChannel,
       telegramManager: booted.telegramManager,
       wecomManager: booted.wecomManager,
-      weixinManager: booted.weixinManager,
       alarms: booted.alarms,
       bubbles: booted.bubbles,
       subconscious: booted.subconscious,
@@ -214,7 +209,7 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
         { method: 'POST', headers: AUTH },
       )
       expect(disableWx.status).toBe(200)
-      expect(booted.weixinManager).toBeUndefined()
+      expect(booted.channels.getManagement('weixin')).toBeUndefined()
       expect(
         (await app.request('/api/admin/channels/weixin/management', { headers: AUTH })).status,
       ).toBe(404)
@@ -224,10 +219,32 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
         { method: 'POST', headers: AUTH },
       )
       expect(enableWx.status).toBe(200)
-      expect(booted.weixinManager).toBeDefined()
+      expect(booted.channels.getManagement('weixin')).toBeDefined()
       expect(
         (await app.request('/api/admin/channels/weixin/management', { headers: AUTH })).status,
       ).toBe(200)
+
+      // 5. Hot-patching the legacy `weixin.*` section reconfigures the plugin's
+      // manager through the generic plugin-config update path.
+      const patchWx = await app.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          changes: { weixin: { enabled: false, max_download_mb: 88, upload_timeout_seconds: 44 } },
+        }),
+      })
+      expect(patchWx.status).toBe(200)
+      const channelsSnap = (await (
+        await app.request('/api/admin/channels', { headers: AUTH })
+      ).json()) as {
+        channels: Array<{ name: string; details: Record<string, unknown> }>
+      }
+      const wxStatus = channelsSnap.channels.find((entry) => entry.name === 'weixin')
+      expect(wxStatus?.details).toMatchObject({
+        enabled: false,
+        max_download_mb: 88,
+        upload_timeout_seconds: 44,
+      })
     } finally {
       await booted.close()
     }

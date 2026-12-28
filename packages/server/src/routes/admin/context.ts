@@ -10,7 +10,6 @@ import type {
   OpenAIChannel,
   TelegramChannelManager,
   WeComChannelManager,
-  WeixinChannelManager,
 } from '@coworker/channels'
 import {
   type AgentRuntime,
@@ -68,7 +67,6 @@ import {
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import type { WebSearchProviderConfig } from '@coworker/plugin-tool-web-search'
 import { ADMIN_CONFIG_PATCHED_EVENT } from '@coworker/server-contracts'
-import { WEIXIN_MANAGER_SERVICE, WEIXIN_PLUGIN_ID } from '../../plugins/weixinPlugin.js'
 import type { ServerPluginDispatchers } from '../../plugins/serverRuntimeDispatchers.js'
 import {
   AdminConfigError,
@@ -101,7 +99,6 @@ export interface AdminRouterOptions {
   openaiChannel?: OpenAIChannel
   telegramManager?: TelegramChannelManager
   wecomManager?: WeComChannelManager
-  weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
@@ -176,7 +173,6 @@ export function createAdminContext(options: AdminRouterOptions) {
     openaiChannel,
     telegramManager,
     wecomManager,
-    weixinManager,
     relayClient,
     tunnelManager,
     pluginHost,
@@ -231,18 +227,6 @@ export function createAdminContext(options: AdminRouterOptions) {
     progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
     telegramManager,
     wecomManager,
-    onWeixinEnabledChange: (enabled) => {
-      const liveWeixin = pluginHost?.has(WEIXIN_PLUGIN_ID)
-        ? pluginHost.getService(WEIXIN_MANAGER_SERVICE)
-        : weixinManager
-      return liveWeixin?.reconfigure(enabled)
-    },
-    onWeixinConfigChange: (next) => {
-      const liveWeixin = pluginHost?.has(WEIXIN_PLUGIN_ID)
-        ? pluginHost.getService(WEIXIN_MANAGER_SERVICE)
-        : weixinManager
-      return liveWeixin?.reconfigure(next)
-    },
     onWebSearchChange: options.onWebSearchChange,
     onBubbleThinkingChange: options.onBubbleThinkingChange,
     onPluginConfigChange: (pluginId, next) =>
@@ -1132,7 +1116,6 @@ export function createAdminContext(options: AdminRouterOptions) {
     openaiChannel,
     telegramManager,
     wecomManager,
-    weixinManager,
     relayClient,
     tunnelManager,
     pluginHost,

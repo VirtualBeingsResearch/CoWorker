@@ -14,7 +14,6 @@ export function registerConfigAndChannelsRoutes(app: Hono, ctx: AdminContext): v
     runtime,
     tokens,
     channels,
-    weixinManager,
     inheritedConfig,
     adminToken,
     pendingRestartReasons,
@@ -28,16 +27,9 @@ export function registerConfigAndChannelsRoutes(app: Hono, ctx: AdminContext): v
   })
 
   const resolveChannelManagement = (channelName: string) => {
-    const dynamic = channels?.getManagement(channelName)
-    if (dynamic) return dynamic
-    if (
-      channelName === 'weixin' &&
-      weixinManager &&
-      !ctx.pluginHost?.has('builtin:channel-weixin')
-    ) {
-      return weixinManager
-    }
-    return undefined
+    // Channel plugins (e.g. builtin:channel-weixin) register their management
+    // providers through the channel registry; disabled plugins are simply absent.
+    return channels?.getManagement(channelName)
   }
 
   app.get('/channels/:channel_name/management', (c) => {

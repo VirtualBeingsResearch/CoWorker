@@ -1,0 +1,104 @@
+import { CHANNEL_SERVICE } from '@coworker/channels'
+import { coworkerVersion } from '@coworker/core'
+import {
+  PLUGIN_API_VERSION,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
+import { WEIXIN_PLUGIN_CONFIG_DEFAULTS, type WeixinPluginRuntimeConfig } from './config.js'
+import { WeixinChannelManager } from './weixin/weixinManager.js'
+
+export { WEIXIN_PLUGIN_CONFIG_DEFAULTS, weixinConfigFromSection } from './config.js'
+export type { WeixinPluginRuntimeConfig } from './config.js'
+
+export const WEIXIN_PLUGIN_ID = 'builtin:channel-weixin'
+
+const weixinConfigSchema: PluginConfigSchema<WeixinPluginRuntimeConfig> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) {
+      return { ok: true, value: { ...WEIXIN_PLUGIN_CONFIG_DEFAULTS } }
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'weixin plugin configuration must be an object' }
+    }
+    const rec = raw as Record<string, unknown>
+    const numberField = (key: string, fallback: number): number | string => {
+      const value = rec[key]
+      if (value === undefined) return fallback
+      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+        return `${key} must be a positive finite number`
+      }
+      return value
+    }
+    const enabled =
+      rec['enabled'] === undefined ? WEIXIN_PLUGIN_CONFIG_DEFAULTS.enabled : rec['enabled']
+    if (typeof enabled !== 'boolean') {
+      return { ok: false, reason: 'enabled must be a boolean' }
+    }
+    const maxDownloadMb = numberField('maxDownloadMb', WEIXIN_PLUGIN_CONFIG_DEFAULTS.maxDownloadMb)
+    if (typeof maxDownloadMb === 'string') return { ok: false, reason: maxDownloadMb }
+    const maxUploadMb = numberField('maxUploadMb', WEIXIN_PLUGIN_CONFIG_DEFAULTS.maxUploadMb)
+    if (typeof maxUploadMb === 'string') return { ok: false, reason: maxUploadMb }
+    const uploadTimeoutSeconds = numberField(
+      'uploadTimeoutSeconds',
+      WEIXIN_PLUGIN_CONFIG_DEFAULTS.uploadTimeoutSeconds,
+    )
+    if (typeof uploadTimeoutSeconds === 'string') return { ok: false, reason: uploadTimeoutSeconds }
+    return {
+      ok: true,
+      value: { enabled, maxDownloadMb, maxUploadMb, uploadTimeoutSeconds },
+    }
+  },
+}
+
+export interface WeixinPluginOptions {
+  readonly dataDir: string
+  /** Directory for channel state files; `<dataDir>/memory` unless set. */
+  readonly stateDir: string
+  readonly workspaceRoot: string
+  /** Overrides the manifest version; defaults to the workspace version. */
+  readonly version?: string
+}
+
+/**
+ * Weixin iLink channel plugin. Registration into the channel registry is
+ * caller-bound: stopping this plugin (via the admin API) revokes the channel,
+ * its management provider, and its long-poll accounts.
+ */
+export function createWeixinPlugin(
+  options: WeixinPluginOptions,
+): CoworkerPlugin<WeixinPluginRuntimeConfig> {
+  return {
+    manifest: {
+      id: WEIXIN_PLUGIN_ID,
+      version: options.version ?? coworkerVersion(),
+      apiVersion: PLUGIN_API_VERSION,
+      trustTier: 'builtin',
+      displayName: 'Weixin Claw Channel',
+      description: 'Weixin iLink long-polling channel adapter and QR pairing management',
+      requires: [CHANNEL_SERVICE.id],
+      defaultEnabled: true,
+    },
+    configSchema: weixinConfigSchema,
+    async apply(ctx) {
+      const channels = ctx.services.require(CHANNEL_SERVICE)
+      const live = ctx.config.get()
+      const manager = new WeixinChannelManager({
+        dataDir: options.dataDir,
+        stateDir: options.stateDir,
+        workspaceRoot: options.workspaceRoot,
+        enabled: live.enabled,
+        maxDownloadMb: live.maxDownloadMb,
+        maxUploadMb: live.maxUploadMb,
+        uploadTimeoutSeconds: live.uploadTimeoutSeconds,
+      })
+
+      // The channels provider wraps registration in a caller-bound effect, so
+      // the adapter and management provider are revoked with this context.
+      await channels.register(manager, { management: manager })
+      ctx.config.onUpdate((next) => {
+        manager.reconfigure(next)
+      })
+    },
+  }
+}

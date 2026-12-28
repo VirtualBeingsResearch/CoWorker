@@ -111,6 +111,9 @@ importers:
       '@coworker/core':
         specifier: workspace:*
         version: link:../core
+      '@coworker/plugin-channel-weixin':
+        specifier: workspace:*
+        version: link:../../plugins/channel-weixin
 
   packages/contracts:
     dependencies:
@@ -273,6 +276,9 @@ importers:
       '@coworker/migrate':
         specifier: workspace:*
         version: link:../migrate
+      '@coworker/plugin-channel-weixin':
+        specifier: workspace:*
+        version: link:../../plugins/channel-weixin
       '@coworker/plugin-host':
         specifier: workspace:*
         version: link:../plugin-host
@@ -353,6 +359,18 @@ importers:
       react-dom:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
+
+  plugins/channel-weixin:
+    dependencies:
+      '@coworker/channels':
+        specifier: workspace:*
+        version: link:../../packages/channels
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
 
   plugins/tool-browser:
     dependencies:

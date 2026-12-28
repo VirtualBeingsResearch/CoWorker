@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@coworker/channels": "workspace:*",
+    "@coworker/plugin-channel-weixin": "workspace:*",
     "@coworker/contracts": "workspace:*",
     "@coworker/core": "workspace:*"
   }

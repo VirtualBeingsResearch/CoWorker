@@ -10,7 +10,6 @@ import {
   ChannelTrafficStore,
   TelegramChannel,
   WeComChannelManager,
-  WeixinChannelManager,
   type ChannelAdapter,
   type InboundChannelMessage,
   type InboundHandler,
@@ -18,6 +17,7 @@ import {
   type TelegramUpdateLike,
   type WeComWebSocketLike,
 } from '../src/index.js'
+import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 
 const DENIED_REPLY = tr('channel.access.inbound_denied_reply')
 /** Every Telegram message starts with the channel-owned chat header. */

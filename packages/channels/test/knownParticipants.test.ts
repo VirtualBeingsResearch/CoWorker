@@ -11,13 +11,12 @@ import {
   TelegramChannelManager,
   WeComChannel,
   WeComChannelManager,
-  WeixinChannel,
-  WeixinChannelManager,
   type ChannelAdapter,
   type TelegramBotLike,
   type WeComSdkClientLike,
   type WeComWebSocketLike,
 } from '../src/index.js'
+import { WeixinChannel, WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 
 const tmpDirs: string[] = []
 

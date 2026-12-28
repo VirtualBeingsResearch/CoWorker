@@ -20,7 +20,6 @@ import {
   type OpenAIChannel,
   type TelegramChannelManager,
   type WeComChannelManager,
-  type WeixinChannelManager,
 } from '@coworker/channels'
 import type {
   AgentRuntime,
@@ -157,7 +156,6 @@ export interface ServerAppOptions {
   openaiChannel?: OpenAIChannel
   telegramManager?: TelegramChannelManager
   wecomManager?: WeComChannelManager
-  weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
@@ -1729,7 +1727,6 @@ export function createApp(options: ServerAppOptions): Hono {
       openaiChannel: options.openaiChannel,
       telegramManager: options.telegramManager,
       wecomManager: options.wecomManager,
-      weixinManager: options.weixinManager,
       alarms: options.alarms,
       bubbles: options.bubbles,
       subconscious: options.subconscious,

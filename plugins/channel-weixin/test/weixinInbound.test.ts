@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { configureLogging, flushLogging, resetLogging, tr } from '@coworker/core'
-import { ChannelRegistry, WeixinChannelManager, formatByteSize } from '../src/index.js'
+import { ChannelRegistry } from '@coworker/channels'
+import { WeixinChannelManager, formatByteSize } from '../src/index.js'
 
 const tmpDirs: string[] = []
 

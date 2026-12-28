@@ -7,12 +7,6 @@ export {
   type ImPluginOptions,
 } from './imPlugin.js'
 export {
-  WEIXIN_MANAGER_SERVICE,
-  WEIXIN_PLUGIN_ID,
-  createWeixinPlugin,
-  type WeixinPluginOptions,
-} from './weixinPlugin.js'
-export {
   normalizeImA2aEndpoint,
   registerImAdminRoutes,
   type ImAdminRouteRegistrar,

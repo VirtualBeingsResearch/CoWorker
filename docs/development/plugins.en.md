@@ -29,12 +29,12 @@ The CoWorker server manages outer capabilities through a **four-layer business-a
 | Plugin ID | Source | Responsibility |
 | :--- | :--- | :--- |
 | `builtin:im` | `packages/server/src/plugins/imPlugin.ts` | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*` protocol routes, and `/api/admin/im/*` admin routes; contributes stable-keyed IM prompt guidance to `core:prompt.instructions` and provides `builtin:im.runtime` |
-| `builtin:channel-weixin` | `packages/server/src/plugins/weixinPlugin.ts` | Owns `WeixinChannelManager`, registers the channel adapter and management provider on `channels:registry`, and supports live enable/disable |
+| `builtin:channel-weixin` | `plugins/channel-weixin` | Owns `WeixinChannelManager`, registers the channel adapter and management provider on `channels:registry`, and supports live enable/disable; the legacy `weixin.*` top-level section is bridged onto the plugin's SDK v2 config by the assembly layer |
 | `builtin:tool-browser` | `plugins/tool-browser` | Owns the shared `BrowserSessionStore` and every `browser_*` tool; Playwright (optional dependency) ships with this plugin, and disabling it removes the tools from all domains and closes all sessions |
 | `builtin:tool-code-exec` | `plugins/tool-code-exec` | Owns `CodeJobRunner` plus `execute_code` / `get_code_result` / `kill_code_job`; builds an independent job runner per `main` / `sprite` / `bubble` scope, and disabling it kills every running job |
 | `builtin:tool-web-search` | `plugins/tool-web-search` | Owns `search_web` / `fetch_url` (Readability + linkedom + Turndown ship with this plugin), reading the live `web_search` config section; disabling it removes the tools from all domains |
 
-*(Since Phase 4, the heavy/high-privilege tool plugins live in top-level `plugins/<slug>` workspace packages and `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, or `turndown`; the IM and Weixin channels remain in `packages/server` until their migration phases.)*
+*(Since Phase 4, the heavy/high-privilege tool plugins live in top-level `plugins/<slug>` workspace packages and `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, or `turndown`; the Weixin channel now lives in `plugins/channel-weixin`, while IM remains in `packages/server` until its migration phase.)*
 
 ## Three-Domain Tool Scopes and Heavy Tool Plugins
 

@@ -11,7 +11,6 @@ import {
   TelegramState,
   TelegramStateStore,
   WeComChannelManager,
-  WeixinChannelManager,
   channelActivityPath,
   channelStateDir,
   formatLocalTimestamp,
@@ -21,6 +20,7 @@ import {
   type TelegramUpdateLike,
   type WeComWebSocketLike,
 } from '../src/index.js'
+import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 
 const tmpDirs: string[] = []
 

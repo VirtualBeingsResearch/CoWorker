@@ -1,0 +1,23 @@
+export {
+  WEIXIN_PLUGIN_CONFIG_DEFAULTS,
+  weixinConfigFromSection,
+  type WeixinPluginRuntimeConfig,
+} from './config.js'
+export { WEIXIN_PLUGIN_ID, createWeixinPlugin, type WeixinPluginOptions } from './plugin.js'
+export { WeixinChannel, type WeixinChannelOptions, type WeixinPollUpdate } from './weixin/weixin.js'
+export {
+  WEIXIN_CONTROL_PARTICIPANT_ID,
+  WeixinChannelManager,
+  formatByteSize,
+  type WeixinConnectionRecord,
+  type WeixinManagerOptions,
+  type WeixinPairingSnapshot,
+} from './weixin/weixinManager.js'
+export {
+  aesEcbPaddedSize,
+  decryptWeixinMedia,
+  encodeWeixinOutboundAesKey,
+  encryptWeixinMedia,
+  renderWeixinLoginQr,
+  resolveWeixinMediaKey,
+} from './weixin/weixinMedia.js'

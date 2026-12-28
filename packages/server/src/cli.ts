@@ -19,7 +19,6 @@ import {
   OpenAIChannel,
   TelegramChannelManager,
   WeComChannelManager,
-  type WeixinChannelManager,
   type ChannelAccessRule,
   type ClosePlaceholdersReason,
   type TelegramBotEntry,
@@ -118,14 +117,17 @@ import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
 import { MemoryEngine } from '@coworker/memory'
 import { CoworkerPluginHost, loadExternalPlugins } from '@coworker/plugin-host'
 import {
+  createWeixinPlugin,
+  WEIXIN_PLUGIN_ID,
+  weixinConfigFromSection,
+} from '@coworker/plugin-channel-weixin'
+import {
   IM_BRIDGE_SERVICE,
   IM_RUNTIME_SERVICE,
   IM_TOOLS_SERVICE,
   ServerPluginDispatchers,
-  WEIXIN_MANAGER_SERVICE,
   createImPlugin,
   createServerProvider,
-  createWeixinPlugin,
   resolvePromptInstructions,
 } from './plugins/index.js'
 import { resolveRunningBuild } from './buildStamp.js'
@@ -495,7 +497,6 @@ export async function createRuntimeFromConfig(
   openaiChannel: OpenAIChannel
   telegramManager: TelegramChannelManager
   wecomManager: WeComChannelManager
-  weixinManager: WeixinChannelManager | undefined
   streamHub: StreamHub
   desktopRegistry: DesktopRegistry
   desktopDispatcher: DesktopDispatcher
@@ -806,21 +807,6 @@ export async function createRuntimeFromConfig(
   // Images sent with a request are stored under the data directory, not the
   // system temporary directory.
   openaiChannel.setAttachmentsDir(path.join(config.dataDir, 'attachments'))
-
-  const weixinEnabled =
-    typeof effWeixin['enabled'] === 'boolean' ? effWeixin['enabled'] : config.weixin.enabled
-  const weixinMaxDownloadMb =
-    typeof effWeixin['max_download_mb'] === 'number'
-      ? effWeixin['max_download_mb']
-      : config.weixin.maxDownloadMb
-  const weixinMaxUploadMb =
-    typeof effWeixin['max_upload_mb'] === 'number'
-      ? effWeixin['max_upload_mb']
-      : config.weixin.maxUploadMb
-  const weixinUploadTimeoutSeconds =
-    typeof effWeixin['upload_timeout_seconds'] === 'number'
-      ? effWeixin['upload_timeout_seconds']
-      : config.weixin.uploadTimeoutSeconds
 
   const telegramBots = asRec(effTelegram['bots']) as Record<string, TelegramBotEntry>
   const telegramManager = new TelegramChannelManager({
@@ -1795,35 +1781,19 @@ export async function createRuntimeFromConfig(
       setImPublicEndpoint,
     }),
   )
-  const resolveLiveWeixinConfig = () => {
-    const latest = loadAdminOverrides(config.admin.configFile)
-    const liveWeixin = asRec(latest['weixin'])
-    return {
-      enabled: typeof liveWeixin['enabled'] === 'boolean' ? liveWeixin['enabled'] : weixinEnabled,
-      maxDownloadMb:
-        typeof liveWeixin['max_download_mb'] === 'number'
-          ? liveWeixin['max_download_mb']
-          : weixinMaxDownloadMb,
-      maxUploadMb:
-        typeof liveWeixin['max_upload_mb'] === 'number'
-          ? liveWeixin['max_upload_mb']
-          : weixinMaxUploadMb,
-      uploadTimeoutSeconds:
-        typeof liveWeixin['upload_timeout_seconds'] === 'number'
-          ? liveWeixin['upload_timeout_seconds']
-          : weixinUploadTimeoutSeconds,
-    }
+  // Bridge the legacy top-level `weixin.*` section onto the plugin's SDK v2
+  // configuration; hot patches to `weixin.*` flow through
+  // `hooks.onPluginConfigChange` -> `pluginHost.updateConfig` instead of a
+  // bespoke manager hook.
+  pluginConfigs[WEIXIN_PLUGIN_ID] = {
+    ...weixinConfigFromSection(effWeixin, config.weixin),
+    ...(pluginConfigs[WEIXIN_PLUGIN_ID] ?? {}),
   }
   pluginHost.register(
     createWeixinPlugin({
       dataDir: config.dataDir,
       stateDir: memoryDbPath,
       workspaceRoot,
-      enabled: weixinEnabled,
-      maxDownloadMb: weixinMaxDownloadMb,
-      maxUploadMb: weixinMaxUploadMb,
-      uploadTimeoutSeconds: weixinUploadTimeoutSeconds,
-      getConfig: resolveLiveWeixinConfig,
     }),
   )
 
@@ -1855,9 +1825,6 @@ export async function createRuntimeFromConfig(
     openaiChannel,
     telegramManager,
     wecomManager,
-    get weixinManager() {
-      return pluginHost.getService(WEIXIN_MANAGER_SERVICE)
-    },
     streamHub,
     desktopRegistry,
     desktopDispatcher,
@@ -2380,7 +2347,6 @@ async function main(): Promise<void> {
     openaiChannel,
     telegramManager,
     wecomManager,
-    weixinManager,
     streamHub,
     desktopRegistry,
     desktopDispatcher,
@@ -2436,7 +2402,6 @@ async function main(): Promise<void> {
     openaiChannel,
     telegramManager,
     wecomManager,
-    weixinManager,
     alarms,
     bubbles,
     subconscious,

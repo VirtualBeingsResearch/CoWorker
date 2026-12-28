@@ -1,12 +1,12 @@
 import { tr, type ConnectionSummary } from '@coworker/core'
-import { sendFailedError } from '../shared/delivery.js'
+import { sendFailedError } from '@coworker/channels'
 import type {
   ChannelAdapter,
   ChannelCapabilities,
   ChannelStatusSnapshot,
   InboundHandler,
   OutboundChannelMessage,
-} from '../shared/types.js'
+} from '@coworker/channels'
 
 export interface WeixinPollUpdate {
   from_user_id: string

@@ -13,10 +13,10 @@ import {
   OpenAIChannel,
   TelegramChannelManager,
   WeComChannelManager,
-  WeixinChannelManager,
   type ChannelAdapter,
   type WeComWebSocketLike,
 } from '@coworker/channels'
+import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 import {
   AgentRuntime,
   Brain,
@@ -676,7 +676,6 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       channels,
       progressCoordinator,
       telegramManager,
-      weixinManager,
       bubbles,
       adminToken: 'hot-admin-token',
     })
@@ -777,11 +776,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       thinking: true,
     })
     expect(usageStats.getModelPrices()).toHaveLength(1)
-    expect(weixinManager.status().details).toMatchObject({
-      enabled: false,
-      max_download_mb: 88,
-      upload_timeout_seconds: 44,
-    })
+    // Note: without a plugin host there is no weixin plugin instance to hot-apply
+    // into; the `weixin.*` section is still persisted, and plugin-backed hot
+    // apply is covered by builtinPlugins.test.ts.
 
     // /api/admin/memory/short-term reflects configured maxTokens & treeEnabled
     const stSnap = (await (await adminRequest('/api/admin/memory/short-term')).json()) as {
@@ -921,7 +918,6 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       openaiChannel: booted.openaiChannel,
       telegramManager: booted.telegramManager,
       wecomManager: booted.wecomManager,
-      weixinManager: booted.weixinManager,
       streamHub: booted.streamHub,
       alarms: booted.alarms,
       bubbles: booted.bubbles,
@@ -2424,7 +2420,6 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       openaiChannel: booted.openaiChannel,
       telegramManager: booted.telegramManager,
       wecomManager: booted.wecomManager,
-      weixinManager: booted.weixinManager,
       alarms: booted.alarms,
       bubbles: booted.bubbles,
       subconscious: booted.subconscious,

@@ -24,6 +24,7 @@
       "@coworker/migrate": ["./packages/migrate/src/index.ts"],
       "@coworker/plugin-host": ["./packages/plugin-host/src/index.ts"],
       "@coworker/plugin-sdk": ["./packages/plugin-sdk/src/index.ts"],
+      "@coworker/plugin-channel-weixin": ["./plugins/channel-weixin/src/index.ts"],
       "@coworker/plugin-tool-browser": ["./plugins/tool-browser/src/index.ts"],
       "@coworker/plugin-tool-code-exec": ["./plugins/tool-code-exec/src/index.ts"],
       "@coworker/plugin-tool-web-search": ["./plugins/tool-web-search/src/index.ts"],
