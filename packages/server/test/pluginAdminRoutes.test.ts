@@ -11,7 +11,15 @@ import {
 import { I18N_SERVICE, createI18nProvider, currentLocale, withLocale } from '@coworker/i18n'
 import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { CoworkerPluginHost } from '@coworker/plugin-host'
-import { ADMIN_HTTP_SERVICE, PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
+import {
+  ADMIN_CONFIG_PATCHED_EVENT,
+  ADMIN_HTTP_SERVICE,
+  NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
+  PUBLIC_HTTP_SERVICE,
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+  STATUS_FIELDS_EXTENSION_POINT,
+  type AdminConfigPatchedEvent,
+} from '@coworker/server-contracts'
 import {
   ServerPluginDispatchers,
   createServerProvider,
@@ -850,6 +858,128 @@ describe('plugin admin API and dynamic HTTP routing', () => {
       expect(spriteEnBuilder.build()).toContain('HIGH-PRIO-LINE')
     } finally {
       await harness.channels.stopAll()
+      await host.shutdown()
+      await harness.close()
+    }
+  })
+
+  it('returns 409 when disabling critical providers, supports BusinessContextExtensions shortcuts, defines Server extension points, and emits ADMIN_CONFIG_PATCHED_EVENT', async () => {
+    const harness = await createHarness({ adminToken: ADMIN_TOKEN })
+    const dispatchers = new ServerPluginDispatchers()
+    const host = new CoworkerPluginHost({
+      dataDir: harness.tmp,
+      workspaceRoot: harness.tmp,
+    })
+    const patchedEvents: AdminConfigPatchedEvent[] = []
+
+    host.register(createCoreProvider({ toolRegistry: harness.runtime.tools }))
+    host.register(createChannelProvider({ registry: harness.channels }))
+    host.register(createI18nProvider())
+    host.register(
+      createServerProvider({
+        dispatchers,
+        serverInfo: {
+          identityName: () => 'ShortcutHost',
+          listActiveSpriteIds: () => [],
+          publicEndpoints: () => [],
+        },
+      }),
+    )
+
+    // Consume services purely via optional BusinessContextExtensions shortcuts without casting!
+    host.register({
+      manifest: {
+        id: 'builtin:shortcut-consumer',
+        version: '0.6.1',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'builtin',
+        displayName: 'Shortcut Consumer',
+        requires: [
+          PUBLIC_HTTP_SERVICE.id,
+          ADMIN_HTTP_SERVICE.id,
+          TOOL_SERVICE.id,
+          I18N_SERVICE.id,
+          CHANNEL_SERVICE.id,
+        ],
+      },
+      apply(ctx) {
+        ctx.events.on(ADMIN_CONFIG_PATCHED_EVENT, (ev) => {
+          patchedEvents.push(ev)
+        })
+        ctx.i18n?.register(ctx.pluginId, {
+          'zh-CN': { hi: '你好' },
+          en: { hi: 'Hi' },
+        })
+        ctx.tools?.register([
+          {
+            definition: {
+              name: 'shortcut_tool',
+              description: 'registered via ctx.tools shortcut',
+              parameters: { type: 'object' },
+            },
+            execute: async () => 'shortcut-ok',
+          },
+        ])
+        ctx.http?.registerRoute({
+          method: 'GET',
+          path: '/shortcut/ping',
+          handler: () =>
+            new Response(
+              `${ctx.serverInfo?.identityName()}:${withLocale('en', () => ctx.i18n?.t(ctx.pluginId, 'hi'))}`,
+            ),
+        })
+        ctx.admin?.registerRoute({
+          method: 'GET',
+          path: '/shortcut-admin/ok',
+          handler: () => new Response('admin-shortcut-ok'),
+        })
+      },
+    })
+
+    await host.start()
+    const app = mountApp(harness, { pluginHost: host, pluginDispatchers: dispatchers })
+
+    try {
+      // 1. Server extension points are defined by createServerProvider.
+      const definedIds = host.extensionPoints.snapshot().defined.map((d) => d.tokenId)
+      expect(definedIds).toContain(STATUS_FIELDS_EXTENSION_POINT.id)
+      expect(definedIds).toContain(NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT.id)
+      expect(definedIds).toContain(RUNTIME_DIAGNOSTICS_EXTENSION_POINT.id)
+
+      // 2. Shortcuts work identically to explicit tokens and auto-revoke on disable.
+      expect(await (await app.request('/shortcut/ping')).text()).toBe('ShortcutHost:Hi')
+      expect(
+        await (await app.request('/api/admin/shortcut-admin/ok', { headers: AUTH })).text(),
+      ).toBe('admin-shortcut-ok')
+      expect(harness.runtime.tools.get('shortcut_tool')).toBeDefined()
+
+      // 3. Disabling critical Layer 3 providers returns 409 Conflict.
+      const critRes = await app.request(
+        `/api/admin/plugins/${encodeURIComponent('builtin:core-provider')}/disable`,
+        { method: 'POST', headers: AUTH },
+      )
+      expect(critRes.status).toBe(409)
+      expect(host.getStatus('builtin:core-provider')?.state).toBe('active')
+
+      // 4. PATCH /api/admin/config emits ADMIN_CONFIG_PATCHED_EVENT after persisting.
+      const patchRes = await app.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({ changes: { agent: { paused: true } } }),
+      })
+      expect(patchRes.status).toBe(200)
+      expect(patchedEvents).toHaveLength(1)
+      expect(patchedEvents[0]?.changedPaths).toContain('agent.paused')
+      expect(patchedEvents[0]?.result).toBe('applied_now')
+
+      // 5. Disabling shortcut consumer automatically revokes its routes & tool.
+      await host.disable('builtin:shortcut-consumer')
+      expect(harness.runtime.tools.get('shortcut_tool')).toBeUndefined()
+      expect((await app.request('/shortcut/ping')).status).toBe(404)
+      expect((await app.request('/api/admin/shortcut-admin/ok', { headers: AUTH })).status).toBe(
+        404,
+      )
+    } finally {
       await host.shutdown()
       await harness.close()
     }

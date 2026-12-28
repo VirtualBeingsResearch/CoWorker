@@ -28,5 +28,5 @@ export {
   type ServerPluginDispatchersOptions,
   type ServerProviderOptions,
 } from './serverRuntimeDispatchers.js'
-export { PluginHttpDispatcher } from './dispatchers/httpDispatcher.js'
+export { PluginHttpDispatcher, type ReservedRouteOwnerRule } from './dispatchers/httpDispatcher.js'
 export { PluginUpgradeDispatcher } from './dispatchers/upgradeDispatcher.js'

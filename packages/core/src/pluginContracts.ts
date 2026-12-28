@@ -11,7 +11,7 @@ import type { MailboxStore } from './attention/mailbox.js'
 import type { AttentionRouter } from './attention/router.js'
 import { coworkerVersion } from './runtime/version.js'
 import type { CommunicateDispatchRequest, ConnectionSummary } from './tools/communicateTools.js'
-import type { Tool, ToolRegistry } from './tools/registry.js'
+import type { ScopedToolFactory, Tool, ToolRegistry, ToolScopeRegistry } from './tools/registry.js'
 
 /**
  * Declarative contribution to the `[CHANNELS]` capability instructions block
@@ -34,6 +34,7 @@ export interface PromptInstructionContribution {
 
 export interface ToolService {
   register(tools: readonly Tool[]): Dispose
+  registerScopedFactory?(factory: ScopedToolFactory): Dispose
 }
 
 export interface CommunicateDestinationProvider {
@@ -62,10 +63,23 @@ export const TOOL_SERVICE = defineServiceToken<ToolService>('core:tools')
 export const COMMUNICATE_SERVICE = defineServiceToken<CommunicateService>('core:communicate')
 export const ATTENTION_SERVICE = defineServiceToken<AttentionService>('core:attention')
 
+export const CORE_TOOLS_SHORTCUT = 'tools' as const
+export const CORE_COMMUNICATE_SHORTCUT = 'communicate' as const
+export const CORE_ATTENTION_SHORTCUT = 'attention' as const
+
+declare module '@coworker/plugin-sdk' {
+  interface BusinessContextExtensions {
+    readonly tools?: ToolService
+    readonly communicate?: CommunicateService
+    readonly attention?: AttentionService
+  }
+}
+
 export const CORE_PROVIDER_PLUGIN_ID = 'builtin:core-provider'
 
 export interface CoreServicesProviderDeps {
   readonly toolRegistry?: ToolRegistry
+  readonly toolScopes?: ToolScopeRegistry
   readonly tools?: ToolService
   readonly communicate?: CommunicateService
   readonly attention?: AttentionService
@@ -77,16 +91,25 @@ export interface CoreProviderOptions extends CoreServicesProviderDeps {
 
 function resolveToolService(deps: CoreServicesProviderDeps): ToolService | undefined {
   if (deps.tools) return deps.tools
-  if (!deps.toolRegistry) return undefined
+  if (!deps.toolRegistry && !deps.toolScopes) return undefined
   const registry = deps.toolRegistry
+  const scopes = deps.toolScopes
   return {
     register: (items) => {
+      if (!registry) {
+        throw new Error('Core toolRegistry is not configured for flat tool registration')
+      }
       const names = items.map((tool) => tool.definition.name)
       registry.registerMany(items)
       return () => {
         registry.unregister(names)
       }
     },
+    ...(scopes
+      ? {
+          registerScopedFactory: (factory: ScopedToolFactory) => scopes.registerFactory(factory),
+        }
+      : {}),
   }
 }
 
@@ -113,28 +136,47 @@ export function provideCoreServices(
   })
   const tools = resolveToolService(deps)
   if (tools) {
-    ctx.services.provideBound(TOOL_SERVICE, (callerCtx) => ({
-      register: (items) =>
-        callerCtx.effect(
-          () => tools.register(items),
-          `tools:${items.map((t) => t.definition.name).join(',')}`,
-        ),
-    }))
+    ctx.services.provideBound(
+      TOOL_SERVICE,
+      (callerCtx) => ({
+        register: (items) =>
+          callerCtx.effect(
+            () => tools.register(items),
+            `tools:${items.map((t) => t.definition.name).join(',')}`,
+          ),
+        ...(tools.registerScopedFactory
+          ? {
+              registerScopedFactory: (factory: ScopedToolFactory) =>
+                callerCtx.effect(
+                  () => tools.registerScopedFactory!(factory),
+                  `tools:scoped-factory`,
+                ),
+            }
+          : {}),
+      }),
+      { shortcut: CORE_TOOLS_SHORTCUT },
+    )
     provided.push(TOOL_SERVICE.id)
   }
   if (deps.communicate) {
     const communicate = deps.communicate
-    ctx.services.provideBound(COMMUNICATE_SERVICE, (callerCtx) => ({
-      registerDestination: (provider) =>
-        callerCtx.effect(
-          () => communicate.registerDestination(provider),
-          `communicate:${provider.id}`,
-        ),
-    }))
+    ctx.services.provideBound(
+      COMMUNICATE_SERVICE,
+      (callerCtx) => ({
+        registerDestination: (provider) =>
+          callerCtx.effect(
+            () => communicate.registerDestination(provider),
+            `communicate:${provider.id}`,
+          ),
+      }),
+      { shortcut: CORE_COMMUNICATE_SHORTCUT },
+    )
     provided.push(COMMUNICATE_SERVICE.id)
   }
   if (deps.attention) {
-    ctx.services.provide(ATTENTION_SERVICE, deps.attention)
+    ctx.services.provide(ATTENTION_SERVICE, deps.attention, {
+      shortcut: CORE_ATTENTION_SHORTCUT,
+    })
     provided.push(ATTENTION_SERVICE.id)
   }
   return provided
@@ -146,7 +188,9 @@ export function provideCoreServices(
  */
 export function createCoreProvider(options: CoreProviderOptions = {}): CoworkerPlugin {
   const providesServices: string[] = []
-  if (options.tools || options.toolRegistry) providesServices.push(TOOL_SERVICE.id)
+  if (options.tools || options.toolRegistry || options.toolScopes) {
+    providesServices.push(TOOL_SERVICE.id)
+  }
   if (options.communicate) providesServices.push(COMMUNICATE_SERVICE.id)
   if (options.attention) providesServices.push(ATTENTION_SERVICE.id)
 

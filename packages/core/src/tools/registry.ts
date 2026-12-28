@@ -119,6 +119,7 @@ function isToolLike(value: unknown): value is Tool {
 export class ToolRegistry {
   private readonly tools = new Map<string, Tool>()
   private readonly intercepts = new Map<string, string>()
+  private readonly parent: ToolRegistry | null
   /**
    * Whether `definitions()` leaves intercepted tools out. Off by default:
    * intercepted tools normally stay visible so a scoped view can stay
@@ -127,7 +128,8 @@ export class ToolRegistry {
    */
   private hideIntercepted = false
 
-  constructor(intercepts?: Record<string, string>) {
+  constructor(intercepts?: Record<string, string>, parent: ToolRegistry | null = null) {
+    this.parent = parent
     if (intercepts) {
       for (const [name, reason] of Object.entries(intercepts)) {
         this.intercepts.set(name, reason)
@@ -160,7 +162,11 @@ export class ToolRegistry {
   }
 
   get(name: string): Tool | undefined {
-    return this.tools.get(name)
+    return this.resolveTool(name)
+  }
+
+  has(name: string): boolean {
+    return this.resolveTool(name) !== undefined
   }
 
   /** Whether this view refuses to execute `name` at runtime. */
@@ -180,7 +186,7 @@ export class ToolRegistry {
       if (visited.has(call.name)) continue
       visited.add(call.name)
       if (this.intercepts.has(call.name)) continue
-      this.tools.get(call.name)?.prepareBatch?.(calls)
+      this.resolveTool(call.name)?.prepareBatch?.(calls)
     }
   }
 
@@ -196,7 +202,7 @@ export class ToolRegistry {
    */
   definitions(options?: { modelHasVision?: boolean }): ToolDefinition[] {
     const modelHasVision = options?.modelHasVision ?? true
-    return [...this.tools.values()]
+    return this.listEffectiveTools()
       .filter((t) => {
         if (t.textModelOnly && modelHasVision) return false
         if (t.visionModelOnly && !modelHasVision) return false
@@ -207,11 +213,12 @@ export class ToolRegistry {
   }
 
   /**
-   * Returns a scoped view sharing this registry's tool instances. Same-named
-   * `replacements` take the place of the inherited tools (extra replacements are
-   * added). The view inherits this registry's intercepts; `options.intercepts` are
-   * merged on top. `hideIntercepted` removes intercepted tools from the view's
-   * `definitions()`; it is meant for a context with no prompt cache to reuse.
+   * Returns a live scoped view that inherits this registry's tools dynamically
+   * so parent `register()` / `unregister()` calls take effect immediately
+   * without retaining child views in the parent. Same-named `replacements`
+   * override inherited tools while preserving their parent slot order; extra
+   * replacements append after inherited tools. Intercepts inherit and merge on
+   * top.
    */
   scoped(
     options: {
@@ -220,11 +227,8 @@ export class ToolRegistry {
       hideIntercepted?: boolean
     } = {},
   ): ToolRegistry {
-    const view = new ToolRegistry(Object.fromEntries(this.intercepts))
+    const view = new ToolRegistry(Object.fromEntries(this.intercepts), this)
     view.hideIntercepted = options.hideIntercepted ?? this.hideIntercepted
-    for (const tool of this.tools.values()) {
-      view.tools.set(tool.definition.name, tool)
-    }
     for (const [name, reason] of Object.entries(options.intercepts ?? {})) {
       view.intercepts.set(name, reason)
     }
@@ -253,7 +257,7 @@ export class ToolRegistry {
         is_error: true,
       }
     }
-    const tool = this.tools.get(name)
+    const tool = this.resolveTool(name)
     if (!tool) {
       return {
         tool_call_id: toolCallId,
@@ -326,7 +330,7 @@ export class ToolRegistry {
         issues.push(`${label} name must not have surrounding whitespace`)
         return
       }
-      if (!allowExisting && this.tools.has(name)) {
+      if (!allowExisting && this.has(name)) {
         issues.push(`${label} name '${name}' is already registered`)
       }
       const firstIndex = pendingNames.get(name)
@@ -343,10 +347,163 @@ export class ToolRegistry {
     return entries
   }
 
+  private resolveTool(name: string): Tool | undefined {
+    const local = this.tools.get(name)
+    if (local !== undefined) return local
+    return this.parent?.resolveTool(name)
+  }
+
+  private listEffectiveTools(): Tool[] {
+    if (!this.parent) {
+      return [...this.tools.values()]
+    }
+    const merged = new Map<string, Tool>()
+    for (const tool of this.parent.listEffectiveTools()) {
+      merged.set(tool.definition.name, tool)
+    }
+    for (const [name, tool] of this.tools.entries()) {
+      merged.set(name, tool)
+    }
+    return [...merged.values()]
+  }
+
   private commit(entries: Array<[string, Tool]>): void {
     for (const [name, tool] of entries) {
       this.tools.set(name, tool)
       log.debug(`Registered tool: ${name}`)
+    }
+  }
+}
+
+export type ToolScopeKind = 'main' | 'sprite' | 'bubble'
+
+export interface ToolScopeContext {
+  readonly kind: ToolScopeKind
+  readonly scopeId: string
+  readonly workspaceRoot?: string
+  readonly dataDir?: string
+  readonly signal?: AbortSignal
+}
+
+export interface ScopedToolBundle {
+  readonly tools: readonly Tool[]
+  dispose?(): void | Promise<void>
+}
+
+export type ScopedToolFactory = (scope: ToolScopeContext) => ScopedToolBundle | null | undefined
+
+export interface ToolScopeHandle {
+  readonly scope: ToolScopeContext
+  dispose(): Promise<void>
+}
+
+interface ActiveFactoryBinding {
+  readonly factoryId: number
+  readonly names: string[]
+  readonly target: ToolRegistry
+  readonly disposeBundle?: () => void | Promise<void>
+  disposed: boolean
+}
+
+interface ActiveScopeEntry {
+  readonly scope: ToolScopeContext
+  readonly target: ToolRegistry
+  readonly bindings: Map<number, ActiveFactoryBinding>
+  closed: boolean
+}
+
+/**
+ * Coordinates business-scoped tool factories (`main`, `sprite`, `bubble`) so
+ * tools and backing resources (e.g. Chromium sessions, code-job runners) are
+ * bound to BOTH the plugin lifecycle and the business scope lifecycle with
+ * idempotent teardown regardless of which side closes first.
+ */
+export class ToolScopeRegistry {
+  private readonly factories = new Map<number, ScopedToolFactory>()
+  private readonly scopes = new Map<string, ActiveScopeEntry>()
+  private nextFactoryId = 1
+
+  registerFactory(factory: ScopedToolFactory): () => Promise<void> {
+    const factoryId = this.nextFactoryId++
+    this.factories.set(factoryId, factory)
+    for (const entry of this.scopes.values()) {
+      if (!entry.closed) {
+        this.attachFactoryToScope(factoryId, factory, entry)
+      }
+    }
+    let removed = false
+    return async () => {
+      if (removed) return
+      removed = true
+      this.factories.delete(factoryId)
+      const disposals: Array<Promise<void>> = []
+      for (const entry of this.scopes.values()) {
+        const binding = entry.bindings.get(factoryId)
+        if (binding) {
+          entry.bindings.delete(factoryId)
+          disposals.push(this.teardownBinding(binding))
+        }
+      }
+      await Promise.all(disposals)
+    }
+  }
+
+  openScope(scope: ToolScopeContext, target: ToolRegistry): ToolScopeHandle {
+    const key = `${scope.kind}:${scope.scopeId}`
+    if (this.scopes.has(key)) {
+      throw new Error(`Tool scope "${key}" is already open`)
+    }
+    const entry: ActiveScopeEntry = {
+      scope,
+      target,
+      bindings: new Map(),
+      closed: false,
+    }
+    this.scopes.set(key, entry)
+    for (const [factoryId, factory] of this.factories.entries()) {
+      this.attachFactoryToScope(factoryId, factory, entry)
+    }
+    return {
+      scope,
+      dispose: async () => {
+        if (entry.closed) return
+        entry.closed = true
+        this.scopes.delete(key)
+        const bindings = [...entry.bindings.values()]
+        entry.bindings.clear()
+        await Promise.all(bindings.map((b) => this.teardownBinding(b)))
+      },
+    }
+  }
+
+  private attachFactoryToScope(
+    factoryId: number,
+    factory: ScopedToolFactory,
+    entry: ActiveScopeEntry,
+  ): void {
+    const bundle = factory(entry.scope)
+    if (!bundle) return
+    const names = bundle.tools.map((t) => t.definition.name)
+    if (names.length > 0) {
+      entry.target.registerMany(bundle.tools)
+    }
+    entry.bindings.set(factoryId, {
+      factoryId,
+      names,
+      target: entry.target,
+      ...(bundle.dispose ? { disposeBundle: bundle.dispose } : {}),
+      disposed: false,
+    })
+  }
+
+  private async teardownBinding(binding: ActiveFactoryBinding): Promise<void> {
+    if (binding.disposed) return
+    binding.disposed = true
+    if (binding.names.length > 0) {
+      binding.target.unregister(binding.names)
+    }
+    if (binding.disposeBundle) {
+      await binding.disposeBundle()
     }
   }
 }

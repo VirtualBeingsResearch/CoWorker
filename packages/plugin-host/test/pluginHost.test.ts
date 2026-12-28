@@ -1519,4 +1519,133 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     hungCleanupGate.resolve()
     await host.shutdown()
   })
+
+  it('protects critical plugins from disable(), blocks reserved shortcut names, and prunes stale extension rejections on unload', async () => {
+    const svc = defineServiceToken<string>('demo:reserved-shortcut')
+    const ext = defineExtensionPoint<{ ok: boolean }>('demo:prune-rejected')
+    let criticalStopped = false
+
+    const host = createHost()
+    host.register(
+      makePlugin(
+        'builtin:core-crit',
+        (ctx) => {
+          ctx.extensionPoints.define(ext, { validate: (item) => item.ok })
+          expect(() => ctx.services.provide(svc, 'bad', { shortcut: 'services' })).toThrow(
+            /reserved/i,
+          )
+          expect(() => ctx.services.provide(svc, 'bad', { shortcut: 'then' })).toThrow(/reserved/i)
+          expect(() => ctx.services.provide(svc, 'bad', { shortcut: 'toString' })).toThrow(
+            /reserved/i,
+          )
+          return () => {
+            criticalStopped = true
+          }
+        },
+        { critical: true, definesExtensionPoints: [ext.id] },
+      ),
+    )
+    host.register(
+      makePlugin('builtin:bad-deferred', (ctx) => {
+        ctx.extensionPoints.contribute(ext, { ok: false }, { key: 'bad' })
+      }),
+    )
+
+    await host.start()
+    // Disabling a critical plugin must fail with critical_plugin_protected.
+    await expect(host.disable('builtin:core-crit')).rejects.toThrow(/critical/i)
+    expect(host.getStatus('builtin:core-crit')?.state).toBe('active')
+    expect(criticalStopped).toBe(false)
+
+    // Disabling a plugin with rejected deferred contributions prunes its stale rejection diagnostics.
+    const host2 = createHost()
+    host2.register(
+      makePlugin('builtin:early-bad', (ctx) => {
+        ctx.extensionPoints.contribute(ext, { ok: false }, { key: 'bad-key' })
+      }),
+    )
+    host2.register(
+      makePlugin(
+        'builtin:late-def',
+        (ctx) => {
+          ctx.extensionPoints.define(ext, { validate: (item) => item.ok })
+        },
+        { definesExtensionPoints: [ext.id] },
+      ),
+    )
+    await host2.start()
+    expect(host2.extensionPoints.snapshot().rejected).toHaveLength(1)
+    await host2.disable('builtin:early-bad')
+    expect(host2.extensionPoints.snapshot().rejected).toHaveLength(0)
+
+    await host2.shutdown()
+    await host.shutdown()
+    expect(criticalStopped).toBe(true)
+  })
+
+  it('persists explicit enables of defaultEnabled=false plugins across restarts with disabled fail-safe precedence and surfaces external load failures', async () => {
+    const snapshots: Array<{ disabled: string[]; enabled: string[] }> = []
+    const host1 = createHost({
+      onToggleStateChange: (state) => {
+        snapshots.push(state)
+      },
+      loadFailures: [
+        {
+          specifier: '/opt/bad/legacy-v1.mjs',
+          message: 'Unsupported plugin apiVersion: expected 2, got 1',
+        },
+      ],
+    })
+    host1.register(makePlugin('builtin:opt-feature', () => undefined, { defaultEnabled: false }))
+    host1.register(makePlugin('builtin:default-on', () => undefined))
+
+    await host1.start()
+    expect(host1.getStatus('builtin:opt-feature')?.state).toBe('disabled')
+    const failedSnap = host1.getStatus('/opt/bad/legacy-v1.mjs')
+    expect(failedSnap?.state).toBe('rejected')
+    expect(failedSnap?.trustTier).toBe('local')
+    expect(failedSnap?.error?.message).toMatch(/expected 2, got 1/)
+    expect(host1.listStatuses().some((p) => p.id === '/opt/bad/legacy-v1.mjs')).toBe(true)
+    await expect(host1.enable('/opt/bad/legacy-v1.mjs')).rejects.toThrow(/expected 2, got 1/)
+    await expect(host1.disable('/opt/bad/legacy-v1.mjs')).rejects.toThrow(/expected 2, got 1/)
+    await expect(host1.reload('/opt/bad/legacy-v1.mjs')).rejects.toThrow(/expected 2, got 1/)
+
+    // Enable defaultEnabled=false plugin -> persisted in `enabled`, while `defaultEnabled=true` is not bloated into `enabled`.
+    await host1.enable('builtin:opt-feature')
+    await host1.disable('builtin:default-on')
+    await host1.enable('builtin:default-on')
+    const lastState = snapshots[snapshots.length - 1]!
+    expect(lastState).toEqual({ disabled: [], enabled: ['builtin:opt-feature'] })
+    await host1.shutdown()
+
+    // Simulated restart restores `builtin:opt-feature` as active.
+    let restartedOptRuns = 0
+    const host2 = createHost({
+      disabledPlugins: lastState.disabled,
+      enabledPlugins: lastState.enabled,
+    })
+    host2.register(
+      makePlugin(
+        'builtin:opt-feature',
+        () => {
+          restartedOptRuns += 1
+        },
+        { defaultEnabled: false },
+      ),
+    )
+    await host2.start()
+    expect(host2.getStatus('builtin:opt-feature')?.state).toBe('active')
+    expect(restartedOptRuns).toBe(1)
+    await host2.shutdown()
+
+    // Conflict fail-safe: if an ID is in BOTH disabledPlugins and enabledPlugins, disabled wins.
+    const host3 = createHost({
+      disabledPlugins: ['builtin:opt-feature'],
+      enabledPlugins: ['builtin:opt-feature'],
+    })
+    host3.register(makePlugin('builtin:opt-feature', () => undefined, { defaultEnabled: false }))
+    await host3.start()
+    expect(host3.getStatus('builtin:opt-feature')?.state).toBe('disabled')
+    await host3.shutdown()
+  })
 })

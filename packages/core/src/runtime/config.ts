@@ -199,6 +199,7 @@ export interface RuntimeConfig {
   plugins: {
     allowExternal: boolean
     disabled: string[]
+    enabled: string[]
     external: string[]
     config: Record<string, Record<string, unknown>>
   }
@@ -759,6 +760,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
         false,
       ),
       disabled: parseStringList(env['PLUGINS__DISABLED']),
+      enabled: parseStringList(env['PLUGINS__ENABLED']),
       external: parseStringList(env['PLUGINS__EXTERNAL']),
       config: {},
     },

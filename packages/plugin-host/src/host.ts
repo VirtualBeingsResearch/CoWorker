@@ -25,6 +25,31 @@ import { ExtensionPointBus } from './extensionPoints.js'
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000
 const DEFAULT_EFFECT_TIMEOUT_MS = 5_000
 
+const RESERVED_SHORTCUT_NAMES = new Set<string>([
+  'pluginId',
+  'instanceId',
+  'dataDir',
+  'workspaceRoot',
+  'logger',
+  'signal',
+  'isLive',
+  'services',
+  'extensionPoints',
+  'plugins',
+  'events',
+  'config',
+  'effect',
+  'task',
+  'createScope',
+  'then',
+  'catch',
+  'finally',
+  'toJSON',
+  'constructor',
+  '__proto__',
+  'prototype',
+])
+
 const BOUND_SERVICE_MARKER = Symbol('coworker.plugin.boundService')
 
 interface BoundServiceRecord {
@@ -195,12 +220,25 @@ function createSerialCleanupStack(
   }
 }
 
+export interface PluginToggleState {
+  readonly disabled: string[]
+  readonly enabled: string[]
+}
+
+export interface PluginLoadFailureEntry {
+  readonly specifier: string
+  readonly message: string
+}
+
 export interface CoworkerPluginHostOptions {
   readonly dataDir: string
   readonly workspaceRoot: string
   readonly disabledPlugins?: readonly string[]
+  readonly enabledPlugins?: readonly string[]
+  readonly loadFailures?: readonly PluginLoadFailureEntry[]
   readonly pluginConfigs?: Readonly<Record<string, Record<string, unknown>>>
   readonly onDisabledChange?: (disabledIds: string[]) => void | Promise<void>
+  readonly onToggleStateChange?: (state: PluginToggleState) => void | Promise<void>
   readonly startupTimeoutMs?: number
   readonly effectTimeoutMs?: number
   readonly logger?: PluginLogger
@@ -248,12 +286,18 @@ export class CoworkerPluginHost {
   private readonly dataDir: string
   private readonly workspaceRoot: string
   private readonly onDisabledChange?: (disabledIds: string[]) => void | Promise<void>
+  private readonly onToggleStateChange?: (state: PluginToggleState) => void | Promise<void>
   private readonly startupTimeoutMs: number
   private readonly effectTimeoutMs: number
 
   private readonly records = new Map<string, PluginRecord>()
+  private readonly loadFailures = new Map<
+    string,
+    { readonly id: string; readonly message: string; readonly since: string }
+  >()
   private readonly disabledIds: Set<string>
   private readonly explicitlyEnabledIds = new Set<string>()
+  private readonly persistedEnabledIds = new Set<string>()
   private readonly savedDesiredConfigs = new Map<string, Record<string, unknown>>()
   private nextInstanceId = 1
   private started = false
@@ -264,12 +308,21 @@ export class CoworkerPluginHost {
     this.workspaceRoot = options.workspaceRoot
     this.logger = options.logger ?? createDefaultLogger()
     this.onDisabledChange = options.onDisabledChange
+    this.onToggleStateChange = options.onToggleStateChange
     this.startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS
     this.effectTimeoutMs = options.effectTimeoutMs ?? DEFAULT_EFFECT_TIMEOUT_MS
 
     this.disabledIds = new Set(
       (options.disabledPlugins ?? []).map((id) => id.trim()).filter(Boolean),
     )
+    // Fail-safe precedence: if a hand-edited config places an ID in both
+    // `disabledPlugins` and `enabledPlugins`, `disabled` wins.
+    for (const rawId of options.enabledPlugins ?? []) {
+      const id = rawId.trim()
+      if (!id || this.disabledIds.has(id)) continue
+      this.explicitlyEnabledIds.add(id)
+      this.persistedEnabledIds.add(id)
+    }
 
     this.extensionPoints = new ExtensionPointBus(this.logger.child('extensionPoints'))
     this.events = new PluginEventBus(this.logger.child('events'))
@@ -281,6 +334,9 @@ export class CoworkerPluginHost {
 
     // Seed initial desired configs passed at construction.
     this.initialConfigs = options.pluginConfigs ?? {}
+    for (const failure of options.loadFailures ?? []) {
+      this.recordLoadFailure(failure.specifier, failure.message)
+    }
   }
 
   private readonly initialConfigs: Readonly<Record<string, Record<string, unknown>>>
@@ -299,10 +355,10 @@ export class CoworkerPluginHost {
     const rawPlugin = plugin as unknown as CoworkerPlugin
     const desired = this.initialConfigs[id] ?? rawPlugin.initialConfig ?? {}
     const defaultEnabled = rawPlugin.manifest.defaultEnabled !== false
-    const enabled = this.explicitlyEnabledIds.has(id)
-      ? true
-      : this.disabledIds.has(id)
-        ? false
+    const enabled = this.disabledIds.has(id)
+      ? false
+      : this.explicitlyEnabledIds.has(id)
+        ? true
         : defaultEnabled
 
     const record: PluginRecord = {
@@ -381,7 +437,22 @@ export class CoworkerPluginHost {
   }
 
   has(pluginId: string): boolean {
-    return this.records.has(pluginId)
+    return this.records.has(pluginId) || this.loadFailures.has(pluginId)
+  }
+
+  /**
+   * Surfaces an external plugin specifier that failed pre-registration loading
+   * (e.g. rejected v1 manifest, forbidden specifier, or import error) in
+   * `listStatuses()` / `getStatus()` with `state: 'rejected'`.
+   */
+  recordLoadFailure(specifier: string, message: string): void {
+    const id = specifier.trim()
+    if (!id || this.records.has(id)) return
+    this.loadFailures.set(id, {
+      id,
+      message,
+      since: new Date().toISOString(),
+    })
   }
 
   /**
@@ -395,6 +466,10 @@ export class CoworkerPluginHost {
 
   async enable(pluginId: string): Promise<PluginStatusSnapshot> {
     return this.serialized(async () => {
+      const failure = this.loadFailures.get(pluginId)
+      if (failure) {
+        throw new PluginHostError('invalid_manifest', failure.message)
+      }
       const record = this.records.get(pluginId)
       if (!record) {
         throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
@@ -407,8 +482,17 @@ export class CoworkerPluginHost {
       }
       record.enabled = true
       this.explicitlyEnabledIds.add(pluginId)
-      if (this.disabledIds.delete(pluginId)) {
-        await this.persistDisabled()
+      let changed = this.disabledIds.delete(pluginId)
+      if (record.plugin.manifest.defaultEnabled === false) {
+        if (!this.persistedEnabledIds.has(pluginId)) {
+          this.persistedEnabledIds.add(pluginId)
+          changed = true
+        }
+      } else if (this.persistedEnabledIds.delete(pluginId)) {
+        changed = true
+      }
+      if (changed) {
+        await this.persistToggleState()
       }
       record.runtimeFailure = undefined
       record.failureSince = undefined
@@ -428,26 +512,45 @@ export class CoworkerPluginHost {
 
   async disable(pluginId: string): Promise<PluginStatusSnapshot> {
     return this.serialized(async () => {
+      const failure = this.loadFailures.get(pluginId)
+      if (failure) {
+        throw new PluginHostError('invalid_manifest', failure.message)
+      }
       const record = this.records.get(pluginId)
       if (!record) {
         throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
       }
+      if (record.plugin.manifest.critical) {
+        throw new PluginHostError(
+          'critical_plugin_protected',
+          `Critical plugin "${pluginId}" cannot be disabled while the host is running`,
+        )
+      }
       record.enabled = false
       this.explicitlyEnabledIds.delete(pluginId)
+      let changed = this.persistedEnabledIds.delete(pluginId)
       if (!this.disabledIds.has(pluginId)) {
         this.disabledIds.add(pluginId)
-        await this.persistDisabled()
+        changed = true
+      }
+      if (changed) {
+        await this.persistToggleState()
       }
       if (record.fiber) {
         await this.disposeFiberBounded(record)
         await this.awaitConvergence()
       }
+      this.extensionPoints.clearRejectionsForPlugin(pluginId)
       return this.snapshotOf(record)
     })
   }
 
   async reload(pluginId: string): Promise<PluginStatusSnapshot> {
     return this.serialized(async () => {
+      const failure = this.loadFailures.get(pluginId)
+      if (failure) {
+        throw new PluginHostError('invalid_manifest', failure.message)
+      }
       const record = this.records.get(pluginId)
       if (!record) {
         throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
@@ -461,6 +564,7 @@ export class CoworkerPluginHost {
       if (!record.enabled || !this.started) {
         return this.snapshotOf(record)
       }
+      this.extensionPoints.clearRejectionsForPlugin(pluginId)
       // Recover with the last successfully committed config only when the latest
       // desired config failed to start; otherwise honor the latest valid desiredConfig.
       const launchConfig = this.launchConfigFor(record)
@@ -487,79 +591,85 @@ export class CoworkerPluginHost {
     pluginId: string,
     nextConfig: Record<string, unknown>,
   ): Promise<ConfigApplyResult> {
+    const failure = this.loadFailures.get(pluginId)
+    if (failure) {
+      throw new PluginHostError('invalid_manifest', failure.message)
+    }
     const record = this.records.get(pluginId)
     if (!record) {
       throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
     }
 
     if (!record.enabled || !this.started || !record.fiber || !record.fiber.isReady) {
-      if (record.plugin.configSchema) {
-        const checked = await record.plugin.configSchema.validate(nextConfig)
-        if (!checked.ok) {
-          return {
-            accepted: false,
-            applied: false,
-            revision: record.configRevision,
-            status: 'validation_failed',
-            reason: checked.reason,
+      return this.serialized(async () => {
+        if (record.plugin.configSchema) {
+          const checked = await record.plugin.configSchema.validate(nextConfig)
+          if (!checked.ok) {
+            return {
+              accepted: false,
+              applied: false,
+              revision: record.configRevision,
+              status: 'validation_failed',
+              reason: checked.reason,
+            }
           }
         }
-      }
-      const revision = ++record.configRevision
-      record.desiredConfig = { ...nextConfig }
-      record.desiredConfigFailed = false
-      this.savedDesiredConfigs.set(pluginId, { ...nextConfig })
+        const revision = ++record.configRevision
+        record.desiredConfig = { ...nextConfig }
+        record.desiredConfigFailed = false
+        this.savedDesiredConfigs.set(pluginId, { ...nextConfig })
 
-      // If the plugin is disabled or host has not started yet, persist desiredConfig
-      // without launching the plugin.
-      if (!record.enabled || !this.started) {
-        return {
-          accepted: true,
-          applied: false,
-          revision,
-          status: 'pending_enable',
+        // If the plugin is disabled or host has not started yet, persist desiredConfig
+        // without launching the plugin.
+        if (!record.enabled || !this.started) {
+          return {
+            accepted: true,
+            applied: false,
+            revision,
+            status: 'pending_enable',
+          }
         }
-      }
 
-      // If the Fiber is mounted in PENDING (waiting_deps), remount it with the latest config
-      // because Cordis 4 already cached the initial validated config before entering PENDING.
-      if (record.fiber && !record.fiber.isDisposed && record.fiber.state === FiberState.PENDING) {
-        await record.fiber.dispose()
-        this.mountFiber(record, nextConfig)
-        return {
-          accepted: true,
-          applied: false,
-          revision,
-          status: 'pending_enable',
+        // If the Fiber is mounted in PENDING (waiting_deps), remount it with the latest config
+        // because Cordis 4 already cached the initial validated config before entering PENDING.
+        if (record.fiber && !record.fiber.isDisposed && record.fiber.state === FiberState.PENDING) {
+          await record.fiber.dispose()
+          this.mountFiber(record, nextConfig)
+          return {
+            accepted: true,
+            applied: false,
+            revision,
+            status: 'pending_enable',
+          }
         }
-      }
 
-      // If an enabled plugin is currently failed/unmounted, attempt recovery immediately
-      // using the newly validated config under the unified startupTimeoutMs guard.
-      if (record.fiber && !record.fiber.isDisposed) {
-        await this.disposeFiberBounded(record)
-      }
-      const fiber = this.mountFiber(record, nextConfig)
-      const outcome = await this.settleStart(record, fiber)
-      if (outcome.timedOut || outcome.state === FiberState.FAILED) {
-        record.desiredConfigFailed = true
+        // If an enabled plugin is currently failed/unmounted, attempt recovery immediately
+        // using the newly validated config under the unified startupTimeoutMs guard.
+        if (record.fiber && !record.fiber.isDisposed) {
+          await this.disposeFiberBounded(record)
+        }
+        const fiber = this.mountFiber(record, nextConfig)
+        const outcome = await this.settleStart(record, fiber)
+        if (outcome.timedOut || outcome.state === FiberState.FAILED) {
+          record.desiredConfigFailed = true
+          return {
+            accepted: true,
+            applied: false,
+            revision,
+            mode: 'restart',
+            status: 'apply_failed',
+            reason: record.runtimeFailure,
+          }
+        }
+        await this.awaitConvergence()
         return {
           accepted: true,
-          applied: false,
+          applied: true,
           revision,
           mode: 'restart',
-          status: 'apply_failed',
-          reason: record.runtimeFailure,
+          status: 'applied_now',
         }
-      }
-      await this.awaitConvergence()
-      return {
-        accepted: true,
-        applied: true,
-        revision,
-        mode: 'restart',
-        status: 'applied_now',
-      }
+      })
     }
 
     const revision = ++record.configRevision
@@ -673,13 +783,17 @@ export class CoworkerPluginHost {
 
   getStatus(pluginId: string): PluginStatusSnapshot | undefined {
     const record = this.records.get(pluginId)
-    return record ? this.snapshotOf(record) : undefined
+    if (record) return this.snapshotOf(record)
+    const failure = this.loadFailures.get(pluginId)
+    return failure ? this.snapshotOfLoadFailure(failure) : undefined
   }
 
   listStatuses(): PluginStatusSnapshot[] {
-    return [...this.records.values()]
-      .sort((a, b) => a.id.localeCompare(b.id))
-      .map((record) => this.snapshotOf(record))
+    const registered = [...this.records.values()].map((record) => this.snapshotOf(record))
+    const failedLoads = [...this.loadFailures.values()].map((failure) =>
+      this.snapshotOfLoadFailure(failure),
+    )
+    return [...registered, ...failedLoads].sort((a, b) => a.id.localeCompare(b.id))
   }
 
   getLastTeardownReport(pluginId: string): PluginTeardownReport | undefined {
@@ -807,9 +921,16 @@ export class CoworkerPluginHost {
     return next
   }
 
-  private async persistDisabled(): Promise<void> {
-    if (!this.onDisabledChange) return
-    await this.onDisabledChange([...this.disabledIds].sort())
+  private async persistToggleState(): Promise<void> {
+    const disabled = [...this.disabledIds].sort()
+    const enabled = [...this.persistedEnabledIds].sort()
+    if (this.onToggleStateChange) {
+      await this.onToggleStateChange({ disabled, enabled })
+      return
+    }
+    if (this.onDisabledChange) {
+      await this.onDisabledChange(disabled)
+    }
   }
 
   private mountFiber(record: PluginRecord, configOverride?: Record<string, unknown>): Fiber {
@@ -965,6 +1086,18 @@ export class CoworkerPluginHost {
     )
 
     const registerShortcut = (prop: string, tokenId: string): Dispose => {
+      const trimmed = prop.trim()
+      if (
+        !trimmed ||
+        trimmed !== prop ||
+        RESERVED_SHORTCUT_NAMES.has(prop) ||
+        prop in Object.prototype
+      ) {
+        throw new PluginHostError(
+          'reserved_shortcut',
+          `Shortcut "${prop}" is reserved and cannot be registered on PluginHostContext`,
+        )
+      }
       const existingLocal = Object.prototype.hasOwnProperty.call(shortcutMap, prop)
         ? shortcutMap[prop]
         : undefined
@@ -1355,10 +1488,10 @@ export class CoworkerPluginHost {
     }
 
     const defaultEnabled = subPlugin.manifest.defaultEnabled !== false
-    const enabled = this.explicitlyEnabledIds.has(id)
-      ? true
-      : this.disabledIds.has(id)
-        ? false
+    const enabled = this.disabledIds.has(id)
+      ? false
+      : this.explicitlyEnabledIds.has(id)
+        ? true
         : defaultEnabled
 
     const childRecord: PluginRecord = {
@@ -1500,6 +1633,37 @@ export class CoworkerPluginHost {
         return 'failed'
       case FiberState.DISPOSED:
         return 'stopped'
+    }
+  }
+
+  private snapshotOfLoadFailure(failure: {
+    readonly id: string
+    readonly message: string
+    readonly since: string
+  }): PluginStatusSnapshot {
+    return {
+      id: failure.id,
+      version: '0.0.0',
+      trustTier: 'local',
+      displayName: failure.id,
+      state: 'rejected',
+      enabled: false,
+      critical: false,
+      parentId: null,
+      children: [],
+      activeScopes: [],
+      requires: [],
+      optionalRequires: [],
+      cascadeDependents: [],
+      providesServices: [],
+      definesExtensionPoints: [],
+      configRevision: 0,
+      residualTasks: [],
+      cleanupTimedOut: false,
+      error: {
+        message: failure.message,
+        since: failure.since,
+      },
     }
   }
 

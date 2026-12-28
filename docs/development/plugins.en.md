@@ -4,38 +4,52 @@
 
 [← Back to Development and Collaboration](README.en.md)
 
-The CoWorker server manages outer capabilities through a **Cordis-inside (`@cordisjs/core`), thin SDK-outside (`@coworker/plugin-sdk`)** architecture that keeps the Agent core loop decoupled from pluggable subsystems.
+The CoWorker server manages outer capabilities through a **four-layer business-autonomous architecture** built on native `cordis@4.0.0-rc.16` inside `@coworker/plugin-host` and a zero-dependency, domain-agnostic `@coworker/plugin-sdk` (API v2).
 
-## Architecture Layers
+## Four-Layer Architecture
 
-- **Stable kernel (non-pluggable)**: `Brain`, `AgentRuntime`, `Identity`, `MemoryEngine`, `BubbleManager`, `SpriteManager`, `SubconsciousScheduler`, `MailboxStore`, `AttentionRouter`, `ToolRegistry`, `ChannelRegistry`, `StreamHub`, and `RuntimeConfig`.
-- **`@coworker/plugin-sdk` (`packages/plugin-sdk`)**: pure contract package with **zero Cordis, Hono, or server dependencies**. Defines `PluginManifest`, `CoworkerPlugin`, `ServiceToken`, `ExtensionPointToken`, `EventToken`, `PluginHostContext`, and `PluginStatusSnapshot`. Both built-in and external plugins depend only on this SDK.
-- **`@coworker/plugin-host` (`packages/plugin-host`)**: the single workspace package wrapping `@cordisjs/core`, providing:
-  - **Multi-level DAG chaining and nested sub-plugins**: topological activation along `requires`, diamond deduplication, static cycle detection, parent-scoped sub-plugins via `ctx.plugins.mount()` with independent enable/disable switches, and reverse-order cascading teardown.
-  - **11 reversible capability surfaces**: cross-plugin services (`global` and parent-only `subtree` scopes), declarative extension points (`extensionPoints`), nested sub-plugin mounting (`plugins.mount`), Agent tools (`tools`), `communicate` destination routing (`communicate`), channel adapters and management providers (`channels`), dynamic HTTP and WebSocket upgrade dispatchers (`http`), Bearer-authenticated admin routes (`admin`), lifecycle-managed timers (`timers`), strongly-typed events and `bailAsync` short-circuit hooks (`events`), plus plugin config, scoped i18n (`ctx.i18n.t`), and `ctx.effect`.
-  - **Failure isolation and bounded shutdown**: non-`critical` startup failures automatically roll back partial registrations and transition the plugin to `degraded` without halting server startup; every cleanup callback runs with a bounded timeout so a stuck plugin cannot stall reload or `restart_self`.
+> **Guiding rule**: Adding, changing, or removing any business capability must never require editing `@coworker/plugin-sdk` or `@coworker/plugin-host`.
 
-## Built-in Plugins
+1. **Layer 1 · Cordis Runtime (`cordis@4.0.0-rc.16`)**
+   - Pinned exactly and encapsulated solely inside `packages/plugin-host`; no other workspace package or emitted `.d.ts` may depend on or leak Cordis types.
+   - Natively drives component `Fiber` lifecycles, hard service-capability dependencies (`inject`), realm isolation (`isolate`), async config validation with concurrent supersede (`fiber.update` + Standard Schema), task draining and cancellation (`fiber.task` / `fiber.signal`), and reverse-dependency shutdown (`root.fiber.dispose`).
+2. **Layer 2 · CoWorker Plugin SDK / Host (`@coworker/plugin-sdk` + `@coworker/plugin-host`)**
+   - **`@coworker/plugin-sdk`** (`dependencies: {}`, `PLUGIN_API_VERSION = 2`, no v1 compat layer): defines pure primitives—identity, logger, services (`provide` / `provideBound` / `inject`), declarative extension points (`extensionPoints`), typed events (`events`), nested sub-plugins (`plugins.mount`), live config (`config`), serial LIFO effects (`effect`), tasks (`task`), isolated scopes (`createScope`), and the empty `BusinessContextExtensions` declaration-merging seam.
+   - **`@coworker/plugin-host`**: depends only on the SDK, `@coworker/logging`, and `cordis@4.0.0-rc.16`. Owns manifest validation, pre-`apply()` rejection of API v1 manifests, external load-failure diagnostics, `critical` provider disable protection, persisted `plugins.disabled` / `plugins.enabled` user intent, secret-redacted status snapshots, bounded startup/teardown diagnostics, `ExtensionPointBus` (deterministic ordering, per-item validation attribution, dangling warnings), and `PluginEventBus`.
+3. **Layer 3 · Domain Capability Providers (owned by each domain package, `critical: true`)**
+   - **`@coworker/core`** (`createCoreProvider` → `builtin:core-provider`): defines `core:prompt.instructions` (`requireKey: true`) and provides caller-bound `core:tools` (with live-synced `ToolRegistry.scoped()` and `ToolScopeRegistry`), `core:communicate`, `core:attention`, plus optional shortcuts `ctx.tools` / `ctx.communicate` / `ctx.attention`.
+   - **`@coworker/channels`** (`createChannelProvider` → `builtin:channels-provider`): provides caller-bound `channels:registry` (awaiting `startOne` with rollback on hot registration) plus optional shortcut `ctx.channels`.
+   - **`@coworker/i18n`** (`createI18nProvider` → `builtin:i18n-provider`): provides caller-bound `i18n:registry` plus optional shortcut `ctx.i18n`.
+   - **`@coworker/server` + `@coworker/server-contracts`** (`createServerProvider` → `builtin:server-provider`): contracts live in implementation-free `@coworker/server-contracts`; defines `server:status.fields`, `server:network.endpoint_candidates`, and `server:runtime.diagnostics`, and provides caller-bound `server:http`, `server:admin`, `server:upgrades` (supporting per-owner reserved route handover via `reservedOwners`), `server:runtime_info`, plus optional shortcuts `ctx.http` / `ctx.admin` / `ctx.upgrades` / `ctx.serverInfo`.
+4. **Layer 4 · Business Plugins (mounted through the exact same plugin mechanism)**
+   - Consume Layer 3 contracts and SDK primitives; registrations through `provideBound` are attributed to the calling plugin and revoked automatically on unload. Every augmented shortcut property is optional (`?:`) and shares the exact same runtime path as `ctx.services.require(...)`.
+
+## Initial Built-in Business Plugins
 
 | Plugin ID | Source | Responsibility |
 | :--- | :--- | :--- |
-| `builtin:im` | `packages/server/src/plugins/imPlugin.ts` | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*` protocol routes, and `/api/admin/im/*` admin routes; contributes IM prompt guidance to `prompt.instructions` and provides `IM_RUNTIME_SERVICE` for downstream plugins such as the collaboration platform |
-| `builtin:channel-weixin` | `packages/server/src/plugins/weixinPlugin.ts` | Owns `WeixinChannelManager`, registers the channel adapter and management provider on `ChannelRegistry`, and supports live enable/disable |
+| `builtin:im` | `packages/server/src/plugins/imPlugin.ts` | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*` protocol routes, and `/api/admin/im/*` admin routes; contributes stable-keyed IM prompt guidance to `core:prompt.instructions` and provides `builtin:im.runtime` |
+| `builtin:channel-weixin` | `packages/server/src/plugins/weixinPlugin.ts` | Owns `WeixinChannelManager`, registers the channel adapter and management provider on `channels:registry`, and supports live enable/disable |
 
-## Built-in Skeletal Extension Points
+*(Official business plugins migrate incrementally into top-level `plugins/<slug>` workspace packages across Phases 1b–4.)*
 
-- **`PROMPT_INSTRUCTIONS_EXTENSION_POINT` (`prompt.instructions`)**: Defined by `CoworkerPluginHost` at construction and exported from `@coworker/plugin-sdk`. Any plugin can call `ctx.extensionPoints.contribute(PROMPT_INSTRUCTIONS_EXTENSION_POINT, { id, priority?, resolve })` to contribute capability guidance to the `[CHANNELS]` system-prompt section for both the main line and sprites. Contributions are sorted deterministically by `priority` descending then `id` ascending (preserving prompt-cache prefix stability), faulty resolvers are isolated, and contributions are removed automatically on disable or unload.
+## Dependency Declarations & API v2 Rules
+
+- **`manifest.requires` expresses service capability token IDs** (such as `core:tools`, `server:http`, `channels:registry`), not plugin IDs; a plugin cannot both require and provide the same service.
+- **No v1 compatibility layer**: plugins with `apiVersion !== 2` are rejected before `apply()` runs with `state: 'rejected'`.
+- **`core:prompt.instructions`**: owned by `@coworker/core` with `requireKey: true`. Contributors must supply a non-empty stable `key`; ordering is strictly `options.priority` desc → `pluginId` asc → `key` code-point asc to preserve prompt-cache prefixes for both the main line and sprites.
 
 ## Admin API and Web Console
 
 All admin endpoints require `Authorization: Bearer <ADMIN__TOKEN>`:
 
-- `GET /api/admin/plugins`: returns registered plugin snapshots, ownership tree (`parentId` / `children`), dependencies, and `cascadeDependents` preview;
-- `POST /api/admin/plugins/:id/enable`: enables a plugin and wakes any waiting downstream dependents;
-- `POST /api/admin/plugins/:id/disable`: cascade-stops nested children and hard dependents in reverse order and persists `plugins.disabled` to `admin_config.json`;
-- `POST /api/admin/plugins/:id/reload`: reloads the plugin and reconciles dependents.
+- `GET /api/admin/plugins`: returns registered plugin snapshots and failed external whitelist entries (redacting `secretConfigPaths`), including `failed` / `rejected` states, ownership tree, active scopes, `cascadeDependents`, and teardown timeout / residual task diagnostics;
+- `POST /api/admin/plugins/:id/enable`: enables a plugin and wakes waiting downstream dependents; persists explicit enables of `defaultEnabled: false` plugins in `plugins.enabled`;
+- `POST /api/admin/plugins/:id/disable`: stops downstream dependents and nested children in reverse order and persists `plugins.disabled`; attempting to disable a `critical: true` provider returns `409 Conflict`;
+- `POST /api/admin/plugins/:id/reload`: reloads the plugin and safely recovers to the last committed config after a failed restart;
+- `PATCH /api/admin/config`: applies `plugins.config.<id>` updates with `plugin_results` (returning `422` without writing disk on validation failure) and broadcasts sanitized `server:admin.config_patched` events after persisting.
 
-In CoWorker Hub, plugin management lives under **Settings → Plugin Extensions → Plugins** (`?section=plugins`). The Hub keeps `/api/admin/plugins` live via `PluginRuntimeProvider`: navigation entries (`NAV.pluginId`), command palette items, and plugin-owned channel/settings panels (`SETTINGS_PANELS[group].pluginId`) appear and disappear immediately as plugins toggle, and direct links to disabled plugin pages render a clean fallback card without firing 404 API requests.
+In CoWorker Hub, plugin management lives under **Settings → Plugin Extensions → Plugins** (`?section=plugins`), displaying business plugins separately from protected core capability providers and updating navigation, command palette, and plugin-owned settings tabs live.
 
 ## External Local Plugin Security Boundary
 
@@ -44,15 +58,15 @@ External local plugins execute inside the **same Node.js process** with full hos
 1. Set `COWORKER_ALLOW_EXTERNAL_PLUGINS=1` (or `PLUGINS__ALLOW_EXTERNAL=true`);
 2. Explicitly list absolute file paths or installed package specifiers in `PLUGINS__EXTERNAL` or `admin_config.json` (`plugins.external`); relative paths, wildcards, and directory scanning are rejected.
 
-External plugins must declare `trustTier: 'local'` and cannot use the reserved `builtin:` ID prefix.
+External plugins must declare `apiVersion: 2` and `trustTier: 'local'`, and cannot use the reserved `builtin:` ID prefix. Specifiers that fail loading or validation appear in `/api/admin/plugins` with `state: 'rejected'`.
 
 ## Verification Commands
 
 ```bash
-pnpm test packages/plugin-host/test packages/server/test/pluginAdminRoutes.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/adminRoutesContract.test.ts
-pnpm test packages/i18n/test/i18n.test.ts
-pnpm run web:test
+pnpm test packages/plugin-host/test packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/adminRoutesContract.test.ts
+pnpm run build:clean
 pnpm run verify:ci
+pnpm run server:check
 ```
 
 [← Back to Development and Collaboration](README.en.md)

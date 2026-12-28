@@ -67,7 +67,12 @@ export function registerPluginRoutes(app: Hono, ctx: AdminContext): void {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       audit(c, 'plugin.disable', id, 'failed', message)
-      const status = error instanceof PluginHostError && error.code === 'unknown_plugin' ? 404 : 400
+      const status =
+        error instanceof PluginHostError && error.code === 'unknown_plugin'
+          ? 404
+          : error instanceof PluginHostError && error.code === 'critical_plugin_protected'
+            ? 409
+            : 400
       return c.json({ detail: tr('api.plugins.action_failed', { error: message }) }, status)
     }
   })

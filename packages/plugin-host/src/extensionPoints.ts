@@ -53,11 +53,15 @@ function runValidator(
   }
 }
 
+interface RejectedContributionRecord extends PluginRejectedContributionDiagnostic {
+  readonly contributionId?: number
+}
+
 export class ExtensionPointBus {
   private readonly points = new Map<string, ExtensionPointRecord>()
   private readonly pendingContributions = new Map<string, ContributionItem[]>()
   private readonly pendingListeners = new Map<string, Set<(items: readonly unknown[]) => void>>()
-  private readonly rejected: PluginRejectedContributionDiagnostic[] = []
+  private readonly rejected: RejectedContributionRecord[] = []
   private nextId = 1
 
   constructor(private readonly logger: PluginLogger) {}
@@ -96,12 +100,13 @@ export class ExtensionPointBus {
           token.id,
           item.key,
           'Missing required non-empty stable contribution key',
+          item.id,
         )
         continue
       }
       const check = runValidator(record.validate, item.value)
       if (!check.ok) {
-        this.recordRejection(item.pluginId, token.id, item.key, check.reason)
+        this.recordRejection(item.pluginId, token.id, item.key, check.reason, item.id)
         continue
       }
       if (
@@ -113,6 +118,7 @@ export class ExtensionPointBus {
           token.id,
           item.key,
           `duplicate_extension_contribution: plugin "${item.pluginId}" already contributed key "${item.key}"`,
+          item.id,
         )
         continue
       }
@@ -218,6 +224,7 @@ export class ExtensionPointBus {
     return () => {
       if (disposed) return
       disposed = true
+      this.removeRejectionByContributionId(entry.id)
       const active = this.points.get(token.id)
       if (active) {
         const idx = active.contributions.findIndex((item) => item.id === entry.id)
@@ -289,6 +296,14 @@ export class ExtensionPointBus {
     }
   }
 
+  clearRejectionsForPlugin(pluginId: string): void {
+    for (let i = this.rejected.length - 1; i >= 0; i -= 1) {
+      if (this.rejected[i]!.pluginId === pluginId) {
+        this.rejected.splice(i, 1)
+      }
+    }
+  }
+
   snapshot(): PluginExtensionPointSnapshot {
     const defined = [...this.points.entries()]
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -307,12 +322,37 @@ export class ExtensionPointBus {
     return {
       defined,
       pending,
-      rejected: [...this.rejected],
+      rejected: this.rejected.map(({ pluginId, tokenId, key, reason }) => ({
+        pluginId,
+        tokenId,
+        key,
+        reason,
+      })),
     }
   }
 
-  private recordRejection(pluginId: string, tokenId: string, key: string, reason: string): void {
-    this.rejected.push({ pluginId, tokenId, key, reason })
+  private removeRejectionByContributionId(contributionId: number): void {
+    for (let i = this.rejected.length - 1; i >= 0; i -= 1) {
+      if (this.rejected[i]!.contributionId === contributionId) {
+        this.rejected.splice(i, 1)
+      }
+    }
+  }
+
+  private recordRejection(
+    pluginId: string,
+    tokenId: string,
+    key: string,
+    reason: string,
+    contributionId?: number,
+  ): void {
+    this.rejected.push({
+      pluginId,
+      tokenId,
+      key,
+      reason,
+      ...(contributionId !== undefined ? { contributionId } : {}),
+    })
     this.logger.warn(
       `Rejected extension contribution from "${pluginId}" for "${tokenId}" (key="${key}"): ${reason}`,
     )

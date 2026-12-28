@@ -27,6 +27,10 @@ function stateBadge(state: PluginLifecycleState): { label: string; tone: TagTone
       return { label: '停止中', tone: 'warning' }
     case 'degraded':
       return { label: '异常降级', tone: 'danger' }
+    case 'failed':
+      return { label: '运行失败', tone: 'danger' }
+    case 'rejected':
+      return { label: '已拒载', tone: 'danger' }
     case 'stopped':
       return { label: '已停止', tone: 'neutral' }
     default:
@@ -43,6 +47,8 @@ export function PluginsPage() {
   const [confirmDisable, setConfirmDisable] = useState<PluginStatusItem | null>(null)
 
   const plugins = useMemo(() => loaded.data?.plugins ?? [], [loaded.data])
+  const coreProviders = useMemo(() => plugins.filter((p) => p.critical), [plugins])
+  const businessPlugins = useMemo(() => plugins.filter((p) => !p.critical), [plugins])
   const activeCount = useMemo(() => plugins.filter((p) => p.state === 'active').length, [plugins])
 
   const actions = useMemo(
@@ -117,6 +123,138 @@ export function PluginsPage() {
   const externalAllowed = Boolean(loaded.data?.external_allowed)
   const hostEnabled = loaded.data?.host_enabled !== false
 
+  function renderPluginRow(plugin: PluginStatusItem) {
+    const badge = stateBadge(plugin.state)
+    const isBusy = busyId.startsWith(`${plugin.id}:`)
+    const metaParts: string[] = [
+      `${plugin.id} · v${plugin.version}`,
+      plugin.trustTier === 'builtin' ? t('内置插件') : t('本地扩展'),
+    ]
+    if (plugin.parentId) {
+      metaParts.push(t('隶属 {{parent}}', { parent: plugin.parentId }))
+    }
+    if (plugin.activeScopes && plugin.activeScopes.length > 0) {
+      metaParts.push(t('作用域：{{scopes}}', { scopes: plugin.activeScopes.join(', ') }))
+    }
+    if (plugin.requires.length > 0) {
+      metaParts.push(t('依赖：{{deps}}', { deps: plugin.requires.join(', ') }))
+    }
+    if (plugin.providesServices.length > 0) {
+      metaParts.push(t('提供服务：{{services}}', { services: plugin.providesServices.join(', ') }))
+    }
+
+    const residualTasks = plugin.residualTasks ?? []
+    const isRejected = plugin.state === 'rejected'
+
+    return (
+      <SettingsRow
+        key={plugin.id}
+        label={
+          <span>
+            <strong>{plugin.displayName}</strong> <Tag tone={badge.tone}>{t(badge.label)}</Tag>
+            {plugin.critical && (
+              <>
+                {' '}
+                <Tag tone="info">{t('核心能力')}</Tag>
+              </>
+            )}
+          </span>
+        }
+        hint={
+          <>
+            {plugin.description && <span>{plugin.description} · </span>}
+            <span>{metaParts.join(' · ')}</span>
+            {plugin.cleanupTimedOut && (
+              <>
+                {' '}
+                <Tag tone="warning">
+                  {residualTasks.length > 0
+                    ? t('卸载超时（残留任务：{{tasks}}）', { tasks: residualTasks.join(', ') })
+                    : t('卸载超时')}
+                </Tag>
+              </>
+            )}
+            {plugin.error && (
+              <>
+                {' '}
+                <span role="alert">
+                  <Tag tone="danger">
+                    {t('最近异常（{{time}}）：{{message}}', {
+                      time: formatDateTime(plugin.error.since),
+                      message: plugin.error.message,
+                    })}
+                  </Tag>
+                </span>
+              </>
+            )}
+          </>
+        }
+      >
+        <div className="row-actions">
+          {isRejected ? (
+            <Tag tone="danger">{t('不可启用')}</Tag>
+          ) : plugin.critical ? (
+            <>
+              {plugin.enabled && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={isBusy}
+                  onClick={() => void runAction(plugin, 'reload')}
+                >
+                  <RotateCcw size={14} />
+                  {t('重载')}
+                </Button>
+              )}
+              <Tag tone="neutral">{t('核心受保护')}</Tag>
+            </>
+          ) : (
+            <>
+              {plugin.enabled && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={isBusy}
+                  onClick={() => void runAction(plugin, 'reload')}
+                >
+                  <RotateCcw size={14} />
+                  {t('重载')}
+                </Button>
+              )}
+              {plugin.enabled ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={isBusy}
+                  onClick={() => {
+                    if (plugin.cascadeDependents.length > 0) {
+                      setConfirmDisable(plugin)
+                    } else {
+                      void runAction(plugin, 'disable')
+                    }
+                  }}
+                >
+                  <Power size={14} />
+                  {t('停用')}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={isBusy}
+                  onClick={() => void runAction(plugin, 'enable')}
+                >
+                  <Power size={14} />
+                  {t('启用')}
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      </SettingsRow>
+    )
+  }
+
   return (
     <div className="page-stack">
       {notice && (
@@ -140,106 +278,23 @@ export function PluginsPage() {
       >
         {!hostEnabled ? (
           <EmptyState message={`${t('插件宿主未启用')} — ${t('当前服务实例未挂载插件运行时。')}`} />
-        ) : plugins.length === 0 ? (
+        ) : businessPlugins.length === 0 ? (
           <EmptyState
             message={`${t('暂无已注册插件')} — ${t('当前进程中尚未注册任何外围插件。')}`}
           />
         ) : (
-          <div className="settings-list">
-            {plugins.map((plugin) => {
-              const badge = stateBadge(plugin.state)
-              const isBusy = busyId.startsWith(`${plugin.id}:`)
-              const metaParts: string[] = [
-                `${plugin.id} · v${plugin.version}`,
-                plugin.trustTier === 'builtin' ? t('内置插件') : t('本地扩展'),
-              ]
-              if (plugin.parentId) {
-                metaParts.push(t('隶属 {{parent}}', { parent: plugin.parentId }))
-              }
-              if (plugin.requires.length > 0) {
-                metaParts.push(t('依赖：{{deps}}', { deps: plugin.requires.join(', ') }))
-              }
-              if (plugin.providesServices.length > 0) {
-                metaParts.push(
-                  t('提供服务：{{services}}', { services: plugin.providesServices.join(', ') }),
-                )
-              }
-
-              return (
-                <SettingsRow
-                  key={plugin.id}
-                  label={
-                    <span>
-                      <strong>{plugin.displayName}</strong>{' '}
-                      <Tag tone={badge.tone}>{t(badge.label)}</Tag>
-                    </span>
-                  }
-                  hint={
-                    <>
-                      {plugin.description && <span>{plugin.description} · </span>}
-                      <span>{metaParts.join(' · ')}</span>
-                      {plugin.error && (
-                        <>
-                          {' '}
-                          <span role="alert">
-                            <Tag tone="danger">
-                              {t('最近异常（{{time}}）：{{message}}', {
-                                time: formatDateTime(plugin.error.since),
-                                message: plugin.error.message,
-                              })}
-                            </Tag>
-                          </span>
-                        </>
-                      )}
-                    </>
-                  }
-                >
-                  <div className="row-actions">
-                    {plugin.enabled && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={isBusy}
-                        onClick={() => void runAction(plugin, 'reload')}
-                      >
-                        <RotateCcw size={14} />
-                        {t('重载')}
-                      </Button>
-                    )}
-                    {plugin.enabled ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={isBusy}
-                        onClick={() => {
-                          if (plugin.cascadeDependents.length > 0) {
-                            setConfirmDisable(plugin)
-                          } else {
-                            void runAction(plugin, 'disable')
-                          }
-                        }}
-                      >
-                        <Power size={14} />
-                        {t('停用')}
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        disabled={isBusy}
-                        onClick={() => void runAction(plugin, 'enable')}
-                      >
-                        <Power size={14} />
-                        {t('启用')}
-                      </Button>
-                    )}
-                  </div>
-                </SettingsRow>
-              )
-            })}
-          </div>
+          <div className="settings-list">{businessPlugins.map(renderPluginRow)}</div>
         )}
       </Panel>
+
+      {hostEnabled && coreProviders.length > 0 && (
+        <Panel
+          title="核心能力提供者"
+          note="提供 Core、Channels、I18n 与 Server 等运行时基础服务，随宿主自动装配且不可停用。"
+        >
+          <div className="settings-list">{coreProviders.map(renderPluginRow)}</div>
+        </Panel>
+      )}
 
       <Panel
         title="外部本地插件安全边界"

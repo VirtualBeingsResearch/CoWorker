@@ -86,6 +86,56 @@ describe('PluginHttpDispatcher', () => {
     disposeWildcard()
     expect(await dispatcher.dispatch(new Request('http://127.0.0.1/items/special'))).toBeNull()
   })
+
+  it('enforces per-owner reserved route handover and blocks unauthorized hijackers', async () => {
+    const dispatcher = new PluginHttpDispatcher({
+      reservedPrefixes: ['/v1', '/health'],
+      reservedOwners: [
+        {
+          prefix: '/v1',
+          ownerPluginId: 'builtin:channel-openai-compat',
+          methods: ['GET', 'POST'],
+        },
+      ],
+    })
+
+    // Unrelated plugin cannot register under /v1 even when owner has not registered yet.
+    expect(() =>
+      dispatcher.register('local:hijacker', {
+        method: 'GET',
+        path: '/v1/models',
+        handler: () => new Response('hijack'),
+      }),
+    ).toThrow(/reserved exclusively/)
+
+    // Owner plugin cannot register a disallowed HTTP method under /v1.
+    expect(() =>
+      dispatcher.register('builtin:channel-openai-compat', {
+        method: 'DELETE',
+        path: '/v1/models',
+        handler: () => new Response('nope'),
+      }),
+    ).toThrow(/reserved exclusively/)
+
+    // Owner plugin registers permitted GET /v1/models cleanly.
+    const dispose = dispatcher.register('builtin:channel-openai-compat', {
+      method: 'GET',
+      path: '/v1/models',
+      handler: () => new Response('models-ok'),
+    })
+    const res = await dispatcher.dispatch(new Request('http://127.0.0.1/v1/models'))
+    expect(await res?.text()).toBe('models-ok')
+
+    // After owner unloads, /v1 remains locked against hijackers.
+    dispose()
+    expect(() =>
+      dispatcher.register('local:hijacker', {
+        method: 'GET',
+        path: '/v1/models',
+        handler: () => new Response('hijack2'),
+      }),
+    ).toThrow(/reserved exclusively/)
+  })
 })
 
 describe('PluginUpgradeDispatcher', () => {

@@ -19,8 +19,10 @@ export type PluginLifecycleState =
   | 'starting'
   | 'active'
   | 'degraded'
+  | 'failed'
   | 'stopping'
   | 'stopped'
+  | 'rejected'
 
 export interface PluginStatusItem {
   id: string
@@ -33,11 +35,15 @@ export interface PluginStatusItem {
   critical: boolean
   parentId: string | null
   children: string[]
+  activeScopes?: string[]
   requires: string[]
   optionalRequires: string[]
   cascadeDependents: string[]
   providesServices: string[]
   definesExtensionPoints: string[]
+  configRevision?: number
+  residualTasks?: string[]
+  cleanupTimedOut?: boolean
   error?: { message: string; since: string }
 }
 

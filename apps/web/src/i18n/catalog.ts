@@ -3176,6 +3176,17 @@ export const ENGLISH_PHRASES: Record<string, string> = {
   '依赖：{{deps}}': 'Requires: {{deps}}',
   '提供服务：{{services}}': 'Provides: {{services}}',
   '最近异常（{{time}}）：{{message}}': 'Last error ({{time}}): {{message}}',
+  运行失败: 'Failed',
+  已拒载: 'Rejected',
+  核心能力: 'Core',
+  核心能力提供者: 'Core Capability Providers',
+  '提供 Core、Channels、I18n 与 Server 等运行时基础服务，随宿主自动装配且不可停用。':
+    'Provides foundational Core, Channels, I18n, and Server runtime services; mounted automatically and protected from disabling.',
+  核心受保护: 'Protected',
+  不可启用: 'Cannot enable',
+  '作用域：{{scopes}}': 'Scopes: {{scopes}}',
+  '卸载超时（残留任务：{{tasks}}）': 'Cleanup timed out (residual tasks: {{tasks}})',
+  卸载超时: 'Cleanup timed out',
   重载: 'Reload',
   外部本地插件安全边界: 'External Local Plugin Security Boundary',
   '外部本地插件与 CoWorker 运行在同一 Node.js 进程中，拥有本机进程同等信任级别，默认关闭。':

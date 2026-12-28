@@ -67,6 +67,7 @@ import {
   type WebSearchProviderConfig,
 } from '@coworker/core'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
+import { ADMIN_CONFIG_PATCHED_EVENT } from '@coworker/server-contracts'
 import { WEIXIN_MANAGER_SERVICE, WEIXIN_PLUGIN_ID } from '../../plugins/weixinPlugin.js'
 import type { ServerPluginDispatchers } from '../../plugins/serverRuntimeDispatchers.js'
 import {
@@ -246,6 +247,9 @@ export function createAdminContext(options: AdminRouterOptions) {
     onBubbleThinkingChange: options.onBubbleThinkingChange,
     onPluginConfigChange: (pluginId, next) =>
       pluginHost?.has(pluginId) ? pluginHost.updateConfig(pluginId, next) : undefined,
+    onAdminConfigPatched: (event) => {
+      pluginHost?.events.emit(ADMIN_CONFIG_PATCHED_EVENT, event)
+    },
     pluginSecretDescriptors: pluginHost?.listSecretConfigDescriptors(),
     onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
     // Reasons accumulate across patches: a path that still differs from the

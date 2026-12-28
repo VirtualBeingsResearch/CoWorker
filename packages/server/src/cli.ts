@@ -1685,6 +1685,9 @@ export async function createRuntimeFromConfig(
   const disabledPlugins = Array.isArray(effPlugins['disabled'])
     ? effPlugins['disabled'].map((item) => String(item).trim()).filter(Boolean)
     : [...config.plugins.disabled]
+  const enabledPlugins = Array.isArray(effPlugins['enabled'])
+    ? effPlugins['enabled'].map((item) => String(item).trim()).filter(Boolean)
+    : [...config.plugins.enabled]
   const externalPlugins = Array.isArray(effPlugins['external'])
     ? effPlugins['external'].map((item) => String(item).trim()).filter(Boolean)
     : [...config.plugins.external]
@@ -1701,16 +1704,23 @@ export async function createRuntimeFromConfig(
     dataDir: config.dataDir,
     workspaceRoot,
     disabledPlugins,
+    enabledPlugins,
     pluginConfigs,
-    onDisabledChange: (nextDisabled) => {
+    onToggleStateChange: ({ disabled, enabled }) => {
       const latest = loadAdminOverrides(config.admin.configFile)
       const prevPlugins = asRec(latest['plugins'])
+      const nextPlugins: Record<string, unknown> = {
+        ...prevPlugins,
+        disabled,
+      }
+      if (enabled.length > 0) {
+        nextPlugins['enabled'] = enabled
+      } else {
+        delete nextPlugins['enabled']
+      }
       writeAdminOverrides(config.admin.configFile, {
         ...latest,
-        plugins: {
-          ...prevPlugins,
-          disabled: nextDisabled,
-        },
+        plugins: nextPlugins,
       })
     },
   })
@@ -1802,6 +1812,7 @@ export async function createRuntimeFromConfig(
     }
     for (const failure of externalLoaded.failed) {
       log.warn(`External plugin "${failure.specifier}" skipped: ${failure.message}`)
+      pluginHost.recordLoadFailure(failure.specifier, failure.message)
     }
   }
   await pluginHost.start()

@@ -170,8 +170,18 @@ function splitPathname(pathname: string): string[] {
   return clean.slice(1).split('/')
 }
 
+export interface ReservedRouteOwnerRule {
+  /** Path prefix reserved exclusively for `ownerPluginId` (e.g. `'/v1'`, `'/relay'`, `'/tunnel'`). */
+  readonly prefix: string
+  /** The sole plugin ID permitted to register routes under `prefix`. */
+  readonly ownerPluginId: string
+  /** Optional HTTP method whitelist under `prefix`; omit to permit any method. */
+  readonly methods?: readonly PluginHttpMethod[]
+}
+
 export interface PluginHttpDispatcherOptions {
   readonly reservedPrefixes?: readonly string[]
+  readonly reservedOwners?: readonly ReservedRouteOwnerRule[]
 }
 
 export interface PluginDispatchExtras {
@@ -188,10 +198,12 @@ export interface PluginDispatchExtras {
 export class PluginHttpDispatcher {
   private readonly routes: RegisteredRoute[] = []
   private readonly reservedPrefixes: readonly string[]
+  private readonly reservedOwners: readonly ReservedRouteOwnerRule[]
   private nextId = 1
 
   constructor(options: PluginHttpDispatcherOptions = {}) {
     this.reservedPrefixes = options.reservedPrefixes ?? []
+    this.reservedOwners = options.reservedOwners ?? []
   }
 
   get size(): number {
@@ -200,13 +212,28 @@ export class PluginHttpDispatcher {
 
   register(pluginId: string, route: PluginHttpRoute): Dispose {
     const normalizedPath = normalizePath(route.path)
-    if (matchesReservedPrefix(normalizedPath, this.reservedPrefixes)) {
+    const method = route.method.toUpperCase() as PluginHttpMethod
+    const ownerRules = this.reservedOwners.filter((rule) =>
+      matchesReservedPrefix(normalizedPath, [rule.prefix]),
+    )
+    if (ownerRules.length > 0) {
+      const permitted = ownerRules.some(
+        (rule) =>
+          rule.ownerPluginId === pluginId && (!rule.methods || rule.methods.includes(method)),
+      )
+      if (!permitted) {
+        const owners = [...new Set(ownerRules.map((r) => r.ownerPluginId))].join(', ')
+        throw new PluginHostError(
+          'reserved_route',
+          `Route ${method} "${normalizedPath}" from plugin "${pluginId}" is reserved exclusively for owner(s): ${owners}`,
+        )
+      }
+    } else if (matchesReservedPrefix(normalizedPath, this.reservedPrefixes)) {
       throw new PluginHostError(
         'reserved_route',
         `Plugin "${pluginId}" cannot register reserved path "${normalizedPath}"`,
       )
     }
-    const method = route.method.toUpperCase() as PluginHttpMethod
     const compiled = compilePattern(normalizedPath)
     const duplicate = this.routes.find(
       (existing) =>

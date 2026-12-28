@@ -23,7 +23,14 @@ export interface ChannelService {
 }
 
 export const CHANNEL_SERVICE = defineServiceToken<ChannelService>('channels:registry')
+export const CHANNEL_SERVICE_SHORTCUT = 'channels' as const
 export const CHANNEL_PROVIDER_PLUGIN_ID = 'builtin:channels-provider'
+
+declare module '@coworker/plugin-sdk' {
+  interface BusinessContextExtensions {
+    readonly channels?: ChannelService
+  }
+}
 
 export interface ChannelProviderOptions {
   readonly registry?: ChannelRegistry
@@ -57,25 +64,29 @@ function createChannelServiceFromRegistry(registry: ChannelRegistry): ChannelSer
  * startup when already running, and automatically revoke with the caller.
  */
 export function provideChannelService(ctx: PluginHostContext, service: ChannelService): string {
-  ctx.services.provideBound(CHANNEL_SERVICE, (callerCtx) => ({
-    register: async (adapter, options) => {
-      if (!callerCtx.isLive()) {
-        throw new PluginHostError(
-          'inactive_context',
-          `Cannot call "channels.register" on inactive context "${callerCtx.pluginId}"`,
-        )
-      }
-      const dispose = await service.register(adapter, options)
-      if (!callerCtx.isLive()) {
-        await dispose()
-        throw new PluginHostError(
-          'inactive_context',
-          `Context "${callerCtx.pluginId}" became inactive while starting channel "${adapter.name}"`,
-        )
-      }
-      return callerCtx.effect(() => dispose, `channel:${adapter.name}`)
-    },
-  }))
+  ctx.services.provideBound(
+    CHANNEL_SERVICE,
+    (callerCtx) => ({
+      register: async (adapter, options) => {
+        if (!callerCtx.isLive()) {
+          throw new PluginHostError(
+            'inactive_context',
+            `Cannot call "channels.register" on inactive context "${callerCtx.pluginId}"`,
+          )
+        }
+        const dispose = await service.register(adapter, options)
+        if (!callerCtx.isLive()) {
+          await dispose()
+          throw new PluginHostError(
+            'inactive_context',
+            `Context "${callerCtx.pluginId}" became inactive while starting channel "${adapter.name}"`,
+          )
+        }
+        return callerCtx.effect(() => dispose, `channel:${adapter.name}`)
+      },
+    }),
+    { shortcut: CHANNEL_SERVICE_SHORTCUT },
+  )
   return CHANNEL_SERVICE.id
 }
 

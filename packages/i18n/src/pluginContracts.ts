@@ -17,7 +17,14 @@ export interface I18nService {
 }
 
 export const I18N_SERVICE = defineServiceToken<I18nService>('i18n:registry')
+export const I18N_SERVICE_SHORTCUT = 'i18n' as const
 export const I18N_PROVIDER_PLUGIN_ID = 'builtin:i18n-provider'
+
+declare module '@coworker/plugin-sdk' {
+  interface BusinessContextExtensions {
+    readonly i18n?: I18nService
+  }
+}
 
 export interface I18nProviderOptions {
   readonly service?: I18nService
@@ -49,11 +56,15 @@ function i18nPackageVersion(): string {
  * registered inside `callerCtx.effect()` and removed with the calling plugin.
  */
 export function provideI18nService(ctx: PluginHostContext, service: I18nService): string {
-  ctx.services.provideBound(I18N_SERVICE, (callerCtx) => ({
-    register: (namespace, dictionaries) =>
-      callerCtx.effect(() => service.register(namespace, dictionaries), `i18n:${namespace}`),
-    t: (namespace, key, params) => service.t(namespace, key, params),
-  }))
+  ctx.services.provideBound(
+    I18N_SERVICE,
+    (callerCtx) => ({
+      register: (namespace, dictionaries) =>
+        callerCtx.effect(() => service.register(namespace, dictionaries), `i18n:${namespace}`),
+      t: (namespace, key, params) => service.t(namespace, key, params),
+    }),
+    { shortcut: I18N_SERVICE_SHORTCUT },
+  )
   return I18N_SERVICE.id
 }
 

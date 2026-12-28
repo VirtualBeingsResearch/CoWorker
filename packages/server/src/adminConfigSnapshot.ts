@@ -1,5 +1,6 @@
 import path from 'node:path'
 import type { ConfigApplyResult } from '@coworker/plugin-sdk'
+import type { AdminConfigPatchedEvent } from '@coworker/server-contracts'
 import type {
   ChannelAccessRule,
   ChannelProgressCoordinator,
@@ -511,6 +512,7 @@ export function buildInheritedConfig(
     plugins: {
       allow_external: config.plugins.allowExternal,
       disabled: [...config.plugins.disabled],
+      enabled: [...config.plugins.enabled],
       external: [...config.plugins.external],
       config: deepClone(config.plugins.config),
     },
@@ -831,6 +833,7 @@ export interface AdminConfigHotHooks {
     pluginId: string,
     next: Record<string, unknown>,
   ) => Promise<ConfigApplyResult | void> | ConfigApplyResult | void
+  onAdminConfigPatched?: (event: AdminConfigPatchedEvent) => void
   pluginSecretDescriptors?: ReadonlyArray<{ pluginId: string; relPath: string }>
   onRestartReasons?: (reasons: string[]) => void
   /** Whether an earlier patch is still waiting for a restart. */
@@ -1667,6 +1670,25 @@ async function patchAdminConfig(
 
   const requiresRestart = [...restartReasons].sort()
   hooks.onRestartReasons?.(requiresRestart)
+
+  if (hooks.onAdminConfigPatched && changedPaths.size > 0) {
+    const pluginResList = Object.values(pluginResults)
+    const maxRevision = pluginResList.reduce((acc, item) => Math.max(acc, item.revision), 0)
+    const result: AdminConfigPatchedEvent['result'] = pluginResList.some(
+      (r) => r.status === 'apply_failed' || r.status === 'validation_failed',
+    )
+      ? 'failed'
+      : requiresRestart.length > 0
+        ? 'pending_restart'
+        : pluginResList.some((r) => r.status === 'pending_enable')
+          ? 'pending_enable'
+          : 'applied_now'
+    hooks.onAdminConfigPatched({
+      changedPaths: [...changedPaths].sort(),
+      revision: maxRevision,
+      result,
+    })
+  }
 
   return {
     saved: true,

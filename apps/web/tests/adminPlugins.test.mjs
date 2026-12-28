@@ -23,6 +23,11 @@ test('Admin Plugins page copy and IM disabled fallback have English catalog cove
     '插件管理',
     '管理外围插件状态、依赖链与运行时启停',
     '运行时插件列表',
+    '核心能力提供者',
+    '运行失败',
+    '已拒载',
+    '核心受保护',
+    '不可启用',
     '外部本地插件安全边界',
     '确认停用插件 {{name}}？',
     'IM 插件未启用或暂不可用',
@@ -121,6 +126,42 @@ test(
                   providesServices: [],
                   definesExtensionPoints: [],
                 },
+                {
+                  id: 'builtin:core-provider',
+                  version: '0.6.1',
+                  trustTier: 'builtin',
+                  displayName: 'CoWorker Core Services',
+                  state: 'active',
+                  enabled: true,
+                  critical: true,
+                  parentId: null,
+                  children: [],
+                  requires: [],
+                  optionalRequires: [],
+                  cascadeDependents: [],
+                  providesServices: ['core:tools'],
+                  definesExtensionPoints: ['core:prompt.instructions'],
+                },
+                {
+                  id: 'local:broken-v1',
+                  version: '0.0.0',
+                  trustTier: 'local',
+                  displayName: 'local:broken-v1',
+                  state: 'rejected',
+                  enabled: false,
+                  critical: false,
+                  parentId: null,
+                  children: [],
+                  requires: [],
+                  optionalRequires: [],
+                  cascadeDependents: [],
+                  providesServices: [],
+                  definesExtensionPoints: [],
+                  error: {
+                    message: 'Unsupported plugin apiVersion: expected 2, got 1',
+                    since: '2026-12-28T00:00:00.000Z',
+                  },
+                },
               ],
             },
           })
@@ -149,6 +190,10 @@ test(
       })
 
       await page.getByText('IM 协议与联邦协作').waitFor()
+      await page.getByText('核心能力提供者').waitFor()
+      await page.getByText('核心受保护').waitFor()
+      await page.getByText('已拒载').waitFor()
+      await page.getByText('不可启用').waitFor()
       await page.getByText('已关闭（仅内置插件）').waitFor()
 
       // Click the first "停用" button (builtin:im) — should open cascade ConfirmDialog

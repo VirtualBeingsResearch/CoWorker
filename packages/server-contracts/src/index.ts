@@ -93,6 +93,20 @@ export const UPGRADE_ROUTE_SERVICE = defineServiceToken<UpgradeRouteRegistry>('s
 export const SERVER_RUNTIME_INFO_SERVICE =
   defineServiceToken<ServerRuntimeInfo>('server:runtime_info')
 
+export const SERVER_HTTP_SHORTCUT = 'http' as const
+export const SERVER_ADMIN_SHORTCUT = 'admin' as const
+export const SERVER_UPGRADES_SHORTCUT = 'upgrades' as const
+export const SERVER_INFO_SHORTCUT = 'serverInfo' as const
+
+declare module '@coworker/plugin-sdk' {
+  interface BusinessContextExtensions {
+    readonly http?: HttpRouteRegistry
+    readonly admin?: AdminRouteRegistry
+    readonly upgrades?: UpgradeRouteRegistry
+    readonly serverInfo?: ServerRuntimeInfo
+  }
+}
+
 export const STATUS_FIELDS_EXTENSION_POINT =
   defineExtensionPoint<StatusFieldContribution>('server:status.fields')
 export const NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT =

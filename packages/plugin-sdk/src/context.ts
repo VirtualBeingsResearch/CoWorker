@@ -110,13 +110,26 @@ export interface PluginScopeHandle {
 }
 
 /**
+ * Empty declaration-merging seam for business packages to declare optional
+ * shortcut properties exposed through `provideBound(..., { shortcut })`
+ * without modifying `@coworker/plugin-sdk` or `@coworker/plugin-host`.
+ *
+ * Every augmented property MUST be declared optional (`?:`) because compile-time
+ * declaration merging cannot guarantee runtime service availability.
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface BusinessContextExtensions {}
+
+/**
  * Pure, business-agnostic plugin execution context.
  *
  * Domain capabilities (tools, channels, HTTP routes, i18n, communicate, etc.)
  * are owned by their respective packages and accessed via typed service tokens
  * or business-registered shortcuts via `provideBound` + `BusinessContextExtensions`.
  */
-export interface PluginHostContext<TConfig = Record<string, unknown>> {
+export interface PluginHostContext<
+  TConfig = Record<string, unknown>,
+> extends BusinessContextExtensions {
   readonly pluginId: string
   readonly instanceId: number
   readonly dataDir: string
@@ -230,14 +243,6 @@ export interface PluginHostContext<TConfig = Record<string, unknown>> {
     isolatedTokens?: readonly ServiceToken<unknown>[],
   ): Promise<PluginScopeHandle>
 }
-
-/**
- * Empty declaration-merging seam for business packages to declare optional
- * shortcut properties exposed through `provideBound(..., { shortcut })`
- * without modifying `@coworker/plugin-sdk` or `@coworker/plugin-host`.
- */
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface BusinessContextExtensions {}
 
 export type ExtendedPluginContext<TConfig = Record<string, unknown>> = PluginHostContext<TConfig> &
   BusinessContextExtensions
