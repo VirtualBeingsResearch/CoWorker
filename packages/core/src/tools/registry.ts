@@ -142,8 +142,14 @@ export class ToolRegistry {
   }
 
   /** Registers several tools atomically: a problem in any of them registers none. */
-  registerMany(tools: Iterable<Tool>): void {
-    this.commit(this.validatedEntries([...tools], 'tool batch'))
+  registerMany(tools: Iterable<Tool>, options?: { allowParentOverride?: boolean }): void {
+    this.commit(
+      this.validatedEntries(
+        [...tools],
+        'tool batch',
+        options?.allowParentOverride ? 'forbid_local' : 'forbid_all',
+      ),
+    )
   }
 
   /** Removes tools previously registered by name, returning how many existed. */
@@ -236,7 +242,7 @@ export class ToolRegistry {
       options.replacements ?? [],
       'tool replacements',
       // Replacing an inherited tool of the same name is the point of `scoped()`.
-      true,
+      'allow_all',
     )) {
       view.tools.set(name, tool)
     }
@@ -305,7 +311,7 @@ export class ToolRegistry {
   private validatedEntries(
     tools: Tool[],
     subject: string,
-    allowExisting = false,
+    existingMode: 'forbid_all' | 'forbid_local' | 'allow_all' = 'forbid_all',
   ): Array<[string, Tool]> {
     const issues: string[] = []
     const entries: Array<[string, Tool]> = []
@@ -330,7 +336,13 @@ export class ToolRegistry {
         issues.push(`${label} name must not have surrounding whitespace`)
         return
       }
-      if (!allowExisting && this.has(name)) {
+      const alreadyRegistered =
+        existingMode === 'forbid_all'
+          ? this.has(name)
+          : existingMode === 'forbid_local'
+            ? this.tools.has(name)
+            : false
+      if (alreadyRegistered) {
         issues.push(`${label} name '${name}' is already registered`)
       }
       const firstIndex = pendingNames.get(name)
@@ -425,12 +437,25 @@ export class ToolScopeRegistry {
 
   registerFactory(factory: ScopedToolFactory): () => Promise<void> {
     const factoryId = this.nextFactoryId++
-    this.factories.set(factoryId, factory)
-    for (const entry of this.scopes.values()) {
-      if (!entry.closed) {
-        this.attachFactoryToScope(factoryId, factory, entry)
+    const attached: Array<{ entry: ActiveScopeEntry; binding: ActiveFactoryBinding }> = []
+    try {
+      for (const entry of this.scopes.values()) {
+        if (!entry.closed) {
+          const binding = this.attachFactoryToScope(factoryId, factory, entry)
+          if (binding) attached.push({ entry, binding })
+        }
       }
+    } catch (error) {
+      for (let i = attached.length - 1; i >= 0; i -= 1) {
+        const { entry, binding } = attached[i]!
+        entry.bindings.delete(factoryId)
+        void this.teardownBinding(binding).catch((err) => {
+          log.warn(`Rollback teardown failed for scoped tool factory #${factoryId}:`, err)
+        })
+      }
+      throw error
     }
+    this.factories.set(factoryId, factory)
     let removed = false
     return async () => {
       if (removed) return
@@ -459,10 +484,23 @@ export class ToolScopeRegistry {
       bindings: new Map(),
       closed: false,
     }
-    this.scopes.set(key, entry)
-    for (const [factoryId, factory] of this.factories.entries()) {
-      this.attachFactoryToScope(factoryId, factory, entry)
+    const attached: ActiveFactoryBinding[] = []
+    try {
+      for (const [factoryId, factory] of this.factories.entries()) {
+        const binding = this.attachFactoryToScope(factoryId, factory, entry)
+        if (binding) attached.push(binding)
+      }
+    } catch (error) {
+      entry.closed = true
+      entry.bindings.clear()
+      for (let i = attached.length - 1; i >= 0; i -= 1) {
+        void this.teardownBinding(attached[i]!).catch((err) => {
+          log.warn(`Rollback teardown failed while opening tool scope "${key}":`, err)
+        })
+      }
+      throw error
     }
+    this.scopes.set(key, entry)
     return {
       scope,
       dispose: async () => {
@@ -480,20 +518,31 @@ export class ToolScopeRegistry {
     factoryId: number,
     factory: ScopedToolFactory,
     entry: ActiveScopeEntry,
-  ): void {
+  ): ActiveFactoryBinding | undefined {
     const bundle = factory(entry.scope)
-    if (!bundle) return
+    if (!bundle) return undefined
     const names = bundle.tools.map((t) => t.definition.name)
     if (names.length > 0) {
-      entry.target.registerMany(bundle.tools)
+      try {
+        entry.target.registerMany(bundle.tools, { allowParentOverride: true })
+      } catch (error) {
+        if (bundle.dispose) {
+          void Promise.resolve(bundle.dispose()).catch((err) => {
+            log.warn(`Scoped tool bundle rollback dispose failed:`, err)
+          })
+        }
+        throw error
+      }
     }
-    entry.bindings.set(factoryId, {
+    const binding: ActiveFactoryBinding = {
       factoryId,
       names,
       target: entry.target,
       ...(bundle.dispose ? { disposeBundle: bundle.dispose } : {}),
       disposed: false,
-    })
+    }
+    entry.bindings.set(factoryId, binding)
+    return binding
   }
 
   private async teardownBinding(binding: ActiveFactoryBinding): Promise<void> {

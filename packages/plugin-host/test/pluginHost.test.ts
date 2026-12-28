@@ -1520,8 +1520,11 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     await host.shutdown()
   })
 
-  it('protects critical plugins from disable(), blocks reserved shortcut names, and prunes stale extension rejections on unload', async () => {
+  it('protects critical plugins from disable(), blocks reserved shortcut names without leaking services, and prunes stale extension rejections on unload', async () => {
     const svc = defineServiceToken<string>('demo:reserved-shortcut')
+    const boundSvc = defineServiceToken<{ ok: boolean }>('demo:reserved-bound-shortcut')
+    const ownerSvc = defineServiceToken<string>('demo:shortcut-owner')
+    const dupSvc = defineServiceToken<string>('demo:shortcut-dup')
     const ext = defineExtensionPoint<{ ok: boolean }>('demo:prune-rejected')
     let criticalStopped = false
 
@@ -1531,6 +1534,7 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
         'builtin:core-crit',
         (ctx) => {
           ctx.extensionPoints.define(ext, { validate: (item) => item.ok })
+          ctx.services.provide(ownerSvc, 'owner', { shortcut: 'takenAlias' })
           expect(() => ctx.services.provide(svc, 'bad', { shortcut: 'services' })).toThrow(
             /reserved/i,
           )
@@ -1538,11 +1542,18 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
           expect(() => ctx.services.provide(svc, 'bad', { shortcut: 'toString' })).toThrow(
             /reserved/i,
           )
+          expect(() => ctx.services.provide(svc, 'bad', { shortcut: '' })).toThrow(/reserved/i)
+          expect(() =>
+            ctx.services.provideBound(boundSvc, () => ({ ok: true }), { shortcut: 'services' }),
+          ).toThrow(/reserved/i)
+          expect(() => ctx.services.provide(dupSvc, 'dup', { shortcut: 'takenAlias' })).toThrow(
+            /already bound/i,
+          )
           return () => {
             criticalStopped = true
           }
         },
-        { critical: true, definesExtensionPoints: [ext.id] },
+        { critical: true, definesExtensionPoints: [ext.id], providesServices: [ownerSvc.id] },
       ),
     )
     host.register(
@@ -1552,6 +1563,12 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     )
 
     await host.start()
+    // Rejected shortcut registrations must NOT leak the underlying service into the realm.
+    expect(host.getService(ownerSvc)).toBe('owner')
+    expect(host.getService(svc)).toBeUndefined()
+    expect(host.getService(boundSvc)).toBeUndefined()
+    expect(host.getService(dupSvc)).toBeUndefined()
+
     // Disabling a critical plugin must fail with critical_plugin_protected.
     await expect(host.disable('builtin:core-crit')).rejects.toThrow(/critical/i)
     expect(host.getStatus('builtin:core-crit')?.state).toBe('active')
@@ -1647,5 +1664,100 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     await host3.start()
     expect(host3.getStatus('builtin:opt-feature')?.state).toBe('disabled')
     await host3.shutdown()
+  })
+
+  it('guards concurrent updateConfig vs disable, propagates services.inject cleanup diagnostics, and clears stale rejections on recovery', async () => {
+    const depSvc = defineServiceToken<string>('demo:inject-diag-dep')
+    const ext = defineExtensionPoint<{ valid: boolean }>('demo:recover-rejections')
+    const updateEntered = createDeferred<void>()
+    const updateGate = createDeferred<void>()
+    const hungInjectCleanup = createDeferred<void>()
+
+    const host = createHost({ effectTimeoutMs: 40, startupTimeoutMs: 200 })
+    host.register(
+      makePlugin(
+        'builtin:diag-provider',
+        (ctx) => {
+          ctx.services.provide(depSvc, 'up')
+          ctx.extensionPoints.define(ext, {
+            requireKey: true,
+            validate: (item) => item.valid,
+          })
+        },
+        { providesServices: [depSvc.id], definesExtensionPoints: [ext.id] },
+      ),
+    )
+    host.register<{ v: number }>(
+      makePlugin(
+        'builtin:racy-updater',
+        (ctx) => {
+          ctx.config.onUpdate(async () => {
+            updateEntered.resolve()
+            await updateGate.promise
+          })
+        },
+        {},
+        { initialConfig: { v: 1 } },
+      ),
+    )
+    host.register(
+      makePlugin('builtin:inject-hung', (ctx) => {
+        ctx.services.inject([depSvc], (subCtx) => {
+          subCtx.effect(
+            () => async () => {
+              await hungInjectCleanup.promise
+            },
+            'inject-stuck-cleanup',
+          )
+        })
+      }),
+    )
+    host.register<{ valid: boolean }>(
+      makePlugin(
+        'builtin:recover-ext',
+        (ctx) => {
+          const cfg = ctx.config.get()
+          ctx.extensionPoints.contribute(ext, { valid: cfg.valid }, { key: 'item' })
+        },
+        { requires: [depSvc.id] },
+        { initialConfig: { valid: false } },
+      ),
+    )
+
+    await host.start()
+
+    // 1. Failed apply recorded an extension rejection; recovering via updateConfig clears the stale rejection.
+    expect(host.getStatus('builtin:recover-ext')?.state).toBe('failed')
+    expect(
+      host.extensionPoints.snapshot().rejected.some((r) => r.pluginId === 'builtin:recover-ext'),
+    ).toBe(true)
+    const recovered = await host.updateConfig('builtin:recover-ext', { valid: true })
+    expect(recovered.status).toBe('applied_now')
+    expect(host.getStatus('builtin:recover-ext')?.state).toBe('active')
+    expect(
+      host.extensionPoints.snapshot().rejected.some((r) => r.pluginId === 'builtin:recover-ext'),
+    ).toBe(false)
+
+    // 2. Concurrent updateConfig() + disable() resolves cleanly without null-fiber TypeError.
+    const updatePromise = host.updateConfig('builtin:racy-updater', { v: 2 })
+    await updateEntered.promise
+    const disablePromise = host.disable('builtin:racy-updater')
+    updateGate.resolve()
+    const [updateRes, disabledSnap] = await Promise.all([updatePromise, disablePromise])
+    expect(updateRes.status).toBe('superseded')
+    expect(disabledSnap.state).toBe('disabled')
+
+    // 3. Hung cleanup inside ctx.services.inject() surfaces in teardown report & status snapshot.
+    const injectSnap = await host.disable('builtin:inject-hung')
+    expect(injectSnap.cleanupTimedOut).toBe(true)
+    expect(injectSnap.residualTasks).toContain('inject-stuck-cleanup')
+    expect(
+      host
+        .getLastTeardownReport('builtin:inject-hung')
+        ?.errors.some((e) => e.includes('inject-stuck-cleanup')),
+    ).toBe(true)
+
+    hungInjectCleanup.resolve()
+    await host.shutdown()
   })
 })

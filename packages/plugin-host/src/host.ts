@@ -672,13 +672,17 @@ export class CoworkerPluginHost {
       })
     }
 
+    const fiber = record.fiber
     const revision = ++record.configRevision
     record.lastUpdateMode = undefined
     record.inPlaceUpdateError = undefined
     try {
-      await record.fiber.update({ ...nextConfig })
+      await fiber.update({ ...nextConfig })
     } catch (error) {
       if (UpdateSupersededError.is(error)) {
+        return { accepted: true, applied: false, revision, status: 'superseded' }
+      }
+      if (record.fiber !== fiber || !record.enabled || fiber.isDisposed) {
         return { accepted: true, applied: false, revision, status: 'superseded' }
       }
       const isValidation =
@@ -693,10 +697,19 @@ export class CoworkerPluginHost {
       }
     }
 
-    const outcome = await this.settleStart(record, record.fiber)
+    if (record.fiber !== fiber || !record.enabled || fiber.isDisposed) {
+      return {
+        accepted: true,
+        applied: false,
+        revision,
+        status: 'superseded',
+      }
+    }
+
+    const outcome = await this.settleStart(record, fiber)
     if (record.inPlaceUpdateError !== undefined) {
-      if (record.committedConfig && record.fiber && !record.fiber.isDisposed) {
-        record.fiber.config = { ...record.committedConfig }
+      if (record.committedConfig && record.fiber === fiber && !fiber.isDisposed) {
+        fiber.config = { ...record.committedConfig }
       }
       return {
         accepted: true,
@@ -708,9 +721,9 @@ export class CoworkerPluginHost {
       }
     }
 
-    record.desiredConfig = { ...nextConfig }
-    this.savedDesiredConfigs.set(pluginId, { ...nextConfig })
     if (outcome.timedOut || outcome.state === FiberState.FAILED) {
+      record.desiredConfig = { ...nextConfig }
+      this.savedDesiredConfigs.set(pluginId, { ...nextConfig })
       record.desiredConfigFailed = true
       return {
         accepted: true,
@@ -722,6 +735,17 @@ export class CoworkerPluginHost {
       }
     }
 
+    if (record.fiber !== fiber || !record.enabled || fiber.isDisposed) {
+      return {
+        accepted: true,
+        applied: false,
+        revision,
+        status: 'superseded',
+      }
+    }
+
+    record.desiredConfig = { ...nextConfig }
+    this.savedDesiredConfigs.set(pluginId, { ...nextConfig })
     record.desiredConfigFailed = false
     await this.awaitConvergence()
     return {
@@ -953,6 +977,7 @@ export class CoworkerPluginHost {
           record.updateHandlers.clear()
           record.activeScopes.clear()
           record.taskLabels.clear()
+          this.extensionPoints.clearRejectionsForPlugin(record.id)
 
           const stack = createSerialCleanupStack(
             cordisCtx,
@@ -1085,7 +1110,7 @@ export class CoworkerPluginHost {
       record.id.replace(/[^a-zA-Z0-9._-]/g, '_'),
     )
 
-    const registerShortcut = (prop: string, tokenId: string): Dispose => {
+    const validateShortcut = (prop: string, tokenId: string): void => {
       const trimmed = prop.trim()
       if (
         !trimmed ||
@@ -1107,6 +1132,19 @@ export class CoworkerPluginHost {
           `Shortcut "${prop}" is already bound to "${existingLocal}" in this scope`,
         )
       }
+      if (!isIsolatedScope) {
+        const existingRealm = cordisCtx.get(shortcutKey(prop)) as string | undefined
+        if (existingRealm !== undefined && existingRealm !== tokenId) {
+          throw new PluginHostError(
+            'duplicate_shortcut',
+            `Shortcut "${prop}" is already bound to "${existingRealm}" in this realm`,
+          )
+        }
+      }
+    }
+
+    const registerShortcut = (prop: string, tokenId: string): Dispose => {
+      validateShortcut(prop, tokenId)
 
       if (isIsolatedScope) {
         shortcutMap[prop] = tokenId
@@ -1120,12 +1158,6 @@ export class CoworkerPluginHost {
       const key = shortcutKey(prop)
       const existingRealm = cordisCtx.get(key) as string | undefined
       if (existingRealm !== undefined) {
-        if (existingRealm !== tokenId) {
-          throw new PluginHostError(
-            'duplicate_shortcut',
-            `Shortcut "${prop}" is already bound to "${existingRealm}" in this realm`,
-          )
-        }
         return () => undefined
       }
       const release = cordisCtx.provide(key as never, tokenId as never)
@@ -1187,10 +1219,19 @@ export class CoworkerPluginHost {
           options?: PluginServiceProvideOptions,
         ): Dispose => {
           assertLive('services.provide')
+          if (options?.shortcut !== undefined) {
+            validateShortcut(options.shortcut, token.id)
+          }
           const release = cordisCtx.provide(serviceKey(token.id) as never, implementation as never)
-          const releaseShortcut = options?.shortcut
-            ? registerShortcut(options.shortcut, token.id)
-            : undefined
+          let releaseShortcut: Dispose | undefined
+          if (options?.shortcut !== undefined) {
+            try {
+              releaseShortcut = registerShortcut(options.shortcut, token.id)
+            } catch (error) {
+              void release()
+              throw error
+            }
+          }
           return async () => {
             if (releaseShortcut) await releaseShortcut()
             await release()
@@ -1203,6 +1244,9 @@ export class CoworkerPluginHost {
           options?: PluginServiceProvideOptions,
         ): Dispose => {
           assertLive('services.provideBound')
+          if (options?.shortcut !== undefined) {
+            validateShortcut(options.shortcut, token.id)
+          }
           let serviceActive = true
           const markRevoked = () => {
             serviceActive = false
@@ -1216,9 +1260,17 @@ export class CoworkerPluginHost {
           }
           // Stored directly inside Cordis 4's isolation realm (zero host-global Token Map!).
           const release = cordisCtx.provide(serviceKey(token.id) as never, boundRecord as never)
-          const releaseShortcut = options?.shortcut
-            ? registerShortcut(options.shortcut, token.id)
-            : undefined
+          let releaseShortcut: Dispose | undefined
+          if (options?.shortcut !== undefined) {
+            try {
+              releaseShortcut = registerShortcut(options.shortcut, token.id)
+            } catch (error) {
+              serviceActive = false
+              void cancelRevokeTrack()
+              void release()
+              throw error
+            }
+          }
           return async () => {
             serviceActive = false
             await cancelRevokeTrack()
@@ -1256,14 +1308,12 @@ export class CoworkerPluginHost {
           assertLive('services.inject')
           const depKeys = deps.map((d) => serviceKey(d.id))
           const childFiber = cordisCtx.inject(depKeys, (subCtx) => {
-            const subErrors: string[] = []
-            const subTimedOut: string[] = []
             const subStack = createSerialCleanupStack(
               subCtx,
               pluginLogger,
               this.effectTimeoutMs,
-              subErrors,
-              subTimedOut,
+              record.cleanupErrors,
+              record.timedOutCleanups,
             )
             const subShortcuts = Object.create(shortcutMap) as Record<string, string>
             const subPluginCtx = this.createPluginContext(

@@ -352,4 +352,87 @@ describe('ToolRegistry error reporting is localized (T12)', () => {
     expect(spriteTools.get('scoped_sprite')).toBeUndefined()
     expect([...disposedScopes].sort()).toEqual(['bubble:b1', 'main:main', 'sprite:sp1'])
   })
+
+  it('ToolScopeRegistry allows overriding inherited parent tools and rolls back atomically on partial attach failure', async () => {
+    const scopeRegistry = new ToolScopeRegistry()
+    const mainTools = new ToolRegistry()
+    mainTools.register(echoTool('browser_open', 'main-browser'))
+
+    const bubbleTools = mainTools.scoped()
+    const bubbleHandle = scopeRegistry.openScope(
+      { kind: 'bubble', scopeId: 'b-shadow' },
+      bubbleTools,
+    )
+
+    // Register a scoped factory that overrides parent's `browser_open` in bubble scope.
+    const unregisterBrowser = scopeRegistry.registerFactory((scope) =>
+      scope.kind === 'bubble'
+        ? { tools: [echoTool('browser_open', `bubble-browser:${scope.scopeId}`)] }
+        : null,
+    )
+
+    expect((await mainTools.invoke('1', 'browser_open', {})).content).toBe('main-browser')
+    expect((await bubbleTools.invoke('2', 'browser_open', {})).content).toBe(
+      'bubble-browser:b-shadow',
+    )
+
+    // Unregistering the scoped factory cleanly restores the parent's tool in the child view.
+    await unregisterBrowser()
+    expect((await bubbleTools.invoke('3', 'browser_open', {})).content).toBe('main-browser')
+
+    // Partial failure rollback in registerFactory(): 2nd scope fails -> 1st scope rolls back & factory is not kept.
+    const otherTools = new ToolRegistry()
+    otherTools.register(echoTool('dup_local', 'existing-local'))
+    const otherHandle = scopeRegistry.openScope({ kind: 'sprite', scopeId: 'sp-dup' }, otherTools)
+    const rolledBack: string[] = []
+    expect(() =>
+      scopeRegistry.registerFactory((scope) => ({
+        tools: [echoTool('dup_local', `from:${scope.scopeId}`)],
+        dispose: () => {
+          rolledBack.push(`${scope.kind}:${scope.scopeId}`)
+        },
+      })),
+    ).toThrow(/already registered/)
+    // Both the already-attached bubble binding and the colliding sprite bundle must be disposed!
+    expect(bubbleTools.get('dup_local')).toBeUndefined()
+    expect([...rolledBack].sort()).toEqual(['bubble:b-shadow', 'sprite:sp-dup'])
+
+    // Partial failure rollback in openScope(): 2nd factory throws -> 1st factory rolls back & scope key stays free.
+    const openRolledBack: string[] = []
+    const unregGood = scopeRegistry.registerFactory((scope) =>
+      scope.scopeId === 'b-fail-open'
+        ? {
+            tools: [echoTool('good_tool', 'ok')],
+            dispose: () => {
+              openRolledBack.push('good')
+            },
+          }
+        : null,
+    )
+    let shouldFail = true
+    const unregFlaky = scopeRegistry.registerFactory((scope) => {
+      if (scope.scopeId === 'b-fail-open' && shouldFail) {
+        throw new Error('factory boom')
+      }
+      return null
+    })
+
+    const flakyTools = new ToolRegistry()
+    expect(() =>
+      scopeRegistry.openScope({ kind: 'bubble', scopeId: 'b-fail-open' }, flakyTools),
+    ).toThrow(/factory boom/)
+    expect(flakyTools.get('good_tool')).toBeUndefined()
+    expect(openRolledBack).toEqual(['good'])
+
+    // Scope key was rolled back, so reopening after fixing the factory succeeds cleanly.
+    shouldFail = false
+    const reopened = scopeRegistry.openScope({ kind: 'bubble', scopeId: 'b-fail-open' }, flakyTools)
+    expect(flakyTools.get('good_tool')).toBeDefined()
+
+    await reopened.dispose()
+    await unregFlaky()
+    await unregGood()
+    await otherHandle.dispose()
+    await bubbleHandle.dispose()
+  })
 })
