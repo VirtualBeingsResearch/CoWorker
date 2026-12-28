@@ -1,4 +1,5 @@
 import path from 'node:path'
+import type { ConfigApplyResult } from '@coworker/plugin-sdk'
 import type {
   ChannelAccessRule,
   ChannelProgressCoordinator,
@@ -826,7 +827,10 @@ export interface AdminConfigHotHooks {
   onCompatTimeoutChange?: (seconds: number) => void
   onModelPricesChange?: (prices: ModelPriceSpec[]) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
-  onPluginConfigChange?: (pluginId: string, next: Record<string, unknown>) => Promise<void> | void
+  onPluginConfigChange?: (
+    pluginId: string,
+    next: Record<string, unknown>,
+  ) => Promise<ConfigApplyResult | void> | ConfigApplyResult | void
   onRestartReasons?: (reasons: string[]) => void
   /** Whether an earlier patch is still waiting for a restart. */
   pendingRestart?: boolean
@@ -1563,6 +1567,7 @@ async function patchAdminConfig(
   }
 
   // 8) Plugin runtime config hot-reload (`plugins.config.<pluginId>.*`)
+  const pluginResults: Record<string, ConfigApplyResult> = {}
   const changedPluginConfigPaths = [...changedPaths].filter(
     (p) => p === 'plugins.config' || p.startsWith('plugins.config.'),
   )
@@ -1571,6 +1576,7 @@ async function patchAdminConfig(
     const prevPluginConfigs = isRecord(prevPlugins['config']) ? prevPlugins['config'] : {}
     const desiredPlugins = isRecord(desiredEffective['plugins']) ? desiredEffective['plugins'] : {}
     const pluginConfigs = isRecord(desiredPlugins['config']) ? desiredPlugins['config'] : {}
+    let allAppliedNow = true
     if (hooks.onPluginConfigChange) {
       const targetIds = new Set<string>([
         ...Object.keys(prevPluginConfigs),
@@ -1578,10 +1584,18 @@ async function patchAdminConfig(
       ])
       for (const pluginId of targetIds) {
         const cfg = pluginConfigs[pluginId]
-        await hooks.onPluginConfigChange(pluginId, isRecord(cfg) ? cfg : {})
+        const res = await hooks.onPluginConfigChange(pluginId, isRecord(cfg) ? cfg : {})
+        if (res) {
+          pluginResults[pluginId] = res
+          if (!res.applied) {
+            allAppliedNow = false
+          }
+        }
       }
     }
-    appliedNow.push('plugins.config')
+    if (allAppliedNow) {
+      appliedNow.push('plugins.config')
+    }
   }
 
   // Everything applied cleanly to the running process; persist only now so a
@@ -1601,5 +1615,6 @@ async function patchAdminConfig(
     pending_restart: requiresRestart.length > 0,
     applied_now: [...new Set(appliedNow)].sort(),
     requires_restart: requiresRestart,
+    ...(Object.keys(pluginResults).length > 0 ? { plugin_results: pluginResults } : {}),
   }
 }

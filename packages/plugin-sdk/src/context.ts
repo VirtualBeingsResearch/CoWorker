@@ -50,6 +50,11 @@ export interface PluginServiceProvideOptions {
 
 export interface PluginExtensionPointOptions<T> {
   /**
+   * When `true`, every contribution must provide a non-empty stable `key` for
+   * deterministic ordering and duplicate detection (e.g. prompt instructions).
+   */
+  readonly requireKey?: boolean
+  /**
    * Validates each contribution on direct registration and deferred attachment.
    * Returning `{ ok: false, reason }` (or throwing) rejects only the faulty
    * contribution and attributes the error to its owning plugin.

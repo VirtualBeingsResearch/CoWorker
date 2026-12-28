@@ -124,6 +124,7 @@ COPY packages/memory/package.json packages/memory/
 COPY packages/migrate/package.json packages/migrate/
 COPY packages/plugin-host/package.json packages/plugin-host/
 COPY packages/plugin-sdk/package.json packages/plugin-sdk/
+COPY packages/server-contracts/package.json packages/server-contracts/
 COPY packages/server/package.json packages/server/
 COPY packages/ui/package.json packages/ui/
 RUN pnpm install --frozen-lockfile --filter "./packages/*" \

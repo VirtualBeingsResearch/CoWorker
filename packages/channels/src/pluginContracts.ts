@@ -15,6 +15,20 @@ export interface ChannelService {
 
 export const CHANNEL_SERVICE = defineServiceToken<ChannelService>('channels:registry')
 
+/**
+ * Provides `channels:registry` via `provideBound` so channel registrations are
+ * automatically attributed to and revoked with the calling plugin.
+ */
+export function provideChannelService(ctx: PluginHostContext, service: ChannelService): string {
+  ctx.services.provideBound(CHANNEL_SERVICE, (callerCtx) => ({
+    register: (adapter, options) => {
+      const dispose = service.register(adapter, options)
+      return callerCtx.effect(() => dispose, `channel:${adapter.name}`)
+    },
+  }))
+  return CHANNEL_SERVICE.id
+}
+
 export function registerChannel(
   ctx: PluginHostContext,
   adapter: ChannelAdapter,

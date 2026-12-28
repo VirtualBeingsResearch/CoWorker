@@ -53,6 +53,39 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function redactConfigObject(
+  source: Record<string, unknown>,
+  secretPaths: readonly string[] | undefined,
+): Record<string, unknown> {
+  const clone = structuredClone(source)
+  if (!secretPaths || secretPaths.length === 0) return clone
+  for (const relPath of secretPaths) {
+    const parts = relPath
+      .split('.')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (parts.length === 0) continue
+    let cursor: Record<string, unknown> | undefined = clone
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const next = cursor?.[parts[i]!]
+      if (!next || typeof next !== 'object' || Array.isArray(next)) {
+        cursor = undefined
+        break
+      }
+      cursor = next as Record<string, unknown>
+    }
+    const leaf = parts[parts.length - 1]!
+    if (
+      cursor &&
+      Object.prototype.hasOwnProperty.call(cursor, leaf) &&
+      cursor[leaf] !== undefined
+    ) {
+      cursor[leaf] = ''
+    }
+  }
+  return clone
+}
+
 function createDefaultLogger(): PluginLogger {
   const base = getLogger('plugin.host')
   const wrap = (logger: ReturnType<typeof getLogger>): PluginLogger => ({
@@ -215,6 +248,7 @@ export class CoworkerPluginHost {
 
   private readonly records = new Map<string, PluginRecord>()
   private readonly disabledIds: Set<string>
+  private readonly explicitlyEnabledIds = new Set<string>()
   private nextInstanceId = 1
   private started = false
   private operationChain: Promise<void> = Promise.resolve()
@@ -259,7 +293,11 @@ export class CoworkerPluginHost {
     const rawPlugin = plugin as unknown as CoworkerPlugin
     const desired = this.initialConfigs[id] ?? rawPlugin.initialConfig ?? {}
     const defaultEnabled = rawPlugin.manifest.defaultEnabled !== false
-    const enabled = defaultEnabled && !this.disabledIds.has(id)
+    const enabled = this.explicitlyEnabledIds.has(id)
+      ? true
+      : this.disabledIds.has(id)
+        ? false
+        : defaultEnabled
 
     if (!enabled && !this.disabledIds.has(id)) {
       this.disabledIds.add(id)
@@ -311,6 +349,7 @@ export class CoworkerPluginHost {
 
       await Promise.all(mounted.map(({ record, fiber }) => this.settleStart(record, fiber)))
       await this.awaitConvergence()
+      this.warnOnDanglingExtensions()
 
       for (const { record } of mounted) {
         if (record.plugin.manifest.critical && this.deriveState(record) === 'failed') {
@@ -362,6 +401,7 @@ export class CoworkerPluginHost {
         )
       }
       record.enabled = true
+      this.explicitlyEnabledIds.add(pluginId)
       if (this.disabledIds.delete(pluginId)) {
         await this.persistDisabled()
       }
@@ -371,7 +411,8 @@ export class CoworkerPluginHost {
       if (this.started) {
         if (!record.fiber || record.fiber.isDisposed || record.fiber.state === FiberState.FAILED) {
           if (record.fiber) await this.disposeFiberBounded(record)
-          const fiber = this.mountFiber(record)
+          const launchConfig = record.committedConfig ?? record.desiredConfig
+          const fiber = this.mountFiber(record, launchConfig)
           await this.settleStart(record, fiber)
           await this.awaitConvergence()
         }
@@ -387,6 +428,7 @@ export class CoworkerPluginHost {
         throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
       }
       record.enabled = false
+      this.explicitlyEnabledIds.delete(pluginId)
       if (!this.disabledIds.has(pluginId)) {
         this.disabledIds.add(pluginId)
         await this.persistDisabled()
@@ -414,11 +456,20 @@ export class CoworkerPluginHost {
       if (!record.enabled || !this.started) {
         return this.snapshotOf(record)
       }
+      // Recover with the last successfully committed config so a failed restart config is never adopted on reload.
+      const launchConfig = record.committedConfig ?? record.desiredConfig
       if (record.fiber && !record.fiber.isDisposed) {
-        record.fiber.restart()
-        await this.settleStart(record, record.fiber)
+        if (record.fiber.state === FiberState.FAILED) {
+          await this.disposeFiberBounded(record)
+          const fiber = this.mountFiber(record, launchConfig)
+          await this.settleStart(record, fiber)
+        } else {
+          record.fiber.config = { ...launchConfig }
+          record.fiber.restart()
+          await this.settleStart(record, record.fiber)
+        }
       } else {
-        const fiber = this.mountFiber(record)
+        const fiber = this.mountFiber(record, launchConfig)
         await this.settleStart(record, fiber)
       }
       await this.awaitConvergence()
@@ -450,6 +501,12 @@ export class CoworkerPluginHost {
       }
       const revision = ++record.configRevision
       record.desiredConfig = { ...nextConfig }
+      // If the Fiber is mounted in PENDING (waiting_deps), remount it with the latest config
+      // because Cordis 4 already cached the initial validated config before entering PENDING.
+      if (record.fiber && !record.fiber.isDisposed && record.fiber.state === FiberState.PENDING) {
+        await record.fiber.dispose()
+        this.mountFiber(record, nextConfig)
+      }
       return {
         accepted: true,
         applied: false,
@@ -608,6 +665,15 @@ export class CoworkerPluginHost {
     }
   }
 
+  private warnOnDanglingExtensions(): void {
+    const snap = this.extensionPoints.snapshot()
+    for (const item of snap.pending) {
+      this.logger.warn(
+        `Extension point "${item.tokenId}" has ${item.count} pending contribution(s) with no active definition (contributors: ${item.contributors.join(', ')})`,
+      )
+    }
+  }
+
   private serialized<T>(task: () => Promise<T>): Promise<T> {
     const next = this.operationChain.then(task, task)
     this.operationChain = next.then(
@@ -622,10 +688,11 @@ export class CoworkerPluginHost {
     await this.onDisabledChange([...this.disabledIds].sort())
   }
 
-  private mountFiber(record: PluginRecord): Fiber {
+  private mountFiber(record: PluginRecord, configOverride?: Record<string, unknown>): Fiber {
     record.runtimeFailure = undefined
     record.failureSince = undefined
     const deps = (record.plugin.manifest.requires ?? []).map(serviceKey)
+    const startConfig = configOverride ?? record.desiredConfig
 
     const fiber = record.parentCordisCtx.use(
       {
@@ -706,7 +773,7 @@ export class CoworkerPluginHost {
           this.logger.info(`Plugin activated: ${record.id}@${record.plugin.manifest.version}`)
         },
       },
-      { ...record.desiredConfig },
+      { ...startConfig },
     )
 
     record.fiber = fiber
@@ -941,9 +1008,18 @@ export class CoworkerPluginHost {
           const dispose = this.events.on(record.id, token, listener)
           return stack.push(`event:${token.id}`, dispose)
         },
-        emit: (token, payload) => this.events.emit(token, payload),
-        emitAsync: (token, payload) => this.events.emitAsync(token, payload),
-        bailAsync: (token, payload) => this.events.bailAsync(token, payload),
+        emit: (token, payload) => {
+          assertLive('events.emit')
+          this.events.emit(token, payload)
+        },
+        emitAsync: async (token, payload) => {
+          assertLive('events.emitAsync')
+          await this.events.emitAsync(token, payload)
+        },
+        bailAsync: async (token, payload) => {
+          assertLive('events.bailAsync')
+          return await this.events.bailAsync(token, payload)
+        },
       },
 
       config: {
@@ -1092,6 +1168,13 @@ export class CoworkerPluginHost {
       throw new PluginHostError('duplicate_plugin', `Sub-plugin "${id}" is already registered`)
     }
 
+    const defaultEnabled = subPlugin.manifest.defaultEnabled !== false
+    const enabled = this.explicitlyEnabledIds.has(id)
+      ? true
+      : this.disabledIds.has(id)
+        ? false
+        : defaultEnabled
+
     const childRecord: PluginRecord = {
       id,
       plugin: subPlugin,
@@ -1099,7 +1182,7 @@ export class CoworkerPluginHost {
       parentCordisCtx,
       children: new Set(),
       invalidManifest: false,
-      enabled: subPlugin.manifest.defaultEnabled !== false && !this.disabledIds.has(id),
+      enabled,
       desiredConfig: { ...(this.initialConfigs[id] ?? subPlugin.initialConfig ?? {}) },
       configRevision: 0,
       activeScopes: new Set(),
@@ -1173,19 +1256,19 @@ export class CoworkerPluginHost {
 
   private async awaitConvergence(): Promise<void> {
     for (let round = 0; round < 10; round += 1) {
-      const inertial = [...this.records.values()]
-        .map((r) => r.fiber)
-        .filter((f): f is Fiber => Boolean(f && f.inertia))
+      const inertial = [...this.records.values()].filter(
+        (r): r is PluginRecord & { fiber: Fiber } => Boolean(r.fiber && r.fiber.inertia),
+      )
       if (inertial.length === 0) {
         await new Promise((resolve) => setImmediate(resolve))
-        const woke = [...this.records.values()]
-          .map((r) => r.fiber)
-          .filter((f): f is Fiber => Boolean(f && f.inertia))
+        const woke = [...this.records.values()].filter((r): r is PluginRecord & { fiber: Fiber } =>
+          Boolean(r.fiber && r.fiber.inertia),
+        )
         if (woke.length === 0) return
-        await Promise.all(woke.map((f) => runBounded(f.settle(), this.startupTimeoutMs)))
+        await Promise.all(woke.map((r) => this.settleStart(r, r.fiber)))
         continue
       }
-      await Promise.all(inertial.map((f) => runBounded(f.settle(), this.startupTimeoutMs)))
+      await Promise.all(inertial.map((r) => this.settleStart(r, r.fiber)))
     }
   }
 
@@ -1239,8 +1322,10 @@ export class CoworkerPluginHost {
       providesServices: [...(manifest.providesServices ?? [])],
       definesExtensionPoints: [...(manifest.definesExtensionPoints ?? [])],
       configRevision: record.configRevision,
-      desiredConfig: { ...record.desiredConfig },
-      ...(record.committedConfig ? { appliedConfig: { ...record.committedConfig } } : {}),
+      desiredConfig: redactConfigObject(record.desiredConfig, manifest.secretConfigPaths),
+      ...(record.committedConfig
+        ? { appliedConfig: redactConfigObject(record.committedConfig, manifest.secretConfigPaths) }
+        : {}),
       residualTasks: record.lastTeardown?.residualTasks ?? [],
       cleanupTimedOut: record.lastTeardown?.timedOut ?? false,
       ...(failureMessage

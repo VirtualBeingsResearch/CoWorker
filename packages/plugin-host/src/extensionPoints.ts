@@ -21,6 +21,7 @@ interface ContributionItem {
 
 interface ExtensionPointRecord {
   readonly ownerPluginId: string
+  readonly requireKey: boolean
   readonly validate?: PluginExtensionPointOptions<unknown>['validate']
   readonly contributions: ContributionItem[]
   readonly listeners: Set<(items: readonly unknown[]) => void>
@@ -81,6 +82,7 @@ export class ExtensionPointBus {
 
     const record: ExtensionPointRecord = {
       ownerPluginId,
+      requireKey: Boolean(options?.requireKey),
       validate: options?.validate as PluginExtensionPointOptions<unknown>['validate'],
       contributions: [],
       listeners,
@@ -88,6 +90,15 @@ export class ExtensionPointBus {
 
     // Attach deferred contributions, blaming faulty contributors without failing the definer.
     for (const item of pending) {
+      if (record.requireKey && !item.key) {
+        this.recordRejection(
+          item.pluginId,
+          token.id,
+          item.key,
+          'Missing required non-empty stable contribution key',
+        )
+        continue
+      }
       const check = runValidator(record.validate, item.value)
       if (!check.ok) {
         this.recordRejection(item.pluginId, token.id, item.key, check.reason)
@@ -149,6 +160,18 @@ export class ExtensionPointBus {
     const record = this.points.get(token.id)
 
     if (record) {
+      if (record.requireKey && !key) {
+        this.recordRejection(
+          pluginId,
+          token.id,
+          key,
+          'Missing required non-empty stable contribution key',
+        )
+        throw new PluginHostError(
+          'missing_extension_key',
+          `Contribution from "${pluginId}" for "${token.id}" requires a non-empty stable key`,
+        )
+      }
       if (key && record.contributions.some((c) => c.pluginId === pluginId && c.key === key)) {
         throw new PluginHostError(
           'duplicate_extension_contribution',

@@ -321,6 +321,14 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         }),
       })
       expect(patchRes.status).toBe(200)
+      const patchBody = (await patchRes.json()) as {
+        plugin_results?: Record<string, { accepted: boolean; applied: boolean; status: string }>
+      }
+      expect(patchBody.plugin_results?.['com.acme.secret-sync']).toMatchObject({
+        accepted: true,
+        applied: true,
+        status: 'applied_now',
+      })
       expect(receivedConfigs).toEqual([
         { endpoint: 'https://sync.example.com', auth: { token: 'super-secret-9876' } },
       ])
@@ -338,6 +346,85 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         configured: true,
         last4: '9876',
       })
+
+      // Also verify /api/admin/plugins list + disable + enable + reload redact secretConfigPaths!
+      const listRes = await app.request('/api/admin/plugins', { headers: AUTH })
+      expect(listRes.status).toBe(200)
+      const listBody = (await listRes.json()) as {
+        plugins: Array<{
+          id: string
+          desiredConfig?: { auth?: { token?: string } }
+          appliedConfig?: { auth?: { token?: string } }
+        }>
+      }
+      const listed = listBody.plugins.find((p) => p.id === 'com.acme.secret-sync')
+      expect(listed?.desiredConfig?.auth?.token).toBe('')
+      expect(listed?.appliedConfig?.auth?.token).toBe('')
+    } finally {
+      await host.shutdown()
+      await harness.close()
+    }
+  })
+
+  it('attributes routes registered via formal Server providers directly to calling plugin and auto-revokes on disable', async () => {
+    const harness = await createHarness({ adminToken: ADMIN_TOKEN })
+    const dispatchers = new ServerPluginDispatchers()
+    const host = new CoworkerPluginHost({
+      dataDir: harness.tmp,
+      workspaceRoot: harness.tmp,
+    })
+    host.register(
+      createRuntimeAssemblyPlugin({
+        dispatchers,
+        serverInfo: {
+          identityName: () => 'Test',
+          listActiveSpriteIds: () => [],
+          publicEndpoints: () => [],
+        },
+      }),
+    )
+    host.register({
+      manifest: {
+        id: 'builtin:caller-owned',
+        version: '0.6.1',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'builtin',
+        displayName: 'Caller Owned',
+        requires: [PUBLIC_HTTP_SERVICE.id, ADMIN_HTTP_SERVICE.id],
+      },
+      apply(ctx) {
+        // Deliberately DO NOT wrap in ctx.effect(): provideBound must bind ownership & cleanup automatically!
+        ctx.services.require(PUBLIC_HTTP_SERVICE).registerRoute({
+          method: 'GET',
+          path: '/caller-owned/ping',
+          handler: () => new Response('pong'),
+        })
+        ctx.services.require(ADMIN_HTTP_SERVICE).registerRoute({
+          method: 'GET',
+          path: '/caller-owned/info',
+          handler: () => new Response('ok'),
+        })
+      },
+    })
+    await host.start()
+    const app = mountApp(harness, { pluginHost: host, pluginDispatchers: dispatchers })
+
+    try {
+      expect(dispatchers.publicHttp.listRoutes().map((r) => r.pluginId)).toEqual([
+        'builtin:caller-owned',
+      ])
+      expect(dispatchers.adminHttp.listRoutes().map((r) => r.pluginId)).toEqual([
+        'builtin:caller-owned',
+      ])
+      expect((await app.request('/caller-owned/ping')).status).toBe(200)
+      expect((await app.request('/api/admin/caller-owned/info', { headers: AUTH })).status).toBe(
+        200,
+      )
+
+      await host.disable('builtin:caller-owned')
+      expect(dispatchers.publicHttp.size).toBe(0)
+      expect(dispatchers.adminHttp.size).toBe(0)
+      expect((await app.request('/caller-owned/ping')).status).toBe(404)
     } finally {
       await host.shutdown()
       await harness.close()

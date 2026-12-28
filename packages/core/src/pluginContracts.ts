@@ -14,9 +14,9 @@ import type { Tool } from './tools/registry.js'
  * Declarative contribution to the `[CHANNELS]` capability instructions block
  * assembled by `SystemPromptBuilder` for the main line and sprites.
  *
- * Contributions are sorted deterministically by `priority` (descending, default
- * 0), then `pluginId`, then `key` (ascending code-point order) so prompt-cache
- * prefixes stay stable across startups and reloads.
+ * Contributions require a non-empty stable `key` and are sorted
+ * deterministically by `priority` (descending, default 0), then `pluginId`,
+ * then `key` (ascending code-point order) so prompt-cache prefixes stay stable.
  */
 export interface PromptInstructionContribution {
   /** Stable identifier used for deterministic tie-breaking and diagnostics. */
@@ -59,6 +59,63 @@ export const PROMPT_INSTRUCTIONS_EXTENSION_POINT =
 export const TOOL_SERVICE = defineServiceToken<ToolService>('core:tools')
 export const COMMUNICATE_SERVICE = defineServiceToken<CommunicateService>('core:communicate')
 export const ATTENTION_SERVICE = defineServiceToken<AttentionService>('core:attention')
+
+export interface CoreServicesProviderDeps {
+  readonly tools?: ToolService
+  readonly communicate?: CommunicateService
+  readonly attention?: AttentionService
+}
+
+/**
+ * Registers Core-owned extension points (`core:prompt.instructions` with
+ * required stable key) and caller-bound Core services (`core:tools`,
+ * `core:communicate`, `core:attention`) so registrations are attributed to and
+ * automatically revoked with the calling plugin.
+ */
+export function provideCoreServices(
+  ctx: PluginHostContext,
+  deps: CoreServicesProviderDeps,
+): string[] {
+  const provided: string[] = []
+  ctx.extensionPoints.define(PROMPT_INSTRUCTIONS_EXTENSION_POINT, {
+    requireKey: true,
+    validate: (item) =>
+      Boolean(
+        item &&
+        typeof item.id === 'string' &&
+        item.id.trim().length > 0 &&
+        typeof item.resolve === 'function',
+      ),
+  })
+  if (deps.tools) {
+    const tools = deps.tools
+    ctx.services.provideBound(TOOL_SERVICE, (callerCtx) => ({
+      register: (items) => {
+        const dispose = tools.register(items)
+        return callerCtx.effect(
+          () => dispose,
+          `tools:${items.map((t) => t.definition.name).join(',')}`,
+        )
+      },
+    }))
+    provided.push(TOOL_SERVICE.id)
+  }
+  if (deps.communicate) {
+    const communicate = deps.communicate
+    ctx.services.provideBound(COMMUNICATE_SERVICE, (callerCtx) => ({
+      registerDestination: (provider) => {
+        const dispose = communicate.registerDestination(provider)
+        return callerCtx.effect(() => dispose, `communicate:${provider.id}`)
+      },
+    }))
+    provided.push(COMMUNICATE_SERVICE.id)
+  }
+  if (deps.attention) {
+    ctx.services.provide(ATTENTION_SERVICE, deps.attention)
+    provided.push(ATTENTION_SERVICE.id)
+  }
+  return provided
+}
 
 export function registerTools(ctx: PluginHostContext, tools: readonly Tool[]): Dispose {
   return ctx.services.require(TOOL_SERVICE).register(tools)

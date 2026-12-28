@@ -244,9 +244,7 @@ export function createAdminContext(options: AdminRouterOptions) {
     },
     onWebSearchChange: options.onWebSearchChange,
     onBubbleThinkingChange: options.onBubbleThinkingChange,
-    onPluginConfigChange: async (pluginId, next) => {
-      await pluginHost?.updateConfig(pluginId, next)
-    },
+    onPluginConfigChange: (pluginId, next) => pluginHost?.updateConfig(pluginId, next),
     onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
     // Reasons accumulate across patches: a path that still differs from the
     // running process keeps requiring a restart until the process restarts,

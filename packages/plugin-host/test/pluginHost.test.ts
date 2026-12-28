@@ -649,6 +649,9 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
       /inactive context/,
     )
     expect(() => staleCtx.events.on(ev, () => undefined)).toThrow(/inactive context/)
+    expect(() => staleCtx.events.emit(ev, 'bad')).toThrow(/inactive context/)
+    await expect(staleCtx.events.emitAsync(ev, 'bad')).rejects.toThrow(/inactive context/)
+    await expect(staleCtx.events.bailAsync(ev, 'bad')).rejects.toThrow(/inactive context/)
     expect(() => staleCtx.config.onUpdate(() => undefined)).toThrow(/inactive context/)
     expect(() => staleCtx.effect(() => undefined, 'bad')).toThrow(/inactive context/)
     await expect(staleCtx.task(() => 'bad', 'bad')).rejects.toThrow(/inactive context/)
@@ -832,6 +835,354 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     expect(disabledStarts).toBe(1)
     expect(host.getStatus('builtin:user-off')?.state).toBe('disabled')
 
+    await host.shutdown()
+  })
+
+  it('redacts secretConfigPaths in status snapshots across list, get, enable, disable, and reload', async () => {
+    const host = createHost({
+      pluginConfigs: {
+        'com.acme.secret': {
+          endpoint: 'https://api.example.com',
+          auth: { token: 'top-secret-value-1234' },
+        },
+      },
+    })
+    host.register(
+      makePlugin('com.acme.secret', () => undefined, { secretConfigPaths: ['auth.token'] }),
+    )
+
+    await host.start()
+    const checkMasked = (snap: ReturnType<CoworkerPluginHost['getStatus']>) => {
+      const desired = snap?.desiredConfig as { endpoint?: string; auth?: { token?: string } }
+      const applied = snap?.appliedConfig as { endpoint?: string; auth?: { token?: string } }
+      expect(desired?.endpoint).toBe('https://api.example.com')
+      expect(desired?.auth?.token).toBe('')
+      expect(applied?.auth?.token).toBe('')
+    }
+
+    checkMasked(host.getStatus('com.acme.secret'))
+    checkMasked(host.listStatuses().find((p) => p.id === 'com.acme.secret'))
+    checkMasked(await host.disable('com.acme.secret'))
+    checkMasked(await host.enable('com.acme.secret'))
+    checkMasked(await host.reload('com.acme.secret'))
+    await host.shutdown()
+  })
+
+  it('does not adopt failed restart config on reload and applies latest config updated while waiting_deps', async () => {
+    interface Cfg {
+      mode: string
+      port: number
+      crash?: boolean
+    }
+    const depSvc = defineServiceToken<string>('demo:late-cfg-dep')
+    let lastStartedCfg: Cfg | undefined
+
+    const host = createHost()
+    host.register(
+      makePlugin(
+        'builtin:dep-provider',
+        (ctx) => {
+          ctx.services.provide(depSvc, 'ready')
+        },
+        { providesServices: [depSvc.id], defaultEnabled: false },
+      ),
+    )
+    host.register<Cfg>(
+      makePlugin(
+        'builtin:cfg-edge',
+        (ctx) => {
+          const cfg = ctx.config.get()
+          lastStartedCfg = cfg
+          if (cfg.crash) throw new Error('bad restart config')
+          ctx.config.onUpdate(async (next, prev, controls) => {
+            if (next.port !== prev.port) await controls.requestRestart()
+          })
+        },
+        { requires: [depSvc.id] },
+        { initialConfig: { mode: 'init', port: 3000 } as Cfg },
+      ),
+    )
+
+    await host.start()
+    expect(host.getStatus('builtin:cfg-edge')?.state).toBe('waiting_deps')
+
+    // Update config while waiting_deps -> must be used when dependency arrives!
+    const waitingPatch = await host.updateConfig('builtin:cfg-edge', {
+      mode: 'updated-while-waiting',
+      port: 3001,
+    })
+    expect(waitingPatch.status).toBe('pending_enable')
+    await host.enable('builtin:dep-provider')
+    expect(host.getStatus('builtin:cfg-edge')?.state).toBe('active')
+    expect(lastStartedCfg).toEqual({ mode: 'updated-while-waiting', port: 3001 })
+
+    // Trigger failing restart update -> reload() must recover using LAST COMMITTED config (3001), NOT failed (4000)!
+    const failRes = await host.updateConfig('builtin:cfg-edge', {
+      mode: 'bad-mode',
+      port: 4000,
+      crash: true,
+    })
+    expect(failRes.status).toBe('apply_failed')
+    expect(host.getStatus('builtin:cfg-edge')?.state).toBe('failed')
+
+    const reloaded = await host.reload('builtin:cfg-edge')
+    expect(reloaded.state).toBe('active')
+    expect(lastStartedCfg).toEqual({ mode: 'updated-while-waiting', port: 3001 })
+    await host.shutdown()
+  })
+
+  it('enforces startup timeout and rejects late registration during delayed dependency recovery', async () => {
+    const depSvc = defineServiceToken<string>('demo:delay-dep')
+    const lateSvc = defineServiceToken<boolean>('demo:delay-late-svc')
+    const gate = createDeferred<void>()
+    let lateRejected = false
+
+    const host = createHost({ startupTimeoutMs: 40, effectTimeoutMs: 80 })
+    host.register(
+      makePlugin(
+        'builtin:delay-provider',
+        (ctx) => {
+          ctx.services.provide(depSvc, 'ready')
+        },
+        { providesServices: [depSvc.id], defaultEnabled: false },
+      ),
+    )
+    host.register(
+      makePlugin(
+        'builtin:delay-consumer',
+        async (ctx) => {
+          await gate.promise
+          try {
+            ctx.services.provide(lateSvc, true)
+          } catch {
+            lateRejected = true
+          }
+        },
+        { requires: [depSvc.id], providesServices: [lateSvc.id] },
+      ),
+    )
+
+    await host.start()
+    expect(host.getStatus('builtin:delay-consumer')?.state).toBe('waiting_deps')
+
+    // Enable provider -> consumer wakes up late, hangs, MUST time out & block late registration!
+    await host.enable('builtin:delay-provider')
+    expect(host.getStatus('builtin:delay-consumer')?.state).toBe('failed')
+
+    gate.resolve()
+    await delay(20)
+    expect(lateRejected).toBe(true)
+    expect(host.getService(lateSvc)).toBeUndefined()
+    await host.shutdown()
+  })
+
+  it('preserves explicit enable of defaultEnabled=false nested sub-plugin across parent reload', async () => {
+    let subStarts = 0
+    const host = createHost()
+    host.register(
+      makePlugin('builtin:parent-rel', async (ctx) => {
+        await ctx.plugins.mount(
+          makePlugin(
+            'builtin:parent-rel/opt-child',
+            () => {
+              subStarts += 1
+            },
+            { defaultEnabled: false },
+          ),
+        )
+      }),
+    )
+
+    await host.start()
+    expect(host.getStatus('builtin:parent-rel/opt-child')?.state).toBe('disabled')
+    expect(subStarts).toBe(0)
+
+    await host.enable('builtin:parent-rel/opt-child')
+    expect(host.getStatus('builtin:parent-rel/opt-child')?.state).toBe('active')
+    expect(subStarts).toBe(1)
+
+    await host.reload('builtin:parent-rel')
+    expect(host.getStatus('builtin:parent-rel/opt-child')?.state).toBe('active')
+    expect(subStarts).toBe(2)
+    await host.shutdown()
+  })
+
+  it('warns on dangling pending extension-point contributions after start() converges', async () => {
+    const { logger, warnings } = silentLogger()
+    const dangling = defineExtensionPoint<string>('demo:undefined-point')
+    const host = createHost({ logger })
+    host.register(
+      makePlugin('builtin:dangler', (ctx) => {
+        ctx.extensionPoints.contribute(dangling, 'orphan', { key: 'orphan' })
+      }),
+    )
+
+    await host.start()
+    expect(
+      warnings.some((w) => w.includes('demo:undefined-point') && w.includes('builtin:dangler')),
+    ).toBe(true)
+    await host.shutdown()
+  })
+
+  it('handles diamond dependencies, circular dependency diagnosis, events.bailAsync, and critical failure abort', async () => {
+    const svcA = defineServiceToken<string>('demo:diamond-a')
+    const svcB = defineServiceToken<string>('demo:diamond-b')
+    const svcC = defineServiceToken<string>('demo:diamond-c')
+    const evt = defineEventToken<{ value: number }, string | undefined>('demo:bail-evt')
+    const starts: Record<string, number> = {}
+    const stops: string[] = []
+    const bump = (id: string) => {
+      starts[id] = (starts[id] ?? 0) + 1
+    }
+
+    const host = createHost()
+    host.register(
+      makePlugin(
+        'builtin:d-a',
+        (ctx) => {
+          bump('a')
+          ctx.services.provide(svcA, 'A')
+          return () => {
+            stops.push('a')
+          }
+        },
+        { providesServices: [svcA.id] },
+      ),
+    )
+    host.register(
+      makePlugin(
+        'builtin:d-b',
+        (ctx) => {
+          bump('b')
+          ctx.services.provide(svcB, `${ctx.services.require(svcA)}->B`)
+          return () => {
+            stops.push('b')
+          }
+        },
+        { requires: [svcA.id], providesServices: [svcB.id] },
+      ),
+    )
+    host.register(
+      makePlugin(
+        'builtin:d-c',
+        (ctx) => {
+          bump('c')
+          ctx.services.provide(svcC, `${ctx.services.require(svcA)}->C`)
+          return () => {
+            stops.push('c')
+          }
+        },
+        { requires: [svcA.id], providesServices: [svcC.id] },
+      ),
+    )
+    host.register(
+      makePlugin(
+        'builtin:d-d',
+        (ctx) => {
+          bump('d')
+          expect(ctx.services.require(svcB)).toBe('A->B')
+          expect(ctx.services.require(svcC)).toBe('A->C')
+          ctx.events.on(evt, () => {
+            throw new Error('isolated listener failure')
+          })
+          ctx.events.on(evt, ({ value }) => (value > 10 ? `handled:${value}` : undefined))
+          ctx.events.on(evt, ({ value }) => `fallback:${value}`)
+          return () => {
+            stops.push('d')
+          }
+        },
+        { requires: [svcB.id, svcC.id] },
+      ),
+    )
+
+    await host.start()
+    expect(starts).toEqual({ a: 1, b: 1, c: 1, d: 1 })
+    expect(await host.events.bailAsync(evt, { value: 20 })).toBe('handled:20')
+    expect(await host.events.bailAsync(evt, { value: 5 })).toBe('fallback:5')
+
+    await host.shutdown()
+    expect(stops[0]).toBe('d')
+    expect(stops[stops.length - 1]).toBe('a')
+    expect(stops.filter((x) => x === 'a')).toHaveLength(1)
+
+    // Circular dependency check
+    const cyc1 = defineServiceToken<string>('demo:cyc-1')
+    const cyc2 = defineServiceToken<string>('demo:cyc-2')
+    const cycHost = createHost()
+    cycHost.register(
+      makePlugin('builtin:cyc-a', () => undefined, {
+        requires: [cyc2.id],
+        providesServices: [cyc1.id],
+      }),
+    )
+    cycHost.register(
+      makePlugin('builtin:cyc-b', () => undefined, {
+        requires: [cyc1.id],
+        providesServices: [cyc2.id],
+      }),
+    )
+    await cycHost.start()
+    expect(cycHost.getStatus('builtin:cyc-a')?.state).toBe('waiting_deps')
+    expect(cycHost.getStatus('builtin:cyc-b')?.state).toBe('waiting_deps')
+    await cycHost.shutdown()
+
+    // Critical plugin failure aborts startup
+    const critHost = createHost()
+    critHost.register(
+      makePlugin(
+        'builtin:critical-boom',
+        () => {
+          throw new Error('critical startup failure')
+        },
+        { critical: true },
+      ),
+    )
+    await expect(critHost.start()).rejects.toThrow(/critical startup failure/)
+    await critHost.shutdown()
+  })
+
+  it('enforces requireKey on prompt-style extension points for deterministic stable ordering', async () => {
+    const promptExt = defineExtensionPoint<{ id: string; resolve(): string }>('demo:prompt.stable')
+    const host = createHost()
+    host.register(
+      makePlugin('builtin:prompt-owner', (ctx) => {
+        ctx.extensionPoints.define(promptExt, {
+          requireKey: true,
+          validate: (item) => Boolean(item.id.trim() && typeof item.resolve === 'function'),
+        })
+      }),
+    )
+    host.register(
+      makePlugin(
+        'builtin:prompt-contrib',
+        (ctx) => {
+          expect(() =>
+            ctx.extensionPoints.contribute(promptExt, { id: 'no-key', resolve: () => 'bad' }),
+          ).toThrow(/requires a non-empty stable key/)
+          ctx.extensionPoints.contribute(
+            promptExt,
+            { id: 'b', resolve: () => 'B' },
+            { key: 'b', priority: 10 },
+          )
+          ctx.extensionPoints.contribute(
+            promptExt,
+            { id: 'a', resolve: () => 'A' },
+            { key: 'a', priority: 10 },
+          )
+          ctx.extensionPoints.contribute(
+            promptExt,
+            { id: 'c', resolve: () => 'C' },
+            { key: 'c', priority: 1 },
+          )
+        },
+        { requires: [] },
+      ),
+    )
+
+    await host.start()
+    expect(host.extensionPoints.listEntries(promptExt).map((e) => e.key)).toEqual(['a', 'b', 'c'])
+    await host.disable('builtin:prompt-contrib')
+    expect(host.extensionPoints.list(promptExt)).toEqual([])
     await host.shutdown()
   })
 })

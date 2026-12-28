@@ -1,15 +1,16 @@
-import { CHANNEL_SERVICE, type ChannelService } from '@coworker/channels'
+import { CHANNEL_SERVICE, provideChannelService, type ChannelService } from '@coworker/channels'
 import {
   ATTENTION_SERVICE,
   COMMUNICATE_SERVICE,
   PROMPT_INSTRUCTIONS_EXTENSION_POINT,
   TOOL_SERVICE,
   coworkerVersion,
+  provideCoreServices,
   type AttentionService,
   type CommunicateService,
   type ToolService,
 } from '@coworker/core'
-import { I18N_SERVICE, type I18nService } from '@coworker/i18n'
+import { I18N_SERVICE, provideI18nService, type I18nService } from '@coworker/i18n'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { PLUGIN_API_VERSION, type CoworkerPlugin, type PluginLogger } from '@coworker/plugin-sdk'
 import {
@@ -152,9 +153,8 @@ export interface CoreAssemblyPluginOptions {
 export const ASSEMBLY_PLUGIN_ID = 'builtin:runtime-assembly'
 
 /**
- * Assembly plugin mounted alongside business plugins so domain services and
- * `core:prompt.instructions` enter Cordis 4 natively through the exact same
- * service-capability mechanism as every other provider.
+ * Thin assembly plugin composing Server-owned caller-bound route services with
+ * Core-, Channels-, and I18n-owned provider helpers.
  */
 export function createRuntimeAssemblyPlugin(options: CoreAssemblyPluginOptions): CoworkerPlugin {
   const providesServices: string[] = [
@@ -176,33 +176,44 @@ export function createRuntimeAssemblyPlugin(options: CoreAssemblyPluginOptions):
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
       displayName: 'CoWorker Runtime Services',
-      description: 'Provides Core, Channels, I18n, and Server domain service contracts to plugins',
+      description:
+        'Assembles Core, Channels, I18n, and Server domain service contracts for plugins',
       providesServices,
       definesExtensionPoints: [PROMPT_INSTRUCTIONS_EXTENSION_POINT.id],
       defaultEnabled: true,
       critical: true,
     },
     apply(ctx) {
-      ctx.extensionPoints.define(PROMPT_INSTRUCTIONS_EXTENSION_POINT, {
-        validate: (item) =>
-          Boolean(item && typeof item.id === 'string' && typeof item.resolve === 'function'),
-      })
-
+      // Server owns HTTP, Admin HTTP, Upgrade, and runtime metadata services.
+      // Every route registry uses provideBound so ownership & teardown belong to the caller plugin!
       ctx.services.provide(SERVER_RUNTIME_INFO_SERVICE, options.serverInfo)
-      ctx.services.provide(PUBLIC_HTTP_SERVICE, {
-        registerRoute: (route) => options.dispatchers.publicHttp.register(ctx.pluginId, route),
+      ctx.services.provideBound(PUBLIC_HTTP_SERVICE, (callerCtx) => ({
+        registerRoute: (route) => {
+          const dispose = options.dispatchers.publicHttp.register(callerCtx.pluginId, route)
+          return callerCtx.effect(() => dispose, `http:${route.method}:${route.path}`)
+        },
+      }))
+      ctx.services.provideBound(ADMIN_HTTP_SERVICE, (callerCtx) => ({
+        registerRoute: (route) => {
+          const dispose = options.dispatchers.adminHttp.register(callerCtx.pluginId, route)
+          return callerCtx.effect(() => dispose, `admin:${route.method}:${route.path}`)
+        },
+      }))
+      ctx.services.provideBound(UPGRADE_ROUTE_SERVICE, (callerCtx) => ({
+        registerUpgrade: (route) => {
+          const dispose = options.dispatchers.upgrades.register(callerCtx.pluginId, route)
+          return callerCtx.effect(() => dispose, `upgrade:${route.pathPrefix}`)
+        },
+      }))
+
+      // Delegate Core, Channels, and I18n provider registration back to their owning packages.
+      provideCoreServices(ctx, {
+        ...(options.tools ? { tools: options.tools } : {}),
+        ...(options.communicate ? { communicate: options.communicate } : {}),
+        ...(options.attention ? { attention: options.attention } : {}),
       })
-      ctx.services.provide(ADMIN_HTTP_SERVICE, {
-        registerRoute: (route) => options.dispatchers.adminHttp.register(ctx.pluginId, route),
-      })
-      ctx.services.provide(UPGRADE_ROUTE_SERVICE, {
-        registerUpgrade: (route) => options.dispatchers.upgrades.register(ctx.pluginId, route),
-      })
-      if (options.tools) ctx.services.provide(TOOL_SERVICE, options.tools)
-      if (options.communicate) ctx.services.provide(COMMUNICATE_SERVICE, options.communicate)
-      if (options.attention) ctx.services.provide(ATTENTION_SERVICE, options.attention)
-      if (options.channels) ctx.services.provide(CHANNEL_SERVICE, options.channels)
-      if (options.i18n) ctx.services.provide(I18N_SERVICE, options.i18n)
+      if (options.channels) provideChannelService(ctx, options.channels)
+      if (options.i18n) provideI18nService(ctx, options.i18n)
     },
   }
 }
