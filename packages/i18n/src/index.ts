@@ -156,3 +156,5 @@ export function trPlugin(
     return `{{${name}}}`
   })
 }
+
+export * from './pluginContracts.js'

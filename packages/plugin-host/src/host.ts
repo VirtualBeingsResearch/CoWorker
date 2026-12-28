@@ -1,180 +1,56 @@
 import path from 'node:path'
-import { Context, type ForkScope } from '@cordisjs/core'
-import type { ChannelAdapter } from '@coworker/channels'
-import type { Tool } from '@coworker/core'
+import { Context, FiberState, UpdateSupersededError, type Fiber } from 'cordis'
 import { getLogger } from '@coworker/logging'
 import {
-  PROMPT_INSTRUCTIONS_EXTENSION_POINT,
   PluginHostError,
   validatePluginManifest,
-  type CommunicateDestinationProvider,
+  type ConfigApplyMode,
+  type ConfigApplyResult,
   type CoworkerPlugin,
   type Dispose,
-  type ExtensionPointToken,
-  type PluginChannelManagementProvider,
-  type PluginCoreServices,
+  type PluginConfigSchema,
+  type PluginConfigUpdateControls,
   type PluginHostContext,
   type PluginLifecycleState,
   type PluginLogger,
+  type PluginScopeHandle,
   type PluginServiceProvideOptions,
-  type PluginStatusError,
   type PluginStatusSnapshot,
+  type PluginTeardownReport,
   type ServiceToken,
 } from '@coworker/plugin-sdk'
 import { PluginEventBus } from './eventBus.js'
 import { ExtensionPointBus } from './extensionPoints.js'
-import { PluginHttpDispatcher } from './httpDispatcher.js'
-import { PluginUpgradeDispatcher } from './upgradeDispatcher.js'
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000
 const DEFAULT_EFFECT_TIMEOUT_MS = 5_000
 
-const DEFAULT_PUBLIC_RESERVED_PREFIXES = [
-  '/',
-  '/index.html',
-  '/admin',
-  '/favicon.png',
-  '/assets',
-  '/health',
-  '/status',
-  '/profile',
-  '/messages',
-  '/model_config',
-  '/switch_model',
-  '/backfill_tree',
-  '/backups',
-  '/sse',
-  '/logs',
-  '/v1',
-  '/api/admin',
-  '/api/migrate',
-  '/api/bootstrap',
-  '/api/chat',
-  '/api/debug',
-  '/api/mailbox',
-  '/api/attention',
-  '/api/communicate',
-  '/api/triggers',
-] as const
+const BOUND_SERVICE_MARKER = Symbol('coworker.plugin.boundService')
 
-const DEFAULT_ADMIN_RESERVED_PREFIXES = [
-  '/session',
-  '/bootstrap',
-  '/overview',
-  '/usage',
-  '/status',
-  '/channels',
-  '/config',
-  '/communication-token',
-  '/communication-tokens',
-  '/model',
-  '/restart',
-  '/pause',
-  '/resume',
-  '/memories',
-  '/memory',
-  '/alarms',
-  '/tasks',
-  '/bubbles',
-  '/sprites',
-  '/subconscious',
-  '/backups',
-  '/diagnostics',
-  '/audit',
-  '/persons',
-  '/content',
-  '/identity',
-  '/relay',
-  '/tunnel',
-  '/migrate',
-  '/plugins',
-] as const
-
-export interface PluginToolAdapter {
-  registerMany(tools: Iterable<Tool>): void
-  unregister(names: Iterable<string>): void
+interface BoundServiceRecord {
+  readonly [BOUND_SERVICE_MARKER]: true
+  readonly factory: (callerCtx: PluginHostContext) => unknown
 }
 
-export interface PluginCommunicateAdapter {
-  registerDestination(provider: CommunicateDestinationProvider): Dispose
+function isBoundServiceRecord(value: unknown): value is BoundServiceRecord {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    BOUND_SERVICE_MARKER in value &&
+    (value as BoundServiceRecord)[BOUND_SERVICE_MARKER] === true
+  )
 }
 
-export interface PluginChannelAdapter {
-  register(adapter: ChannelAdapter, management?: PluginChannelManagementProvider): void
-  startOne(name: string): Promise<void>
-  stopOne(name: string): Promise<void>
-  unregister(name: string): void
-  isStarted(): boolean
-}
-
-export interface PluginI18nAdapter {
-  register(
-    namespace: string,
-    dictionaries: { 'zh-CN': Record<string, string>; en: Record<string, string> },
-  ): Dispose
-  t(namespace: string, key: string, params?: Record<string, unknown>): string
-}
-
-export interface CoworkerPluginHostOptions {
-  readonly dataDir: string
-  readonly workspaceRoot: string
-  readonly core?: Partial<PluginCoreServices>
-  readonly tools?: PluginToolAdapter
-  readonly communicate?: PluginCommunicateAdapter
-  readonly channels?: PluginChannelAdapter
-  readonly i18n?: PluginI18nAdapter
-  readonly disabledPlugins?: readonly string[]
-  readonly pluginConfigs?: Readonly<Record<string, Record<string, unknown>>>
-  readonly onDisabledChange?: (disabledIds: string[]) => void | Promise<void>
-  readonly publicReservedPrefixes?: readonly string[]
-  readonly adminReservedPrefixes?: readonly string[]
-  readonly startupTimeoutMs?: number
-  readonly effectTimeoutMs?: number
-  readonly logger?: PluginLogger
-}
-
-interface CleanupEntry {
-  readonly label: string
-  readonly fn: Dispose
-}
-
-interface ServiceWatcher {
-  readonly id: number
-  readonly pluginId: string
-  readonly tokenId: string
-  readonly effect: (impl: unknown) => void | Dispose
-  disposeEffect?: Dispose | undefined
-}
-
-interface PluginRecord {
-  readonly id: string
-  readonly plugin: CoworkerPlugin
-  readonly parentId: string | null
-  readonly parentCordisCtx: Context
-  readonly children: Set<string>
-  readonly invalidManifest: boolean
-  state: PluginLifecycleState
-  error?: PluginStatusError | undefined
-  fork?: ForkScope | undefined
-  cordisCtx?: Context | undefined
-  subtreeCordisCtx?: Context | undefined
-  cleanups: CleanupEntry[]
-  pendingActivations: Array<Promise<void>>
-  providedGlobalServices: Set<string>
-  subtreeServices: Map<string, unknown>
-  configListeners: Set<(next: Record<string, unknown>) => void | Promise<void>>
-}
-
-function serviceCordisKey(tokenId: string): string {
+function serviceKey(tokenId: string): string {
   return `cw_svc:${tokenId}`
 }
 
-function defaultCoreServices(): PluginCoreServices {
-  return {
-    identityName: () => 'Coworker',
-    listActiveSpriteIds: () => [],
-    publicEndpoints: () => [],
-  }
+function shortcutKey(prop: string): string {
+  return `cw_shortcut:${prop}`
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 function createDefaultLogger(): PluginLogger {
@@ -189,45 +65,19 @@ function createDefaultLogger(): PluginLogger {
   return wrap(base)
 }
 
-function createFallbackI18n(): PluginI18nAdapter {
-  const store = new Map<string, { 'zh-CN': Record<string, string>; en: Record<string, string> }>()
-  return {
-    register(namespace, dictionaries) {
-      store.set(namespace, dictionaries)
-      return () => {
-        store.delete(namespace)
-      }
-    },
-    t(namespace, key, params = {}) {
-      const entry = store.get(namespace)
-      const template = entry?.['zh-CN'][key] ?? entry?.en[key] ?? key
-      return template.replace(/\{\{(\w+)\}\}/g, (_match, name: string) =>
-        Object.prototype.hasOwnProperty.call(params, name)
-          ? String(params[name] ?? '')
-          : `{{${name}}}`,
-      )
-    },
-  }
-}
-
 async function runBounded<T>(
-  fn: () => T | Promise<T>,
+  promise: Promise<T>,
   timeoutMs: number,
-  label: string,
-): Promise<T> {
+): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
   if (timeoutMs <= 0 || !Number.isFinite(timeoutMs)) {
-    return await fn()
+    return { timedOut: false, value: await promise }
   }
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
-      Promise.resolve().then(fn),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          reject(
-            new PluginHostError('timeout', `Plugin step "${label}" timed out after ${timeoutMs}ms`),
-          )
-        }, timeoutMs)
+      promise.then((value) => ({ timedOut: false as const, value })),
+      new Promise<{ timedOut: true }>((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), timeoutMs)
         timer.unref?.()
       }),
     ])
@@ -236,50 +86,143 @@ async function runBounded<T>(
   }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+function toStandardSchema(schema?: PluginConfigSchema<unknown>) {
+  if (!schema) return undefined
+  return {
+    '~standard': {
+      version: 1 as const,
+      vendor: 'coworker-plugin-host',
+      async validate(input: unknown) {
+        const result = await schema.validate(input)
+        return result.ok ? { value: result.value } : { issues: [{ message: result.reason }] }
+      },
+    },
+  }
+}
+
+interface SerialCleanupEntry {
+  readonly label: string
+  readonly fn: Dispose
+  done: boolean
+}
+
+/**
+ * Registers a single Cordis 4 effect that executes all child cleanups strictly
+ * serially in reverse (LIFO) order. Cordis 4 runs sibling effects concurrently;
+ * errors in any cleanup are logged and recorded without blocking remaining releases.
+ */
+function createSerialCleanupStack(
+  cordisCtx: Context,
+  logger: PluginLogger,
+  timeoutMs: number,
+  errorsOut: string[],
+) {
+  const entries: SerialCleanupEntry[] = []
+
+  cordisCtx.effect(
+    () => async () => {
+      for (let i = entries.length - 1; i >= 0; i -= 1) {
+        const entry = entries[i]!
+        if (entry.done) continue
+        entry.done = true
+        try {
+          const res = await runBounded(
+            Promise.resolve().then(() => entry.fn()),
+            timeoutMs,
+          )
+          if (res.timedOut) {
+            const msg = `Cleanup "${entry.label}" timed out after ${timeoutMs}ms`
+            errorsOut.push(msg)
+            logger.warn(msg)
+          }
+        } catch (error) {
+          const msg = `Cleanup "${entry.label}" failed: ${errorMessage(error)}`
+          errorsOut.push(msg)
+          logger.warn(msg, error)
+        }
+      }
+      entries.length = 0
+    },
+    'coworker:serial-lifo-stack',
+  )
+
+  return {
+    push(label: string, fn: Dispose): Dispose {
+      const entry: SerialCleanupEntry = { label, fn, done: false }
+      entries.push(entry)
+      return async () => {
+        if (entry.done) return
+        entry.done = true
+        await fn()
+      }
+    },
+  }
+}
+
+export interface CoworkerPluginHostOptions {
+  readonly dataDir: string
+  readonly workspaceRoot: string
+  readonly disabledPlugins?: readonly string[]
+  readonly pluginConfigs?: Readonly<Record<string, Record<string, unknown>>>
+  readonly onDisabledChange?: (disabledIds: string[]) => void | Promise<void>
+  readonly startupTimeoutMs?: number
+  readonly effectTimeoutMs?: number
+  readonly logger?: PluginLogger
+}
+
+interface PluginRecord {
+  readonly id: string
+  readonly plugin: CoworkerPlugin
+  readonly parentId: string | null
+  readonly parentCordisCtx: Context
+  readonly children: Set<string>
+  readonly invalidManifest: boolean
+  enabled: boolean
+  rejectedReason?: string
+  runtimeFailure?: string
+  failureSince?: string
+  fiber?: Fiber
+  desiredConfig: Record<string, unknown>
+  committedConfig?: Record<string, unknown>
+  configRevision: number
+  lastUpdateMode?: ConfigApplyMode
+  lastTeardown?: PluginTeardownReport
+  readonly activeScopes: Set<string>
+  readonly taskLabels: Map<number, string>
+  readonly cleanupErrors: string[]
+  inPlaceUpdateError?: string
+  markExecDead?: () => void
+  readonly updateHandlers: Set<
+    (
+      next: Record<string, unknown>,
+      prev: Record<string, unknown>,
+      controls: PluginConfigUpdateControls,
+    ) => void | Promise<void>
+  >
 }
 
 export class CoworkerPluginHost {
-  readonly publicHttp: PluginHttpDispatcher
-  readonly adminHttp: PluginHttpDispatcher
-  readonly upgrades: PluginUpgradeDispatcher
   readonly extensionPoints: ExtensionPointBus
   readonly events: PluginEventBus
 
-  private readonly cordis: Context
+  private readonly root = new Context()
   private readonly logger: PluginLogger
   private readonly dataDir: string
   private readonly workspaceRoot: string
-  private readonly core: PluginCoreServices
-  private readonly tools?: PluginToolAdapter
-  private readonly communicate?: PluginCommunicateAdapter
-  private readonly channels?: PluginChannelAdapter
-  private readonly i18n: PluginI18nAdapter
   private readonly onDisabledChange?: (disabledIds: string[]) => void | Promise<void>
   private readonly startupTimeoutMs: number
   private readonly effectTimeoutMs: number
 
   private readonly records = new Map<string, PluginRecord>()
   private readonly disabledIds: Set<string>
-  private readonly explicitlyEnabledIds = new Set<string>()
-  private readonly pluginConfigs = new Map<string, Record<string, unknown>>()
-  private readonly globalServices = new Map<string, { pluginId: string; value: unknown }>()
-  private readonly serviceWatchers = new Map<string, Set<ServiceWatcher>>()
-  private nextWatcherId = 1
+  private nextInstanceId = 1
   private started = false
-  private shuttingDown = false
   private operationChain: Promise<void> = Promise.resolve()
 
   constructor(options: CoworkerPluginHostOptions) {
     this.dataDir = options.dataDir
     this.workspaceRoot = options.workspaceRoot
     this.logger = options.logger ?? createDefaultLogger()
-    this.core = { ...defaultCoreServices(), ...options.core }
-    this.tools = options.tools
-    this.communicate = options.communicate
-    this.channels = options.channels
-    this.i18n = options.i18n ?? createFallbackI18n()
     this.onDisabledChange = options.onDisabledChange
     this.startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS
     this.effectTimeoutMs = options.effectTimeoutMs ?? DEFAULT_EFFECT_TIMEOUT_MS
@@ -287,40 +230,22 @@ export class CoworkerPluginHost {
     this.disabledIds = new Set(
       (options.disabledPlugins ?? []).map((id) => id.trim()).filter(Boolean),
     )
-    for (const [id, cfg] of Object.entries(options.pluginConfigs ?? {})) {
-      this.pluginConfigs.set(id, { ...cfg })
-    }
 
-    this.publicHttp = new PluginHttpDispatcher({
-      reservedPrefixes: options.publicReservedPrefixes ?? DEFAULT_PUBLIC_RESERVED_PREFIXES,
-    })
-    this.adminHttp = new PluginHttpDispatcher({
-      reservedPrefixes: options.adminReservedPrefixes ?? DEFAULT_ADMIN_RESERVED_PREFIXES,
-    })
-    this.upgrades = new PluginUpgradeDispatcher()
     this.extensionPoints = new ExtensionPointBus(this.logger.child('extensionPoints'))
-    this.extensionPoints.define('host', PROMPT_INSTRUCTIONS_EXTENSION_POINT)
     this.events = new PluginEventBus(this.logger.child('events'))
 
-    // Encapsulate Cordis completely and route all internal notices to @coworker/logging.
-    this.cordis = new Context()
     const cordisLog = this.logger.child('cordis')
-    this.cordis.on('internal/error', (err) => {
-      cordisLog.warn('Cordis internal error:', err)
+    this.root[Context.components].on('error', (fiber, error) => {
+      cordisLog.warn(`Fiber "${fiber.name}" error:`, error)
     })
-    this.cordis.on('internal/warning', (warn) => {
-      cordisLog.debug('Cordis internal warning:', warn)
-    })
-    this.cordis.on('internal/info', (info) => {
-      cordisLog.debug('Cordis internal info:', info)
-    })
+
+    // Seed initial desired configs passed at construction.
+    this.initialConfigs = options.pluginConfigs ?? {}
   }
 
-  /**
-   * Registers a top-level plugin with the host. Registered plugins are
-   * activated on `start()`, or via `enable(id)` when registered after start.
-   */
-  register(plugin: CoworkerPlugin): void {
+  private readonly initialConfigs: Readonly<Record<string, Record<string, unknown>>>
+
+  register<TConfig = Record<string, unknown>>(plugin: CoworkerPlugin<TConfig>): void {
     const manifestIssues = validatePluginManifest(plugin.manifest)
     const id =
       typeof plugin.manifest?.id === 'string' && plugin.manifest.id.trim()
@@ -331,92 +256,83 @@ export class CoworkerPluginHost {
       throw new PluginHostError('duplicate_plugin', `Plugin "${id}" is already registered`)
     }
 
+    const rawPlugin = plugin as unknown as CoworkerPlugin
+    const desired = this.initialConfigs[id] ?? rawPlugin.initialConfig ?? {}
+    const defaultEnabled = rawPlugin.manifest.defaultEnabled !== false
+    const enabled = defaultEnabled && !this.disabledIds.has(id)
+
+    if (!enabled && !this.disabledIds.has(id)) {
+      this.disabledIds.add(id)
+    }
+
     const record: PluginRecord = {
       id,
-      plugin,
+      plugin: rawPlugin,
       parentId: null,
-      parentCordisCtx: this.cordis,
+      parentCordisCtx: this.root,
       children: new Set(),
       invalidManifest: manifestIssues.length > 0,
-      state: 'registered',
-      cleanups: [],
-      pendingActivations: [],
-      providedGlobalServices: new Set(),
-      subtreeServices: new Map(),
-      configListeners: new Set(),
+      enabled,
+      desiredConfig: { ...desired },
+      configRevision: 0,
+      activeScopes: new Set(),
+      taskLabels: new Map(),
+      cleanupErrors: [],
+      updateHandlers: new Set(),
     }
 
     if (manifestIssues.length > 0) {
-      record.state = 'degraded'
-      record.error = {
-        message: `Invalid manifest: ${manifestIssues.join('; ')}`,
-        since: new Date().toISOString(),
-      }
+      record.enabled = false
+      record.rejectedReason = `Invalid manifest: ${manifestIssues.join('; ')}`
+      record.failureSince = new Date().toISOString()
       this.records.set(id, record)
-      this.logger.warn(`Plugin "${id}" rejected due to invalid manifest: ${record.error.message}`)
-      if (plugin.manifest?.critical) {
-        throw new PluginHostError('invalid_manifest', record.error.message)
+      this.logger.warn(`Plugin "${id}" rejected before apply(): ${record.rejectedReason}`)
+      if (rawPlugin.manifest?.critical) {
+        throw new PluginHostError('invalid_manifest', record.rejectedReason)
       }
       return
-    }
-
-    if (plugin.manifest.defaultEnabled === false && !this.disabledIds.has(id)) {
-      this.disabledIds.add(id)
     }
 
     this.records.set(id, record)
   }
 
-  /**
-   * Starts all registered top-level plugins in topological dependency order.
-   * Non-critical plugin failures are isolated into `degraded` state.
-   */
   async start(): Promise<void> {
     return this.serialized(async () => {
       if (this.started) return
-      this.shuttingDown = false
-      await this.cordis.start()
       this.started = true
 
-      this.detectAndMarkCycles()
+      this.warnOnPluginIdHardDependencies()
 
-      const ordered = this.topologicalOrder(
-        [...this.records.values()].filter((r) => r.parentId === null),
-      )
-      for (const record of ordered) {
-        if (record.state === 'degraded') continue
-        if (!this.isEnabled(record.id)) {
-          record.state = 'disabled'
-          continue
-        }
-        await this.tryActivateRecord(record)
+      const mounted: Array<{ record: PluginRecord; fiber: Fiber }> = []
+      for (const record of this.records.values()) {
+        if (record.parentId !== null || record.invalidManifest || !record.enabled) continue
+        mounted.push({ record, fiber: this.mountFiber(record) })
       }
-      await this.reconcileWaitingPlugins()
+
+      await Promise.all(mounted.map(({ record, fiber }) => this.settleStart(record, fiber)))
+      await this.awaitConvergence()
+
+      for (const { record } of mounted) {
+        if (record.plugin.manifest.critical && this.deriveState(record) === 'failed') {
+          throw new PluginHostError(
+            'critical_plugin_failed',
+            record.runtimeFailure ?? `Critical plugin "${record.id}" failed to start`,
+          )
+        }
+      }
     })
   }
 
-  /**
-   * Gracefully shuts down all active plugins (children and dependents first)
-   * with per-effect timeout protection, then stops the internal Cordis runtime.
-   */
   async shutdown(): Promise<void> {
     return this.serialized(async () => {
-      if (this.shuttingDown) return
-      this.shuttingDown = true
-      const activeTopOrder = this.topologicalOrder([...this.records.values()]).reverse()
-      for (const record of activeTopOrder) {
-        if (record.state === 'active' || record.state === 'starting') {
-          await this.teardownRecord(record, 'stopped')
-        } else if (record.state !== 'degraded' && record.state !== 'disabled') {
-          record.state = 'stopped'
-        }
+      if (!this.started) return
+      // Native Cordis 4 root fiber disposal exits all dependent consumers strictly before providers.
+      await runBounded(this.root.fiber.dispose(), this.effectTimeoutMs)
+      for (const record of this.records.values()) {
+        record.fiber = undefined
+        record.activeScopes.clear()
       }
       this.started = false
-      await runBounded(() => this.cordis.stop(), this.effectTimeoutMs, 'cordis.stop').catch(
-        (err) => {
-          this.logger.warn('Cordis stop timed out or failed:', err)
-        },
-      )
     })
   }
 
@@ -424,88 +340,13 @@ export class CoworkerPluginHost {
     return this.records.has(pluginId)
   }
 
+  /**
+   * Read-only lookup on the root realm (respects service tokens without a global token map).
+   */
   getService<T>(token: ServiceToken<T>): T | undefined {
-    return this.globalServices.get(token.id)?.value as T | undefined
-  }
-
-  /**
-   * Resolves all active `prompt.instructions` contributions in deterministic
-   * priority/id order so system-prompt prefixes stay cache-stable. Faulty
-   * contributors are isolated and logged rather than aborting prompt assembly.
-   */
-  resolvePromptInstructions(): string[] {
-    const contributions = [...this.extensionPoints.list(PROMPT_INSTRUCTIONS_EXTENSION_POINT)]
-    contributions.sort((a, b) => {
-      const priorityDiff = (b.priority ?? 0) - (a.priority ?? 0)
-      if (priorityDiff !== 0) return priorityDiff
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
-    })
-
-    const resolved: string[] = []
-    for (const contribution of contributions) {
-      try {
-        const raw = contribution.resolve()
-        if (typeof raw === 'string') {
-          const trimmed = raw.trim()
-          if (trimmed) resolved.push(trimmed)
-        } else if (Array.isArray(raw)) {
-          for (const item of raw) {
-            if (typeof item === 'string') {
-              const trimmed = item.trim()
-              if (trimmed) resolved.push(trimmed)
-            }
-          }
-        }
-      } catch (error) {
-        this.logger.warn(`Prompt instruction contributor "${contribution.id}" failed:`, error)
-      }
-    }
-    return resolved
-  }
-
-  /**
-   * Returns all nested children and transitive hard dependents that will be
-   * stopped if `pluginId` is disabled, ordered in reverse teardown order.
-   */
-  previewDisable(pluginId: string): string[] {
-    const target = this.records.get(pluginId)
-    if (!target) return []
-    const affected = new Set<string>()
-    const queue: string[] = [pluginId]
-    while (queue.length > 0) {
-      const currentId = queue.shift()!
-      const current = this.records.get(currentId)
-      if (!current) continue
-
-      for (const childId of current.children) {
-        if (!affected.has(childId) && childId !== pluginId) {
-          affected.add(childId)
-          queue.push(childId)
-        }
-      }
-
-      const provided = new Set<string>([
-        ...current.providedGlobalServices,
-        ...(current.plugin.manifest.providesServices ?? []),
-      ])
-
-      for (const candidate of this.records.values()) {
-        if (candidate.id === pluginId || affected.has(candidate.id)) continue
-        const reqs = candidate.plugin.manifest.requires ?? []
-        const dependsOnCurrent = reqs.some((req) => req === currentId || provided.has(req))
-        if (dependsOnCurrent) {
-          affected.add(candidate.id)
-          queue.push(candidate.id)
-        }
-      }
-    }
-
-    const affectedRecords = [...affected]
-      .map((id) => this.records.get(id))
-      .filter((r): r is PluginRecord => Boolean(r))
-    return this.topologicalOrder(affectedRecords)
-      .reverse()
-      .map((r) => r.id)
+    const raw = this.root.get(serviceKey(token.id))
+    if (raw === undefined || isBoundServiceRecord(raw)) return undefined
+    return raw as T
   }
 
   async enable(pluginId: string): Promise<PluginStatusSnapshot> {
@@ -517,42 +358,24 @@ export class CoworkerPluginHost {
       if (record.invalidManifest) {
         throw new PluginHostError(
           'invalid_manifest',
-          record.error?.message ?? `Plugin "${pluginId}" has an invalid manifest`,
+          record.rejectedReason ?? `Plugin "${pluginId}" has an invalid manifest`,
         )
       }
-      this.explicitlyEnabledIds.add(pluginId)
-      const wasDisabled = this.disabledIds.delete(pluginId)
-      if (wasDisabled) {
+      record.enabled = true
+      if (this.disabledIds.delete(pluginId)) {
         await this.persistDisabled()
       }
-      record.error = undefined
+      record.runtimeFailure = undefined
+      record.failureSince = undefined
 
-      // Re-check cycles before activating.
-      const cycle = this.findCycleFor(pluginId)
-      if (cycle) {
-        record.state = 'degraded'
-        record.error = {
-          message: `Circular plugin dependency detected: ${cycle.join(' -> ')}`,
-          since: new Date().toISOString(),
-        }
-        return this.snapshotOf(record)
-      }
-
-      if (record.parentId) {
-        const parent = this.records.get(record.parentId)
-        if (!parent || parent.state !== 'active') {
-          record.state = 'waiting_deps'
-          return this.snapshotOf(record)
+      if (this.started) {
+        if (!record.fiber || record.fiber.isDisposed || record.fiber.state === FiberState.FAILED) {
+          if (record.fiber) await this.disposeFiberBounded(record)
+          const fiber = this.mountFiber(record)
+          await this.settleStart(record, fiber)
+          await this.awaitConvergence()
         }
       }
-
-      if (!this.started) {
-        record.state = 'registered'
-        return this.snapshotOf(record)
-      }
-
-      await this.tryActivateRecord(record)
-      await this.reconcileWaitingPlugins()
       return this.snapshotOf(record)
     })
   }
@@ -563,18 +386,14 @@ export class CoworkerPluginHost {
       if (!record) {
         throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
       }
-      this.explicitlyEnabledIds.delete(pluginId)
+      record.enabled = false
       if (!this.disabledIds.has(pluginId)) {
         this.disabledIds.add(pluginId)
         await this.persistDisabled()
       }
-
-      await this.cascadeStopDependents(pluginId)
-      if (record.state === 'active' || record.state === 'starting') {
-        await this.teardownRecord(record, 'disabled')
-      } else {
-        record.state = 'disabled'
-        record.error = undefined
+      if (record.fiber) {
+        await this.disposeFiberBounded(record)
+        await this.awaitConvergence()
       }
       return this.snapshotOf(record)
     })
@@ -589,52 +408,142 @@ export class CoworkerPluginHost {
       if (record.invalidManifest) {
         throw new PluginHostError(
           'invalid_manifest',
-          record.error?.message ?? `Plugin "${pluginId}" has an invalid manifest`,
+          record.rejectedReason ?? `Plugin "${pluginId}" has an invalid manifest`,
         )
       }
-      await this.cascadeStopDependents(pluginId)
-      if (record.state === 'active' || record.state === 'starting') {
-        await this.teardownRecord(record, 'registered')
-      }
-      record.error = undefined
-
-      if (!this.isEnabled(pluginId)) {
-        record.state = 'disabled'
+      if (!record.enabled || !this.started) {
         return this.snapshotOf(record)
       }
-      const cycle = this.findCycleFor(pluginId)
-      if (cycle) {
-        record.state = 'degraded'
-        record.error = {
-          message: `Circular plugin dependency detected: ${cycle.join(' -> ')}`,
-          since: new Date().toISOString(),
-        }
-        return this.snapshotOf(record)
+      if (record.fiber && !record.fiber.isDisposed) {
+        record.fiber.restart()
+        await this.settleStart(record, record.fiber)
+      } else {
+        const fiber = this.mountFiber(record)
+        await this.settleStart(record, fiber)
       }
-      if (!this.started) {
-        record.state = 'registered'
-        return this.snapshotOf(record)
-      }
-      await this.tryActivateRecord(record)
-      await this.reconcileWaitingPlugins()
+      await this.awaitConvergence()
       return this.snapshotOf(record)
     })
   }
 
-  async updatePluginConfig(pluginId: string, nextConfig: Record<string, unknown>): Promise<void> {
-    return this.serialized(async () => {
-      const copy = { ...nextConfig }
-      this.pluginConfigs.set(pluginId, copy)
-      const record = this.records.get(pluginId)
-      if (!record || record.state !== 'active') return
-      for (const listener of [...record.configListeners]) {
-        try {
-          await listener({ ...copy })
-        } catch (error) {
-          this.logger.warn(`Config listener for plugin "${pluginId}" failed:`, error)
+  async updateConfig(
+    pluginId: string,
+    nextConfig: Record<string, unknown>,
+  ): Promise<ConfigApplyResult> {
+    const record = this.records.get(pluginId)
+    if (!record) {
+      throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
+    }
+
+    if (!record.enabled || !record.fiber || !record.fiber.isReady) {
+      if (record.plugin.configSchema) {
+        const checked = await record.plugin.configSchema.validate(nextConfig)
+        if (!checked.ok) {
+          return {
+            accepted: false,
+            applied: false,
+            revision: record.configRevision,
+            status: 'validation_failed',
+            reason: checked.reason,
+          }
         }
       }
-    })
+      const revision = ++record.configRevision
+      record.desiredConfig = { ...nextConfig }
+      return {
+        accepted: true,
+        applied: false,
+        revision,
+        status: 'pending_enable',
+      }
+    }
+
+    const revision = ++record.configRevision
+    record.lastUpdateMode = undefined
+    record.inPlaceUpdateError = undefined
+    try {
+      await record.fiber.update({ ...nextConfig })
+    } catch (error) {
+      if (UpdateSupersededError.is(error)) {
+        return { accepted: true, applied: false, revision, status: 'superseded' }
+      }
+      const isValidation =
+        record.plugin.configSchema !== undefined && record.lastUpdateMode === undefined
+      return {
+        accepted: !isValidation,
+        applied: false,
+        revision,
+        ...(record.lastUpdateMode ? { mode: record.lastUpdateMode } : {}),
+        status: isValidation ? 'validation_failed' : 'apply_failed',
+        reason: errorMessage(error),
+      }
+    }
+
+    const settled = await record.fiber.settle()
+    if (record.inPlaceUpdateError !== undefined) {
+      return {
+        accepted: true,
+        applied: false,
+        revision,
+        mode: 'in_place',
+        status: 'apply_failed',
+        reason: record.inPlaceUpdateError,
+      }
+    }
+    record.desiredConfig = { ...nextConfig }
+    if (settled.state === FiberState.FAILED) {
+      record.runtimeFailure = errorMessage(settled.reason)
+      record.failureSince = new Date().toISOString()
+      return {
+        accepted: true,
+        applied: false,
+        revision,
+        mode: record.lastUpdateMode ?? 'restart',
+        status: 'apply_failed',
+        reason: record.runtimeFailure,
+      }
+    }
+
+    await this.awaitConvergence()
+    return {
+      accepted: true,
+      applied: true,
+      revision,
+      mode: record.lastUpdateMode ?? 'in_place',
+      status: 'applied_now',
+    }
+  }
+
+  /**
+   * Read-only preview of transitive hard dependents and nested children that
+   * will stop when `pluginId` is disabled. Never drives runtime teardown.
+   */
+  previewDisable(pluginId: string): string[] {
+    const target = this.records.get(pluginId)
+    if (!target) return []
+    const affected = new Set<string>()
+    const queue: string[] = [pluginId]
+    while (queue.length > 0) {
+      const currentId = queue.shift()!
+      const current = this.records.get(currentId)
+      if (!current) continue
+      for (const childId of current.children) {
+        if (!affected.has(childId) && childId !== pluginId) {
+          affected.add(childId)
+          queue.push(childId)
+        }
+      }
+      const provided = new Set<string>(current.plugin.manifest.providesServices ?? [])
+      for (const candidate of this.records.values()) {
+        if (candidate.id === pluginId || affected.has(candidate.id)) continue
+        const reqs = candidate.plugin.manifest.requires ?? []
+        if (reqs.some((req) => provided.has(req))) {
+          affected.add(candidate.id)
+          queue.push(candidate.id)
+        }
+      }
+    }
+    return [...affected].sort()
   }
 
   listSecretConfigDescriptors(): Array<{ pluginId: string; relPath: string }> {
@@ -664,35 +573,39 @@ export class CoworkerPluginHost {
       .map((record) => this.snapshotOf(record))
   }
 
-  private snapshotOf(record: PluginRecord): PluginStatusSnapshot {
-    const manifest = record.plugin.manifest
-    return {
-      id: record.id,
-      version: manifest.version,
-      trustTier: manifest.trustTier,
-      displayName: manifest.displayName,
-      ...(manifest.description ? { description: manifest.description } : {}),
-      state: record.state,
-      enabled: this.isEnabled(record.id),
-      critical: Boolean(manifest.critical),
-      parentId: record.parentId,
-      children: [...record.children].sort(),
-      requires: [...(manifest.requires ?? [])],
-      optionalRequires: [...(manifest.optionalRequires ?? [])],
-      cascadeDependents: this.previewDisable(record.id),
-      providesServices: [...(manifest.providesServices ?? [])],
-      definesExtensionPoints: [...(manifest.definesExtensionPoints ?? [])],
-      ...(record.error ? { error: record.error } : {}),
+  getLastTeardownReport(pluginId: string): PluginTeardownReport | undefined {
+    return this.records.get(pluginId)?.lastTeardown
+  }
+
+  /**
+   * Checks whether any plugin's `requires` lists a registered plugin ID instead
+   * of a service capability token ID.
+   */
+  diagnoseDependencyDeclarations(): Array<{ pluginId: string; invalidRequires: string[] }> {
+    const providedServices = new Set<string>()
+    for (const record of this.records.values()) {
+      for (const svc of record.plugin.manifest.providesServices ?? []) {
+        providedServices.add(svc)
+      }
     }
+    const issues: Array<{ pluginId: string; invalidRequires: string[] }> = []
+    for (const record of this.records.values()) {
+      const bad = (record.plugin.manifest.requires ?? []).filter(
+        (req) => this.records.has(req) && !providedServices.has(req),
+      )
+      if (bad.length > 0) {
+        issues.push({ pluginId: record.id, invalidRequires: bad })
+      }
+    }
+    return issues
   }
 
-  private isEnabled(pluginId: string): boolean {
-    return !this.disabledIds.has(pluginId)
-  }
-
-  private async persistDisabled(): Promise<void> {
-    if (!this.onDisabledChange) return
-    await this.onDisabledChange([...this.disabledIds].sort())
+  private warnOnPluginIdHardDependencies(): void {
+    for (const issue of this.diagnoseDependencyDeclarations()) {
+      this.logger.warn(
+        `Plugin "${issue.pluginId}" declares plugin ID(s) in manifest.requires (${issue.invalidRequires.join(', ')}); SDK v2 requires service capability token IDs.`,
+      )
+    }
   }
 
   private serialized<T>(task: () => Promise<T>): Promise<T> {
@@ -704,227 +617,196 @@ export class CoworkerPluginHost {
     return next
   }
 
-  private isRequirementSatisfied(record: PluginRecord, req: string): boolean {
-    const targetPlugin = this.records.get(req)
-    if (targetPlugin) {
-      return targetPlugin.state === 'active'
-    }
-    if (this.globalServices.has(req)) return true
-    return this.resolveSubtreeService(record, req) !== undefined
+  private async persistDisabled(): Promise<void> {
+    if (!this.onDisabledChange) return
+    await this.onDisabledChange([...this.disabledIds].sort())
   }
 
-  private areAllRequirementsSatisfied(record: PluginRecord): boolean {
-    if (record.parentId) {
-      const parent = this.records.get(record.parentId)
-      if (!parent || parent.state !== 'active') return false
-    }
-    const reqs = record.plugin.manifest.requires ?? []
-    return reqs.every((req) => this.isRequirementSatisfied(record, req))
-  }
+  private mountFiber(record: PluginRecord): Fiber {
+    record.runtimeFailure = undefined
+    record.failureSince = undefined
+    const deps = (record.plugin.manifest.requires ?? []).map(serviceKey)
 
-  private resolveSubtreeService(record: PluginRecord, tokenId: string): unknown {
-    let cursor: PluginRecord | undefined = record
-    while (cursor) {
-      if (cursor.subtreeServices.has(tokenId)) {
-        return cursor.subtreeServices.get(tokenId)
-      }
-      cursor = cursor.parentId ? this.records.get(cursor.parentId) : undefined
-    }
-    return undefined
-  }
-
-  private async tryActivateRecord(record: PluginRecord): Promise<void> {
-    if (record.state === 'active' || record.state === 'starting') return
-    if (!this.isEnabled(record.id)) {
-      record.state = 'disabled'
-      return
-    }
-    if (!this.areAllRequirementsSatisfied(record)) {
-      record.state = 'waiting_deps'
-      return
-    }
-
-    record.state = 'starting'
-    record.error = undefined
-    record.cleanups = []
-    record.pendingActivations = []
-    record.providedGlobalServices.clear()
-    record.subtreeServices.clear()
-    record.configListeners.clear()
-
-    let capturedCordisCtx: Context | undefined
-    const fork = record.parentCordisCtx.plugin({
-      name: record.id,
-      reusable: true,
-      apply(ctx) {
-        capturedCordisCtx = ctx
-      },
-    })
-    record.fork = fork
-    record.cordisCtx = capturedCordisCtx ?? record.parentCordisCtx
-    record.subtreeCordisCtx = record.cordisCtx
-
-    const hostCtx = this.createPluginContext(record)
-
-    try {
-      await runBounded(
-        async () => {
-          await record.plugin.apply(hostCtx)
-          if (record.pendingActivations.length > 0) {
-            await Promise.all(record.pendingActivations.splice(0))
-          }
-        },
-        this.startupTimeoutMs,
-        `${record.id}:apply`,
-      )
-      record.state = 'active'
-      this.logger.info(`Plugin activated: ${record.id}@${record.plugin.manifest.version}`)
-    } catch (error) {
-      record.pendingActivations.splice(0)
-      const message = errorMessage(error)
-      this.logger.error(`Plugin "${record.id}" failed to start: ${message}`, error)
-      await this.teardownRecord(record, 'degraded')
-      record.error = { message, since: new Date().toISOString() }
-      if (record.plugin.manifest.critical) {
-        throw error
-      }
-    }
-  }
-
-  private async reconcileWaitingPlugins(): Promise<void> {
-    let progressed = true
-    while (progressed) {
-      progressed = false
-      const waiting = this.topologicalOrder(
-        [...this.records.values()].filter(
-          (r) => r.state === 'waiting_deps' || (r.state === 'registered' && this.isEnabled(r.id)),
+    const fiber = record.parentCordisCtx.use(
+      {
+        name: record.id,
+        inject: deps,
+        Config: toStandardSchema(
+          record.plugin.configSchema as PluginConfigSchema<unknown> | undefined,
         ),
-      )
-      for (const record of waiting) {
-        if (!this.isEnabled(record.id)) {
-          record.state = 'disabled'
-          continue
-        }
-        if (!this.areAllRequirementsSatisfied(record)) {
-          record.state = 'waiting_deps'
-          continue
-        }
-        await this.tryActivateRecord(record)
-        if (record.state === 'active') {
-          progressed = true
-        }
-      }
-    }
+        apply: async (cordisCtx: Context, validatedConfig: Record<string, unknown>) => {
+          const instanceId = this.nextInstanceId++
+          record.cleanupErrors.length = 0
+          record.updateHandlers.clear()
+          record.activeScopes.clear()
+          record.taskLabels.clear()
+
+          const stack = createSerialCleanupStack(
+            cordisCtx,
+            this.logger.child(record.id),
+            this.effectTimeoutMs,
+            record.cleanupErrors,
+          )
+          const liveConfigBox = { value: { ...(validatedConfig ?? record.desiredConfig) } }
+          const taskCounter = { value: 1 }
+          const localShortcuts = Object.create(null) as Record<string, string>
+
+          const pluginCtx = this.createPluginContext(
+            record,
+            cordisCtx,
+            instanceId,
+            stack,
+            taskCounter,
+            liveConfigBox,
+            localShortcuts,
+            false,
+          )
+
+          cordisCtx.fiber.on(
+            'update',
+            async (nextCfg: Record<string, unknown>, restart: () => Promise<void> | void) => {
+              const prev = { ...liveConfigBox.value }
+              let requestedRestart = false
+              const abort = new AbortController()
+              const controls: PluginConfigUpdateControls = {
+                signal: abort.signal,
+                requestRestart: () => {
+                  requestedRestart = true
+                  record.lastUpdateMode = 'restart'
+                },
+              }
+              record.lastUpdateMode = 'in_place'
+              record.inPlaceUpdateError = undefined
+              try {
+                for (const handler of [...record.updateHandlers]) {
+                  await handler({ ...nextCfg }, prev, controls)
+                }
+              } catch (error) {
+                if (!requestedRestart) {
+                  // Keep running Fiber alive on rejected in-place update without advancing liveConfigBox.
+                  record.inPlaceUpdateError = errorMessage(error)
+                  return
+                }
+                throw error
+              }
+              if (requestedRestart) {
+                await restart()
+              } else {
+                liveConfigBox.value = { ...nextCfg }
+                record.committedConfig = { ...nextCfg }
+              }
+            },
+          )
+
+          const cleanup = await record.plugin.apply(pluginCtx)
+          if (typeof cleanup === 'function') {
+            stack.push('apply:return', cleanup)
+          }
+          record.committedConfig = { ...liveConfigBox.value }
+          this.logger.info(`Plugin activated: ${record.id}@${record.plugin.manifest.version}`)
+        },
+      },
+      { ...record.desiredConfig },
+    )
+
+    record.fiber = fiber
+    return fiber
   }
 
-  private async cascadeStopDependents(pluginId: string): Promise<void> {
-    const dependents = this.previewDisable(pluginId)
-    for (const depId of dependents) {
-      const dep = this.records.get(depId)
-      if (!dep) continue
-      const isNestedUnderStopped = this.isDescendantOf(dep, pluginId)
-      if (dep.state === 'active' || dep.state === 'starting') {
-        await this.teardownRecord(dep, isNestedUnderStopped ? 'stopped' : 'waiting_deps')
-      } else if (!isNestedUnderStopped && this.isEnabled(dep.id) && dep.state !== 'degraded') {
-        dep.state = 'waiting_deps'
-      }
-      if (isNestedUnderStopped) {
-        this.detachNestedRecord(dep)
-      }
-    }
-  }
-
-  private isDescendantOf(record: PluginRecord, ancestorId: string): boolean {
-    let parentId = record.parentId
-    while (parentId) {
-      if (parentId === ancestorId) return true
-      parentId = this.records.get(parentId)?.parentId ?? null
-    }
-    return false
-  }
-
-  private detachNestedRecord(record: PluginRecord): void {
-    if (record.parentId) {
-      this.records.get(record.parentId)?.children.delete(record.id)
-    }
-    this.records.delete(record.id)
-  }
-
-  private async teardownRecord(
+  private createPluginContext(
     record: PluginRecord,
-    targetState: PluginLifecycleState,
-  ): Promise<void> {
-    record.state = 'stopping'
+    cordisCtx: Context,
+    instanceId: number,
+    stack: ReturnType<typeof createSerialCleanupStack>,
+    taskCounter: { value: number },
+    liveConfigBox: { value: Record<string, unknown> },
+    shortcutMap: Record<string, string>,
+    isIsolatedScope: boolean,
+    scopeName?: string,
+    isAliveOverride?: () => boolean,
+  ): PluginHostContext {
+    // Per-execution liveness flag ensures stale Context references stay permanently dead
+    // after fiber.restart() OR startup timeout while an un-abortable apply() is still settling.
+    let execAlive = true
+    const killExec = () => {
+      execAlive = false
+    }
+    if (!scopeName) {
+      record.markExecDead = killExec
+    }
+    stack.push(`exec-alive#${instanceId}`, killExec)
 
-    // Detach any remaining active nested children first (LIFO).
-    for (const childId of [...record.children].reverse()) {
-      const child = this.records.get(childId)
-      if (!child) continue
-      if (child.state === 'active' || child.state === 'starting') {
-        await this.teardownRecord(child, 'stopped')
+    const isLive = (): boolean =>
+      execAlive && cordisCtx.fiber.isLive && (isAliveOverride ? isAliveOverride() : true)
+
+    const assertLive = (operation: string): void => {
+      if (!isLive()) {
+        throw new PluginHostError(
+          'inactive_context',
+          `Cannot call "${operation}" on inactive context "${record.id}#${instanceId}"`,
+        )
       }
-      this.detachNestedRecord(child)
     }
 
-    const cleanups = record.cleanups.splice(0).reverse()
-    for (const entry of cleanups) {
-      try {
-        await runBounded(() => entry.fn(), this.effectTimeoutMs, `${record.id}:${entry.label}`)
-      } catch (error) {
-        this.logger.warn(`Cleanup "${entry.label}" for plugin "${record.id}" failed:`, error)
-      }
-    }
-
-    // Ensure every global and subtree service owned by this plugin is removed
-    // even if a custom cleanup threw.
-    for (const serviceId of [...record.providedGlobalServices]) {
-      this.removeGlobalService(record, serviceId)
-    }
-    for (const serviceId of [...record.subtreeServices.keys()]) {
-      this.removeSubtreeService(record, serviceId)
-    }
-    record.configListeners.clear()
-
-    if (record.fork) {
-      try {
-        record.fork.dispose()
-      } catch (error) {
-        this.logger.warn(`Cordis fork dispose for plugin "${record.id}" failed:`, error)
-      }
-      record.fork = undefined
-    }
-    record.cordisCtx = undefined
-    record.subtreeCordisCtx = undefined
-    record.state = targetState
-  }
-
-  private createPluginContext(record: PluginRecord): PluginHostContext {
-    const pluginLogger = this.logger.child(record.id)
-
-    const track = (label: string, fn: Dispose): Dispose => {
-      let called = false
-      const wrapped: Dispose = async () => {
-        if (called) return
-        called = true
-        const idx = record.cleanups.findIndex((item) => item.fn === wrapped)
-        if (idx >= 0) record.cleanups.splice(idx, 1)
-        await fn()
-      }
-      record.cleanups.push({ label, fn: wrapped })
-      return wrapped
-    }
-
+    const pluginLogger = this.logger.child(scopeName ? `${record.id}:${scopeName}` : record.id)
     const pluginDataDir = path.join(
       this.dataDir,
       'plugins',
       record.id.replace(/[^a-zA-Z0-9._-]/g, '_'),
     )
 
-    return {
-      pluginId: record.id,
+    const registerShortcut = (prop: string, tokenId: string): Dispose => {
+      const existingLocal = Object.prototype.hasOwnProperty.call(shortcutMap, prop)
+        ? shortcutMap[prop]
+        : undefined
+      if (existingLocal && existingLocal !== tokenId) {
+        throw new PluginHostError(
+          'duplicate_shortcut',
+          `Shortcut "${prop}" is already bound to "${existingLocal}" in this scope`,
+        )
+      }
+
+      if (isIsolatedScope) {
+        shortcutMap[prop] = tokenId
+        return stack.push(`shortcut:local:${prop}`, () => {
+          if (shortcutMap[prop] === tokenId) {
+            delete shortcutMap[prop]
+          }
+        })
+      }
+
+      const key = shortcutKey(prop)
+      const existingRealm = cordisCtx.get(key) as string | undefined
+      if (existingRealm !== undefined) {
+        if (existingRealm !== tokenId) {
+          throw new PluginHostError(
+            'duplicate_shortcut',
+            `Shortcut "${prop}" is already bound to "${existingRealm}" in this realm`,
+          )
+        }
+        return () => undefined
+      }
+      const release = cordisCtx.provide(key as never, tokenId as never)
+      return stack.push(`shortcut:realm:${prop}`, () => release())
+    }
+
+    const resolveService = <T>(token: ServiceToken<T>): T | undefined => {
+      const raw = cordisCtx.get(serviceKey(token.id))
+      if (raw === undefined) return undefined
+      if (isBoundServiceRecord(raw)) {
+        return raw.factory(proxiedCtx) as T
+      }
+      return raw as T
+    }
+
+    const baseCtx: PluginHostContext = {
+      pluginId: scopeName ? `${record.id}:${scopeName}` : record.id,
+      instanceId,
       dataDir: pluginDataDir,
       workspaceRoot: this.workspaceRoot,
       logger: pluginLogger,
+      signal: cordisCtx.fiber.signal,
+      isLive,
 
       services: {
         provide: <T>(
@@ -932,297 +814,271 @@ export class CoworkerPluginHost {
           implementation: T,
           options?: PluginServiceProvideOptions,
         ): Dispose => {
-          const scope = options?.scope ?? 'global'
-          const cordisKey = serviceCordisKey(token.id)
-          if (scope === 'subtree') {
-            if (record.subtreeServices.has(token.id)) {
-              throw new PluginHostError(
-                'duplicate_service',
-                `Subtree service "${token.id}" is already provided by "${record.id}"`,
-              )
-            }
-            record.subtreeServices.set(token.id, implementation)
-            const isolated = (record.subtreeCordisCtx ?? this.cordis).isolate(cordisKey)
-            record.subtreeCordisCtx = isolated
-            const cordisDispose = isolated.set(cordisKey, implementation)
-            this.notifySubtreeServiceAvailable(record, token.id, implementation)
-            return track(`service:subtree:${token.id}`, () => {
-              cordisDispose()
-              this.removeSubtreeService(record, token.id)
-            })
+          assertLive('services.provide')
+          const release = cordisCtx.provide(serviceKey(token.id) as never, implementation as never)
+          const releaseShortcut = options?.shortcut
+            ? registerShortcut(options.shortcut, token.id)
+            : undefined
+          return async () => {
+            if (releaseShortcut) await releaseShortcut()
+            await release()
           }
-
-          const existing = this.globalServices.get(token.id)
-          if (existing) {
-            throw new PluginHostError(
-              'duplicate_service',
-              `Global service "${token.id}" is already provided by "${existing.pluginId}"`,
-            )
-          }
-          this.globalServices.set(token.id, { pluginId: record.id, value: implementation })
-          record.providedGlobalServices.add(token.id)
-          const cordisDispose = (record.cordisCtx ?? this.cordis).set(cordisKey, implementation)
-          this.notifyServiceAvailable(token.id, implementation)
-          return track(`service:global:${token.id}`, () => {
-            cordisDispose()
-            this.removeGlobalService(record, token.id)
-          })
         },
 
+        provideBound: <T>(
+          token: ServiceToken<T>,
+          factory: (callerCtx: PluginHostContext) => T,
+          options?: PluginServiceProvideOptions,
+        ): Dispose => {
+          assertLive('services.provideBound')
+          const boundRecord: BoundServiceRecord = {
+            [BOUND_SERVICE_MARKER]: true,
+            factory: factory as (callerCtx: PluginHostContext) => unknown,
+          }
+          // Stored directly inside Cordis 4's isolation realm (zero host-global Token Map!).
+          const release = cordisCtx.provide(serviceKey(token.id) as never, boundRecord as never)
+          const releaseShortcut = options?.shortcut
+            ? registerShortcut(options.shortcut, token.id)
+            : undefined
+          return async () => {
+            if (releaseShortcut) await releaseShortcut()
+            await release()
+          }
+        },
+
+        get: resolveService,
+        optional: resolveService,
+
         use: <T>(token: ServiceToken<T>): T => {
-          const value = this.lookupService<T>(record, token)
-          if (value === undefined) {
+          const val = resolveService(token)
+          if (val === undefined) {
             throw new PluginHostError(
               'missing_service',
               `Plugin "${record.id}" requested unavailable service "${token.id}"`,
             )
           }
-          return value
+          return val
         },
 
-        optional: <T>(token: ServiceToken<T>): T | undefined => {
-          return this.lookupService<T>(record, token)
+        require: <T>(token: ServiceToken<T>): T => {
+          const val = resolveService(token)
+          if (val === undefined) {
+            throw new PluginHostError(
+              'missing_service',
+              `Plugin "${record.id}" requested unavailable service "${token.id}"`,
+            )
+          }
+          return val
         },
 
-        whenAvailable: <T>(
-          token: ServiceToken<T>,
-          effect: (impl: T) => void | Dispose,
-        ): Dispose => {
-          const watcher: ServiceWatcher = {
-            id: this.nextWatcherId++,
-            pluginId: record.id,
-            tokenId: token.id,
-            effect: effect as (impl: unknown) => void | Dispose,
-          }
-          const set = this.serviceWatchers.get(token.id) ?? new Set()
-          set.add(watcher)
-          this.serviceWatchers.set(token.id, set)
-
-          const current = this.lookupService<T>(record, token)
-          if (current !== undefined) {
-            this.invokeWatcher(watcher, current)
-          }
-
-          return track(`service:watch:${token.id}`, async () => {
-            this.serviceWatchers.get(token.id)?.delete(watcher)
-            if (watcher.disposeEffect) {
-              const fn = watcher.disposeEffect
-              watcher.disposeEffect = undefined
-              await fn()
+        inject: (deps, setup) => {
+          assertLive('services.inject')
+          const depKeys = deps.map((d) => serviceKey(d.id))
+          const childFiber = cordisCtx.inject(depKeys, (subCtx) => {
+            const subErrors: string[] = []
+            const subStack = createSerialCleanupStack(
+              subCtx,
+              pluginLogger,
+              this.effectTimeoutMs,
+              subErrors,
+            )
+            const subShortcuts = Object.create(shortcutMap) as Record<string, string>
+            const subPluginCtx = this.createPluginContext(
+              record,
+              subCtx,
+              this.nextInstanceId++,
+              subStack,
+              taskCounter,
+              liveConfigBox,
+              subShortcuts,
+              isIsolatedScope,
+              scopeName,
+            )
+            const res = setup(subPluginCtx)
+            if (typeof res === 'function') {
+              subStack.push('inject:return', res)
+            } else if (res && typeof (res as Promise<void | Dispose>).then === 'function') {
+              return (res as Promise<void | Dispose>).then((cleanup) => {
+                if (typeof cleanup === 'function') subStack.push('inject:async-return', cleanup)
+              })
             }
           })
+          return () => childFiber.dispose()
         },
       },
 
       extensionPoints: {
-        define: <T>(token: ExtensionPointToken<T>): Dispose => {
-          const dispose = this.extensionPoints.define(record.id, token)
-          return track(`ext:define:${token.id}`, dispose)
+        define: (token, options) => {
+          assertLive('extensionPoints.define')
+          const dispose = this.extensionPoints.define(record.id, token, options)
+          return stack.push(`ext:define:${token.id}`, dispose)
         },
-        contribute: <T>(token: ExtensionPointToken<T>, contribution: T): Dispose => {
-          const dispose = this.extensionPoints.contribute(record.id, token, contribution)
-          return track(`ext:contribute:${token.id}`, dispose)
+        contribute: (token, contribution, options) => {
+          assertLive('extensionPoints.contribute')
+          const dispose = this.extensionPoints.contribute(record.id, token, contribution, options)
+          return stack.push(`ext:contribute:${token.id}`, dispose)
         },
-        list: <T>(token: ExtensionPointToken<T>): readonly T[] => {
-          return this.extensionPoints.list(token)
+        list: (token) => this.extensionPoints.list(token),
+        listEntries: (token) => this.extensionPoints.listEntries(token),
+        onChange: (token, listener, options) => {
+          assertLive('extensionPoints.onChange')
+          const dispose = this.extensionPoints.onChange(token, listener, options)
+          return stack.push(`ext:watch:${token.id}`, dispose)
         },
-        onChange: <T>(
-          token: ExtensionPointToken<T>,
-          listener: (items: readonly T[]) => void,
-        ): Dispose => {
-          const dispose = this.extensionPoints.onChange(token, listener)
-          return track(`ext:watch:${token.id}`, dispose)
-        },
+        snapshot: () => this.extensionPoints.snapshot(),
       },
 
       plugins: {
         mount: async (subPlugin: CoworkerPlugin): Promise<Dispose> => {
-          return await this.mountSubPlugin(record, subPlugin, track)
-        },
-      },
-
-      tools: {
-        register: (tools: readonly Tool[]): Dispose => {
-          if (!this.tools) {
-            throw new PluginHostError(
-              'tools_unavailable',
-              'Tool registry is not configured on host',
-            )
-          }
-          const names = tools.map((tool) => tool.definition.name)
-          this.tools.registerMany(tools)
-          return track(`tools:${names.join(',')}`, () => {
-            this.tools?.unregister(names)
-          })
-        },
-      },
-
-      communicate: {
-        registerDestination: (provider: CommunicateDestinationProvider): Dispose => {
-          if (!this.communicate) {
-            throw new PluginHostError(
-              'communicate_unavailable',
-              'Communicate dispatcher is not configured on host',
-            )
-          }
-          const dispose = this.communicate.registerDestination(provider)
-          return track(`communicate:${provider.id}`, dispose)
-        },
-      },
-
-      channels: {
-        register: (
-          adapter: ChannelAdapter,
-          options?: { management?: PluginChannelManagementProvider },
-        ): Dispose => {
-          if (!this.channels) {
-            throw new PluginHostError(
-              'channels_unavailable',
-              'Channel registry is not configured on host',
-            )
-          }
-          this.channels.register(adapter, options?.management)
-          if (this.channels.isStarted()) {
-            const startPromise = this.channels.startOne(adapter.name)
-            if (record.state === 'starting') {
-              record.pendingActivations.push(startPromise)
-            } else {
-              void startPromise.catch((error) => {
-                pluginLogger.error(`Channel "${adapter.name}" start failed:`, error)
-              })
-            }
-          }
-          return track(`channel:${adapter.name}`, async () => {
-            await this.channels?.stopOne(adapter.name)
-            this.channels?.unregister(adapter.name)
-          })
-        },
-      },
-
-      http: {
-        registerRoute: (route) => {
-          const dispose = this.publicHttp.register(record.id, route)
-          return track(`http:${route.method}:${route.path}`, dispose)
-        },
-        registerUpgrade: (route) => {
-          const dispose = this.upgrades.register(record.id, route)
-          return track(`ws:${route.pathPrefix}`, dispose)
-        },
-      },
-
-      admin: {
-        registerRoute: (route) => {
-          const dispose = this.adminHttp.register(record.id, { ...route, allowBeforeSetup: false })
-          return track(`admin:${route.method}:${route.path}`, dispose)
-        },
-      },
-
-      timers: {
-        setTimeout: (callback, ms) => {
-          let active = true
-          const handle = setTimeout(() => {
-            active = false
-            void Promise.resolve()
-              .then(callback)
-              .catch((error) => {
-                pluginLogger.warn('Plugin setTimeout callback failed:', error)
-              })
-          }, ms)
-          handle.unref?.()
-          return track(`timer:timeout:${ms}`, () => {
-            if (!active) return
-            active = false
-            clearTimeout(handle)
-          })
-        },
-        setInterval: (callback, ms) => {
-          let active = true
-          const handle = setInterval(() => {
-            if (!active) return
-            void Promise.resolve()
-              .then(callback)
-              .catch((error) => {
-                pluginLogger.warn('Plugin setInterval callback failed:', error)
-              })
-          }, ms)
-          handle.unref?.()
-          return track(`timer:interval:${ms}`, () => {
-            if (!active) return
-            active = false
-            clearInterval(handle)
-          })
+          assertLive('plugins.mount')
+          return await this.mountSubPlugin(record, cordisCtx, subPlugin, stack)
         },
       },
 
       events: {
         on: (token, listener) => {
+          assertLive('events.on')
           const dispose = this.events.on(record.id, token, listener)
-          return track(`event:${token.id}`, dispose)
+          return stack.push(`event:${token.id}`, dispose)
         },
-        emit: (token, payload) => {
-          this.events.emit(token, payload)
-        },
-        emitAsync: (token, payload) => {
-          return this.events.emitAsync(token, payload)
-        },
-        bailAsync: (token, payload) => {
-          return this.events.bailAsync(token, payload)
-        },
+        emit: (token, payload) => this.events.emit(token, payload),
+        emitAsync: (token, payload) => this.events.emitAsync(token, payload),
+        bailAsync: (token, payload) => this.events.bailAsync(token, payload),
       },
 
-      core: this.core,
-
       config: {
-        get: <T = Record<string, unknown>>(): T => {
-          return { ...(this.pluginConfigs.get(record.id) ?? {}) } as T
-        },
-        onChange: (listener) => {
-          record.configListeners.add(listener)
-          return track('config:onChange', () => {
-            record.configListeners.delete(listener)
+        get: <T = Record<string, unknown>>(): T => ({ ...liveConfigBox.value }) as T,
+        onUpdate: (handler) => {
+          assertLive('config.onUpdate')
+          const typed = handler as (
+            next: Record<string, unknown>,
+            prev: Record<string, unknown>,
+            controls: PluginConfigUpdateControls,
+          ) => void | Promise<void>
+          record.updateHandlers.add(typed)
+          return stack.push('config:onUpdate', () => {
+            record.updateHandlers.delete(typed)
           })
         },
       },
 
-      i18n: {
-        register: (dictionaries) => {
-          const dispose = this.i18n.register(record.id, dictionaries)
-          return track('i18n:register', dispose)
-        },
-        t: (key, params) => {
-          return this.i18n.t(record.id, key, params)
-        },
+      effect: (setup, label = 'effect') => {
+        assertLive('effect')
+        const out = setup()
+        if (typeof out === 'function') {
+          return stack.push(label, out)
+        }
+        if (out && typeof (out as Promise<void | Dispose>).then === 'function') {
+          let innerDispose: Dispose | undefined
+          let cancelled = false
+          const p = (out as Promise<void | Dispose>).then((cleanup) => {
+            if (typeof cleanup === 'function') {
+              if (cancelled || !isLive()) return cleanup()
+              innerDispose = cleanup
+            }
+          })
+          return stack.push(label, async () => {
+            cancelled = true
+            await p
+            if (innerDispose) {
+              const fn = innerDispose
+              innerDispose = undefined
+              await fn()
+            }
+          })
+        }
+        return () => undefined
       },
 
-      effect: (setup, label) => {
-        const result = setup()
-        if (result && typeof (result as Promise<void | Dispose>).then === 'function') {
-          void (result as Promise<void | Dispose>)
-            .then((cleanup) => {
-              if (typeof cleanup === 'function') {
-                if (record.state !== 'starting' && record.state !== 'active') {
-                  void Promise.resolve(cleanup()).catch((err) => {
-                    pluginLogger.warn(`Late effect cleanup "${label}" failed:`, err)
-                  })
-                } else {
-                  track(`effect:${label}`, cleanup)
-                }
-              }
-            })
-            .catch((error) => {
-              pluginLogger.warn(`Async effect "${label}" failed:`, error)
-            })
-        } else if (typeof result === 'function') {
-          track(`effect:${label}`, result)
+      task: async <T>(fn: (signal: AbortSignal) => T | Promise<T>, label = 'task'): Promise<T> => {
+        assertLive('task')
+        const id = taskCounter.value++
+        record.taskLabels.set(id, label)
+        try {
+          return (await cordisCtx.fiber.task(
+            async () => (await fn(cordisCtx.fiber.signal)) as Awaited<T>,
+          )) as T
+        } finally {
+          record.taskLabels.delete(id)
+        }
+      },
+
+      createScope: async (
+        name: string,
+        isolatedTokens?: readonly ServiceToken<unknown>[],
+      ): Promise<PluginScopeHandle> => {
+        assertLive('createScope')
+        let childBase = cordisCtx
+        for (const tok of isolatedTokens ?? []) {
+          childBase = childBase.isolate(serviceKey(tok.id))
+        }
+        let alive = true
+        let childCtx!: Context
+        const childFiber = childBase.use({
+          name: `${record.id}:${name}`,
+          apply(c) {
+            childCtx = c
+            return () => {
+              alive = false
+              record.activeScopes.delete(name)
+            }
+          },
+        })
+        await childFiber.settle()
+        record.activeScopes.add(name)
+        const childStack = createSerialCleanupStack(
+          childCtx,
+          pluginLogger.child(name),
+          this.effectTimeoutMs,
+          record.cleanupErrors,
+        )
+        const childShortcuts = Object.create(shortcutMap) as Record<string, string>
+        return {
+          name,
+          ctx: this.createPluginContext(
+            record,
+            childCtx,
+            this.nextInstanceId++,
+            childStack,
+            taskCounter,
+            liveConfigBox,
+            childShortcuts,
+            true,
+            name,
+            () => alive,
+          ),
+          isLive: () => alive && childFiber.isLive && isLive(),
+          dispose: async () => {
+            alive = false
+            record.activeScopes.delete(name)
+            await childFiber.dispose()
+          },
         }
       },
     }
+
+    const proxiedCtx = new Proxy(baseCtx, {
+      get: (target, prop, receiver) => {
+        if (typeof prop === 'string' && !(prop in target)) {
+          const tokenId =
+            (shortcutMap[prop] as string | undefined) ??
+            (cordisCtx.get(shortcutKey(prop)) as string | undefined)
+          if (tokenId) {
+            return resolveService({ id: tokenId })
+          }
+        }
+        return Reflect.get(target, prop, receiver)
+      },
+    })
+
+    return proxiedCtx
   }
 
   private async mountSubPlugin(
     parentRecord: PluginRecord,
+    parentCordisCtx: Context,
     subPlugin: CoworkerPlugin,
-    trackParent: (label: string, fn: Dispose) => Dispose,
+    parentStack: ReturnType<typeof createSerialCleanupStack>,
   ): Promise<Dispose> {
     const issues = validatePluginManifest(subPlugin.manifest)
     if (issues.length > 0) {
@@ -1240,270 +1096,161 @@ export class CoworkerPluginHost {
       id,
       plugin: subPlugin,
       parentId: parentRecord.id,
-      parentCordisCtx: parentRecord.subtreeCordisCtx ?? parentRecord.cordisCtx ?? this.cordis,
+      parentCordisCtx,
       children: new Set(),
       invalidManifest: false,
-      state: 'registered',
-      cleanups: [],
-      pendingActivations: [],
-      providedGlobalServices: new Set(),
-      subtreeServices: new Map(),
-      configListeners: new Set(),
+      enabled: subPlugin.manifest.defaultEnabled !== false && !this.disabledIds.has(id),
+      desiredConfig: { ...(this.initialConfigs[id] ?? subPlugin.initialConfig ?? {}) },
+      configRevision: 0,
+      activeScopes: new Set(),
+      taskLabels: new Map(),
+      cleanupErrors: [],
+      updateHandlers: new Set(),
     }
 
-    if (
-      subPlugin.manifest.defaultEnabled === false &&
-      !this.disabledIds.has(id) &&
-      !this.explicitlyEnabledIds.has(id)
-    ) {
+    if (!childRecord.enabled && !this.disabledIds.has(id)) {
       this.disabledIds.add(id)
     }
 
     this.records.set(id, childRecord)
     parentRecord.children.add(id)
 
-    const cycle = this.findCycleFor(id)
-    if (cycle) {
-      childRecord.state = 'degraded'
-      childRecord.error = {
-        message: `Circular plugin dependency detected: ${cycle.join(' -> ')}`,
-        since: new Date().toISOString(),
-      }
-      if (subPlugin.manifest.critical) {
-        this.detachNestedRecord(childRecord)
-        throw new PluginHostError('circular_dependency', childRecord.error.message)
-      }
-    } else if (!this.isEnabled(id)) {
-      childRecord.state = 'disabled'
-    } else {
-      // Allow child activation even while parent is in `starting` state because
-      // `mount()` is commonly called inside parent `apply()`.
-      const prevParentState = parentRecord.state
-      if (prevParentState === 'starting') {
-        parentRecord.state = 'active'
-      }
-      try {
-        await this.tryActivateRecord(childRecord)
-      } finally {
-        if (prevParentState === 'starting') {
-          parentRecord.state = 'starting'
-        }
-      }
+    if (childRecord.enabled) {
+      const fiber = this.mountFiber(childRecord)
+      await this.settleStart(childRecord, fiber)
     }
 
-    return trackParent(`subplugin:${id}`, async () => {
-      const existing = this.records.get(id)
-      if (!existing) return
-      await this.cascadeStopDependents(id)
-      if (existing.state === 'active' || existing.state === 'starting') {
-        await this.teardownRecord(existing, 'stopped')
+    return parentStack.push(`subplugin:${id}`, async () => {
+      if (childRecord.fiber) {
+        await this.disposeFiberBounded(childRecord)
       }
-      this.detachNestedRecord(existing)
+      parentRecord.children.delete(id)
+      this.records.delete(id)
     })
   }
 
-  private lookupService<T>(record: PluginRecord, token: ServiceToken<T>): T | undefined {
-    const subtree = this.resolveSubtreeService(record, token.id)
-    if (subtree !== undefined) return subtree as T
-    const global = this.globalServices.get(token.id)
-    if (global !== undefined) return global.value as T
-    const fromCordis = (record.subtreeCordisCtx ?? record.cordisCtx ?? this.cordis).get(
-      serviceCordisKey(token.id),
-    )
-    return fromCordis as T | undefined
+  private async settleStart(record: PluginRecord, fiber: Fiber): Promise<void> {
+    const res = await runBounded(fiber.settle(), this.startupTimeoutMs)
+    if (res.timedOut) {
+      // Immediately kill execution liveness so late registrations after timeout are rejected!
+      record.markExecDead?.()
+      record.runtimeFailure = `Plugin step "${record.id}:apply" timed out after ${this.startupTimeoutMs}ms`
+      record.failureSince = new Date().toISOString()
+      const disp = await runBounded(fiber.dispose(), this.effectTimeoutMs)
+      record.lastTeardown = {
+        timedOut: disp.timedOut,
+        residualTasks: disp.timedOut ? [...record.taskLabels.values(), 'startup'] : [],
+        errors: [...record.cleanupErrors],
+      }
+      record.fiber = undefined
+      return
+    }
+    if (res.value.state === FiberState.FAILED) {
+      record.runtimeFailure = errorMessage(res.value.reason)
+      record.failureSince = new Date().toISOString()
+    }
   }
 
-  private notifyServiceAvailable(tokenId: string, impl: unknown): void {
-    const watchers = this.serviceWatchers.get(tokenId)
-    if (!watchers) return
-    for (const watcher of [...watchers]) {
-      const watcherRecord = this.records.get(watcher.pluginId)
-      if (watcherRecord && this.resolveSubtreeService(watcherRecord, tokenId) !== undefined) {
+  private async disposeFiberBounded(record: PluginRecord): Promise<PluginTeardownReport> {
+    const fiber = record.fiber
+    if (!fiber) {
+      return { timedOut: false, residualTasks: [], errors: [] }
+    }
+    const errors: string[] = []
+    const res = await runBounded(
+      fiber.dispose().catch((error) => errors.push(errorMessage(error))),
+      this.effectTimeoutMs,
+    )
+    const report: PluginTeardownReport = {
+      timedOut: res.timedOut,
+      residualTasks: res.timedOut ? [...record.taskLabels.values()] : [],
+      errors: [...record.cleanupErrors, ...errors],
+    }
+    record.lastTeardown = report
+    record.fiber = undefined
+    return report
+  }
+
+  private async awaitConvergence(): Promise<void> {
+    for (let round = 0; round < 10; round += 1) {
+      const inertial = [...this.records.values()]
+        .map((r) => r.fiber)
+        .filter((f): f is Fiber => Boolean(f && f.inertia))
+      if (inertial.length === 0) {
+        await new Promise((resolve) => setImmediate(resolve))
+        const woke = [...this.records.values()]
+          .map((r) => r.fiber)
+          .filter((f): f is Fiber => Boolean(f && f.inertia))
+        if (woke.length === 0) return
+        await Promise.all(woke.map((f) => runBounded(f.settle(), this.startupTimeoutMs)))
         continue
       }
-      this.invokeWatcher(watcher, impl)
+      await Promise.all(inertial.map((f) => runBounded(f.settle(), this.startupTimeoutMs)))
     }
   }
 
-  private notifySubtreeServiceAvailable(owner: PluginRecord, tokenId: string, impl: unknown): void {
-    const watchers = this.serviceWatchers.get(tokenId)
-    if (!watchers) return
-    for (const watcher of [...watchers]) {
-      const watcherRecord = this.records.get(watcher.pluginId)
-      if (!watcherRecord) continue
-      if (watcherRecord.id !== owner.id && !this.isDescendantOf(watcherRecord, owner.id)) continue
-      if (watcher.disposeEffect) {
-        const prev = watcher.disposeEffect
-        watcher.disposeEffect = undefined
-        void Promise.resolve(prev()).catch((error) => {
-          this.logger.warn(
-            `Service watcher cleanup for "${tokenId}" in plugin "${watcher.pluginId}" failed:`,
-            error,
-          )
-        })
-      }
-      this.invokeWatcher(watcher, impl)
+  private deriveState(record: PluginRecord): PluginLifecycleState {
+    if (record.invalidManifest) return 'rejected'
+    if (!record.enabled) return 'disabled'
+    if (!record.fiber) {
+      if (record.runtimeFailure) return 'failed'
+      return this.started ? 'stopped' : 'registered'
+    }
+    switch (record.fiber.state) {
+      case FiberState.PENDING:
+        return 'waiting_deps'
+      case FiberState.VALIDATING:
+      case FiberState.LOADING:
+        return 'starting'
+      case FiberState.ACTIVE:
+      case FiberState.UPDATING:
+        return 'active'
+      case FiberState.UNLOADING:
+        return 'stopping'
+      case FiberState.FAILED:
+        return 'failed'
+      case FiberState.DISPOSED:
+        return 'stopped'
     }
   }
 
-  private removeSubtreeService(owner: PluginRecord, tokenId: string): void {
-    if (!owner.subtreeServices.delete(tokenId)) return
-    const watchers = this.serviceWatchers.get(tokenId)
-    if (!watchers) return
-    for (const watcher of [...watchers]) {
-      const watcherRecord = this.records.get(watcher.pluginId)
-      if (!watcherRecord) continue
-      if (watcherRecord.id !== owner.id && !this.isDescendantOf(watcherRecord, owner.id)) continue
-      if (watcher.disposeEffect) {
-        const fn = watcher.disposeEffect
-        watcher.disposeEffect = undefined
-        void Promise.resolve(fn()).catch((error) => {
-          this.logger.warn(
-            `Service watcher cleanup for "${tokenId}" in plugin "${watcher.pluginId}" failed:`,
-            error,
-          )
-        })
-      }
-      const fallback = this.lookupService(watcherRecord, { id: tokenId })
-      if (fallback !== undefined) {
-        this.invokeWatcher(watcher, fallback)
-      }
-    }
-  }
-
-  private invokeWatcher(watcher: ServiceWatcher, impl: unknown): void {
-    try {
-      const cleanup = watcher.effect(impl)
-      if (typeof cleanup === 'function') {
-        watcher.disposeEffect = cleanup
-      }
-    } catch (error) {
-      this.logger.warn(
-        `Service watcher for "${watcher.tokenId}" in plugin "${watcher.pluginId}" failed:`,
-        error,
-      )
-    }
-  }
-
-  private removeGlobalService(owner: PluginRecord, tokenId: string): void {
-    const current = this.globalServices.get(tokenId)
-    if (current?.pluginId !== owner.id) return
-    this.globalServices.delete(tokenId)
-    owner.providedGlobalServices.delete(tokenId)
-
-    const watchers = this.serviceWatchers.get(tokenId)
-    if (!watchers) return
-    for (const watcher of [...watchers]) {
-      if (watcher.disposeEffect) {
-        const fn = watcher.disposeEffect
-        watcher.disposeEffect = undefined
-        void Promise.resolve(fn()).catch((error) => {
-          this.logger.warn(
-            `Service watcher cleanup for "${tokenId}" in plugin "${watcher.pluginId}" failed:`,
-            error,
-          )
-        })
-      }
-    }
-  }
-
-  private dependencyEdges(records: readonly PluginRecord[]): Map<string, Set<string>> {
-    const serviceProviders = new Map<string, string[]>()
-    for (const record of records) {
-      const provided = new Set<string>([
-        ...(record.plugin.manifest.providesServices ?? []),
-        ...record.providedGlobalServices,
-      ])
-      for (const svc of provided) {
-        const list = serviceProviders.get(svc) ?? []
-        list.push(record.id)
-        serviceProviders.set(svc, list)
-      }
-    }
-
-    const edges = new Map<string, Set<string>>()
-    for (const record of records) {
-      const deps = new Set<string>()
-      if (record.parentId && this.records.has(record.parentId)) {
-        deps.add(record.parentId)
-      }
-      for (const req of record.plugin.manifest.requires ?? []) {
-        if (this.records.has(req)) {
-          deps.add(req)
-        } else {
-          for (const providerId of serviceProviders.get(req) ?? []) {
-            if (providerId !== record.id) deps.add(providerId)
+  private snapshotOf(record: PluginRecord): PluginStatusSnapshot {
+    const manifest = record.plugin.manifest
+    const failureMessage =
+      record.rejectedReason ??
+      (record.fiber?.snapshot.state === FiberState.FAILED
+        ? errorMessage(record.fiber.snapshot.reason)
+        : record.runtimeFailure)
+    return {
+      id: record.id,
+      version: manifest.version,
+      trustTier: manifest.trustTier,
+      displayName: manifest.displayName,
+      ...(manifest.description ? { description: manifest.description } : {}),
+      state: this.deriveState(record),
+      enabled: record.enabled,
+      critical: Boolean(manifest.critical),
+      parentId: record.parentId,
+      children: [...record.children].sort(),
+      activeScopes: [...record.activeScopes].sort(),
+      requires: [...(manifest.requires ?? [])],
+      optionalRequires: [...(manifest.optionalRequires ?? [])],
+      cascadeDependents: this.previewDisable(record.id),
+      providesServices: [...(manifest.providesServices ?? [])],
+      definesExtensionPoints: [...(manifest.definesExtensionPoints ?? [])],
+      configRevision: record.configRevision,
+      desiredConfig: { ...record.desiredConfig },
+      ...(record.committedConfig ? { appliedConfig: { ...record.committedConfig } } : {}),
+      residualTasks: record.lastTeardown?.residualTasks ?? [],
+      cleanupTimedOut: record.lastTeardown?.timedOut ?? false,
+      ...(failureMessage
+        ? {
+            error: {
+              message: failureMessage,
+              since: record.failureSince ?? new Date().toISOString(),
+            },
           }
-        }
-      }
-      edges.set(record.id, deps)
+        : {}),
     }
-    return edges
-  }
-
-  private findCycleFor(startId: string): string[] | null {
-    const edges = this.dependencyEdges([...this.records.values()])
-    const state = new Map<string, 'visiting' | 'visited'>()
-    const pathStack: string[] = []
-
-    const dfs = (node: string): string[] | null => {
-      state.set(node, 'visiting')
-      pathStack.push(node)
-      for (const dep of edges.get(node) ?? []) {
-        if (state.get(dep) === 'visiting') {
-          const idx = pathStack.indexOf(dep)
-          return [...pathStack.slice(idx), dep]
-        }
-        if (!state.has(dep)) {
-          const found = dfs(dep)
-          if (found) return found
-        }
-      }
-      pathStack.pop()
-      state.set(node, 'visited')
-      return null
-    }
-
-    return dfs(startId)
-  }
-
-  private detectAndMarkCycles(): void {
-    for (const record of this.records.values()) {
-      if (record.state === 'degraded') continue
-      const cycle = this.findCycleFor(record.id)
-      if (!cycle) continue
-      const msg = `Circular plugin dependency detected: ${cycle.join(' -> ')}`
-      record.state = 'degraded'
-      record.error = { message: msg, since: new Date().toISOString() }
-      this.logger.error(msg)
-      if (record.plugin.manifest.critical) {
-        throw new PluginHostError('circular_dependency', msg)
-      }
-    }
-  }
-
-  private topologicalOrder(subset: readonly PluginRecord[]): PluginRecord[] {
-    const byId = new Map(subset.map((r) => [r.id, r]))
-    const allEdges = this.dependencyEdges([...this.records.values()])
-    const visited = new Set<string>()
-    const visiting = new Set<string>()
-    const result: PluginRecord[] = []
-
-    const visit = (record: PluginRecord): void => {
-      if (visited.has(record.id) || visiting.has(record.id)) return
-      visiting.add(record.id)
-      for (const depId of allEdges.get(record.id) ?? []) {
-        const dep = byId.get(depId)
-        if (dep) visit(dep)
-      }
-      visiting.delete(record.id)
-      visited.add(record.id)
-      result.push(record)
-    }
-
-    for (const record of [...subset].sort((a, b) => a.id.localeCompare(b.id))) {
-      visit(record)
-    }
-    return result
   }
 }

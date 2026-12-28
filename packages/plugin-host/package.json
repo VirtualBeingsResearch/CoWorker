@@ -14,11 +14,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@cordisjs/core": "^3.18.1",
-    "@coworker/channels": "workspace:*",
-    "@coworker/core": "workspace:*",
-    "@coworker/i18n": "workspace:*",
     "@coworker/logging": "workspace:*",
-    "@coworker/plugin-sdk": "workspace:*"
+    "@coworker/plugin-sdk": "workspace:*",
+    "cordis": "4.0.0-rc.16"
   }
 }

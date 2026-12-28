@@ -2,13 +2,10 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { loadConfig } from '@coworker/core'
+import { PROMPT_INSTRUCTIONS_EXTENSION_POINT, loadConfig } from '@coworker/core'
 import { tr } from '@coworker/i18n'
-import {
-  PLUGIN_API_VERSION,
-  PROMPT_INSTRUCTIONS_EXTENSION_POINT,
-  type CoworkerPlugin,
-} from '@coworker/plugin-sdk'
+import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import { PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
 import { createApp } from '../src/app.js'
 import { createRuntimeFromConfig } from '../src/cli.js'
 import {
@@ -57,19 +54,28 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
         apiVersion: PLUGIN_API_VERSION,
         trustTier: 'builtin',
         displayName: 'Platform Probe',
-        requires: [IM_PLUGIN_ID],
+        requires: [IM_RUNTIME_SERVICE.id, PUBLIC_HTTP_SERVICE.id],
       },
       apply(ctx) {
-        const im = ctx.services.use(IM_RUNTIME_SERVICE)
-        ctx.extensionPoints.contribute(PROMPT_INSTRUCTIONS_EXTENSION_POINT, {
-          id: 'builtin:platform-probe',
-          resolve: () => 'Platform Probe: use platform:* rooms for shared docs.',
-        })
-        ctx.http.registerRoute({
-          method: 'GET',
-          path: '/platform-probe/node-id',
-          handler: () => new Response(im.identity.node_id),
-        })
+        const im = ctx.services.require(IM_RUNTIME_SERVICE)
+        const publicHttp = ctx.services.require(PUBLIC_HTTP_SERVICE)
+        ctx.extensionPoints.contribute(
+          PROMPT_INSTRUCTIONS_EXTENSION_POINT,
+          {
+            id: 'builtin:platform-probe',
+            resolve: () => 'Platform Probe: use platform:* rooms for shared docs.',
+          },
+          { key: 'builtin:platform-probe', priority: 0 },
+        )
+        ctx.effect(
+          () =>
+            publicHttp.registerRoute({
+              method: 'GET',
+              path: '/platform-probe/node-id',
+              handler: () => new Response(im.identity.node_id),
+            }),
+          'platform-probe:route',
+        )
       },
     }
     booted.pluginHost.register(downstreamProbe)
@@ -98,6 +104,7 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       attentionControl: booted.attentionControl,
       im: booted.im,
       pluginHost: booted.pluginHost,
+      pluginDispatchers: booted.pluginDispatchers,
       getImPublicEndpoint: booted.getImPublicEndpoint,
       setImPublicEndpoint: booted.setImPublicEndpoint,
       relayClient: booted.relayClient,

@@ -25,6 +25,7 @@
       "@coworker/plugin-host": ["./packages/plugin-host/src/index.ts"],
       "@coworker/plugin-sdk": ["./packages/plugin-sdk/src/index.ts"],
       "@coworker/server": ["./packages/server/src/index.ts"],
+      "@coworker/server-contracts": ["./packages/server-contracts/src/index.ts"],
       "@virtualbeings/im-proto": ["./packages/im-proto/src/index.ts"],
       "@virtualbeings/im-proto/wire": ["./packages/im-proto/src/wire/index.ts"],
       "@virtualbeings/im-proto/node": ["./packages/im-proto/src/node/index.ts"],

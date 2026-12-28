@@ -16,6 +16,7 @@
   "dependencies": {
     "@coworker/contracts": "workspace:*",
     "@coworker/core": "workspace:*",
+    "@coworker/plugin-sdk": "workspace:*",
     "grammy": "^1.48.0"
   }
 }

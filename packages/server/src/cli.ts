@@ -116,9 +116,12 @@ import {
   IM_BRIDGE_SERVICE,
   IM_RUNTIME_SERVICE,
   IM_TOOLS_SERVICE,
+  ServerPluginDispatchers,
   WEIXIN_MANAGER_SERVICE,
   createImPlugin,
+  createRuntimeAssemblyPlugin,
   createWeixinPlugin,
+  resolvePromptInstructions,
 } from './plugins/index.js'
 import { resolveRunningBuild } from './buildStamp.js'
 import {
@@ -502,6 +505,7 @@ export async function createRuntimeFromConfig(
   attentionControl: AttentionControl
   im: ImRuntime | undefined
   pluginHost: CoworkerPluginHost
+  pluginDispatchers: ServerPluginDispatchers
   getImPublicEndpoint: () => string | null
   setImPublicEndpoint: (endpoint: string | null) => void
   relayClient: RelayClient
@@ -929,7 +933,7 @@ export async function createRuntimeFromConfig(
   let pluginHostRef: CoworkerPluginHost | null = null
   const channelInstructions = () => [
     ...channels.agentInstructions(),
-    ...(pluginHostRef?.resolvePromptInstructions() ?? []),
+    ...(pluginHostRef ? resolvePromptInstructions(pluginHostRef) : []),
   ]
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
@@ -1690,6 +1694,7 @@ export async function createRuntimeFromConfig(
     }
   }
 
+  const pluginDispatchers = new ServerPluginDispatchers()
   const pluginHost = new CoworkerPluginHost({
     dataDir: config.dataDir,
     workspaceRoot,
@@ -1706,48 +1711,63 @@ export async function createRuntimeFromConfig(
         },
       })
     },
-    core: {
-      identityName: () => identity.name,
-      listActiveSpriteIds: () => spriteManager?.listActive().map(({ id }) => id) ?? [],
-      publicEndpoints: () => {
-        const host =
-          effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
-        const publicEndpoint = imPublicEndpoint ?? normalizeImA2aEndpoint(activeTunnelUrl())
-        return [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effectivePort}`]
+  })
+  pluginHostRef = pluginHost
+
+  pluginHost.register(
+    createRuntimeAssemblyPlugin({
+      dispatchers: pluginDispatchers,
+      serverInfo: {
+        identityName: () => identity.name,
+        listActiveSpriteIds: () => spriteManager?.listActive().map(({ id }) => id) ?? [],
+        publicEndpoints: () => {
+          const host =
+            effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
+          const publicEndpoint = imPublicEndpoint ?? normalizeImA2aEndpoint(activeTunnelUrl())
+          return [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effectivePort}`]
+        },
+      },
+      tools: {
+        register: (tools) => {
+          const names = tools.map((tool) => tool.definition.name)
+          runtime.tools.registerMany(tools)
+          return () => {
+            runtime.tools.unregister(names)
+          }
+        },
+      },
+      communicate: {
+        registerDestination: (provider) => destinationRouter.registerDestination(provider),
       },
       attention: {
         router: attentionRouter,
         mailbox,
         control: attentionControl,
+        ownerExists: (owner) =>
+          owner === 'main' ||
+          (owner.startsWith('sprite:') &&
+            Boolean(spriteManager?.get(owner.slice('sprite:'.length)))),
       },
-      attentionOwnerExists: (owner) =>
-        owner === 'main' ||
-        (owner.startsWith('sprite:') && Boolean(spriteManager?.get(owner.slice('sprite:'.length)))),
-    },
-    tools: {
-      registerMany: (tools) => runtime.tools.registerMany(tools),
-      unregister: (names) => {
-        runtime.tools.unregister(names)
+      channels: {
+        register: (adapter, opts) => {
+          channels.register(adapter, opts?.management)
+          if (channels.isStarted()) {
+            void channels.startOne(adapter.name).catch((error) => {
+              log.error(`Channel "${adapter.name}" start failed:`, error)
+            })
+          }
+          return async () => {
+            await channels.stopOne(adapter.name)
+            channels.unregister(adapter.name)
+          }
+        },
       },
-    },
-    communicate: {
-      registerDestination: (provider) => destinationRouter.registerDestination(provider),
-    },
-    channels: {
-      register: (adapter, management) => channels.register(adapter, management),
-      startOne: (name) => channels.startOne(name),
-      stopOne: (name) => channels.stopOne(name),
-      unregister: (name) => {
-        channels.unregister(name)
+      i18n: {
+        register: (namespace, dictionaries) => registerPluginCatalog(namespace, dictionaries),
+        t: (namespace, key, params) => trPlugin(namespace, key, params),
       },
-      isStarted: () => channels.isStarted(),
-    },
-    i18n: {
-      register: (namespace, dictionaries) => registerPluginCatalog(namespace, dictionaries),
-      t: (namespace, key, params) => trPlugin(namespace, key, params),
-    },
-  })
-  pluginHostRef = pluginHost
+    }),
+  )
 
   pluginHost.register(
     createImPlugin({
@@ -1841,6 +1861,7 @@ export async function createRuntimeFromConfig(
       return pluginHost.getService(IM_RUNTIME_SERVICE)
     },
     pluginHost,
+    pluginDispatchers,
     getImPublicEndpoint,
     setImPublicEndpoint,
     auditStore,
@@ -2349,6 +2370,7 @@ async function main(): Promise<void> {
     attentionControl,
     im,
     pluginHost,
+    pluginDispatchers,
     getImPublicEndpoint,
     setImPublicEndpoint,
     relayClient,
@@ -2401,6 +2423,7 @@ async function main(): Promise<void> {
     attentionControl,
     im,
     pluginHost,
+    pluginDispatchers,
     getImPublicEndpoint,
     setImPublicEndpoint,
     relayClient,
@@ -2469,7 +2492,7 @@ async function main(): Promise<void> {
     access: channels.access,
     traffic: trafficStore,
     dataDir: config.dataDir,
-    shouldDeferUpgrade: (pathname) => pluginHost.upgrades.hasHandler(pathname),
+    shouldDeferUpgrade: (pathname) => pluginDispatchers.upgrades.hasHandler(pathname),
     onInbound(message) {
       runtime.enqueue({
         sender_id: message.participant_id,
@@ -2481,8 +2504,8 @@ async function main(): Promise<void> {
     },
   })
   ;(server as unknown as Server).on('upgrade', (req, socket, head) => {
-    if (!pluginHost.upgrades.hasHandler(req.url)) return
-    void pluginHost.upgrades.dispatch(req, socket, head).catch((err) => {
+    if (!pluginDispatchers.upgrades.hasHandler(req.url)) return
+    void pluginDispatchers.upgrades.dispatch(req, socket, head).catch((err) => {
       log.warn('Plugin WebSocket upgrade failed:', err)
       socket.destroy()
     })

@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
-import { PluginHostError, type Dispose, type PluginUpgradeRoute } from '@coworker/plugin-sdk'
+import { PluginHostError, type Dispose } from '@coworker/plugin-sdk'
+import type { PluginUpgradeRoute } from '@coworker/server-contracts'
 
 interface RegisteredUpgrade {
   readonly id: number

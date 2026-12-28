@@ -27,6 +27,7 @@
     "@coworker/im-runtime": "workspace:*",
     "@coworker/logging": "workspace:*",
     "@coworker/memory": "workspace:*",
+    "@coworker/plugin-sdk": "workspace:*",
     "@earendil-works/pi-ai": "^1.10.0",
     "@mozilla/readability": "^0.6.0",
     "@virtualbeings/im-proto": "workspace:*",

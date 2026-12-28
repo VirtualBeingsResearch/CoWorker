@@ -58,7 +58,7 @@ export function createAdminRouter(options: AdminRouterOptions): Hono {
   // Dynamic plugin admin routes always inherit the top-level admin Bearer gate
   // and run after all pinned core admin routes so route order never shifts.
   app.all('*', async (c, next) => {
-    if (!ctx.pluginHost || ctx.pluginHost.adminHttp.size === 0) {
+    if (!ctx.pluginDispatchers || ctx.pluginDispatchers.adminHttp.size === 0) {
       await next()
       return
     }
@@ -76,7 +76,7 @@ export function createAdminRouter(options: AdminRouterOptions): Hono {
       | undefined
     const remoteAddress =
       bindings?.incoming?.socket?.remoteAddress ?? bindings?.server?.incoming?.socket?.remoteAddress
-    const response = await ctx.pluginHost.adminHttp.dispatch(c.req.raw, {
+    const response = await ctx.pluginDispatchers.adminHttp.dispatch(c.req.raw, {
       pathname: subPath,
       ...(remoteAddress ? { remoteAddress } : {}),
       audit: (action, target, status, detail) => audit(c, action, target, status, detail),

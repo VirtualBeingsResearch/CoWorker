@@ -1,10 +1,9 @@
-import {
-  PluginHostError,
-  type Dispose,
-  type PluginHttpMethod,
-  type PluginHttpRoute,
-  type PluginRouteContext,
-} from '@coworker/plugin-sdk'
+import { PluginHostError, type Dispose } from '@coworker/plugin-sdk'
+import type {
+  PluginHttpMethod,
+  PluginHttpRoute,
+  PluginRouteContext,
+} from '@coworker/server-contracts'
 
 interface CompiledSegment {
   readonly kind: 'static' | 'param' | 'wildcard'

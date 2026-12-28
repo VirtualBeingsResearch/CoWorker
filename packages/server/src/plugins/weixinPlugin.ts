@@ -1,4 +1,4 @@
-import { WeixinChannelManager } from '@coworker/channels'
+import { CHANNEL_SERVICE, WeixinChannelManager } from '@coworker/channels'
 import { coworkerVersion } from '@coworker/core'
 import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
 
@@ -31,10 +31,12 @@ export function createWeixinPlugin(options: WeixinPluginOptions): CoworkerPlugin
       trustTier: 'builtin',
       displayName: 'Weixin Claw Channel',
       description: 'Weixin iLink long-polling channel adapter and QR pairing management',
+      requires: [CHANNEL_SERVICE.id],
       providesServices: [WEIXIN_MANAGER_SERVICE.id],
       defaultEnabled: true,
     },
     apply(ctx) {
+      const channels = ctx.services.require(CHANNEL_SERVICE)
       const live = options.getConfig?.() ?? options
       const manager = new WeixinChannelManager({
         dataDir: options.dataDir,
@@ -46,7 +48,10 @@ export function createWeixinPlugin(options: WeixinPluginOptions): CoworkerPlugin
         uploadTimeoutSeconds: live.uploadTimeoutSeconds,
       })
 
-      ctx.channels.register(manager, { management: manager })
+      ctx.effect(
+        () => channels.register(manager, { management: manager }),
+        `channel:${manager.name}`,
+      )
       ctx.services.provide(WEIXIN_MANAGER_SERVICE, manager)
     },
   }

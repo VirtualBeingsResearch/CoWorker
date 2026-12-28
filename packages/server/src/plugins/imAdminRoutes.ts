@@ -6,7 +6,8 @@ import {
   type TunnelManager,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
-import type { Dispose, PluginHttpRoute } from '@coworker/plugin-sdk'
+import type { Dispose } from '@coworker/plugin-sdk'
+import type { PluginHttpRoute } from '@coworker/server-contracts'
 import { detectTailscaleHttpsCandidates } from '../tailscale.js'
 
 export interface ImAdminRouteRegistrar {

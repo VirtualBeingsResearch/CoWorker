@@ -1,14 +1,3 @@
-import type { IncomingMessage } from 'node:http'
-import type { Duplex } from 'node:stream'
-import type { ChannelAdapter } from '@coworker/channels'
-import type {
-  AttentionControl,
-  AttentionRouter,
-  CommunicateDispatchRequest,
-  ConnectionSummary,
-  MailboxStore,
-  Tool,
-} from '@coworker/core'
 import type { PluginManifest } from './manifest.js'
 import type { EventToken, ExtensionPointToken, ServiceToken } from './tokens.js'
 
@@ -22,142 +11,174 @@ export interface PluginLogger {
   child(name: string): PluginLogger
 }
 
-export interface PluginRouteContext {
-  readonly request: Request
-  readonly params: Readonly<Record<string, string>>
-  readonly url: URL
-  readonly query: URLSearchParams
-  /** Direct peer socket address when available (used for loopback checks). */
-  readonly remoteAddress?: string
-  /** Available on admin routes to record entries in the server audit log. */
-  audit?(action: string, target: string, status?: 'ok' | 'failed', detail?: string): void
+export type ConfigApplyMode = 'in_place' | 'restart'
+
+export interface ConfigApplyResult {
+  readonly accepted: boolean
+  readonly applied: boolean
+  readonly revision: number
+  readonly mode?: ConfigApplyMode
+  readonly status:
+    'applied_now' | 'pending_enable' | 'validation_failed' | 'apply_failed' | 'superseded'
+  readonly reason?: string
 }
 
-export type PluginHttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'ALL'
-
-export interface PluginHttpRoute {
-  readonly method: PluginHttpMethod
-  /** Supports static segments, `:param` segments, and trailing `*` prefix wildcards. */
-  readonly path: string
-  /**
-   * Public routes only: whether this route stays accessible while the instance
-   * is still in first-run `setup_required` mode (for example `POST /a2a`).
-   */
-  readonly allowBeforeSetup?: boolean
-  handler(ctx: PluginRouteContext): Response | Promise<Response>
+export interface PluginConfigSchema<T = Record<string, unknown>> {
+  validate(
+    raw: unknown,
+  ):
+    | { ok: true; value: T }
+    | { ok: false; reason: string }
+    | Promise<{ ok: true; value: T } | { ok: false; reason: string }>
 }
 
-export interface PluginUpgradeRoute {
-  /** Exact path or prefix (such as `/ws/collab` or `/ws/events`). */
-  readonly pathPrefix: string
-  handle(
-    req: IncomingMessage,
-    socket: Duplex,
-    head: Buffer,
-  ): boolean | void | Promise<boolean | void>
-}
-
-export interface CommunicateDestinationProvider {
-  readonly id: string
-  /** Higher priority runs earlier (e.g. IM = 100, platform = 90, fallback = 0). */
-  readonly priority?: number
-  matches(participantId: string): boolean
-  send(actor: string, request: CommunicateDispatchRequest): Promise<string>
-  listConnections(actor: string): Promise<ConnectionSummary[]> | ConnectionSummary[]
-}
-
-export interface PluginChannelManagementProvider {
-  managementSnapshot(): unknown
-  executeManagementCommand(command: string, body: Record<string, unknown>): Promise<unknown>
-}
-
-export interface PluginCoreServices {
-  readonly identityName: () => string
-  readonly listActiveSpriteIds: () => string[]
-  readonly publicEndpoints: () => string[]
-  readonly attention?: {
-    readonly router: AttentionRouter
-    readonly mailbox: MailboxStore
-    readonly control: AttentionControl
-  }
-  readonly attentionOwnerExists?: (owner: string) => boolean
+export interface PluginConfigUpdateControls {
+  /** Signal aborted if this update attempt is superseded by a newer update. */
+  readonly signal: AbortSignal
+  /** Request a full plugin Fiber restart to apply the validated config. */
+  requestRestart(): void | Promise<void>
 }
 
 export interface PluginServiceProvideOptions {
   /**
-   * `'global'` (default) exposes the service across the whole host.
-   * `'subtree'` restricts visibility to this plugin and its nested sub-plugins.
+   * Optional generic property name exposed on `PluginContext` (for example
+   * `'widgets'`). Purely generic string; SDK and Host know zero business names.
+   * Respects runtime scope isolation: never stored in a global token map.
    */
-  readonly scope?: 'global' | 'subtree'
+  readonly shortcut?: string
 }
 
-export interface PluginHostContext {
+export interface PluginExtensionPointOptions<T> {
+  /**
+   * Validates each contribution on direct registration and deferred attachment.
+   * Returning `{ ok: false, reason }` (or throwing) rejects only the faulty
+   * contribution and attributes the error to its owning plugin.
+   */
+  validate?(contribution: T): boolean | { ok: boolean; reason?: string }
+}
+
+export interface PluginContributionOptions {
+  /** Stable key used for deterministic ordering and duplicate detection per plugin. */
+  readonly key?: string
+  /** Higher priority appears earlier (default `0`). */
+  readonly priority?: number
+}
+
+export interface PluginContributionEntry<T> {
   readonly pluginId: string
+  readonly key: string
+  readonly priority: number
+  readonly contribution: T
+}
+
+export interface PluginRejectedContributionDiagnostic {
+  readonly pluginId: string
+  readonly tokenId: string
+  readonly key: string
+  readonly reason: string
+}
+
+export interface PluginExtensionPointSnapshot {
+  readonly defined: readonly {
+    readonly tokenId: string
+    readonly ownerPluginId: string
+    readonly count: number
+  }[]
+  readonly pending: readonly {
+    readonly tokenId: string
+    readonly count: number
+    readonly contributors: readonly string[]
+  }[]
+  readonly rejected: readonly PluginRejectedContributionDiagnostic[]
+}
+
+export interface PluginExtensionPointWatchOptions {
+  /** Immediately replay the current snapshot (including empty list) when defined. */
+  readonly immediate?: boolean
+}
+
+export interface PluginScopeHandle {
+  readonly name: string
+  readonly ctx: PluginHostContext
+  isLive(): boolean
+  dispose(): Promise<void>
+}
+
+/**
+ * Pure, business-agnostic plugin execution context.
+ *
+ * Domain capabilities (tools, channels, HTTP routes, i18n, communicate, etc.)
+ * are owned by their respective packages and accessed via typed service tokens
+ * or business-registered shortcuts via `provideBound` + `BusinessContextExtensions`.
+ */
+export interface PluginHostContext<TConfig = Record<string, unknown>> {
+  readonly pluginId: string
+  readonly instanceId: number
   readonly dataDir: string
   readonly workspaceRoot: string
   readonly logger: PluginLogger
+  /** Abort signal fired immediately when this execution begins unloading. */
+  readonly signal: AbortSignal
+  /** Returns `true` only while this specific execution instance is live. */
+  isLive(): boolean
 
-  /** 1. Cross-plugin service provision and reactive consumption. */
+  /** 1. Cross-plugin service provision, caller-bound shortcuts, and reactive injection. */
   readonly services: {
     provide<T>(
       token: ServiceToken<T>,
       implementation: T,
       options?: PluginServiceProvideOptions,
     ): Dispose
-    use<T>(token: ServiceToken<T>): T
+    /**
+     * Provides a caller-aware service whose public view is constructed for the
+     * accessing plugin's own `PluginHostContext` inside the active isolation realm.
+     * Supports sync calls, wrappers, async `await`, and detached destructuring
+     * without leaking runtime types or breaking multi-scope isolation.
+     */
+    provideBound<T>(
+      token: ServiceToken<T>,
+      factory: (callerCtx: PluginHostContext) => T,
+      options?: PluginServiceProvideOptions,
+    ): Dispose
+    get<T>(token: ServiceToken<T>): T | undefined
     optional<T>(token: ServiceToken<T>): T | undefined
-    whenAvailable<T>(token: ServiceToken<T>, effect: (impl: T) => void | Dispose): Dispose
+    use<T>(token: ServiceToken<T>): T
+    require<T>(token: ServiceToken<T>): T
+    /**
+     * Runs `setup` as a child scope whenever all declared service tokens are
+     * available in the current isolation realm, unloading only that child scope
+     * when any dependency is withdrawn.
+     */
+    inject(
+      deps: readonly ServiceToken<unknown>[],
+      setup: (childCtx: PluginHostContext) => void | Dispose | Promise<void | Dispose>,
+    ): Dispose
   }
 
-  /** 2. Declarative extension-point bus for multi-level extensibility. */
+  /** 2. Declarative extension-point bus with ownership, validation, ordering, and diagnostics. */
   readonly extensionPoints: {
-    define<T>(token: ExtensionPointToken<T>): Dispose
-    contribute<T>(token: ExtensionPointToken<T>, contribution: T): Dispose
+    define<T>(token: ExtensionPointToken<T>, options?: PluginExtensionPointOptions<T>): Dispose
+    contribute<T>(
+      token: ExtensionPointToken<T>,
+      contribution: T,
+      options?: PluginContributionOptions,
+    ): Dispose
     list<T>(token: ExtensionPointToken<T>): readonly T[]
-    onChange<T>(token: ExtensionPointToken<T>, listener: (items: readonly T[]) => void): Dispose
+    listEntries<T>(token: ExtensionPointToken<T>): readonly PluginContributionEntry<T>[]
+    onChange<T>(
+      token: ExtensionPointToken<T>,
+      listener: (items: readonly T[]) => void,
+      options?: PluginExtensionPointWatchOptions,
+    ): Dispose
+    snapshot(): PluginExtensionPointSnapshot
   }
 
-  /** 3. Nested sub-plugin mounting scoped to this plugin's lifecycle. */
+  /** 3. Nested sub-plugin mounting scoped to this execution's lifecycle. */
   readonly plugins: {
     mount(subPlugin: CoworkerPlugin): Promise<Dispose>
   }
 
-  /** 4. Reversible Agent tool registration. */
-  readonly tools: {
-    register(tools: readonly Tool[]): Dispose
-  }
-
-  /** 5. Pluggable `communicate` / `list_connections` destination routing. */
-  readonly communicate: {
-    registerDestination(provider: CommunicateDestinationProvider): Dispose
-  }
-
-  /** 6. Reversible external channel registration and management hooks. */
-  readonly channels: {
-    register(
-      adapter: ChannelAdapter,
-      options?: { management?: PluginChannelManagementProvider },
-    ): Dispose
-  }
-
-  /** 7. Dynamic public/protocol HTTP routes and WebSocket upgrade routes. */
-  readonly http: {
-    registerRoute(route: PluginHttpRoute): Dispose
-    registerUpgrade(route: PluginUpgradeRoute): Dispose
-  }
-
-  /** 8. Dynamic admin HTTP routes (always behind admin Bearer auth; relative to `/api/admin`). */
-  readonly admin: {
-    registerRoute(route: Omit<PluginHttpRoute, 'allowBeforeSetup'>): Dispose
-  }
-
-  /** 9. Lifecycle-managed timers cleared automatically on plugin teardown. */
-  readonly timers: {
-    setTimeout(callback: () => void | Promise<void>, ms: number): Dispose
-    setInterval(callback: () => void | Promise<void>, ms: number): Dispose
-  }
-
-  /** 10. Strongly-typed event bus and short-circuiting async hooks. */
+  /** 4. Strongly-typed transient event bus and short-circuiting async hooks. */
   readonly events: {
     on<TPayload, TResult>(
       token: EventToken<TPayload, TResult>,
@@ -171,23 +192,56 @@ export interface PluginHostContext {
     ): Promise<TResult | undefined>
   }
 
-  /** 11. Read-only core runtime accessors, plugin config, scoped i18n, and reversible effects. */
-  readonly core: PluginCoreServices
+  /** 5. Validated plugin configuration with live `get()` and in-place/restart updates. */
   readonly config: {
-    get<T = Record<string, unknown>>(): T
-    onChange(listener: (next: Record<string, unknown>) => void | Promise<void>): Dispose
+    get<T = TConfig>(): T
+    onUpdate(
+      handler: (
+        next: TConfig,
+        prev: TConfig,
+        controls: PluginConfigUpdateControls,
+      ) => void | Promise<void>,
+    ): Dispose
   }
-  readonly i18n: {
-    register(dictionaries: { 'zh-CN': Record<string, string>; en: Record<string, string> }): Dispose
-    /** Scoped translator intentionally named `t()` (not `tr()`) so core static key checks stay clean. */
-    t(key: string, params?: Record<string, unknown>): string
-  }
-  effect(setup: () => void | Dispose | Promise<void | Dispose>, label: string): void
+
+  /**
+   * 6. Register a reversible effect whose async disposers run strictly serially
+   * in reverse (LIFO) order; errors are logged and never block remaining cleanups.
+   */
+  effect(setup: () => void | Dispose | Promise<void | Dispose>, label?: string): Dispose
+
+  /**
+   * 7. Run an active task tied to this execution's `AbortSignal`, delaying
+   * effect disposal during teardown until the task settles or times out.
+   */
+  task<T>(fn: (signal: AbortSignal) => T | Promise<T>, label?: string): Promise<T>
+
+  /**
+   * 8. Create an isolated child scope (e.g. Main / Sprite / Bubble) backed by
+   * its own runtime fiber and optional isolated service tokens.
+   */
+  createScope(
+    name: string,
+    isolatedTokens?: readonly ServiceToken<unknown>[],
+  ): Promise<PluginScopeHandle>
 }
 
-export interface CoworkerPlugin {
+/**
+ * Empty declaration-merging seam for business packages to declare optional
+ * shortcut properties exposed through `provideBound(..., { shortcut })`
+ * without modifying `@coworker/plugin-sdk` or `@coworker/plugin-host`.
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface BusinessContextExtensions {}
+
+export type ExtendedPluginContext<TConfig = Record<string, unknown>> = PluginHostContext<TConfig> &
+  BusinessContextExtensions
+
+export interface CoworkerPlugin<TConfig = Record<string, unknown>> {
   readonly manifest: PluginManifest
-  apply(ctx: PluginHostContext): void | Promise<void>
+  readonly configSchema?: PluginConfigSchema<TConfig>
+  readonly initialConfig?: TConfig
+  apply(ctx: PluginHostContext<TConfig>): void | Dispose | Promise<void | Dispose>
 }
 
 export class PluginHostError extends Error {

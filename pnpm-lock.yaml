@@ -93,6 +93,9 @@ importers:
       '@coworker/core':
         specifier: workspace:*
         version: link:../core
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
       grammy:
         specifier: ^1.48.0
         version: 1.48.0
@@ -132,6 +135,9 @@ importers:
       '@coworker/memory':
         specifier: workspace:*
         version: link:../memory
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
       '@earendil-works/pi-ai':
         specifier: ^1.10.0
         version: 1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.4)(zod@4.6.7)
@@ -209,6 +215,9 @@ importers:
       '@coworker/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
       smol-toml:
         specifier: ^1.9.1
         version: 1.9.1
@@ -247,33 +256,17 @@ importers:
 
   packages/plugin-host:
     dependencies:
-      '@cordisjs/core':
-        specifier: ^3.18.1
-        version: 3.18.1
-      '@coworker/channels':
-        specifier: workspace:*
-        version: link:../channels
-      '@coworker/core':
-        specifier: workspace:*
-        version: link:../core
-      '@coworker/i18n':
-        specifier: workspace:*
-        version: link:../i18n
       '@coworker/logging':
         specifier: workspace:*
         version: link:../logging
       '@coworker/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
+      cordis:
+        specifier: 4.0.0-rc.16
+        version: 4.0.0-rc.16
 
-  packages/plugin-sdk:
-    dependencies:
-      '@coworker/channels':
-        specifier: workspace:*
-        version: link:../channels
-      '@coworker/core':
-        specifier: workspace:*
-        version: link:../core
+  packages/plugin-sdk: {}
 
   packages/server:
     dependencies:
@@ -301,6 +294,9 @@ importers:
       '@coworker/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
+      '@coworker/server-contracts':
+        specifier: workspace:*
+        version: link:../server-contracts
       '@hono/node-server':
         specifier: ^2.1.12
         version: 2.1.13(hono@5.0.5)
@@ -323,6 +319,12 @@ importers:
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
+
+  packages/server-contracts:
+    dependencies:
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
 
   packages/ui:
     dependencies:
@@ -525,9 +527,6 @@ packages:
 
   '@cacheable/utils@2.5.0':
     resolution: {integrity: sha512-buipgOVDkkPXNR5+xBpDw7Zk2n1EvU7qBJCNUcL7rhQ//kfpOXPAvQ511Os0vpLYJ1pZnvudNytkQt2hst3wqA==}
-
-  '@cordisjs/core@3.18.1':
-    resolution: {integrity: sha512-yRuATOamFxeD1ztE2L3o1SaHuT2zw5DTXijQYxt9azVNeILbvtomfGG6sLZegrynJO9XZbNvXbOlQ7LBJDOlAg==}
 
   '@earendil-works/pi-ai@1.11.0':
     resolution: {integrity: sha512-6quCF6jSNXafeD/zgE7rZR8dahTE31w+UQ4WRCzCxqi3Yuzv3dZrtDbmuwV/QfgCWxUJktvwAGWCRYfvbClyjQ==}
@@ -1143,6 +1142,9 @@ packages:
   '@stablelib/base64@1.0.1':
     resolution: {integrity: sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ==}
 
+  '@standard-schema/spec@1.1.0':
+    resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
+
   '@tiptap/core@3.35.2':
     resolution: {integrity: sha512-6Fndv0Pz1pEMneVUzwtf+RpwrU+6YzjR9Ic7JOdSJzHsI+Q6LJwT7Q/hTvkmYdYQLr9FnG4F4VSUO7Gznqalqw==}
     peerDependencies:
@@ -1386,6 +1388,24 @@ packages:
 
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
+
+  cordis@4.0.0-rc.16:
+    resolution: {integrity: sha512-qZyZgF2ksbp6+H/bNUQnCLHPanq9Bthd8Z8Q8XjStvCgt2MoyFItV8DAB7KYJEs+c4G9rD3ToJgiSfvB3Wr3Dg==}
+    hasBin: true
+    peerDependencies:
+      '@cordisjs/fs': ^2.0.0-rc.3
+      '@cordisjs/fs-node': ^1.0.0-rc.1
+      '@cordisjs/include': ^2.0.0-rc.3
+      '@cordisjs/spec': ^1.0.0-rc.1
+    peerDependenciesMeta:
+      '@cordisjs/fs':
+        optional: true
+      '@cordisjs/fs-node':
+        optional: true
+      '@cordisjs/include':
+        optional: true
+      '@cordisjs/spec':
+        optional: true
 
   cosmokit@1.8.1:
     resolution: {integrity: sha512-PDBv4l90xZKrUsZ0vtoycgZpO/j4iFsqJXrAxsyBDsnQRI7ZMJXIjgDJsKNjd5L8jnVnnlrDCdhkFbTncgCVjQ==}
@@ -2717,10 +2737,6 @@ snapshots:
       hashery: 1.5.1
       keyv: 5.6.0
 
-  '@cordisjs/core@3.18.1':
-    dependencies:
-      cosmokit: 1.8.1
-
   '@earendil-works/pi-ai@1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.4)(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.7)
@@ -3158,6 +3174,8 @@ snapshots:
 
   '@stablelib/base64@1.0.1': {}
 
+  '@standard-schema/spec@1.1.0': {}
+
   '@tiptap/core@3.35.2(@tiptap/pm@3.35.2)':
     dependencies:
       '@tiptap/pm': 3.35.2
@@ -3414,6 +3432,11 @@ snapshots:
   commander@15.1.0: {}
 
   convert-source-map@2.0.0: {}
+
+  cordis@4.0.0-rc.16:
+    dependencies:
+      '@standard-schema/spec': 1.1.0
+      cosmokit: 1.8.1
 
   cosmokit@1.8.1: {}
 

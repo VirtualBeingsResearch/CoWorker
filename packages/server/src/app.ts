@@ -61,12 +61,14 @@ import {
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
-import { PluginHttpDispatcher, type CoworkerPluginHost } from '@coworker/plugin-host'
+import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
 import { ackImFrames, receiveImFrame, streamImFrames } from './imRoutes.js'
+import { PluginHttpDispatcher } from './plugins/dispatchers/httpDispatcher.js'
 import { registerImAdminRoutes } from './plugins/imAdminRoutes.js'
 import { IM_RUNTIME_SERVICE } from './plugins/imPlugin.js'
+import type { ServerPluginDispatchers } from './plugins/serverRuntimeDispatchers.js'
 import type { detectTailscaleHttpsCandidates } from './tailscale.js'
 import type { AdminAuditStore } from './auditLog.js'
 import {
@@ -189,6 +191,7 @@ export interface ServerAppOptions {
   bootstrapReconnectProof?: string
   im?: ImRuntime
   pluginHost?: CoworkerPluginHost
+  pluginDispatchers?: ServerPluginDispatchers
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
@@ -325,7 +328,7 @@ export function createApp(options: ServerAppOptions): Hono {
     if (
       !runtime.state.setup_mode ||
       setupRequestAllowed(c.req.method, c.req.path, !options.pluginHost) ||
-      Boolean(options.pluginHost?.publicHttp.isAllowedBeforeSetup(c.req.method, c.req.path))
+      Boolean(options.pluginDispatchers?.publicHttp.isAllowedBeforeSetup(c.req.method, c.req.path))
     ) {
       await next()
       return
@@ -1741,16 +1744,17 @@ export function createApp(options: ServerAppOptions): Hono {
       relayClient: options.relayClient,
       tunnelManager: options.tunnelManager,
       pluginHost: options.pluginHost,
+      pluginDispatchers: options.pluginDispatchers,
       getTunnelUrl: options.getTunnelUrl,
       onWebSearchChange: options.onWebSearchChange,
       onBubbleThinkingChange: options.onBubbleThinkingChange,
     }),
   )
   mountStaticSpa(app, options.webDistDir)
-  if (options.pluginHost) {
-    const pluginHost = options.pluginHost
+  if (options.pluginDispatchers) {
+    const publicHttp = options.pluginDispatchers.publicHttp
     app.all('*', async (c, next) => {
-      if (pluginHost.publicHttp.size === 0) {
+      if (publicHttp.size === 0) {
         await next()
         return
       }
@@ -1763,7 +1767,7 @@ export function createApp(options: ServerAppOptions): Hono {
       const remoteAddress =
         bindings?.incoming?.socket?.remoteAddress ??
         bindings?.server?.incoming?.socket?.remoteAddress
-      const response = await pluginHost.publicHttp.dispatch(c.req.raw, {
+      const response = await publicHttp.dispatch(c.req.raw, {
         pathname: c.req.path,
         ...(remoteAddress ? { remoteAddress } : {}),
       })

@@ -18,3 +18,15 @@ export {
   type ImAdminRouteRegistrar,
   type ImAdminRoutesDeps,
 } from './imAdminRoutes.js'
+export {
+  ASSEMBLY_PLUGIN_ID,
+  DEFAULT_ADMIN_RESERVED_PREFIXES,
+  DEFAULT_PUBLIC_RESERVED_PREFIXES,
+  ServerPluginDispatchers,
+  createRuntimeAssemblyPlugin,
+  resolvePromptInstructions,
+  type CoreAssemblyPluginOptions,
+  type ServerPluginDispatchersOptions,
+} from './serverRuntimeDispatchers.js'
+export { PluginHttpDispatcher } from './dispatchers/httpDispatcher.js'
+export { PluginUpgradeDispatcher } from './dispatchers/upgradeDispatcher.js'

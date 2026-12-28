@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { TOOL_SERVICE } from '@coworker/core'
+import { I18N_SERVICE, registerPluginCatalog, trPlugin, withLocale } from '@coworker/i18n'
 import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { CoworkerPluginHost } from '@coworker/plugin-host'
-import { registerPluginCatalog, trPlugin, withLocale } from '@coworker/i18n'
+import { ADMIN_HTTP_SERVICE, PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
+import { ServerPluginDispatchers, createRuntimeAssemblyPlugin } from '../src/plugins/index.js'
 import { createHarness, mountApp } from './helpers/runtimeHarness.js'
 
 const ADMIN_TOKEN = 'plugin-admin-token'
@@ -11,89 +14,139 @@ describe('plugin admin API and dynamic HTTP routing', () => {
   it('lists, disables (with cascade preview), re-enables, and reloads plugins over /api/admin/plugins', async () => {
     const harness = await createHarness({ adminToken: ADMIN_TOKEN })
     const svc = defineServiceToken<string>('demo.service')
+    const dispatchers = new ServerPluginDispatchers()
     const host = new CoworkerPluginHost({
       dataDir: harness.tmp,
       workspaceRoot: harness.tmp,
-      tools: {
-        registerMany: (tools) => harness.runtime.tools.registerMany(tools),
-        unregister: (names) => {
-          harness.runtime.tools.unregister(names)
-        },
-      },
-      i18n: {
-        register: (ns, dicts) => registerPluginCatalog(ns, dicts),
-        t: (ns, key, params) => trPlugin(ns, key, params),
-      },
     })
+
+    host.register(
+      createRuntimeAssemblyPlugin({
+        dispatchers,
+        serverInfo: {
+          identityName: () => 'Test',
+          listActiveSpriteIds: () => [],
+          publicEndpoints: () => [],
+        },
+        tools: {
+          register: (tools) => {
+            const names = tools.map((t) => t.definition.name)
+            harness.runtime.tools.registerMany(tools)
+            return () => {
+              harness.runtime.tools.unregister(names)
+            }
+          },
+        },
+        i18n: {
+          register: (ns, dicts) => registerPluginCatalog(ns, dicts),
+          t: (ns, key, params) => trPlugin(ns, key, params),
+        },
+      }),
+    )
 
     const basePlugin: CoworkerPlugin = {
       manifest: {
         id: 'builtin:demo-base',
-        version: '0.6.0',
+        version: '0.6.1',
         apiVersion: PLUGIN_API_VERSION,
         trustTier: 'builtin',
         displayName: 'Demo Base',
+        requires: [TOOL_SERVICE.id, I18N_SERVICE.id, PUBLIC_HTTP_SERVICE.id, ADMIN_HTTP_SERVICE.id],
         providesServices: [svc.id],
       },
       apply(ctx) {
+        const i18n = ctx.services.require(I18N_SERVICE)
+        const tools = ctx.services.require(TOOL_SERVICE)
+        const publicHttp = ctx.services.require(PUBLIC_HTTP_SERVICE)
+        const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
+
         ctx.services.provide(svc, 'hello')
-        ctx.i18n.register({
-          'zh-CN': { greeting: '你好 {{who}}' },
-          en: { greeting: 'Hello {{who}}' },
-        })
-        ctx.http.registerRoute({
-          method: 'GET',
-          path: '/demo/ping',
-          allowBeforeSetup: true,
-          handler: () =>
-            new Response(
-              JSON.stringify({
-                zh: withLocale('zh-CN', () => ctx.i18n.t('greeting', { who: '搭档' })),
-                en: withLocale('en', () => ctx.i18n.t('greeting', { who: 'CoWorker' })),
-              }),
-              { headers: { 'content-type': 'application/json' } },
-            ),
-        })
-        ctx.admin.registerRoute({
-          method: 'GET',
-          path: '/demo-admin/info',
-          handler: () =>
-            new Response(JSON.stringify({ ok: true }), {
-              headers: { 'content-type': 'application/json' },
+        ctx.effect(
+          () =>
+            i18n.register(ctx.pluginId, {
+              'zh-CN': { greeting: '你好 {{who}}' },
+              en: { greeting: 'Hello {{who}}' },
             }),
-        })
-        ctx.tools.register([
-          {
-            definition: { name: 'demo_ping', description: 'demo', parameters: { type: 'object' } },
-            execute: async () => 'pong',
-          },
-        ])
+          'i18n',
+        )
+        ctx.effect(
+          () =>
+            publicHttp.registerRoute({
+              method: 'GET',
+              path: '/demo/ping',
+              allowBeforeSetup: true,
+              handler: () =>
+                new Response(
+                  JSON.stringify({
+                    zh: withLocale('zh-CN', () =>
+                      i18n.t(ctx.pluginId, 'greeting', { who: '搭档' }),
+                    ),
+                    en: withLocale('en', () =>
+                      i18n.t(ctx.pluginId, 'greeting', { who: 'CoWorker' }),
+                    ),
+                  }),
+                  { headers: { 'content-type': 'application/json' } },
+                ),
+            }),
+          'public:ping',
+        )
+        ctx.effect(
+          () =>
+            adminHttp.registerRoute({
+              method: 'GET',
+              path: '/demo-admin/info',
+              handler: () =>
+                new Response(JSON.stringify({ ok: true }), {
+                  headers: { 'content-type': 'application/json' },
+                }),
+            }),
+          'admin:info',
+        )
+        ctx.effect(
+          () =>
+            tools.register([
+              {
+                definition: {
+                  name: 'demo_ping',
+                  description: 'demo',
+                  parameters: { type: 'object' },
+                },
+                execute: async () => 'pong',
+              },
+            ]),
+          'tools',
+        )
       },
     }
 
     const childPlugin: CoworkerPlugin = {
       manifest: {
         id: 'builtin:demo-child',
-        version: '0.6.0',
+        version: '0.6.1',
         apiVersion: PLUGIN_API_VERSION,
         trustTier: 'builtin',
         displayName: 'Demo Child',
-        requires: ['builtin:demo-base'],
+        requires: [svc.id, PUBLIC_HTTP_SERVICE.id],
       },
       apply(ctx) {
-        const val = ctx.services.use(svc)
-        ctx.http.registerRoute({
-          method: 'GET',
-          path: '/demo/child',
-          handler: () => new Response(val),
-        })
+        const val = ctx.services.require(svc)
+        const publicHttp = ctx.services.require(PUBLIC_HTTP_SERVICE)
+        ctx.effect(
+          () =>
+            publicHttp.registerRoute({
+              method: 'GET',
+              path: '/demo/child',
+              handler: () => new Response(val),
+            }),
+          'public:child',
+        )
       },
     }
 
     host.register(basePlugin)
     host.register(childPlugin)
     await host.start()
-    const app = mountApp(harness, { pluginHost: host })
+    const app = mountApp(harness, { pluginHost: host, pluginDispatchers: dispatchers })
 
     try {
       // Unauthenticated admin plugin routes are rejected by the top-level Bearer gate.
@@ -162,34 +215,55 @@ describe('plugin admin API and dynamic HTTP routing', () => {
 
   it('allows allowBeforeSetup plugin routes in setup mode while blocking others', async () => {
     const harness = await createHarness({ adminToken: ADMIN_TOKEN, setupMode: true })
+    const dispatchers = new ServerPluginDispatchers()
     const host = new CoworkerPluginHost({
       dataDir: harness.tmp,
       workspaceRoot: harness.tmp,
     })
+    host.register(
+      createRuntimeAssemblyPlugin({
+        dispatchers,
+        serverInfo: {
+          identityName: () => 'Test',
+          listActiveSpriteIds: () => [],
+          publicEndpoints: () => [],
+        },
+      }),
+    )
     host.register({
       manifest: {
         id: 'builtin:setup-probe',
-        version: '0.6.0',
+        version: '0.6.1',
         apiVersion: PLUGIN_API_VERSION,
         trustTier: 'builtin',
         displayName: 'Setup Probe',
+        requires: [PUBLIC_HTTP_SERVICE.id],
       },
       apply(ctx) {
-        ctx.http.registerRoute({
-          method: 'POST',
-          path: '/probe-open',
-          allowBeforeSetup: true,
-          handler: () => new Response('open-ok'),
-        })
-        ctx.http.registerRoute({
-          method: 'GET',
-          path: '/probe-closed',
-          handler: () => new Response('closed-ok'),
-        })
+        const publicHttp = ctx.services.require(PUBLIC_HTTP_SERVICE)
+        ctx.effect(
+          () =>
+            publicHttp.registerRoute({
+              method: 'POST',
+              path: '/probe-open',
+              allowBeforeSetup: true,
+              handler: () => new Response('open-ok'),
+            }),
+          'probe-open',
+        )
+        ctx.effect(
+          () =>
+            publicHttp.registerRoute({
+              method: 'GET',
+              path: '/probe-closed',
+              handler: () => new Response('closed-ok'),
+            }),
+          'probe-closed',
+        )
       },
     })
     await host.start()
-    const app = mountApp(harness, { pluginHost: host })
+    const app = mountApp(harness, { pluginHost: host, pluginDispatchers: dispatchers })
 
     try {
       const open = await app.request('/probe-open', { method: 'POST' })
@@ -221,7 +295,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         secretConfigPaths: ['auth.token'],
       },
       apply(ctx) {
-        ctx.config.onChange((next) => {
+        ctx.config.onUpdate((next) => {
           receivedConfigs.push(next)
         })
       },

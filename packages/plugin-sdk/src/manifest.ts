@@ -1,4 +1,4 @@
-export const PLUGIN_API_VERSION = 1 as const
+export const PLUGIN_API_VERSION = 2 as const
 
 export type PluginTrustTier = 'builtin' | 'local'
 
@@ -9,8 +9,10 @@ export type PluginLifecycleState =
   | 'starting'
   | 'active'
   | 'degraded'
+  | 'failed'
   | 'stopping'
   | 'stopped'
+  | 'rejected'
 
 export interface PluginManifest {
   /**
@@ -21,17 +23,22 @@ export interface PluginManifest {
    */
   readonly id: string
   readonly version: string
+  /** Must equal `PLUGIN_API_VERSION` (2). API v1 plugins are rejected before `apply()`. */
   readonly apiVersion: typeof PLUGIN_API_VERSION
   readonly trustTier: PluginTrustTier
   readonly displayName: string
   readonly description?: string
   /**
-   * Hard dependencies (plugin IDs or service IDs). The plugin stays in
-   * `waiting_deps` until every requirement is active and cascades to stop when
-   * any hard dependency stops.
+   * Hard runtime dependencies expressed as **service capability token IDs**
+   * (for example `core:tools`, `server:http`, `builtin:im.runtime`).
+   *
+   * The runtime waits until every declared service is active before running
+   * `apply()`, and tears down this plugin before any required service is
+   * withdrawn. Expressing hard dependencies by plugin ID instead of service
+   * capability is invalid in SDK v2 unless a service uses that exact token ID.
    */
   readonly requires?: readonly string[]
-  /** Soft dependencies that may appear or disappear without stopping this plugin. */
+  /** Soft service capability IDs that may appear or disappear without stopping this plugin. */
   readonly optionalRequires?: readonly string[]
   /** Service token IDs this plugin provides for discovery and topology checks. */
   readonly providesServices?: readonly string[]
@@ -50,6 +57,12 @@ export interface PluginStatusError {
   readonly since: string
 }
 
+export interface PluginTeardownReport {
+  readonly timedOut: boolean
+  readonly residualTasks: readonly string[]
+  readonly errors: readonly string[]
+}
+
 export interface PluginStatusSnapshot {
   readonly id: string
   readonly version: string
@@ -63,15 +76,22 @@ export interface PluginStatusSnapshot {
   readonly parentId: string | null
   /** Direct nested sub-plugin IDs currently mounted under this plugin. */
   readonly children: readonly string[]
+  /** Active isolated child scope names created via `ctx.createScope()`. */
+  readonly activeScopes: readonly string[]
   readonly requires: readonly string[]
   readonly optionalRequires: readonly string[]
   /**
-   * All nested children and transitive hard dependents that will be stopped if
-   * this plugin is disabled, ordered in reverse teardown order.
+   * All nested children and transitive hard dependents (by provided service
+   * capabilities) that will be stopped if this plugin is disabled.
    */
   readonly cascadeDependents: readonly string[]
   readonly providesServices: readonly string[]
   readonly definesExtensionPoints: readonly string[]
+  readonly configRevision: number
+  readonly desiredConfig?: Record<string, unknown>
+  readonly appliedConfig?: Record<string, unknown>
+  readonly residualTasks: readonly string[]
+  readonly cleanupTimedOut: boolean
   readonly error?: PluginStatusError
 }
 
@@ -139,12 +159,17 @@ export function validatePluginManifest(
   }
   const requires = validateStringArray('requires', m.requires)
   validateStringArray('optionalRequires', m.optionalRequires)
-  validateStringArray('providesServices', m.providesServices)
+  const providesServices = validateStringArray('providesServices', m.providesServices)
   validateStringArray('definesExtensionPoints', m.definesExtensionPoints)
   validateStringArray('secretConfigPaths', m.secretConfigPaths)
 
   if (typeof m.id === 'string' && requires.includes(m.id)) {
     issues.push(`Plugin "${m.id}" cannot depend on itself`)
+  }
+  for (const req of requires) {
+    if (providesServices.includes(req)) {
+      issues.push(`Plugin "${m.id ?? 'unknown'}" cannot both require and provide service "${req}"`)
+    }
   }
   return issues
 }

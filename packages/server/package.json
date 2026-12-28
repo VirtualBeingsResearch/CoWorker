@@ -26,6 +26,7 @@
     "@coworker/migrate": "workspace:*",
     "@coworker/plugin-host": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",
+    "@coworker/server-contracts": "workspace:*",
     "@hono/node-server": "^2.1.12",
     "@virtualbeings/im-proto": "workspace:*",
     "hono": "^5.0.3",

@@ -1,17 +1,4 @@
-export {
-  CoworkerPluginHost,
-  type CoworkerPluginHostOptions,
-  type PluginChannelAdapter,
-  type PluginCommunicateAdapter,
-  type PluginI18nAdapter,
-  type PluginToolAdapter,
-} from './host.js'
-export {
-  PluginHttpDispatcher,
-  type PluginDispatchExtras,
-  type PluginHttpDispatcherOptions,
-} from './httpDispatcher.js'
-export { PluginUpgradeDispatcher } from './upgradeDispatcher.js'
+export { CoworkerPluginHost, type CoworkerPluginHostOptions } from './host.js'
 export { ExtensionPointBus } from './extensionPoints.js'
 export { PluginEventBus } from './eventBus.js'
 export {

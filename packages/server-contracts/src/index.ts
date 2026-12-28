@@ -1,0 +1,124 @@
+import type { IncomingMessage } from 'node:http'
+import type { Duplex } from 'node:stream'
+import {
+  defineEventToken,
+  defineExtensionPoint,
+  defineServiceToken,
+  type Dispose,
+  type PluginHostContext,
+} from '@coworker/plugin-sdk'
+
+export interface PluginRouteContext {
+  readonly request: Request
+  readonly params: Readonly<Record<string, string>>
+  readonly url: URL
+  readonly query: URLSearchParams
+  /** Direct peer socket address when available (used for loopback checks). */
+  readonly remoteAddress?: string
+  /** Available on admin routes to record entries in the server audit log. */
+  audit?(action: string, target: string, status?: 'ok' | 'failed', detail?: string): void
+}
+
+export type PluginHttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'ALL'
+
+export interface PluginHttpRoute {
+  readonly method: PluginHttpMethod
+  /** Supports static segments, `:param` segments, and trailing `*` prefix wildcards. */
+  readonly path: string
+  /**
+   * Public routes only: whether this route stays accessible while the instance
+   * is still in first-run `setup_required` mode (for example `POST /a2a`).
+   */
+  readonly allowBeforeSetup?: boolean
+  handler(ctx: PluginRouteContext): Response | Promise<Response>
+}
+
+export interface PluginUpgradeRoute {
+  /** Exact path or prefix (such as `/ws/collab` or `/ws/events`). */
+  readonly pathPrefix: string
+  handle(
+    req: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+  ): boolean | void | Promise<boolean | void>
+}
+
+export interface HttpRouteRegistry {
+  registerRoute(route: PluginHttpRoute): Dispose
+}
+
+export interface AdminRouteRegistry {
+  registerRoute(route: Omit<PluginHttpRoute, 'allowBeforeSetup'>): Dispose
+}
+
+export interface UpgradeRouteRegistry {
+  registerUpgrade(route: PluginUpgradeRoute): Dispose
+}
+
+export interface ServerRuntimeInfo {
+  identityName(): string
+  listActiveSpriteIds(): string[]
+  publicEndpoints(): string[]
+}
+
+export type StatusVisibility = 'public_unauthenticated' | 'public_authenticated' | 'no_token'
+
+export interface StatusFieldContribution {
+  readonly key: string
+  readonly visibility: readonly StatusVisibility[]
+  resolve(): unknown
+}
+
+export interface NetworkEndpointCandidate {
+  readonly kind: string
+  readonly label: string
+  readonly url: string
+}
+
+export interface RuntimeDiagnosticEntry {
+  readonly id: string
+  readonly category: string
+  resolve(): unknown
+}
+
+export interface AdminConfigPatchedEvent {
+  readonly changedPaths: readonly string[]
+  readonly revision: number
+  readonly result: 'applied_now' | 'pending_restart' | 'pending_enable' | 'failed'
+}
+
+export const PUBLIC_HTTP_SERVICE = defineServiceToken<HttpRouteRegistry>('server:http')
+export const ADMIN_HTTP_SERVICE = defineServiceToken<AdminRouteRegistry>('server:admin')
+export const UPGRADE_ROUTE_SERVICE = defineServiceToken<UpgradeRouteRegistry>('server:upgrades')
+export const SERVER_RUNTIME_INFO_SERVICE =
+  defineServiceToken<ServerRuntimeInfo>('server:runtime_info')
+
+export const STATUS_FIELDS_EXTENSION_POINT =
+  defineExtensionPoint<StatusFieldContribution>('server:status.fields')
+export const NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT =
+  defineExtensionPoint<NetworkEndpointCandidate>('server:network.endpoint_candidates')
+export const RUNTIME_DIAGNOSTICS_EXTENSION_POINT = defineExtensionPoint<RuntimeDiagnosticEntry>(
+  'server:runtime.diagnostics',
+)
+
+export const ADMIN_CONFIG_PATCHED_EVENT = defineEventToken<AdminConfigPatchedEvent>(
+  'server:admin.config_patched',
+)
+
+export function registerPublicRoute(ctx: PluginHostContext, route: PluginHttpRoute): Dispose {
+  const registry = ctx.services.require(PUBLIC_HTTP_SERVICE)
+  return registry.registerRoute(route)
+}
+
+export function registerAdminRoute(
+  ctx: PluginHostContext,
+  route: Omit<PluginHttpRoute, 'allowBeforeSetup'>,
+): Dispose {
+  const registry = ctx.services.require(ADMIN_HTTP_SERVICE)
+  return registry.registerRoute(route)
+}
+
+export function registerUpgradeRoute(ctx: PluginHostContext, route: PluginUpgradeRoute): Dispose {
+  const registry = ctx.services.require(UPGRADE_ROUTE_SERVICE)
+  return registry.registerUpgrade(route)
+}
