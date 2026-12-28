@@ -262,7 +262,7 @@ interface PluginRecord {
   configRevision: number
   lastUpdateMode?: ConfigApplyMode
   lastTeardown?: PluginTeardownReport
-  readonly activeScopes: Set<string>
+  readonly activeScopes: Map<string, number>
   readonly taskLabels: Map<number, string>
   readonly cleanupErrors: string[]
   readonly timedOutCleanups: string[]
@@ -372,7 +372,7 @@ export class CoworkerPluginHost {
       desiredConfig: { ...desired },
       desiredConfigFailed: false,
       configRevision: 0,
-      activeScopes: new Set(),
+      activeScopes: new Map(),
       taskLabels: new Map(),
       cleanupErrors: [],
       timedOutCleanups: [],
@@ -526,6 +526,15 @@ export class CoworkerPluginHost {
           `Critical plugin "${pluginId}" cannot be disabled while the host is running`,
         )
       }
+      const criticalDependents = this.previewDisable(pluginId).filter(
+        (depId) => this.records.get(depId)?.plugin.manifest.critical,
+      )
+      if (criticalDependents.length > 0) {
+        throw new PluginHostError(
+          'critical_plugin_protected',
+          `Cannot disable "${pluginId}" because critical plugin(s) depend on it: ${criticalDependents.join(', ')}`,
+        )
+      }
       record.enabled = false
       this.explicitlyEnabledIds.delete(pluginId)
       let changed = this.persistedEnabledIds.delete(pluginId)
@@ -598,6 +607,12 @@ export class CoworkerPluginHost {
     const record = this.records.get(pluginId)
     if (!record) {
       throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
+    }
+    if (record.invalidManifest) {
+      throw new PluginHostError(
+        'invalid_manifest',
+        record.rejectedReason ?? `Plugin "${pluginId}" has an invalid manifest`,
+      )
     }
 
     if (!record.enabled || !this.started || !record.fiber || !record.fiber.isReady) {
@@ -1414,12 +1429,18 @@ export class CoworkerPluginHost {
         if (out && typeof (out as Promise<void | Dispose>).then === 'function') {
           let innerDispose: Dispose | undefined
           let cancelled = false
-          const p = (out as Promise<void | Dispose>).then((cleanup) => {
-            if (typeof cleanup === 'function') {
-              if (cancelled || !isLive()) return cleanup()
-              innerDispose = cleanup
-            }
-          })
+          const p = (out as Promise<void | Dispose>)
+            .then((cleanup) => {
+              if (typeof cleanup === 'function') {
+                if (cancelled || !isLive()) return cleanup()
+                innerDispose = cleanup
+              }
+            })
+            .catch((error) => {
+              const msg = `Async effect "${label}" failed: ${errorMessage(error)}`
+              record.cleanupErrors.push(msg)
+              pluginLogger.warn(msg, error)
+            })
           return stack.push(label, async () => {
             cancelled = true
             await p
@@ -1456,19 +1477,37 @@ export class CoworkerPluginHost {
           childBase = childBase.isolate(serviceKey(tok.id))
         }
         let alive = true
+        let counted = false
+        const releaseScopeCount = () => {
+          if (!counted) return
+          counted = false
+          const next = (record.activeScopes.get(name) ?? 0) - 1
+          if (next <= 0) record.activeScopes.delete(name)
+          else record.activeScopes.set(name, next)
+        }
         let childCtx!: Context
         const childFiber = childBase.use({
           name: `${record.id}:${name}`,
           apply(c) {
             childCtx = c
+            counted = true
+            record.activeScopes.set(name, (record.activeScopes.get(name) ?? 0) + 1)
             return () => {
               alive = false
-              record.activeScopes.delete(name)
+              releaseScopeCount()
             }
           },
         })
         await childFiber.settle()
-        record.activeScopes.add(name)
+        if (!alive || !isLive() || childFiber.isDisposed) {
+          alive = false
+          releaseScopeCount()
+          if (!childFiber.isDisposed) await childFiber.dispose()
+          throw new PluginHostError(
+            'inactive_context',
+            `Context "${record.id}#${instanceId}" became inactive while creating scope "${name}"`,
+          )
+        }
         const childStack = createSerialCleanupStack(
           childCtx,
           pluginLogger.child(name),
@@ -1495,7 +1534,7 @@ export class CoworkerPluginHost {
           isLive: () => alive && childFiber.isLive && isLive(),
           dispose: async () => {
             alive = false
-            record.activeScopes.delete(name)
+            releaseScopeCount()
             await childFiber.dispose()
           },
         }
@@ -1560,7 +1599,7 @@ export class CoworkerPluginHost {
       },
       desiredConfigFailed: false,
       configRevision: 0,
-      activeScopes: new Set(),
+      activeScopes: new Map(),
       taskLabels: new Map(),
       cleanupErrors: [],
       timedOutCleanups: [],
@@ -1735,7 +1774,7 @@ export class CoworkerPluginHost {
       critical: Boolean(manifest.critical),
       parentId: record.parentId,
       children: [...record.children].sort(),
-      activeScopes: [...record.activeScopes].sort(),
+      activeScopes: [...record.activeScopes.keys()].sort(),
       requires: [...(manifest.requires ?? [])],
       optionalRequires: [...(manifest.optionalRequires ?? [])],
       cascadeDependents: this.previewDisable(record.id),

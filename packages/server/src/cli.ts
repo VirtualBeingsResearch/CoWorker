@@ -2496,10 +2496,17 @@ async function main(): Promise<void> {
   })
   ;(server as unknown as Server).on('upgrade', (req, socket, head) => {
     if (!pluginDispatchers.upgrades.hasHandler(req.url)) return
-    void pluginDispatchers.upgrades.dispatch(req, socket, head).catch((err) => {
-      log.warn('Plugin WebSocket upgrade failed:', err)
-      socket.destroy()
-    })
+    void pluginDispatchers.upgrades
+      .dispatch(req, socket, head)
+      .then((handled) => {
+        if (!handled && !socket.destroyed) {
+          socket.destroy()
+        }
+      })
+      .catch((err) => {
+        log.warn('Plugin WebSocket upgrade failed:', err)
+        if (!socket.destroyed) socket.destroy()
+      })
   })
 
   await startChannels()

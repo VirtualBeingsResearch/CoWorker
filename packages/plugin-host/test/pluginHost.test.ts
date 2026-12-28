@@ -1760,4 +1760,88 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     hungInjectCleanup.resolve()
     await host.shutdown()
   })
+
+  it('rejects updateConfig on invalid manifests, blocks disabling upstream of critical plugins, handles async effect rejections, and ref-counts duplicate scope names', async () => {
+    const baseSvc = defineServiceToken<string>('demo:crit-upstream')
+    let scopeHandles: Array<{ dispose: () => Promise<void> }> = []
+    let unhandledTriggered = false
+    const onUnhandled = () => {
+      unhandledTriggered = true
+    }
+    process.on('unhandledRejection', onUnhandled)
+
+    try {
+      const host = createHost()
+      host.register({
+        manifest: {
+          id: 'com.acme.invalid-cfg',
+          version: '1.0.0',
+          apiVersion: 1 as unknown as typeof PLUGIN_API_VERSION,
+          trustTier: 'local',
+          displayName: 'Invalid v1',
+        },
+        apply: () => undefined,
+      })
+      host.register(
+        makePlugin(
+          'builtin:upstream-svc',
+          (ctx) => {
+            ctx.services.provide(baseSvc, 'ok')
+          },
+          { providesServices: [baseSvc.id] },
+        ),
+      )
+      host.register(
+        makePlugin('builtin:crit-consumer', () => undefined, {
+          requires: [baseSvc.id],
+          critical: true,
+        }),
+      )
+      host.register(
+        makePlugin('builtin:async-effect-and-scopes', async (ctx) => {
+          ctx.effect(async () => {
+            await delay(5)
+            throw new Error('async-init-boom')
+          }, 'failing-async-effect')
+          const s1 = await ctx.createScope('bubble')
+          const s2 = await ctx.createScope('bubble')
+          scopeHandles = [s1, s2]
+        }),
+      )
+
+      await host.start()
+      await delay(20)
+
+      // 1. updateConfig on an invalid-manifest plugin must throw invalid_manifest (not bump configRevision).
+      await expect(host.updateConfig('com.acme.invalid-cfg', { x: 1 })).rejects.toThrow(
+        /apiVersion/i,
+      )
+      expect(host.getStatus('com.acme.invalid-cfg')?.configRevision).toBe(0)
+
+      // 2. Disabling an upstream provider required by a critical plugin must fail with critical_plugin_protected.
+      await expect(host.disable('builtin:upstream-svc')).rejects.toThrow(/critical/i)
+      expect(host.getStatus('builtin:upstream-svc')?.state).toBe('active')
+      expect(host.getStatus('builtin:crit-consumer')?.state).toBe('active')
+
+      // 3. Duplicate scope names stay listed until every instance is disposed.
+      expect(host.getStatus('builtin:async-effect-and-scopes')?.activeScopes).toEqual(['bubble'])
+      await scopeHandles[0]!.dispose()
+      expect(host.getStatus('builtin:async-effect-and-scopes')?.activeScopes).toEqual(['bubble'])
+      await scopeHandles[1]!.dispose()
+      expect(host.getStatus('builtin:async-effect-and-scopes')?.activeScopes).toEqual([])
+
+      // 4. Async ctx.effect() rejection did NOT escape as an unhandledRejection and is recorded in teardown report.
+      await host.disable('builtin:async-effect-and-scopes')
+      expect(unhandledTriggered).toBe(false)
+      expect(
+        host
+          .getLastTeardownReport('builtin:async-effect-and-scopes')
+          ?.errors.some((e) => e.includes('failing-async-effect') && e.includes('async-init-boom')),
+      ).toBe(true)
+
+      await host.shutdown()
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
 })

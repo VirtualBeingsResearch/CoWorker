@@ -103,25 +103,52 @@ function compilePattern(normalized: string): {
   }
 }
 
-function matchesReservedPrefix(
-  normalizedPath: string,
-  reservedPrefixes: readonly string[],
+function prefixSegments(prefix: string): string[] {
+  const trimmed = prefix.trim()
+  const clean = trimmed.length > 1 && trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed
+  if (!clean || clean === '/') return []
+  return clean.slice(1).split('/').filter(Boolean)
+}
+
+/**
+ * Returns true if a compiled route pattern can match ANY pathname under
+ * `prefixSegs` (including via `:param` or trailing `*` segments).
+ * The root prefix `/` (`prefixSegs = []`) reserves exact `/` only.
+ */
+function routeOverlapsPrefix(
+  compiled: { segments: readonly CompiledSegment[]; hasWildcard: boolean },
+  prefixSegs: readonly string[],
 ): boolean {
-  for (const prefix of reservedPrefixes) {
-    const clean = prefix.endsWith('/') && prefix.length > 1 ? prefix.slice(0, -1) : prefix
-    if (clean === '/') {
-      if (normalizedPath === '/') return true
-      continue
-    }
-    if (
-      normalizedPath === clean ||
-      normalizedPath.startsWith(`${clean}/`) ||
-      normalizedPath === `${clean}/*`
-    ) {
-      return true
-    }
+  if (prefixSegs.length === 0) {
+    return compiled.segments.length === 0
   }
-  return false
+  const limit = Math.min(compiled.segments.length, prefixSegs.length)
+  for (let i = 0; i < limit; i += 1) {
+    const seg = compiled.segments[i]!
+    if (seg.kind === 'wildcard') return true
+    if (seg.kind === 'static' && seg.value !== prefixSegs[i]) return false
+  }
+  if (compiled.hasWildcard) return true
+  return compiled.segments.length >= prefixSegs.length
+}
+
+/**
+ * Returns true only when EVERY pathname matched by `compiled` lies strictly
+ * inside `prefixSegs` (all leading prefix segments are matching static literals).
+ */
+function routeContainedInPrefix(
+  compiled: { segments: readonly CompiledSegment[]; hasWildcard: boolean },
+  prefixSegs: readonly string[],
+): boolean {
+  if (prefixSegs.length === 0) {
+    return compiled.segments.length === 0
+  }
+  if (compiled.segments.length < prefixSegs.length) return false
+  for (let i = 0; i < prefixSegs.length; i += 1) {
+    const seg = compiled.segments[i]!
+    if (seg.kind !== 'static' || seg.value !== prefixSegs[i]) return false
+  }
+  return true
 }
 
 function matchRoute(
@@ -213,28 +240,44 @@ export class PluginHttpDispatcher {
   register(pluginId: string, route: PluginHttpRoute): Dispose {
     const normalizedPath = normalizePath(route.path)
     const method = route.method.toUpperCase() as PluginHttpMethod
-    const ownerRules = this.reservedOwners.filter((rule) =>
-      matchesReservedPrefix(normalizedPath, [rule.prefix]),
-    )
-    if (ownerRules.length > 0) {
-      const permitted = ownerRules.some(
-        (rule) =>
-          rule.ownerPluginId === pluginId && (!rule.methods || rule.methods.includes(method)),
-      )
-      if (!permitted) {
-        const owners = [...new Set(ownerRules.map((r) => r.ownerPluginId))].join(', ')
+    const compiled = compilePattern(normalizedPath)
+
+    const ruleAuthorizes = (rule: ReservedRouteOwnerRule): boolean =>
+      routeContainedInPrefix(compiled, prefixSegments(rule.prefix)) &&
+      rule.ownerPluginId === pluginId &&
+      (!rule.methods || rule.methods.includes(method))
+
+    const overlappingOwners = this.reservedOwners
+      .map((rule) => ({ rule, depth: prefixSegments(rule.prefix).length }))
+      .filter(({ rule }) => routeOverlapsPrefix(compiled, prefixSegments(rule.prefix)))
+
+    if (overlappingOwners.length > 0) {
+      const maxOwnerDepth = Math.max(...overlappingOwners.map((entry) => entry.depth))
+      const topOwnerRules = overlappingOwners
+        .filter((entry) => entry.depth === maxOwnerDepth)
+        .map((entry) => entry.rule)
+      if (!topOwnerRules.some(ruleAuthorizes)) {
+        const owners = [...new Set(topOwnerRules.map((r) => r.ownerPluginId))].join(', ')
         throw new PluginHostError(
           'reserved_route',
           `Route ${method} "${normalizedPath}" from plugin "${pluginId}" is reserved exclusively for owner(s): ${owners}`,
         )
       }
-    } else if (matchesReservedPrefix(normalizedPath, this.reservedPrefixes)) {
-      throw new PluginHostError(
-        'reserved_route',
-        `Plugin "${pluginId}" cannot register reserved path "${normalizedPath}"`,
-      )
     }
-    const compiled = compilePattern(normalizedPath)
+
+    for (const prefix of this.reservedPrefixes) {
+      const pSegs = prefixSegments(prefix)
+      if (!routeOverlapsPrefix(compiled, pSegs)) continue
+      const overriddenByOwner = overlappingOwners.some(
+        ({ rule, depth }) => depth >= pSegs.length && ruleAuthorizes(rule),
+      )
+      if (!overriddenByOwner) {
+        throw new PluginHostError(
+          'reserved_route',
+          `Plugin "${pluginId}" cannot register reserved path "${normalizedPath}"`,
+        )
+      }
+    }
     const duplicate = this.routes.find(
       (existing) =>
         existing.structuralKey === compiled.structuralKey &&

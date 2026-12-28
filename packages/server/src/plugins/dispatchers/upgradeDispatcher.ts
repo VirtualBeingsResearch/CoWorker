@@ -25,10 +25,11 @@ function normalizePrefix(raw: string): string {
       `Upgrade pathPrefix "${normalized}" is reserved; register a specific subpath such as "/ws/<feature>"`,
     )
   }
-  if (normalized.split('/').some((seg) => seg === '.' || seg === '..')) {
+  const parts = normalized.slice(1).split('/')
+  if (parts.some((seg) => !seg || seg === '.' || seg === '..' || seg.includes('*'))) {
     throw new PluginHostError(
       'invalid_upgrade_route',
-      `Upgrade pathPrefix cannot contain dot segments: ${raw}`,
+      `Upgrade pathPrefix contains invalid segment (empty, dot, or wildcard): ${raw}`,
     )
   }
   return normalized
@@ -94,7 +95,9 @@ export class PluginUpgradeDispatcher {
     for (const route of this.routes) {
       if (pathname === route.pathPrefix || pathname.startsWith(`${route.pathPrefix}/`)) {
         const result = await route.handle(req, socket, head)
-        return result !== false
+        if (result !== false) {
+          return true
+        }
       }
     }
     return false
