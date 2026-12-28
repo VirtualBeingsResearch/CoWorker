@@ -14,6 +14,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AlarmStore, createLLMProvider, TriggerEngine } from '@coworker/core'
+import type { TunnelManager } from '@coworker/plugin-net-tunnel'
 import { createAdminRouter } from '../src/adminRoutes.js'
 import { createHarness, type HarnessOptions } from './helpers/runtimeHarness.js'
 
@@ -117,22 +118,8 @@ const ADMIN_ROUTE_ORDER = [
   'GET /identity',
   'PUT /identity',
   'GET /system-prompt',
-  'GET /relay',
-  'GET /relay/token',
-  'POST /relay/connect',
-  'POST /relay/test',
-  'POST /relay/reconnect',
-  'POST /relay/rotate-token',
-  'DELETE /relay',
-  'GET /tunnel',
-  'POST /tunnel/connect',
-  'POST /tunnel/reconnect',
-  'POST /tunnel/test',
-  'DELETE /tunnel',
   'GET /migrate/preflight',
   'POST /tokens/primary',
-  'GET /tunnel/qr',
-  'GET /tunnel/qr.png',
   'GET /plugins',
   'POST /plugins/:id/enable',
   'POST /plugins/:id/disable',
@@ -309,25 +296,75 @@ describe('admin router shared-state contracts', () => {
     expect(harness.tokens.matches('Bearer rotated-again-123456')).toBe(true)
   })
 
-  it('GET /tunnel/qr and /tunnel/qr.png answer 404 while inactive and image/png once a tunnel URL exists', async () => {
-    const inactive = await boot()
+  it('GET /tunnel/qr and /tunnel/qr.png answer 404 while inactive and image/png once a tunnel URL exists (plugin-owned)', async () => {
+    const { CoworkerPluginHost } = await import('@coworker/plugin-host')
+    const { createServerProvider, ServerPluginDispatchers } =
+      await import('../src/plugins/index.js')
+    const { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin } =
+      await import('@coworker/plugin-net-tunnel')
+    let tunnelUrl = ''
+    const fakeTunnel = {
+      get url() {
+        return tunnelUrl
+      },
+      stop: async () => {},
+      snapshot: () => ({ phase: 'stopped', url: '', mode: 'off' }),
+      refreshBinary: async () => {},
+    } as unknown as TunnelManager
+    const harness = await createHarness({ adminToken: ADMIN_TOKEN })
+    cleanups.push(() => harness.close())
+    const dispatchers = new ServerPluginDispatchers({
+      adminReservedOwners: [{ prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID }],
+    })
+    const pluginHost = new CoworkerPluginHost({
+      dataDir: harness.config.dataDir,
+      workspaceRoot: harness.tmp,
+    })
+    pluginHost.register(
+      createServerProvider({
+        dispatchers,
+        serverInfo: {
+          identityName: () => 'test',
+          listActiveSpriteIds: () => [],
+          publicEndpoints: () => [],
+        },
+      }),
+    )
+    pluginHost.register(
+      createNetTunnelPlugin({
+        config: harness.config,
+        port: 0,
+        dataDir: harness.config.dataDir,
+        isCommunicationTokenExplicit: () => harness.tokens.isExplicit,
+        isSetupComplete: () => !harness.runtime.state.setup_mode,
+        createTunnelManager: () => fakeTunnel,
+      }),
+    )
+    await pluginHost.start()
+    cleanups.push(() => pluginHost.shutdown())
+    const app = createAdminRouter({
+      config: harness.config,
+      runtime: harness.runtime,
+      tokens: harness.tokens,
+      streamHub: harness.streamHub,
+      channels: harness.channels,
+      trafficStore: harness.traffic,
+      adminToken: ADMIN_TOKEN,
+      workspaceRoot: harness.tmp,
+      pluginHost,
+      pluginDispatchers: dispatchers,
+    })
     for (const pathname of ['/tunnel/qr', '/tunnel/qr.png']) {
-      const res = await inactive.app.request(pathname, { headers: AUTH })
+      const res = await app.request(pathname, { headers: AUTH })
       expect(res.status, pathname).toBe(404)
       expect(res.headers.get('content-type')).toContain('application/json')
       expect(await res.json()).toEqual({ detail: 'Tunnel URL is not active' })
     }
 
-    // The same router sees the tunnel URL appear and starts rendering the PNG.
-    let tunnelUrl = ''
-    const active = await boot({}, { getTunnelUrl: () => tunnelUrl })
-    for (const pathname of ['/tunnel/qr', '/tunnel/qr.png']) {
-      expect((await active.app.request(pathname, { headers: AUTH })).status, pathname).toBe(404)
-    }
-
+    // The tunnel supervisor reports a live URL and the plugin starts rendering the PNG.
     tunnelUrl = 'https://quiet-demo.trycloudflare.test'
     for (const pathname of ['/tunnel/qr', '/tunnel/qr.png']) {
-      const res = await active.app.request(pathname, { headers: AUTH })
+      const res = await app.request(pathname, { headers: AUTH })
       expect(res.status, pathname).toBe(200)
       expect(res.headers.get('content-type')).toBe('image/png')
       expect(res.headers.get('cache-control')).toBe('no-store')

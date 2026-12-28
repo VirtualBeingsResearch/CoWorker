@@ -26,18 +26,14 @@ import {
   InteractionLogStore,
   isValidSpriteId,
   LifecycleTriggerSource,
-  loadAdminOverrides,
   loadMarkdownAsset,
   loadTriggerRuntimeConfig,
   MessageTriggerSource,
   type ModelPriceSpec,
   NoReplyTriggerSource,
   readIdentityField,
-  type RelayClient,
-  renderQrPng,
   resolveSpriteWorkspace,
   type RuntimeConfig,
-  saveAdminOverrides,
   ShortTermMemory,
   SpriteError,
   type SpriteManager,
@@ -58,7 +54,6 @@ import {
   TimeTriggerSource,
   tr,
   TriggerEngine,
-  type TunnelManager,
   WebhookTriggerSource,
 } from '@coworker/core'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
@@ -111,11 +106,8 @@ export interface AdminRouterOptions {
     subconsciousDir?: string
     logsDir?: string
   }
-  relayClient?: RelayClient
-  tunnelManager?: TunnelManager
   pluginHost?: CoworkerPluginHost
   pluginDispatchers?: ServerPluginDispatchers
-  getTunnelUrl?: () => string
   onWebSearchChange?: (next: WebSearchProviderConfig) => void | Promise<void>
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
@@ -164,8 +156,6 @@ export function createAdminContext(options: AdminRouterOptions) {
     streamHub,
     channels,
     progressCoordinator,
-    relayClient,
-    tunnelManager,
     pluginHost,
     pluginDispatchers,
   } = options
@@ -1023,77 +1013,6 @@ export function createAdminContext(options: AdminRouterOptions) {
     return ''
   }
 
-  const tunnelPrerequisites = () => ({
-    communication_token: tokens.isExplicit,
-    setup_complete: !runtime.state.setup_mode,
-  })
-
-  const checkTunnelPrerequisites = (): string | null => {
-    const pre = tunnelPrerequisites()
-    if (!pre.setup_complete) {
-      return tr('api.tunnel.setup_incomplete')
-    }
-    if (!pre.communication_token) {
-      return tr('api.tunnel.communication_token_required')
-    }
-    return null
-  }
-
-  const persistTunnelSettings = (opts: {
-    mode: 'off' | 'quick' | 'named'
-    token?: string
-    public_url?: string
-    allowed_emails?: string[]
-  }) => {
-    const overrides = loadAdminOverrides(config.admin.configFile)
-    const current =
-      overrides['tunnel'] &&
-      typeof overrides['tunnel'] === 'object' &&
-      !Array.isArray(overrides['tunnel'])
-        ? ({ ...(overrides['tunnel'] as Record<string, unknown>) } as Record<string, unknown>)
-        : {}
-    const emails = (opts.allowed_emails ?? []).map((s) => String(s).trim()).filter(Boolean)
-    current['mode'] = opts.mode
-    current['quick_allowed_emails'] = emails
-    if (opts.mode === 'named') {
-      current['public_url'] = (opts.public_url ?? '').trim().replace(/\/+$/, '')
-      if (opts.token?.trim()) {
-        current['token'] = opts.token.trim()
-      }
-    } else {
-      current['public_url'] = ''
-      delete current['token']
-    }
-    overrides['tunnel'] = current
-    saveAdminOverrides(config.admin.configFile, overrides)
-    config.tunnel.mode = opts.mode
-    config.tunnel.publicUrl = String(current['public_url'] ?? '')
-    config.tunnel.quickAllowedEmails = emails
-    if (opts.mode === 'named' && opts.token?.trim()) {
-      config.tunnel.token = opts.token.trim()
-    } else if (opts.mode !== 'named') {
-      config.tunnel.token = ''
-    }
-  }
-
-  const serveQr = async (c: { json: (data: unknown, status: 404) => Response }) => {
-    const url = (tunnelManager?.url || options.getTunnelUrl?.() || '').trim()
-    if (!url) {
-      return c.json({ detail: 'Tunnel URL is not active' }, 404)
-    }
-    const png = await renderQrPng(url)
-    return new Response(new Uint8Array(png), {
-      status: 200,
-      headers: {
-        'content-type': 'image/png',
-        'content-length': String(png.length),
-        'cache-control': 'no-store',
-      },
-    })
-  }
-
-  const getTunnelUrl = options.getTunnelUrl
-
   return {
     config,
     runtime,
@@ -1101,8 +1020,6 @@ export function createAdminContext(options: AdminRouterOptions) {
     streamHub,
     channels,
     progressCoordinator,
-    relayClient,
-    tunnelManager,
     pluginHost,
     pluginDispatchers,
     inheritedConfig,
@@ -1164,12 +1081,7 @@ export function createAdminContext(options: AdminRouterOptions) {
     spriteConversationRequest,
     spriteConversationErrorStatus,
     extractSubFilePath,
-    tunnelPrerequisites,
-    checkTunnelPrerequisites,
-    persistTunnelSettings,
-    serveQr,
     log,
-    getTunnelUrl,
   }
 }
 

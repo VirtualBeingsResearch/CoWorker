@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { relayRouteAllowed } from '@coworker/core'
+import { relayRouteAllowed } from '@coworker/plugin-net-relay'
 import type { ImRuntime } from '@coworker/im-runtime'
 import {
   ackImFramesRequest,
@@ -48,7 +48,7 @@ function mountImApi(
     { registerRoute: (route) => dispatchers.adminHttp.register('builtin:im', route) },
     {
       getIm: () => im,
-      detectEndpointCandidates: async () => [],
+      resolveEndpointCandidates: async () => [],
       ...deps,
     },
   )
@@ -441,7 +441,7 @@ describe('authenticated IM server API', () => {
       setImPublicEndpoint: (next) => {
         publicEndpoint = next
       },
-      detectEndpointCandidates: async () => [
+      resolveEndpointCandidates: async () => [
         {
           kind: 'tailscale',
           label: 'Tailscale (box.tail.ts.net)',
@@ -562,12 +562,24 @@ describe('authenticated IM server API', () => {
       })),
     } as unknown as ImRuntime
     const app = mountImApi(harness, im, {
-      getTunnelUrl: () => tunnelUrl,
       getImPublicEndpoint: () => publicEndpoint,
       setImPublicEndpoint: (next) => {
         publicEndpoint = next
       },
-      detectEndpointCandidates: async () => [],
+      // The tunnel is plugin-owned now: the network view reads its URL from
+      // the injected read-only status service.
+      getTunnelStatus: () => ({
+        snapshot: () => ({
+          mode: tunnelUrl.includes('trycloudflare.com') ? 'quick' : 'named',
+          configured: true,
+          phase: 'running',
+          url: tunnelUrl,
+          public_url: null,
+          token_configured: true,
+          protocol: 'auto',
+        }),
+      }),
+      resolveEndpointCandidates: async () => [],
     })
     try {
       const autoNet = await app.request('/api/admin/im/network', { headers: ADMIN })

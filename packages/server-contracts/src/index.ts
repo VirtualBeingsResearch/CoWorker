@@ -75,6 +75,16 @@ export interface NetworkEndpointCandidate {
   readonly url: string
 }
 
+/**
+ * Contributes public endpoint candidates (Tailscale, tunnel, ...). `resolve`
+ * is called on demand and may return several candidates; failures resolve to
+ * an empty list.
+ */
+export interface NetworkEndpointCandidatesContribution {
+  readonly id: string
+  resolve(): readonly NetworkEndpointCandidate[] | Promise<readonly NetworkEndpointCandidate[]>
+}
+
 export interface RuntimeDiagnosticEntry {
   readonly id: string
   readonly category: string
@@ -85,6 +95,30 @@ export interface AdminConfigPatchedEvent {
   readonly changedPaths: readonly string[]
   readonly revision: number
   readonly result: 'applied_now' | 'pending_restart' | 'pending_enable' | 'failed'
+}
+
+/** Read-only view of the cloudflared tunnel supervisor (provided by builtin:net-tunnel). */
+export interface TunnelStatusService {
+  snapshot(): {
+    mode: 'off' | 'quick' | 'named'
+    configured: boolean
+    phase: string
+    url: string | null
+    public_url: string | null
+    token_configured: boolean
+    protocol: 'auto' | 'http2' | 'quic'
+  }
+}
+
+/** Read-only view of the outbound E2EE relay client (provided by builtin:net-relay). */
+export interface RelayStatusService {
+  snapshot(): {
+    enabled: boolean
+    status: string
+    relay_url: string
+    public_base_url: string
+    connected: boolean
+  }
 }
 
 export const PUBLIC_HTTP_SERVICE = defineServiceToken<HttpRouteRegistry>('server:http')
@@ -107,10 +141,13 @@ declare module '@coworker/plugin-sdk' {
   }
 }
 
+export const TUNNEL_STATUS_SERVICE = defineServiceToken<TunnelStatusService>('server:tunnel_status')
+export const RELAY_STATUS_SERVICE = defineServiceToken<RelayStatusService>('server:relay_status')
+
 export const STATUS_FIELDS_EXTENSION_POINT =
   defineExtensionPoint<StatusFieldContribution>('server:status.fields')
 export const NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT =
-  defineExtensionPoint<NetworkEndpointCandidate>('server:network.endpoint_candidates')
+  defineExtensionPoint<NetworkEndpointCandidatesContribution>('server:network.endpoint_candidates')
 export const RUNTIME_DIAGNOSTICS_EXTENSION_POINT = defineExtensionPoint<RuntimeDiagnosticEntry>(
   'server:runtime.diagnostics',
 )

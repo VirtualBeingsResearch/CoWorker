@@ -18,6 +18,7 @@
     "@coworker/contracts": "workspace:*",
     "@coworker/core": "workspace:*",
     "@coworker/i18n": "workspace:*",
+    "@coworker/im-runtime": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",
     "@coworker/server-contracts": "workspace:*",
     "hono": "^4.10.8"

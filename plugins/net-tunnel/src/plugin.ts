@@ -1,0 +1,313 @@
+import path from 'node:path'
+import {
+  getLogger,
+  loadAdminOverrides,
+  renderQrPng,
+  saveAdminOverrides,
+  tr,
+  coworkerVersion,
+  type RuntimeConfig,
+} from '@coworker/core'
+import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import {
+  ADMIN_HTTP_SERVICE,
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+  TUNNEL_STATUS_SERVICE,
+  type TunnelStatusService,
+} from '@coworker/server-contracts'
+import { TunnelError, TunnelManager, type TunnelPhase } from './tunnelManager.js'
+
+export {
+  TunnelError,
+  TunnelManager,
+  type TunnelManagerOptions,
+  type TunnelPhase,
+  type TunnelTarget,
+  quickTunnelUrl,
+} from './tunnelManager.js'
+
+const log = getLogger('server.net-tunnel')
+
+export const NET_TUNNEL_PLUGIN_ID = 'builtin:net-tunnel'
+
+/** Direct handle on the live tunnel supervisor for embedders and tests. */
+export const TUNNEL_MANAGER_SERVICE = defineServiceToken<TunnelManager>(
+  'builtin:net-tunnel.manager',
+)
+
+export interface NetTunnelPluginOptions {
+  /** The live runtime config; the supervisor reads `config.tunnel`. */
+  readonly config: RuntimeConfig
+  /** Local server port the tunnel forwards to. */
+  readonly port: number
+  /** Data directory hosting `tunnel_child.json` (child PID record). */
+  readonly dataDir: string
+  /** Whether an explicit communication token is configured (tunnel prerequisite). */
+  readonly isCommunicationTokenExplicit: () => boolean
+  /** Whether the instance has completed first-run setup (tunnel prerequisite). */
+  readonly isSetupComplete: () => boolean
+  /** The public A2A endpoint encoded in `/tunnel/qr` (falls back to the tunnel URL). */
+  readonly getQrEndpoint?: () => string | null
+  /** Test/assembly override for the supervisor instance. */
+  readonly createTunnelManager?: (deps: {
+    config: RuntimeConfig
+    port: number
+    dataDir: string
+  }) => TunnelManager
+  /** Overrides the manifest version; defaults to the workspace version. */
+  readonly version?: string
+}
+
+/**
+ * Cloudflare tunnel plugin. Owns the `cloudflared` supervisor and the
+ * `/api/admin/tunnel*` management routes (including the endpoint QR PNG);
+ * stopping the plugin stops the child process and withdraws its routes and
+ * status service atomically.
+ */
+export function createNetTunnelPlugin(options: NetTunnelPluginOptions): CoworkerPlugin {
+  return {
+    manifest: {
+      id: NET_TUNNEL_PLUGIN_ID,
+      version: options.version ?? coworkerVersion(),
+      apiVersion: PLUGIN_API_VERSION,
+      trustTier: 'builtin',
+      displayName: 'Tunnel',
+      description: 'Cloudflare tunnel supervision with admin management routes and endpoint QR',
+      requires: [ADMIN_HTTP_SERVICE.id],
+      providesServices: [TUNNEL_STATUS_SERVICE.id, TUNNEL_MANAGER_SERVICE.id],
+      defaultEnabled: true,
+    },
+    async apply(ctx) {
+      const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
+      const tunnelManager =
+        options.createTunnelManager?.({
+          config: options.config,
+          port: options.port,
+          dataDir: options.dataDir,
+        }) ??
+        new TunnelManager({
+          config: options.config,
+          port: options.port,
+          recordPath: path.join(options.dataDir, 'tunnel_child.json'),
+        })
+      ctx.effect(() => () => void tunnelManager.stop(), 'net-tunnel:manager')
+
+      const tunnelPrerequisites = () => ({
+        communication_token: options.isCommunicationTokenExplicit(),
+        setup_complete: options.isSetupComplete(),
+      })
+      const checkTunnelPrerequisites = (): string | null => {
+        const pre = tunnelPrerequisites()
+        if (!pre.setup_complete) {
+          return tr('api.tunnel.setup_incomplete')
+        }
+        if (!pre.communication_token) {
+          return tr('api.tunnel.communication_token_required')
+        }
+        return ''
+      }
+
+      const persistTunnelSettings = (opts: {
+        mode: 'off' | 'quick' | 'named'
+        token?: string
+        public_url?: string
+        allowed_emails?: string[]
+      }) => {
+        const overrides = loadAdminOverrides(options.config.admin.configFile)
+        const current =
+          overrides['tunnel'] &&
+          typeof overrides['tunnel'] === 'object' &&
+          !Array.isArray(overrides['tunnel'])
+            ? ({ ...(overrides['tunnel'] as Record<string, unknown>) } as Record<string, unknown>)
+            : {}
+        const emails = (opts.allowed_emails ?? []).map((s) => String(s).trim()).filter(Boolean)
+        current['mode'] = opts.mode
+        current['quick_allowed_emails'] = emails
+        if (opts.mode === 'named') {
+          current['public_url'] = (opts.public_url ?? '').trim().replace(/\/+$/, '')
+          if (opts.token?.trim()) {
+            current['token'] = opts.token.trim()
+          }
+        } else {
+          current['public_url'] = ''
+          delete current['token']
+        }
+        overrides['tunnel'] = current
+        saveAdminOverrides(options.config.admin.configFile, overrides)
+        options.config.tunnel.mode = opts.mode
+        options.config.tunnel.publicUrl = String(current['public_url'] ?? '')
+        options.config.tunnel.quickAllowedEmails = emails
+        if (opts.mode === 'named' && opts.token?.trim()) {
+          options.config.tunnel.token = opts.token.trim()
+        } else if (opts.mode !== 'named') {
+          options.config.tunnel.token = ''
+        }
+      }
+
+      const asTunnelStatus = (): TunnelStatusService => ({
+        snapshot: () => {
+          const snap = tunnelManager.snapshot()
+          return {
+            mode: (snap['mode'] as 'off' | 'quick' | 'named') ?? 'off',
+            configured: Boolean(snap['configured']),
+            phase: String(snap['phase'] ?? 'stopped') as TunnelPhase,
+            url: (snap['url'] as string | null) ?? null,
+            public_url: (snap['public_url'] as string | null) ?? null,
+            token_configured: Boolean(snap['token_configured']),
+            protocol: (snap['protocol'] as 'auto' | 'http2' | 'quic') ?? 'auto',
+          }
+        },
+      })
+
+      const register = (route: Parameters<typeof adminHttp.registerRoute>[0]) => {
+        ctx.effect(() => adminHttp.registerRoute(route), `net-tunnel:${route.method}:${route.path}`)
+      }
+      const json = (body: unknown, status = 200): Response =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        })
+      const readBody = async (request: Request): Promise<unknown> => {
+        try {
+          return await request.json()
+        } catch {
+          return null
+        }
+      }
+
+      register({
+        method: 'GET',
+        path: '/tunnel',
+        handler: async () => {
+          await tunnelManager.refreshBinary()
+          return json({
+            ...tunnelManager.snapshot(),
+            prerequisites: tunnelPrerequisites(),
+          })
+        },
+      })
+      register({
+        method: 'POST',
+        path: '/tunnel/connect',
+        handler: async ({ request, audit }) => {
+          const prereqErr = checkTunnelPrerequisites()
+          if (prereqErr) {
+            return json({ detail: prereqErr }, 409)
+          }
+          const body = (await readBody(request)) as {
+            mode?: string
+            token?: string
+            public_url?: string
+            allowed_emails?: unknown
+          } | null
+          const mode = body?.mode === 'quick' || body?.mode === 'named' ? body.mode : null
+          if (!mode) {
+            return json({ detail: 'mode must be quick or named' }, 422)
+          }
+          const token = String(body?.token ?? '').trim() || options.config.tunnel.token.trim()
+          const publicUrl = String(body?.public_url ?? '').trim() || options.config.tunnel.publicUrl
+          const allowedEmails = Array.isArray(body?.allowed_emails)
+            ? body.allowed_emails.map((s) => String(s).trim()).filter(Boolean)
+            : []
+          try {
+            const snapshot = await tunnelManager.connect({
+              mode,
+              token,
+              publicUrl,
+              allowedEmails,
+            })
+            persistTunnelSettings({
+              mode,
+              token,
+              public_url: publicUrl,
+              allowed_emails: allowedEmails,
+            })
+            audit?.('tunnel.connect', mode)
+            return json({ ...snapshot, prerequisites: tunnelPrerequisites() })
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            audit?.('tunnel.connect', mode, 'failed', msg)
+            return json({ detail: msg }, err instanceof TunnelError ? 409 : 500)
+          }
+        },
+      })
+      register({
+        method: 'POST',
+        path: '/tunnel/reconnect',
+        handler: async ({ audit }) => {
+          const prereqErr = checkTunnelPrerequisites()
+          if (prereqErr) {
+            return json({ detail: prereqErr }, 409)
+          }
+          try {
+            const snapshot = await tunnelManager.reconnect()
+            audit?.('tunnel.reconnect', 'tunnel')
+            return json({ accepted: true, ...snapshot }, 202)
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            audit?.('tunnel.reconnect', 'tunnel', 'failed', msg)
+            return json({ detail: msg }, err instanceof TunnelError ? 409 : 500)
+          }
+        },
+      })
+      register({
+        method: 'POST',
+        path: '/tunnel/test',
+        handler: async ({ audit }) => {
+          try {
+            const result = await tunnelManager.test()
+            audit?.('tunnel.test', String(result['url'] ?? 'tunnel'))
+            return json(result)
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            return json({ detail: msg }, err instanceof TunnelError ? 409 : 500)
+          }
+        },
+      })
+      register({
+        method: 'DELETE',
+        path: '/tunnel',
+        handler: async ({ audit }) => {
+          await tunnelManager.stop()
+          persistTunnelSettings({ mode: 'off' })
+          audit?.('tunnel.disconnect', 'tunnel')
+          return new Response(null, { status: 204 })
+        },
+      })
+      const serveQr = (): Promise<Response> => {
+        const url = (tunnelManager.url || options.getQrEndpoint?.() || '').trim()
+        if (!url) {
+          return Promise.resolve(json({ detail: 'Tunnel URL is not active' }, 404))
+        }
+        return renderQrPng(url).then(
+          (png) =>
+            new Response(new Uint8Array(png), {
+              status: 200,
+              headers: {
+                'content-type': 'image/png',
+                'content-length': String(png.length),
+                'cache-control': 'no-store',
+              },
+            }),
+        )
+      }
+      register({ method: 'GET', path: '/tunnel/qr', handler: () => serveQr() })
+      register({ method: 'GET', path: '/tunnel/qr.png', handler: () => serveQr() })
+
+      ctx.services.provide(TUNNEL_STATUS_SERVICE, asTunnelStatus())
+      ctx.services.provide(TUNNEL_MANAGER_SERVICE, tunnelManager)
+
+      // Surface the tunnel supervisor on /api/debug/tasks.
+      ctx.extensionPoints.contribute(
+        RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+        {
+          id: 'cloudflare-tunnel',
+          category: 'tunnel',
+          resolve: () => tunnelManager.snapshot(),
+        },
+        { key: NET_TUNNEL_PLUGIN_ID, priority: 0 },
+      )
+      log.debug?.('net-tunnel plugin applied')
+    },
+  }
+}

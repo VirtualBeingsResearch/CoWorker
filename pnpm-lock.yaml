@@ -111,6 +111,9 @@ importers:
       '@coworker/plugin-channel-weixin':
         specifier: workspace:*
         version: link:../../plugins/channel-weixin
+      '@coworker/plugin-net-relay':
+        specifier: workspace:*
+        version: link:../../plugins/net-relay
 
   packages/contracts:
     dependencies:
@@ -126,9 +129,6 @@ importers:
       '@coworker/i18n':
         specifier: workspace:*
         version: link:../i18n
-      '@coworker/im-runtime':
-        specifier: workspace:*
-        version: link:../im-runtime
       '@coworker/logging':
         specifier: workspace:*
         version: link:../logging
@@ -170,6 +170,9 @@ importers:
       '@coworker/plugin-im':
         specifier: workspace:*
         version: link:../../plugins/im
+      '@coworker/plugin-net-relay':
+        specifier: workspace:*
+        version: link:../../plugins/net-relay
       '@coworker/ui':
         specifier: workspace:*
         version: link:../ui
@@ -294,6 +297,15 @@ importers:
       '@coworker/plugin-im':
         specifier: workspace:*
         version: link:../../plugins/im
+      '@coworker/plugin-net-relay':
+        specifier: workspace:*
+        version: link:../../plugins/net-relay
+      '@coworker/plugin-net-tailscale':
+        specifier: workspace:*
+        version: link:../../plugins/net-tailscale
+      '@coworker/plugin-net-tunnel':
+        specifier: workspace:*
+        version: link:../../plugins/net-tunnel
       '@coworker/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
@@ -383,6 +395,9 @@ importers:
       '@coworker/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
+      '@coworker/im-runtime':
+        specifier: workspace:*
+        version: link:../../packages/im-runtime
       '@coworker/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -459,6 +474,61 @@ importers:
       '@virtualbeings/im-proto':
         specifier: workspace:*
         version: link:../../packages/im-proto
+
+  plugins/net-relay:
+    dependencies:
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@coworker/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
+      '@coworker/im-runtime':
+        specifier: workspace:*
+        version: link:../../packages/im-runtime
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@coworker/server-contracts':
+        specifier: workspace:*
+        version: link:../../packages/server-contracts
+      ws:
+        specifier: ^8.23.2
+        version: 8.23.4
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
+
+  plugins/net-tailscale:
+    dependencies:
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@coworker/server-contracts':
+        specifier: workspace:*
+        version: link:../../packages/server-contracts
+
+  plugins/net-tunnel:
+    dependencies:
+      '@coworker/channels':
+        specifier: workspace:*
+        version: link:../../packages/channels
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@coworker/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@coworker/server-contracts':
+        specifier: workspace:*
+        version: link:../../packages/server-contracts
 
   plugins/tool-browser:
     dependencies:

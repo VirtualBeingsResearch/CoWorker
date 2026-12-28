@@ -257,9 +257,7 @@ describe('workspace aliases derived from package exports', () => {
     expect(replacementOf(aliases, '@virtualbeings/dsh-plugin-coworker-im/client')).toBe(
       path.join(repoRoot, 'packages/dsh-plugin/src/client/index.tsx'),
     )
-    expect(replacementOf(aliases, '@coworker/core/relay/crypto')).toBe(
-      path.join(repoRoot, 'packages/core/src/relay/crypto.ts'),
-    )
+    expect(replacementOf(aliases, '@coworker/core/relay/crypto')).toBeUndefined()
     expect(replacementOf(aliases, '@coworker/im-runtime/relay/protocol')).toBe(
       path.join(repoRoot, 'packages/im-runtime/src/relay/protocol.ts'),
     )
@@ -427,8 +425,6 @@ describe('tsconfig paths stay in step with package exports', () => {
       expect(expected.has(packageName), `${packageName} root export`).toBe(true)
     }
     for (const specifier of [
-      '@coworker/core/relay/crypto',
-      '@coworker/core/relay/protocol',
       '@coworker/logging',
       '@coworker/im-runtime',
       '@coworker/im-runtime/relay/crypto',

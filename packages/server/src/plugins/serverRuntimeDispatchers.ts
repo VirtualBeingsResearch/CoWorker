@@ -190,13 +190,13 @@ export function createServerProvider(options: ServerProviderOptions): CoworkerPl
           ),
       })
       ctx.extensionPoints.define(NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT, {
+        requireKey: true,
         validate: (item) =>
           Boolean(
             item &&
-            typeof item.kind === 'string' &&
-            item.kind.trim().length > 0 &&
-            typeof item.url === 'string' &&
-            item.url.trim().length > 0,
+            typeof item.id === 'string' &&
+            item.id.trim().length > 0 &&
+            typeof item.resolve === 'function',
           ),
       })
       ctx.extensionPoints.define(RUNTIME_DIAGNOSTICS_EXTENSION_POINT, {

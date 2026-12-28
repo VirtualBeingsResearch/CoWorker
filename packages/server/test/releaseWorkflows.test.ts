@@ -43,9 +43,12 @@ const PACKAGE_MANIFESTS = [
 const PLUGIN_MANIFESTS = [
   'plugins/channel-openai-compat/package.json',
   'plugins/channel-telegram/package.json',
-  'plugins/channel-weixin/package.json',
   'plugins/channel-wecom/package.json',
+  'plugins/channel-weixin/package.json',
   'plugins/im/package.json',
+  'plugins/net-relay/package.json',
+  'plugins/net-tailscale/package.json',
+  'plugins/net-tunnel/package.json',
   'plugins/tool-browser/package.json',
   'plugins/tool-code-exec/package.json',
   'plugins/tool-web-search/package.json',

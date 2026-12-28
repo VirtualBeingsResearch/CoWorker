@@ -3,20 +3,19 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { decryptWeixinMedia, encryptWeixinMedia } from '@coworker/plugin-channel-weixin'
+import { Identity, SystemPromptBuilder } from '@coworker/core'
 import {
   deriveRelayPrivateKey,
   encodeRelayFrame,
   generateRelayCommunicationToken,
-  Identity,
   loadRelayPublicKey,
   relayChallengePayload,
   RelayFrameDecoder,
   RelayFrameType,
   relayPublicKeyText,
   signRelayText,
-  SystemPromptBuilder,
   verifyRelayText,
-} from '@coworker/core'
+} from '@coworker/plugin-net-relay'
 
 describe('Wire Protocol & Format Conformance', () => {
   it('derives deterministic Relay Ed25519 keys, signs/verifies challenges, and codecs binary frames cleanly', () => {

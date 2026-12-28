@@ -3,18 +3,18 @@ import {
   COMMUNICATE_SERVICE,
   PROMPT_INSTRUCTIONS_EXTENSION_POINT,
   coworkerVersion,
-  type RelayClient,
-  type TunnelManager,
 } from '@coworker/core'
-import type { execFile } from 'node:child_process'
 import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
 import { tr } from '@coworker/i18n'
 import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
+  NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
   PUBLIC_HTTP_SERVICE,
+  RELAY_STATUS_SERVICE,
   SERVER_RUNTIME_INFO_SERVICE,
   STATUS_FIELDS_EXTENSION_POINT,
+  TUNNEL_STATUS_SERVICE,
   type NetworkEndpointCandidate,
 } from '@coworker/server-contracts'
 import { ImAttentionBridge } from './attentionBridge.js'
@@ -28,15 +28,8 @@ export interface ImPluginOptions {
   /** Root CoWorker data directory (keeps existing IM identity and SQLite paths unchanged). */
   readonly imDataDir: string
   readonly traffic?: ImTrafficRecorder
-  readonly getRelayClient?: () => RelayClient | undefined
-  readonly getTunnelManager?: () => TunnelManager | undefined
-  readonly getTunnelUrl?: () => string
   readonly getImPublicEndpoint?: () => string | null
   readonly setImPublicEndpoint?: (endpoint: string | null) => void
-  /** Probes extra public endpoint candidates (e.g. Tailscale HTTPS) for the network panel. */
-  readonly detectEndpointCandidates?: (
-    execFileImpl?: typeof execFile,
-  ) => Promise<NetworkEndpointCandidate[]>
 }
 
 export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
@@ -101,14 +94,12 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
             ? {
                 im,
                 diagnoseContext: () => {
-                  const snap = options.getRelayClient?.()?.snapshot(false)
+                  const relaySnap = ctx.services.optional(RELAY_STATUS_SERVICE)?.snapshot()
+                  const tunnelStatus = ctx.services.optional(TUNNEL_STATUS_SERVICE)
                   return {
-                    tunnelUrl: options.getTunnelUrl?.() || null,
-                    relayConnected: snap?.['status'] === 'connected',
-                    relayUrl:
-                      typeof snap?.['public_base_url'] === 'string' && snap['public_base_url']
-                        ? snap['public_base_url']
-                        : null,
+                    tunnelUrl: tunnelStatus?.snapshot().url ?? null,
+                    relayConnected: relaySnap?.connected === true,
+                    relayUrl: relaySnap?.public_base_url || null,
                   }
                 },
               }
@@ -152,13 +143,26 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         getIm: () => im,
         attentionControl: attention?.control,
         attentionOwnerExists: attention ? (owner) => attention.ownerExists(owner) : undefined,
-        getRelayClient: options.getRelayClient,
-        getTunnelManager: options.getTunnelManager,
-        getTunnelUrl: options.getTunnelUrl,
         getImPublicEndpoint: options.getImPublicEndpoint,
         setImPublicEndpoint: options.setImPublicEndpoint,
-        detectEndpointCandidates:
-          options.detectEndpointCandidates ?? (async () => [] as NetworkEndpointCandidate[]),
+        // Network capability views resolve lazily so the relay/tunnel plugins
+        // can toggle without restarting IM.
+        getRelayStatus: () => ctx.services.optional(RELAY_STATUS_SERVICE),
+        getTunnelStatus: () => ctx.services.optional(TUNNEL_STATUS_SERVICE),
+        resolveEndpointCandidates: async () => {
+          const entries = ctx.extensionPoints.listEntries(
+            NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
+          )
+          const out: NetworkEndpointCandidate[] = []
+          for (const entry of entries) {
+            try {
+              out.push(...(await entry.contribution.resolve()))
+            } catch {
+              // A failing contributor contributes nothing.
+            }
+          }
+          return out
+        },
       })
 
       ctx.extensionPoints.contribute(

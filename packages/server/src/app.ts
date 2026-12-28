@@ -42,7 +42,6 @@ import {
   parseInternalAddress,
   readIdentityField,
   readIdentitySnapshot,
-  type RelayClient,
   getPublicUnreadSummaries,
   RuntimeEventCollector,
   type RuntimeConfig,
@@ -50,7 +49,6 @@ import {
   spriteParticipantId,
   type SubconsciousScheduler,
   type TriggerRuntimeConfig,
-  type TunnelManager,
   type WebhookTriggerSource,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
@@ -58,7 +56,11 @@ import { runMigrationPreflight } from '@coworker/migrate'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
-import { STATUS_FIELDS_EXTENSION_POINT, type StatusVisibility } from '@coworker/server-contracts'
+import {
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+  STATUS_FIELDS_EXTENSION_POINT,
+  type StatusVisibility,
+} from '@coworker/server-contracts'
 import type { ServerPluginDispatchers } from './plugins/serverRuntimeDispatchers.js'
 import type { AdminAuditStore } from './auditLog.js'
 import type { WebSearchProviderConfig } from '@coworker/plugin-tool-web-search'
@@ -68,7 +70,10 @@ import {
   resolveBackupSearchDirs,
   restoreEmergencyBackup,
 } from './backupHelpers.js'
-import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
+import {
+  buildRuntimeDiagnostics,
+  mergeRuntimeDiagnosticContributions,
+} from './runtimeDiagnostics.js'
 import { mountStaticSpa } from './staticSpa.js'
 import {
   formatSseData,
@@ -168,9 +173,6 @@ export interface ServerAppOptions {
     subconsciousDir?: string
     logsDir?: string
   }
-  relayClient?: RelayClient
-  tunnelManager?: TunnelManager
-  getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
   pluginHost?: CoworkerPluginHost
   pluginDispatchers?: ServerPluginDispatchers
@@ -1306,17 +1308,17 @@ export function createApp(options: ServerAppOptions): Hono {
   })
 
   app.get('/api/debug/tasks', (c) => {
-    return c.json(
-      buildRuntimeDiagnostics({
-        runtime,
-        channels: options.channels,
-        progressCoordinator: options.progressCoordinator ?? options.channels?.progress ?? undefined,
-        bubbles: options.bubbles,
-        relayClient: options.relayClient,
-        tunnelManager: options.tunnelManager,
-        currentRequestName: 'api-debug-tasks',
-      }),
+    const result = buildRuntimeDiagnostics({
+      runtime,
+      channels: options.channels,
+      progressCoordinator: options.progressCoordinator ?? options.channels?.progress ?? undefined,
+      bubbles: options.bubbles,
+      currentRequestName: 'api-debug-tasks',
+    })
+    const entries = options.pluginHost?.extensionPoints.listEntries(
+      RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
     )
+    return c.json(mergeRuntimeDiagnosticContributions(result, entries ?? []))
   })
 
   function tokensMatchConstantTime(supplied: string, expected: string): boolean {
@@ -1693,11 +1695,8 @@ export function createApp(options: ServerAppOptions): Hono {
       workspaceRoot: options.workspaceRoot,
       adminToken: options.adminToken,
       resolvedDirs: options.resolvedDirs,
-      relayClient: options.relayClient,
-      tunnelManager: options.tunnelManager,
       pluginHost: options.pluginHost,
       pluginDispatchers: options.pluginDispatchers,
-      getTunnelUrl: options.getTunnelUrl,
       onWebSearchChange: options.onWebSearchChange,
       onBubbleThinkingChange: options.onBubbleThinkingChange,
     }),

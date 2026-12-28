@@ -10,11 +10,7 @@ import {
   ChannelProgressCoordinator,
   ChannelRegistry,
 } from '@coworker/channels'
-import {
-  TelegramChannel,
-  TelegramChannelManager,
-  type TelegramBotLike,
-} from '../src/index.js'
+import { TelegramChannel, TelegramChannelManager, type TelegramBotLike } from '../src/index.js'
 
 const tmpDirs: string[] = []
 

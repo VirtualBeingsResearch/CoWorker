@@ -97,8 +97,6 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       attentionControl: booted.attentionControl,
       pluginHost: booted.pluginHost,
       pluginDispatchers: booted.pluginDispatchers,
-      relayClient: booted.relayClient,
-      tunnelManager: booted.tunnelManager,
       auditStore: booted.auditStore,
       trafficStore: booted.trafficStore,
       interactionLogStore: booted.interactionLogStore,

@@ -3,12 +3,16 @@ import { type TrafficDirection, type TrafficStatus } from '@coworker/channels'
 import { tr } from '@coworker/core'
 import { type Hono } from 'hono'
 import { listAllBackupEntries, restoreEmergencyBackup } from '../../backupHelpers.js'
-import { buildRuntimeDiagnostics } from '../../runtimeDiagnostics.js'
+import {
+  buildRuntimeDiagnostics,
+  mergeRuntimeDiagnosticContributions,
+} from '../../runtimeDiagnostics.js'
 import {
   INTERACTION_TIME_RANGE_MS,
   formatInteractionContextItems,
   boundedInteractionValue,
 } from './helpers.js'
+import { RUNTIME_DIAGNOSTICS_EXTENSION_POINT } from '@coworker/server-contracts'
 import { type AdminContext } from './context.js'
 
 export function registerBackupsAndDiagnosticsRoutes(app: Hono, ctx: AdminContext): void {
@@ -16,8 +20,6 @@ export function registerBackupsAndDiagnosticsRoutes(app: Hono, ctx: AdminContext
     runtime,
     channels,
     progressCoordinator,
-    relayClient,
-    tunnelManager,
     bubbles,
     auditStore,
     trafficStore,
@@ -167,17 +169,17 @@ export function registerBackupsAndDiagnosticsRoutes(app: Hono, ctx: AdminContext
   })
 
   app.get('/diagnostics/tasks', (c) => {
-    return c.json(
-      buildRuntimeDiagnostics({
-        runtime,
-        channels,
-        progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
-        bubbles,
-        relayClient,
-        tunnelManager,
-        currentRequestName: 'admin-diagnostics-tasks',
-      }),
-    )
+    const result = buildRuntimeDiagnostics({
+      runtime,
+      channels,
+      progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
+      bubbles,
+      currentRequestName: 'admin-diagnostics-tasks',
+    })
+    // Runtime diagnostics are plugin-contributed since the relay/tunnel moved
+    // into plugins; merge their entries after the core tasks.
+    const entries = ctx.pluginHost?.extensionPoints.listEntries(RUNTIME_DIAGNOSTICS_EXTENSION_POINT)
+    return c.json(mergeRuntimeDiagnosticContributions(result, entries ?? []))
   })
 
   app.get('/audit', async (c) => {

@@ -1,8 +1,13 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { BubbleManager, TunnelError } from '@coworker/core'
-import type { RelayClient, TunnelManager } from '@coworker/core'
+import { BubbleManager } from '@coworker/core'
+import type { RelayClient } from '@coworker/plugin-net-relay'
+import { TunnelError, type TunnelManager } from '@coworker/plugin-net-tunnel'
+import { CoworkerPluginHost } from '@coworker/plugin-host'
+import { createServerProvider, ServerPluginDispatchers } from '../src/plugins/index.js'
+import { NET_RELAY_PLUGIN_ID, createNetRelayPlugin } from '@coworker/plugin-net-relay'
+import { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin } from '@coworker/plugin-net-tunnel'
 import { tr } from '@coworker/i18n'
 import { createHarness, mountApp, type Harness } from './helpers/runtimeHarness.js'
 
@@ -14,6 +19,56 @@ describe('admin response shapes and status codes', () => {
   afterEach(async () => {
     while (cleanups.length > 0) await cleanups.pop()?.()
   })
+
+  /** Boots the net plugins against injected fakes (the routes are plugin-owned now). */
+  async function bootNet(
+    harness: Harness,
+    fakes: { relay?: RelayClient; tunnel?: TunnelManager },
+  ): Promise<{ pluginHost: CoworkerPluginHost; pluginDispatchers: ServerPluginDispatchers }> {
+    const pluginHost = new CoworkerPluginHost({
+      dataDir: harness.config.dataDir,
+      workspaceRoot: harness.config.dataDir,
+    })
+    const dispatchers = new ServerPluginDispatchers({
+      adminReservedOwners: [
+        { prefix: '/relay', ownerPluginId: NET_RELAY_PLUGIN_ID },
+        { prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID },
+      ],
+    })
+    pluginHost.register(
+      createServerProvider({
+        dispatchers,
+        serverInfo: {
+          identityName: () => 'test',
+          listActiveSpriteIds: () => [],
+          publicEndpoints: () => [],
+        },
+      }),
+    )
+    if (fakes.relay !== undefined) {
+      pluginHost.register(
+        createNetRelayPlugin({
+          config: harness.config,
+          tokens: harness.tokens,
+          createRelayClient: () => fakes.relay!,
+        }),
+      )
+    }
+    if (fakes.tunnel !== undefined) {
+      pluginHost.register(
+        createNetTunnelPlugin({
+          config: harness.config,
+          port: 0,
+          dataDir: harness.config.dataDir,
+          isCommunicationTokenExplicit: () => harness.tokens.isExplicit,
+          isSetupComplete: () => !harness.runtime.state.setup_mode,
+          createTunnelManager: () => fakes.tunnel!,
+        }),
+      )
+    }
+    await pluginHost.start()
+    return { pluginHost, pluginDispatchers: dispatchers }
+  }
 
   async function boot(
     extra: Partial<Parameters<typeof mountApp>[1]> = {},
@@ -307,7 +362,11 @@ describe('admin response shapes and status codes', () => {
         snapshot: () => ({ phase: 'stopped', url: '', mode: 'off' }),
         refreshBinary: async () => {},
       } as unknown as TunnelManager
-      const { app, harness } = await boot({ relayClient: fakeRelay, tunnelManager: fakeTunnel })
+      const harness0 = await createHarness({ adminToken: 'adm-tok' })
+      cleanups.push(() => harness0.close())
+      const net = await bootNet(harness0, { relay: fakeRelay, tunnel: fakeTunnel as TunnelManager })
+      cleanups.push(() => net.pluginHost.shutdown())
+      const app = mountApp(harness0, net)
 
       const relay = await app.request('/api/admin/relay', { method: 'DELETE', headers: ADMIN })
       expect(relay.status).toBe(204)
@@ -317,7 +376,7 @@ describe('admin response shapes and status codes', () => {
       expect(await tunnel.text()).toBe('')
       expect(calls).toEqual(['relay.disconnect', 'tunnel.stop'])
       // Disconnecting the tunnel persists the switched-off mode for the next start.
-      const saved = JSON.parse(readFileSync(harness.config.admin.configFile, 'utf8')) as {
+      const saved = JSON.parse(readFileSync(harness0.config.admin.configFile, 'utf8')) as {
         tunnel?: { mode?: string }
       }
       expect(saved.tunnel?.mode).toBe('off')
@@ -331,18 +390,38 @@ describe('admin response shapes and status codes', () => {
       } as unknown as TunnelManager
       // During first-run setup the whole console API redirects to /admin, so the
       // tunnel cannot even be requested before setup is complete.
-      const setup = await boot({ tunnelManager: failing }, { setupMode: true })
-      const duringSetup = await setup.post('/api/admin/tunnel/connect', { mode: 'quick' })
+      const setupHarness = await createHarness({ adminToken: 'adm-tok', setupMode: true })
+      cleanups.push(() => setupHarness.close())
+      const setupNet = await bootNet(setupHarness, { tunnel: failing as TunnelManager })
+      cleanups.push(() => setupNet.pluginHost.shutdown())
+      const setupApp = mountApp(setupHarness, setupNet)
+      const duringSetup = await setupApp.request('/api/admin/tunnel/connect', {
+        method: 'POST',
+        headers: ADMIN,
+        body: JSON.stringify({ mode: 'quick' }),
+      })
       expect(duringSetup.status).toBe(303)
 
       // Setup is complete, but no explicit communication token protects the tunnel.
-      const ready = await boot({ tunnelManager: failing })
-      const noToken = await ready.post('/api/admin/tunnel/connect', { mode: 'quick' })
+      const readyHarness = await createHarness({ adminToken: 'adm-tok' })
+      cleanups.push(() => readyHarness.close())
+      const readyNet = await bootNet(readyHarness, { tunnel: failing as TunnelManager })
+      cleanups.push(() => readyNet.pluginHost.shutdown())
+      const readyApp = mountApp(readyHarness, readyNet)
+      const readyPost = (pathname: string, body?: unknown) =>
+        readyApp.request(pathname, {
+          method: 'POST',
+          headers: ADMIN,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        })
+      const readyDetail = async (res: Response) =>
+        ((await res.json()) as { detail?: string }).detail ?? ''
+      const noToken = await readyPost('/api/admin/tunnel/connect', { mode: 'quick' })
       expect(noToken.status).toBe(409)
-      expect(await ready.detail(noToken)).toBe(tr('api.tunnel.communication_token_required'))
-      const reconnect = await ready.post('/api/admin/tunnel/reconnect')
+      expect(await readyDetail(noToken)).toBe(tr('api.tunnel.communication_token_required'))
+      const reconnect = await readyPost('/api/admin/tunnel/reconnect')
       expect(reconnect.status).toBe(409)
-      expect(await ready.detail(reconnect)).toBe(tr('api.tunnel.communication_token_required'))
+      expect(await readyDetail(reconnect)).toBe(tr('api.tunnel.communication_token_required'))
     })
 
     it('reports a tunnel the manager refuses to open as 409 and other failures as 500', async () => {
@@ -361,9 +440,21 @@ describe('admin response shapes and status codes', () => {
           throw failure
         },
       } as unknown as TunnelManager
-      const { post, detail, harness } = await boot({ tunnelManager: fakeTunnel })
-      harness.tokens.setPrimary('cwct_v1_explicit_token', true)
-      harness.config.api.communicationToken = 'cwct_v1_explicit_token'
+      const harnessT = await createHarness({ adminToken: 'adm-tok' })
+      cleanups.push(() => harnessT.close())
+      const netT = await bootNet(harnessT, { tunnel: fakeTunnel as TunnelManager })
+      cleanups.push(() => netT.pluginHost.shutdown())
+      const appT = mountApp(harnessT, netT)
+      const post = (pathname: string, body?: unknown) =>
+        appT.request(pathname, {
+          method: 'POST',
+          headers: ADMIN,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        })
+      const detail = async (res: Response) =>
+        ((await res.json()) as { detail?: string }).detail ?? ''
+      harnessT.tokens.setPrimary('cwct_v1_explicit_token', true)
+      harnessT.config.api.communicationToken = 'cwct_v1_explicit_token'
 
       for (const [pathname, body] of [
         ['/api/admin/tunnel/connect', { mode: 'quick' }],
@@ -393,7 +484,17 @@ describe('admin response shapes and status codes', () => {
           throw new Error('not paired')
         },
       } as unknown as RelayClient
-      const { post } = await boot({ relayClient: fakeRelay })
+      const harnessR = await createHarness({ adminToken: 'adm-tok' })
+      cleanups.push(() => harnessR.close())
+      const netR = await bootNet(harnessR, { relay: fakeRelay })
+      cleanups.push(() => netR.pluginHost.shutdown())
+      const appR = mountApp(harnessR, netR)
+      const post = (pathname: string, body?: unknown) =>
+        appR.request(pathname, {
+          method: 'POST',
+          headers: ADMIN,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        })
       const connect = await post('/api/admin/relay/connect', {
         relay_url: 'https://relay.example.test',
         pairing_code: '12345678',

@@ -28,22 +28,20 @@ import {
   configureLogging,
   createCommunicateTools,
   createLLMProvider,
-  generateRelayCommunicationToken,
   Identity,
   InteractionLogger,
   InteractionLogStore,
   loadConfig,
   MockLLMProvider,
-  RelayClient,
   resetLogging,
   RestartRequestedError,
   ShortTermMemory,
   SystemPromptBuilder,
   ToolRegistry,
-  TunnelManager,
   UsageStatsStore,
-  type TunnelProcessHandle,
 } from '@coworker/core'
+import { generateRelayCommunicationToken, RelayClient } from '@coworker/plugin-net-relay'
+import { TunnelManager, type TunnelProcessHandle } from '@coworker/plugin-net-tunnel'
 import { tr, withLocale } from '@coworker/i18n'
 import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
@@ -130,10 +128,19 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const tokens = new CommunicationTokenRegistry({ primaryToken: 'secret-token-123456' })
     const streamHub = new StreamHub()
 
-    // `/v1` is plugin-owned in production: assemble the dispatcher the way the
-    // OpenAI-compat plugin does.
+    // `/v1` and the relay/tunnel admin routes are plugin-owned in production:
+    // assemble the dispatchers the way `cli.ts` does.
+    const { CoworkerPluginHost } = await import('@coworker/plugin-host')
+    const { createServerProvider } = await import('../src/plugins/index.js')
+    const { NET_RELAY_PLUGIN_ID, createNetRelayPlugin } = await import('@coworker/plugin-net-relay')
+    const { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin } =
+      await import('@coworker/plugin-net-tunnel')
     const dispatchers = new ServerPluginDispatchers({
       publicReservedOwners: [{ prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID }],
+      adminReservedOwners: [
+        { prefix: '/relay', ownerPluginId: NET_RELAY_PLUGIN_ID },
+        { prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID },
+      ],
     })
     const compatService = createOpenAICompatService({ runtime, tokens, openaiChannel })
     dispatchers.publicHttp.register(OPENAI_COMPAT_PLUGIN_ID, {
@@ -141,6 +148,39 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       path: '/v1/*',
       handler: ({ request }) => compatService.fetch(request),
     })
+    const pluginHost = new CoworkerPluginHost({
+      dataDir: config.dataDir,
+      workspaceRoot: config.dataDir,
+    })
+    pluginHost.register(
+      createServerProvider({
+        dispatchers,
+        serverInfo: {
+          identityName: () => 'test',
+          listActiveSpriteIds: () => [],
+          publicEndpoints: () => [],
+        },
+      }),
+    )
+    pluginHost.register(createNetRelayPlugin({ config, tokens }))
+    pluginHost.register(
+      createNetTunnelPlugin({
+        config,
+        port: 0,
+        dataDir: config.dataDir,
+        isCommunicationTokenExplicit: () => tokens.isExplicit,
+        isSetupComplete: () => !runtime.state.setup_mode,
+        getQrEndpoint: () => 'https://demo.trycloudflare.com',
+        createTunnelManager: () =>
+          ({
+            url: '',
+            stop: async () => {},
+            snapshot: () => ({ phase: 'stopped', url: '', mode: 'off' }),
+            refreshBinary: async () => {},
+          }) as unknown as TunnelManager,
+      }),
+    )
+    await pluginHost.start()
 
     const app = createApp({
       config,
@@ -148,9 +188,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       tokens,
       streamHub,
       channels,
+      pluginHost,
       pluginDispatchers: dispatchers,
       adminToken: 'slice3-admin-token',
-      getTunnelUrl: () => 'https://demo.trycloudflare.com',
     })
 
     const server = await new Promise<Server>((resolve) => {
@@ -559,8 +599,6 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       progressCoordinator: booted.progressCoordinator,
       pluginHost: booted.pluginHost,
       pluginDispatchers: booted.pluginDispatchers,
-      relayClient: booted.relayClient,
-      tunnelManager: booted.tunnelManager,
       workspaceRoot: booted.workspaceRoot,
       auditStore: booted.auditStore,
       trafficStore: booted.trafficStore,
@@ -1460,6 +1498,50 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
         }
       },
     })
+
+    // The relay/tunnel routes are plugin-owned: assemble the net plugins the
+    // way `cli.ts` does, injecting the fake tunnel supervisor for determinism.
+    const { CoworkerPluginHost } = await import('@coworker/plugin-host')
+    const { NET_RELAY_PLUGIN_ID, createNetRelayPlugin } = await import('@coworker/plugin-net-relay')
+    const { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin } =
+      await import('@coworker/plugin-net-tunnel')
+    const { createServerProvider } = await import('../src/plugins/index.js')
+    const pluginDispatchers = new ServerPluginDispatchers({
+      adminReservedOwners: [
+        { prefix: '/relay', ownerPluginId: NET_RELAY_PLUGIN_ID },
+        { prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID },
+      ],
+    })
+    const pluginHost = new CoworkerPluginHost({
+      dataDir: tmp,
+      workspaceRoot: tmp,
+    })
+    pluginHost.register(
+      createServerProvider({
+        dispatchers: pluginDispatchers,
+        serverInfo: {
+          identityName: () => 'test',
+          listActiveSpriteIds: () => [],
+          publicEndpoints: () => [],
+        },
+      }),
+    )
+    pluginHost.register(createNetRelayPlugin({ config: cfg, tokens }))
+    pluginHost.register(
+      createNetTunnelPlugin({
+        config: cfg,
+        port: 8123,
+        dataDir: tmp,
+        isCommunicationTokenExplicit: () => tokens.isExplicit,
+        isSetupComplete: () => !runtime.state.setup_mode,
+        createTunnelManager: () => tunnelManager,
+      }),
+    )
+    await pluginHost.start()
+    cleanups.push(async () => {
+      await pluginHost.shutdown()
+    })
+
     const relayClient = new RelayClient({ config: cfg })
     cleanups.push(async () => {
       await relayClient.stop()
@@ -1471,8 +1553,8 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       runtime,
       tokens,
       adminToken: 'adm-secret',
-      relayClient,
-      tunnelManager,
+      pluginHost,
+      pluginDispatchers,
     })
     const authHeaders = { authorization: 'Bearer adm-secret' }
 
@@ -2443,8 +2525,8 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       alarms: booted.alarms,
       bubbles: booted.bubbles,
       subconscious: booted.subconscious,
-      relayClient: booted.relayClient,
-      tunnelManager: booted.tunnelManager,
+      pluginHost: booted.pluginHost,
+      pluginDispatchers: booted.pluginDispatchers,
       auditStore: booted.auditStore,
       trafficStore: booted.trafficStore,
       interactionLogStore: booted.interactionLogStore,

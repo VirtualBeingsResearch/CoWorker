@@ -17,7 +17,7 @@ import { expect, it, vi } from 'vitest'
 import { WebSocket, WebSocketServer } from 'ws'
 import { loadConfig } from '../../core/src/runtime/config.js'
 import { createImRuntime } from '@coworker/im-runtime'
-import { RelayClient } from '../../core/src/relay/client.js'
+import { RelayClient } from '@coworker/plugin-net-relay'
 import {
   deriveRelayPrivateKey,
   exportRelayPrivateKeyText,
@@ -30,7 +30,7 @@ import {
   relaySessionPayload,
   signRelayText,
   verifyRelayText,
-} from '../../core/src/relay/crypto.js'
+} from '@coworker/plugin-net-relay'
 import { HumanImRuntime } from '../src/host/im/runtime.js'
 import { parseRelayEndpoint, relayImPost, relayImStream } from '../src/host/relay.js'
 import { RelaySettings, type RelayCredentials } from '../src/host/relaySettings.js'

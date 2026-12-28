@@ -7,14 +7,6 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    },
-    "./relay/crypto": {
-      "types": "./dist/relay/crypto.d.ts",
-      "import": "./dist/relay/crypto.js"
-    },
-    "./relay/protocol": {
-      "types": "./dist/relay/protocol.d.ts",
-      "import": "./dist/relay/protocol.js"
     }
   },
   "scripts": {
@@ -24,7 +16,6 @@
   "dependencies": {
     "@coworker/contracts": "workspace:*",
     "@coworker/i18n": "workspace:*",
-    "@coworker/im-runtime": "workspace:*",
     "@coworker/logging": "workspace:*",
     "@coworker/memory": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",

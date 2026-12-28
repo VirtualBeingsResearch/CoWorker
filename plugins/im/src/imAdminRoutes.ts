@@ -1,13 +1,13 @@
-import {
-  isValidSpriteId,
-  type AttentionControl,
-  type RelayClient,
-  type TunnelManager,
-} from '@coworker/core'
+import { isValidSpriteId, type AttentionControl } from '@coworker/core'
 import type { ImRuntime } from '@coworker/im-runtime'
 import { tr } from '@coworker/i18n'
 import type { Dispose } from '@coworker/plugin-sdk'
-import type { PluginHttpRoute } from '@coworker/server-contracts'
+import {
+  type NetworkEndpointCandidate,
+  type RelayStatusService,
+  type TunnelStatusService,
+  type PluginHttpRoute,
+} from '@coworker/server-contracts'
 
 export interface ImAdminRouteRegistrar {
   registerRoute(route: Omit<PluginHttpRoute, 'allowBeforeSetup'>): Dispose
@@ -17,15 +17,13 @@ export interface ImAdminRoutesDeps {
   getIm: () => ImRuntime | undefined
   attentionControl?: AttentionControl
   attentionOwnerExists?: (owner: string) => boolean
-  getRelayClient?: () => RelayClient | undefined
-  getTunnelManager?: () => TunnelManager | undefined
-  getTunnelUrl?: () => string
   getImPublicEndpoint?: () => string | null
   setImPublicEndpoint?: (endpoint: string | null) => void
-  /** Probes extra public endpoint candidates (e.g. Tailscale HTTPS); injected by the host assembly. */
-  detectEndpointCandidates: () => Promise<
-    ReadonlyArray<{ kind: string; label: string; url: string }>
-  >
+  /** Read-only network capability views; absent while the net plugins are disabled. */
+  readonly getRelayStatus?: () => RelayStatusService | undefined
+  readonly getTunnelStatus?: () => TunnelStatusService | undefined
+  /** Resolves endpoint candidates from the `server:network.endpoint_candidates` extension point. */
+  readonly resolveEndpointCandidates: () => Promise<NetworkEndpointCandidate[]>
 }
 
 function json(body: unknown, status = 200): Response {
@@ -203,19 +201,16 @@ export function registerImAdminRoutes(
   }
 
   const imDiagnoseContext = () => {
-    const relaySnap = deps.getRelayClient?.()?.snapshot(false)
-    const relayConnected = relaySnap?.['status'] === 'connected'
-    const relayUrl =
-      typeof relaySnap?.['public_base_url'] === 'string' && relaySnap['public_base_url']
-        ? relaySnap['public_base_url']
-        : null
-    const tunnelUrl = deps.getTunnelUrl?.() || deps.getTunnelManager?.()?.url || null
+    const relaySnap = deps.getRelayStatus?.()?.snapshot()
+    const relayConnected = relaySnap?.connected === true
+    const relayUrl = relaySnap?.public_base_url || null
+    const tunnelUrl = deps.getTunnelStatus?.()?.snapshot().url ?? null
     return { tunnelUrl, relayConnected, relayUrl }
   }
 
   const inferTunnelMode = (tunnelUrl: string | null): 'named' | 'quick' | null => {
     if (!tunnelUrl) return null
-    const snapMode = deps.getTunnelManager?.()?.snapshot()?.['mode']
+    const snapMode = deps.getTunnelStatus?.()?.snapshot().mode
     if (snapMode === 'quick' || snapMode === 'named') return snapMode
     try {
       return new URL(tunnelUrl).hostname.toLowerCase().endsWith('.trycloudflare.com')
@@ -237,7 +232,7 @@ export function registerImAdminRoutes(
       : autoTunnelEndpoint
         ? 'tunnel'
         : 'none'
-    const tailscaleCandidates = (await deps.detectEndpointCandidates()).filter(
+    const tailscaleCandidates = (await deps.resolveEndpointCandidates()).filter(
       (c) => c.url !== effectiveEndpoint,
     )
     const candidates = [

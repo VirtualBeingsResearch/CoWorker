@@ -130,6 +130,9 @@ COPY packages/ui/package.json packages/ui/
 COPY plugins/channel-openai-compat/package.json plugins/channel-openai-compat/
 COPY plugins/channel-telegram/package.json plugins/channel-telegram/
 COPY plugins/channel-weixin/package.json plugins/channel-weixin/
+COPY plugins/net-relay/package.json plugins/net-relay/
+COPY plugins/net-tailscale/package.json plugins/net-tailscale/
+COPY plugins/net-tunnel/package.json plugins/net-tunnel/
 COPY plugins/channel-wecom/package.json plugins/channel-wecom/
 COPY plugins/im/package.json plugins/im/
 COPY plugins/tool-browser/package.json plugins/tool-browser/

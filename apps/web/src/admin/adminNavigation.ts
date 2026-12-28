@@ -138,6 +138,7 @@ export const NAV: Array<{
     description: '安全连接自托管 Relay 或 Cloudflare Tunnel',
     workspace: 'advanced',
     icon: CloudUpload,
+    pluginId: 'builtin:net-relay',
   },
   {
     id: 'plugins',

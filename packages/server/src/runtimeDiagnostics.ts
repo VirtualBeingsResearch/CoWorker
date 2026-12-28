@@ -1,5 +1,6 @@
 import type { ChannelProgressCoordinator, ChannelRegistry } from '@coworker/channels'
-import type { AgentRuntime, BubbleManager, RelayClient, TunnelManager } from '@coworker/core'
+import type { RuntimeDiagnosticEntry } from '@coworker/server-contracts'
+import type { AgentRuntime, BubbleManager } from '@coworker/core'
 
 export interface DiagnosticTaskSnapshot extends Record<string, unknown> {
   name: string
@@ -15,19 +16,9 @@ export function buildRuntimeDiagnostics(options: {
   channels?: ChannelRegistry
   progressCoordinator?: ChannelProgressCoordinator
   bubbles?: BubbleManager
-  relayClient?: RelayClient
-  tunnelManager?: TunnelManager
   currentRequestName?: string
 }): { total: number; pending: number; tasks: DiagnosticTaskSnapshot[] } {
-  const {
-    runtime,
-    channels,
-    progressCoordinator,
-    bubbles,
-    relayClient,
-    tunnelManager,
-    currentRequestName,
-  } = options
+  const { runtime, channels, progressCoordinator, bubbles, currentRequestName } = options
   const tasks: DiagnosticTaskSnapshot[] = []
 
   const s = runtime.state
@@ -90,37 +81,6 @@ export function buildRuntimeDiagnostics(options: {
     })
   }
 
-  if (relayClient) {
-    const snap = relayClient.snapshot(false)
-    const status = String(snap['status'] ?? 'disabled')
-    const enabled = Boolean(snap['enabled'])
-    const active = enabled && status !== 'disabled'
-    tasks.push({
-      name: 'relay-e2ee-client',
-      coro: 'RelayClient.runLoop()',
-      done: !active,
-      cancelled: false,
-      current: false,
-      waiting_at: active ? `${status} (${String(snap['relay_url'] ?? '')})` : 'disabled',
-      details: snap,
-    })
-  }
-
-  if (tunnelManager) {
-    const snap = tunnelManager.snapshot()
-    const phase = String(snap['phase'] ?? 'stopped')
-    const active = phase === 'starting' || phase === 'running' || phase === 'failed'
-    tasks.push({
-      name: 'cloudflare-tunnel',
-      coro: 'TunnelManager.run()',
-      done: !active,
-      cancelled: false,
-      current: false,
-      waiting_at: active ? `${phase} (${String(snap['url'] || snap['mode'] || '')})` : 'stopped',
-      details: snap,
-    })
-  }
-
   for (const sb of bubbles?.store?.listAll() ?? []) {
     const running = sb.status === 'running'
     const taskName = sb.mode ? `subconscious-${sb.mode}-${sb.id}` : `bubble-${sb.id}`
@@ -177,4 +137,33 @@ export function buildRuntimeDiagnostics(options: {
   tasks.sort((a, b) => Number(a.done) - Number(b.done) || a.name.localeCompare(b.name))
   const pending = tasks.filter((t) => !t.done).length
   return { total: tasks.length, pending, tasks }
+}
+
+/**
+ * Merges `server:runtime.diagnostics` contributions into a diagnostics result.
+ * Each entry resolves to one task-like snapshot appended after the core tasks.
+ */
+export function mergeRuntimeDiagnosticContributions(
+  result: { tasks: DiagnosticTaskSnapshot[] },
+  entries: ReadonlyArray<{ contribution: RuntimeDiagnosticEntry }>,
+): { tasks: DiagnosticTaskSnapshot[] } {
+  for (const { contribution: entry } of entries) {
+    let resolved: unknown
+    try {
+      resolved = entry.resolve()
+    } catch {
+      continue
+    }
+    if (resolved === null || resolved === undefined) continue
+    result.tasks.push({
+      name: entry.id,
+      coro: `${entry.id}()`,
+      done: false,
+      cancelled: false,
+      current: false,
+      waiting_at: entry.category,
+      details: resolved,
+    })
+  }
+  return result
 }

@@ -33,11 +33,14 @@ CoWorker 服务端采用 **「四层业务自治架构」**，以原生 `cordis@
 | `builtin:channel-telegram` | `plugins/channel-telegram` | 托管 `TelegramChannelManager`（grammy 随本插件安装），`telegram.*` 顶层配置段桥接到插件 SDK v2 配置 |
 | `builtin:channel-wecom` | `plugins/channel-wecom` | 托管 `WeComChannelManager`（`ws` 适配随本插件安装），`wecom.*` 顶层配置段（含旧版扁平键折叠）桥接到插件 SDK v2 配置 |
 | `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | 拥有 `/v1/*` 保留前缀（装配层授予 `reservedOwners`）与 `call_client_tool` 三域作用域工具；`api.compat_timeout_seconds` 热更新经插件配置桥接 |
+| `builtin:net-relay` | `plugins/net-relay` | 拥有出站 E2EE Relay 会话与 `/api/admin/relay*` 管理路由，提供 `server:relay_status` 只读快照并贡献运行时诊断 |
+| `builtin:net-tunnel` | `plugins/net-tunnel` | 拥有 `cloudflared` 监督器与 `/api/admin/tunnel*` 管理路由（含端点 QR），提供 `server:tunnel_status` 只读快照 |
+| `builtin:net-tailscale` | `plugins/net-tailscale` | 周期探测 Tailscale HTTPS 端点并经 `server:network.endpoint_candidates` 扩展点发布候选 |
 | `builtin:tool-browser` | `plugins/tool-browser` | 托管共享 `BrowserSessionStore` 与全部 `browser_*` 工具；Playwright（可选依赖）随本插件安装，停用即从所有域撤下工具并关闭全部会话 |
 | `builtin:tool-code-exec` | `plugins/tool-code-exec` | 托管 `CodeJobRunner` 与 `execute_code` / `get_code_result` / `kill_code_job`；按 `main` / `sprite` / `bubble` 三域各建独立作业运行器，停用即停掉全部在跑作业 |
 | `builtin:tool-web-search` | `plugins/tool-web-search` | 托管 `search_web` / `fetch_url`（Readability + linkedom + Turndown 随本插件安装），读取实时 `web_search` 配置段；停用即从所有域撤下工具 |
 
-*(注：自 Phase 4 起重型/高权限工具插件已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability` 与 `turndown`；全部消息信道（微信、Telegram、企业微信、OpenAI 兼容端点）与 IM 均已迁出至顶层 `plugins/*` 包，`@coworker/channels` 仅保留 `shared/*` 与 `desktop/*` 并卸掉 `grammy`，`@coworker/core` 不再依赖 `@virtualbeings/im-proto`。)*
+*(注：自 Phase 4 起重型/高权限工具插件已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability` 与 `turndown`；全部消息信道（微信、Telegram、企业微信、OpenAI 兼容端点）、IM 与网络层（Relay、Tunnel、Tailscale）均已迁出至顶层 `plugins/*` 包，`@coworker/channels` 仅保留 `shared/*` 与 `desktop/*` 并卸掉 `grammy`，`@coworker/core` 不再依赖 `@virtualbeings/im-proto` 与 `@coworker/im-runtime`。)*
 
 ## 三域工具作用域与重型工具插件
 

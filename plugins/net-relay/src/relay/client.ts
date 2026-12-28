@@ -3,9 +3,8 @@ import { isIP } from 'node:net'
 import { Duplex } from 'node:stream'
 import * as tls from 'node:tls'
 import { tr } from '@coworker/i18n'
-import { getLogger } from '../logger.js'
-import type { RuntimeConfig } from '../runtime/config.js'
-import { deepMerge, loadAdminOverrides, writeAdminOverrides } from '../runtime/overrides.js'
+import { getLogger, type RuntimeConfig } from '@coworker/core'
+import { deepMerge, loadAdminOverrides, writeAdminOverrides } from '@coworker/core'
 import {
   deriveRelayPrivateKey,
   deriveRelayServerCertificate,

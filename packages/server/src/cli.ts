@@ -5,7 +5,6 @@ import type { Server } from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
-import WebSocket from 'ws'
 import {
   ChannelAccessPolicy,
   ChannelProgressCoordinator,
@@ -74,8 +73,6 @@ import {
   parseModelPrices,
   parseConsoleLogLevel,
   PersonStore,
-  RelayClient,
-  type RelayWebSocketLike,
   type RestartCheckResult,
   type RunningBuildInfo,
   type RuntimeConfig,
@@ -87,7 +84,6 @@ import {
   SystemPromptBuilder,
   TaskStore,
   ToolRegistry,
-  TunnelManager,
   UsageStatsStore,
   ToolScopeRegistry,
   writeAdminOverrides,
@@ -115,6 +111,20 @@ import {
 } from './plugins/index.js'
 import { createImPlugin, type ImTrafficRecorder } from '@coworker/plugin-im'
 import {
+  NET_RELAY_PLUGIN_ID,
+  RELAY_CLIENT_SERVICE,
+  createNetRelayPlugin,
+  type RelayClient,
+} from '@coworker/plugin-net-relay'
+import { NET_TUNNEL_PLUGIN_ID } from '@coworker/plugin-net-tunnel'
+import {
+  TUNNEL_MANAGER_SERVICE,
+  createNetTunnelPlugin,
+  type TunnelManager,
+} from '@coworker/plugin-net-tunnel'
+import { createNetTailscalePlugin } from '@coworker/plugin-net-tailscale'
+import { TUNNEL_STATUS_SERVICE, type TunnelStatusService } from '@coworker/server-contracts'
+import {
   TELEGRAM_PLUGIN_ID,
   createTelegramChannelPlugin,
   telegramConfigFromSection,
@@ -131,7 +141,6 @@ import {
   openaiCompatConfigFromApiSection,
 } from '@coworker/plugin-channel-openai-compat'
 import { createImRuntime, inspectPairingCode } from '@coworker/im-runtime'
-import { detectTailscaleHttpsCandidates } from './tailscale.js'
 import { resolveRunningBuild } from './buildStamp.js'
 import {
   createEmbedder,
@@ -511,8 +520,6 @@ export async function createRuntimeFromConfig(
   pluginDispatchers: ServerPluginDispatchers
   getImPublicEndpoint: () => string | null
   setImPublicEndpoint: (endpoint: string | null) => void
-  relayClient: RelayClient
-  tunnelManager: TunnelManager
   /** Directory holding short-term state; also where the bootstrap startup intent lives. */
   memoryDbPath: string
   /** Repair of memories Chroma's vector index lost; started by the entry point once the instance is up. */
@@ -1520,12 +1527,6 @@ export async function createRuntimeFromConfig(
         ? rawEffPort
         : config.api.port
 
-  const tunnelManager = new TunnelManager({
-    config,
-    port: effectivePort,
-    recordPath: path.join(config.dataDir, 'tunnel_child.json'),
-  })
-
   const normalizeImA2aEndpoint = (raw: string | null | undefined): string | null => {
     const trimmed = raw?.trim()
     if (!trimmed || !trimmed.toLowerCase().startsWith('https://')) return null
@@ -1540,16 +1541,12 @@ export async function createRuntimeFromConfig(
     }
   }
 
+  // The tunnel is owned by `builtin:net-tunnel`; its URL is read lazily via
+  // the tunnel status service so network plugins can toggle independently.
   const activeTunnelUrl = (): string => {
-    if (tunnelManager.url) return tunnelManager.url
-    if (
-      tunnelManager.phase === 'starting' &&
-      config.tunnel.mode === 'named' &&
-      config.tunnel.publicUrl
-    ) {
-      return config.tunnel.publicUrl
-    }
-    return ''
+    const tunnelStatus = pluginHostRef?.getService(TUNNEL_STATUS_SERVICE) as
+      TunnelStatusService | undefined
+    return tunnelStatus?.snapshot().url ?? ''
   }
 
   const effIm = asRec(overrides['im'])
@@ -1572,14 +1569,6 @@ export async function createRuntimeFromConfig(
   const recordImTraffic: ImTrafficRecorder = (event) => {
     trafficStore.record({ ...event, channel: 'im', source: 'im' })
   }
-
-  const relayClient = new RelayClient({
-    config,
-    onCommunicationTokenUpdated: (token) => {
-      tokens.setPrimary(token, true)
-    },
-    createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
-  })
 
   const effPlugins = asRec(effective['plugins'])
   const disabledPlugins = Array.isArray(effPlugins['disabled'])
@@ -1632,6 +1621,10 @@ export async function createRuntimeFromConfig(
   // plugin: only it may register routes under that reserved prefix.
   const pluginDispatchers = new ServerPluginDispatchers({
     publicReservedOwners: [{ prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID }],
+    adminReservedOwners: [
+      { prefix: '/relay', ownerPluginId: NET_RELAY_PLUGIN_ID },
+      { prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID },
+    ],
   })
   const pluginHost = new CoworkerPluginHost({
     dataDir: config.dataDir,
@@ -1703,12 +1696,8 @@ export async function createRuntimeFromConfig(
     createImPlugin({
       imDataDir: config.dataDir,
       traffic: recordImTraffic,
-      getRelayClient: () => relayClient,
-      getTunnelManager: () => tunnelManager,
-      getTunnelUrl: activeTunnelUrl,
       getImPublicEndpoint,
       setImPublicEndpoint,
-      detectEndpointCandidates: detectTailscaleHttpsCandidates,
     }),
   )
   // Bridge the legacy top-level `weixin.*` section onto the plugin's SDK v2
@@ -1752,6 +1741,23 @@ export async function createRuntimeFromConfig(
       workspaceRoot,
     }),
   )
+  pluginHost.register(
+    createNetRelayPlugin({
+      config,
+      tokens,
+    }),
+  )
+  pluginHost.register(
+    createNetTunnelPlugin({
+      config,
+      port: effectivePort,
+      dataDir: config.dataDir,
+      isCommunicationTokenExplicit: () => tokens.isExplicit,
+      isSetupComplete: () => !runtime.state.setup_mode,
+      getQrEndpoint: () => imPublicEndpoint,
+    }),
+  )
+  pluginHost.register(createNetTailscalePlugin())
 
   if (config.plugins.allowExternal && externalPlugins.length > 0) {
     const externalLoaded = await loadExternalPlugins({
@@ -1784,8 +1790,6 @@ export async function createRuntimeFromConfig(
     alarms,
     bubbles,
     subconscious,
-    relayClient,
-    tunnelManager,
     memoryDbPath,
     memoryIndexRepair,
     startupIntent,
@@ -1850,8 +1854,6 @@ export async function createRuntimeFromConfig(
         5_000,
       )
       await runTeardownStep('channels', () => channels.stopAll({ reason: closeReason }), 5_000)
-      await runTeardownStep('relay', () => relayClient.stop(), 3_000)
-      await runTeardownStep('tunnel', () => tunnelManager.stop(), 3_000)
       await runTeardownStep('sprites', () => spriteHost.stopAll(), 10_000)
       await runTeardownStep('agent_loop', () => runtime.stopLoop(), 10_000)
       runtime.syncModelState()
@@ -2306,8 +2308,6 @@ async function main(): Promise<void> {
     attentionControl,
     pluginHost,
     pluginDispatchers,
-    relayClient,
-    tunnelManager,
     memoryDbPath,
     memoryIndexRepair,
     startupIntent,
@@ -2352,8 +2352,6 @@ async function main(): Promise<void> {
     attentionControl,
     pluginHost,
     pluginDispatchers,
-    relayClient,
-    tunnelManager,
     auditStore,
     trafficStore,
     interactionLogStore,
@@ -2364,13 +2362,6 @@ async function main(): Promise<void> {
     // The webhook route uses the same guardrails as the runtime's trigger engine.
     triggerConfig: runtime.triggerEngine?.config,
     resolvedDirs,
-    getTunnelUrl: () =>
-      tunnelManager.url ||
-      (tunnelManager.phase === 'starting' &&
-      config.tunnel.mode === 'named' &&
-      config.tunnel.publicUrl
-        ? config.tunnel.publicUrl
-        : ''),
     onWebSearchChange: updateWebSearchConfig,
     onBubbleThinkingChange,
     // Served once by GET /api/bootstrap/reconnect so the console that finished
@@ -2379,7 +2370,8 @@ async function main(): Promise<void> {
   })
   // The instance is up: the bootstrap marker has served its purpose.
   if (startupIntent) clearStartupIntent(memoryDbPath)
-  relayClient.setDispatchRequest((req) => Promise.resolve(app.fetch(req)))
+  const relayClientRef = pluginHost.getService(RELAY_CLIENT_SERVICE) as RelayClient | undefined
+  relayClientRef?.setDispatchRequest((req) => Promise.resolve(app.fetch(req)))
   const server = serve(
     {
       fetch: app.fetch,
@@ -2445,8 +2437,10 @@ async function main(): Promise<void> {
   })
 
   await startChannels()
-  void tunnelManager.startFromConfig()
-  void relayClient.start()
+  void (
+    pluginHost.getService(TUNNEL_MANAGER_SERVICE) as TunnelManager | undefined
+  )?.startFromConfig()
+  void relayClientRef?.start()
   runtime.startLoop()
   // Beside the running instance, never on the path that brings it up.
   memoryIndexRepair.start()

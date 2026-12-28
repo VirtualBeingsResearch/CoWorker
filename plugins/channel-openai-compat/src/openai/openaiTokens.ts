@@ -1,4 +1,5 @@
-import { generateRelayCommunicationToken, tr } from '@coworker/core'
+import { generateRelayCommunicationToken } from '@coworker/im-runtime/relay/crypto'
+import { tr } from '@coworker/core'
 import type { CommunicationTokenRegistry } from '@coworker/core'
 
 /** Stable names for extra communication tokens on the OpenAI channel. */
