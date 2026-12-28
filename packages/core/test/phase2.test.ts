@@ -6,9 +6,7 @@ import { FileMemoryStore, MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from
 import {
   AgentRuntime,
   Brain,
-  BrowserSessionStore,
   ContextBudgetMonitor,
-  createBrowserTools,
   createVisionTools,
   Identity,
   InboxWatcher,
@@ -18,6 +16,7 @@ import {
   ToolRegistry,
   type LLMCompleteRequest,
 } from '../src/index.js'
+import { BrowserSessionStore, createBrowserTools } from '../../../plugins/tool-browser/src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 

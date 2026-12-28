@@ -280,6 +280,7 @@ export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[]
         icon: Search,
         labelKey: 'web.hub.web_search',
         groupLabelKey: 'web.hub.core_runtime',
+        pluginId: 'builtin:tool-web-search',
       },
     ],
   },

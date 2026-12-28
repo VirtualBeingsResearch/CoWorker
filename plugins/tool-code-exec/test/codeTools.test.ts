@@ -12,8 +12,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { tr, withLocale } from '@coworker/i18n'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CodeJobRunner, createCodeTools, InboxWatcher, ToolRegistry } from '../src/index.js'
-import type { Tool, ToolContext, ToolExecuteOutput } from '../src/tools/registry.js'
+import {
+  InboxWatcher,
+  type Tool,
+  ToolRegistry,
+  type ToolContext,
+  type ToolExecuteOutput,
+} from '@coworker/core'
+import { CodeJobRunner, createCodeTools } from '../src/index.js'
 
 function text(out: unknown): string {
   return typeof out === 'string' ? out : String((out as { content: string }).content)

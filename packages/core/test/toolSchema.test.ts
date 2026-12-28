@@ -7,21 +7,16 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   AlarmStore,
   Brain,
-  BrowserSessionStore,
   BubbleStore,
-  CodeJobRunner,
   createAlarmTools,
-  createBrowserTools,
   createBubbleTools,
   createCommunicateTools,
-  createCodeTools,
   createFileTools,
   createMemoryTools,
   createPersonaTools,
   createSystemTools,
   createTaskTools,
   createVisionTools,
-  createWebTools,
   Identity,
   InboxWatcher,
   MockLLMProvider,
@@ -31,6 +26,9 @@ import {
   TaskStore,
   type AgentState,
 } from '../src/index.js'
+import { BrowserSessionStore, createBrowserTools } from '../../../plugins/tool-browser/src/index.js'
+import { CodeJobRunner, createCodeTools } from '../../../plugins/tool-code-exec/src/index.js'
+import { createWebTools } from '../../../plugins/tool-web-search/src/index.js'
 import type { Tool, ToolDefinition } from '../src/tools/registry.js'
 import { localizeToolDefinition } from '../src/tools/schema.js'
 import { ToolRegistry } from '../src/tools/registry.js'

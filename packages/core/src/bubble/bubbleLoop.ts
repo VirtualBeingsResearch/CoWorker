@@ -34,10 +34,8 @@ import {
   createCompressionUsage,
 } from '../context/shortTerm.js'
 import { createTaskTools, TaskStore } from '../runtime/taskStore.js'
-import type { BrowserSessionStore } from '../tools/browserTools.js'
 import { createFileTools } from '../tools/builtin.js'
-import { CodeJobRunner, createCodeTools } from '../tools/codeTools.js'
-import type { Tool, ToolRegistry } from '../tools/registry.js'
+import type { Tool, ToolRegistry, ToolScopeHandle, ToolScopeRegistry } from '../tools/registry.js'
 import { createPinnedContextTool, createSystemTools } from '../tools/systemTools.js'
 import { createVisionTools } from '../tools/visionTools.js'
 import type { UsageStatsStore } from '../runtime/usageStats.js'
@@ -400,10 +398,11 @@ export interface BubbleMiniLoopOptions {
   workspaceRoot?: string
   usageStats?: UsageStatsStore | null
   /**
-   * Browser sessions shared by the whole process. A bubble closes the ones it
-   * opened when it ends; the main thread's and other bubbles' stay open.
+   * Tool-scope registry the bubble's scope binds through. Plugin-provided
+   * tools (code execution, browser sessions) attach to the bubble's scoped
+   * registry view and are torn down when the bubble ends.
    */
-  browserSessions?: BrowserSessionStore | null
+  toolScopes?: ToolScopeRegistry | null
   /**
    * Longest image edge the bubble's `visual_analyze` sends to the vision
    * model. The main thread's tool is rebuilt on the bubble's brain, so its
@@ -473,7 +472,7 @@ export class BubbleMiniLoop {
   protected readonly maintainPlaceholdersFn: (() => Promise<void>) | null
   protected readonly workspaceRoot?: string
   protected readonly usageStats: UsageStatsStore | null
-  protected readonly browserSessions: BrowserSessionStore | null
+  protected readonly toolScopes: ToolScopeRegistry | null
   protected readonly imageMaxDimension?: number
   protected readonly codeHardTimeoutMs: number | undefined
   protected readonly shortTermOptions: BubbleShortTermOptions
@@ -483,7 +482,8 @@ export class BubbleMiniLoop {
   protected stm: ShortTermMemory | null = null
   protected ilog: InteractionLogger | null = null
   protected logPath: string | null = null
-  protected jobRunner: CodeJobRunner | null = null
+  /** Tool scope of the running pass; released when the bubble ends. */
+  protected toolScope: ToolScopeHandle | null = null
   /** State seen by the bubble's scoped system tools; never the main thread's. */
   protected bubbleState: AgentState | null = null
   private unsubscribeUsage: (() => void) | null = null
@@ -548,7 +548,7 @@ export class BubbleMiniLoop {
     this.maintainPlaceholdersFn = options.maintainPlaceholders ?? null
     this.workspaceRoot = options.workspaceRoot
     this.usageStats = options.usageStats ?? null
-    this.browserSessions = options.browserSessions ?? null
+    this.toolScopes = options.toolScopes ?? null
     this.imageMaxDimension = options.imageMaxDimension
     this.codeHardTimeoutMs = options.codeHardTimeoutMs
     this.shortTermOptions = options.shortTermOptions ?? {}
@@ -1002,13 +1002,6 @@ export class BubbleMiniLoop {
         `Bubble ${bubble.id} workspace ${this.bubble.workspace_path} is missing; falling back to the parent workspace`,
       )
     }
-    const jobRunner = new CodeJobRunner({
-      hardTimeoutMs: this.codeHardTimeoutMs,
-      // The interpreter is resolved from the main project, even when the job
-      // itself runs inside a worktree that has no virtual environment.
-      pythonCwd: inheritedWorkspaceRoot,
-    })
-    this.jobRunner = jobRunner
     const taskStore = this.taskStoreOverride ?? new TaskStore(':memory:')
     const bubbleVisionTools = this.tools.get('visual_analyze')
       ? createVisionTools({
@@ -1058,7 +1051,6 @@ export class BubbleMiniLoop {
             extraRoots: [path.resolve(this.logsDir)],
           })
         : []),
-      ...createCodeTools(jobRunner, effectiveWorkspaceRoot, { allowBlock: true }),
       createPinnedContextTool(stm),
       ...bubbleVisionTools,
       ...nestedTools,
@@ -1077,6 +1069,24 @@ export class BubbleMiniLoop {
       // `context_mode` existed or constructed directly by older callers.
       hideIntercepted: bubble.context_mode !== 'full' || bubble.fresh_start,
     })
+    // Code-execution and browser-session plugins bind to the bubble's scoped
+    // view: their tools replace the inherited ones (same names, same schema
+    // slot order) and their bundles die with the scope when the bubble ends.
+    // The interpreter is resolved from the main project, even when the job
+    // itself runs inside a worktree that has no virtual environment.
+    await this.toolScope?.dispose()
+    this.toolScope =
+      this.toolScopes?.openScope(
+        {
+          kind: 'bubble',
+          scopeId: bubble.id,
+          workspaceRoot: effectiveWorkspaceRoot,
+          codeHardTimeoutMs: this.codeHardTimeoutMs,
+          pythonCwd: inheritedWorkspaceRoot,
+          signal: bubble.controller.signal,
+        },
+        scopedTools,
+      ) ?? null
 
     let cycle = bubble.cycles_used
     while (cycle < maxCycles) {
@@ -1856,23 +1866,12 @@ export class BubbleMiniLoop {
   protected async cleanupScope(): Promise<void> {
     // A bubble owns its descendants: none may outlive the parent's loop.
     this.cancelActiveDescendants()
-    this.jobRunner?.killAll()
-    this.jobRunner = null
+    // Releasing the bubble's tool scope kills its code jobs and closes the
+    // browser sessions it opened, exactly once, via the plugin bindings.
+    await this.toolScope?.dispose()
+    this.toolScope = null
     this.unsubscribeUsage?.()
     this.unsubscribeUsage = null
-    // Browser sessions belong to the thread that opened them. Left open, a
-    // bubble's browsers would outlive it on every path that ends a bubble
-    // (done, timeout, error, cancelled).
-    if (this.browserSessions) {
-      try {
-        const closed = await this.browserSessions.closeByOwner(this.bubble.id)
-        if (closed > 0) {
-          log.info(`Bubble ${this.bubble.id} closed ${closed} browser session(s)`)
-        }
-      } catch (err) {
-        log.warn(`Bubble ${this.bubble.id} browser cleanup failed:`, err)
-      }
-    }
     this.finalizeWorkspace()
     // Persist the diff summary and any cleanup outcome with the terminal state.
     this.store.saveSnapshot(this.bubble)

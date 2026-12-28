@@ -3,8 +3,12 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import type { ContentBlock } from '@coworker/contracts'
 import { currentLocale, tr } from '@coworker/i18n'
-import { DEFAULT_IMAGE_MAX_DIMENSION, resizeImage } from './imageResize.js'
-import type { Tool, ToolContext } from './registry.js'
+import {
+  DEFAULT_IMAGE_MAX_DIMENSION,
+  resizeImage,
+  type Tool,
+  type ToolContext,
+} from '@coworker/core'
 
 const GET_CONTENT_MAX_CHARS = 3000
 /** Owner of a session opened by the main loop, which names no owner in its calls. */

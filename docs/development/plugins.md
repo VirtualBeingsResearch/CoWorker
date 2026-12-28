@@ -30,8 +30,18 @@ CoWorker 服务端采用 **「四层业务自治架构」**，以原生 `cordis@
 | :--- | :--- | :--- |
 | `builtin:im` | `packages/server/src/plugins/imPlugin.ts` | 托管 `ImRuntime`、`ImProtoAttentionBridge`、`ImToolService`、`/a2a*` 协议路由与 `/api/admin/im/*` 管理路由；向 `core:prompt.instructions` 贡献稳定 key 的 IM 提示词指令，并向外提供 `builtin:im.runtime` |
 | `builtin:channel-weixin` | `packages/server/src/plugins/weixinPlugin.ts` | 托管 `WeixinChannelManager`、通过 `channels:registry` 注册渠道与管理快照，支持运行时热启停 |
+| `builtin:tool-browser` | `plugins/tool-browser` | 托管共享 `BrowserSessionStore` 与全部 `browser_*` 工具；Playwright（可选依赖）随本插件安装，停用即从所有域撤下工具并关闭全部会话 |
+| `builtin:tool-code-exec` | `plugins/tool-code-exec` | 托管 `CodeJobRunner` 与 `execute_code` / `get_code_result` / `kill_code_job`；按 `main` / `sprite` / `bubble` 三域各建独立作业运行器，停用即停掉全部在跑作业 |
+| `builtin:tool-web-search` | `plugins/tool-web-search` | 托管 `search_web` / `fetch_url`（Readability + linkedom + Turndown 随本插件安装），读取实时 `web_search` 配置段；停用即从所有域撤下工具 |
 
-*(注：随 Phase 1b–P4 推进，官方业务插件将分批迁入顶层 `plugins/<slug>` 独立工作区包。)*
+*(注：自 Phase 4 起重型/高权限工具插件已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability` 与 `turndown`；IM 与微信信道仍位于 `packages/server`，将在后续阶段迁出。)*
+
+## 三域工具作用域与重型工具插件
+
+- **`TOOL_SERVICE.registerScopedFactory(factory)`**（由 `@coworker/core` 的 `ToolScopeRegistry` 支持）：插件按 `main` / `sprite` / `bubble` 三域注册工具工厂；任一域开启作用域（主线、每个精灵、每个气泡）时工厂即时产出工具并挂到该域注册表（同名覆盖继承工具且保持 schema 槽位顺序），域关闭或插件停用**任一端先发生**都会幂等回收同一份资源（关闭作业、关闭浏览器会话）。
+- **作用域上下文**：`ToolScopeContext` 携带 `workspaceRoot`、`dataDir`、`inbox`（长时工具回执）、`imageMaxDimension`、`codeHardTimeoutMs`、`pythonCwd`（worktree 气泡的 Python 解释器仍从主工程解析）与 `codeJobDone` 回调。
+- **`code_job_done` 通用契约**：`@coworker/core` 只暴露结构化的 `CodeJobEventSource` / `CodeJobEventHub`（`triggers/codeJobEvents.ts`）；代码执行插件把各自作用域的完成事件发布进所属运行时的 hub，`AgentRuntime` 与 `LifecycleTriggerSource` 零依赖具体运行器类型。纯进程原语（`spawnShell` / `killProcessTree` / `UTF8_ENV`）保留在 `@coworker/core` 的 `runtime/processExec.ts`，供代码执行插件与 `CommandProbeTriggerSource` 共享同一编码与进程行为。
+- **Web Hub 绑定**：`web_search` 设置面板与侧边导航项绑定 `pluginId: 'builtin:tool-web-search'`，插件停用时面板自动降级并隐藏入口；三个工具插件均为可停用的业务插件（非 `critical`），启停入口在「设置 → 插件扩展 → 插件管理」。
 
 ## 依赖声明与 API v2 约定
 

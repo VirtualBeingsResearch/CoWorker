@@ -1,25 +1,22 @@
 import { tr, withLocale } from '@coworker/i18n'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { configureLogging, InboxWatcher, resetLogging, ToolRegistry } from '@coworker/core'
 import {
-  configureLogging,
   createWebTools,
   executeWebSearch,
   formatHits,
-  InboxWatcher,
   providerChoices,
-  resetLogging,
-  ToolRegistry,
   WebSearchError,
 } from '../src/index.js'
-import type { WebSearchProviderConfig } from '../src/tools/webTools.js'
+import type { WebSearchProviderConfig } from '../src/index.js'
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** What the search tool wrote to the console, as `LEVEL message`. */
 function searchConsoleLines(lines: string[]): string[] {
   return lines
-    .filter((line) => line.includes('| [core.tools.web] '))
-    .map((line) => line.replace(/^\S+ \| (\w+)\s+\| \[core\.tools\.web\] /, '$1 '))
+    .filter((line) => line.includes('| [plugin.tool-web-search] '))
+    .map((line) => line.replace(/^\S+ \| (\w+)\s+\| \[plugin\.tool-web-search\] /, '$1 '))
 }
 
 function text(out: unknown): string {

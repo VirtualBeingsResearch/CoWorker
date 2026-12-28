@@ -1,0 +1,25 @@
+{
+  "name": "@coworker/plugin-tool-browser",
+  "version": "0.6.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@coworker/contracts": "workspace:*",
+    "@coworker/core": "workspace:*",
+    "@coworker/i18n": "workspace:*",
+    "@coworker/plugin-sdk": "workspace:*"
+  },
+  "optionalDependencies": {
+    "playwright": "^1.66.0"
+  }
+}

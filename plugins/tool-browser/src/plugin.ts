@@ -1,0 +1,98 @@
+import path from 'node:path'
+import {
+  TOOL_SERVICE,
+  coworkerVersion,
+  type ScopedToolBundle,
+  type ScopedToolFactory,
+  type ToolScopeContext,
+} from '@coworker/core'
+import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import { BrowserSessionStore, createBrowserTools } from './browserTools.js'
+
+export const TOOL_BROWSER_PLUGIN_ID = 'builtin:tool-browser'
+
+export interface ToolBrowserPluginOptions {
+  /** Overrides the manifest version; defaults to the workspace version. */
+  readonly version?: string
+}
+
+/**
+ * Builds one scope's browser bundle. Main-line and sprite scopes get the
+ * `browser_*` tools bound to their owner; a bubble keeps the inherited tools
+ * (its calls already name themselves via `ToolContext.owner`), so its binding
+ * only guarantees the sessions it opened die with it. The shared session
+ * store is owned by this plugin: unloading it closes every session exactly
+ * once, whichever side — business scope or plugin lifecycle — goes first.
+ */
+function createScopeBundle(store: BrowserSessionStore, scope: ToolScopeContext): ScopedToolBundle {
+  if (scope.kind === 'bubble') {
+    return {
+      tools: [],
+      dispose: () => {
+        void store.closeByOwner(scope.scopeId)
+      },
+    }
+  }
+  const owner = scope.kind === 'sprite' ? scope.scopeId : undefined
+  return {
+    tools: createBrowserTools(store, {
+      imageMaxDimension: scope.imageMaxDimension,
+      ...(owner ? { defaultOwner: owner } : {}),
+    }),
+    dispose: () => {
+      void store.closeByOwner(owner ?? 'main')
+    },
+  }
+}
+
+/**
+ * Creates the browser scope factory together with the plugin-level teardown
+ * that stops the shared session store. Tests and embedders may pass their own
+ * store (for example one bound to a fake driver) or just store options.
+ */
+export function createBrowserScopeFactory(
+  storeOrOptions: BrowserSessionStore | ConstructorParameters<typeof BrowserSessionStore>[0] = {},
+): { factory: ScopedToolFactory; dispose: () => Promise<void> } {
+  const store =
+    storeOrOptions instanceof BrowserSessionStore
+      ? storeOrOptions
+      : new BrowserSessionStore(storeOrOptions)
+  return {
+    factory: (scope) => createScopeBundle(store, scope),
+    dispose: () => store.stop(),
+  }
+}
+
+/**
+ * Built-in browser automation tool plugin (`builtin:tool-browser`). Lazily
+ * initializes Playwright (or a test driver) from the plugin's own dependency
+ * set; disabling the plugin removes the `browser_*` tools from every domain
+ * and closes all sessions.
+ */
+export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}): CoworkerPlugin {
+  return {
+    manifest: {
+      id: TOOL_BROWSER_PLUGIN_ID,
+      version: options.version ?? coworkerVersion(),
+      apiVersion: PLUGIN_API_VERSION,
+      trustTier: 'builtin',
+      displayName: 'Browser Automation Tools',
+      description: 'browser_* tools sharing one Chromium session store owned by this plugin',
+      requires: [TOOL_SERVICE.id],
+      defaultEnabled: true,
+    },
+    apply(ctx) {
+      const tools = ctx.services.require(TOOL_SERVICE)
+      if (!tools.registerScopedFactory) {
+        throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')
+      }
+      const { factory, dispose } = createBrowserScopeFactory({
+        screenshotsDir: path.join(ctx.dataDir, 'browser_screenshots'),
+      })
+      tools.registerScopedFactory(factory)
+      // Sessions must never outlive the plugin: this runs on disable and on
+      // host shutdown, after every scope binding has already released its own.
+      return dispose
+    },
+  }
+}

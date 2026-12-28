@@ -158,16 +158,18 @@ describe('Chromium installer', () => {
 
   it('is a root script, because pnpm links the Playwright CLI into the package that declares it', () => {
     const root = JSON.parse(read('package.json')) as { scripts: Record<string, string> }
-    const core = JSON.parse(read(path.join('packages', 'core', 'package.json'))) as {
+    const browserPlugin = JSON.parse(
+      read(path.join('plugins', 'tool-browser', 'package.json')),
+    ) as {
       dependencies?: Record<string, string>
       optionalDependencies?: Record<string, string>
     }
     // `pnpm exec playwright` at the root finds nothing. Playwright stays an
     // optional dependency so a headless install can skip the browser runtime.
-    expect(core.optionalDependencies?.['playwright']).toBeTruthy()
-    expect(core.dependencies?.['playwright']).toBeUndefined()
+    expect(browserPlugin.optionalDependencies?.['playwright']).toBeTruthy()
+    expect(browserPlugin.dependencies?.['playwright']).toBeUndefined()
     expect(root.scripts['browser:install']).toBe(
-      'pnpm --filter @coworker/core exec playwright install',
+      'pnpm --filter @coworker/plugin-tool-browser exec playwright install',
     )
     // CI, both images and the guides go through the script.
     for (const file of ['.github/workflows/ci.yml', 'Dockerfile', '.devcontainer/Dockerfile']) {

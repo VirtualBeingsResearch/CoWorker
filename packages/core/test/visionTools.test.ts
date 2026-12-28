@@ -8,16 +8,18 @@ import { tr } from '@coworker/i18n'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Brain,
-  BrowserSessionStore,
   configureLogging,
-  createBrowserTools,
   createVisionTools,
   resetLogging,
   ToolRegistry,
-  type BrowserDriver,
-  type BrowserPage,
   type Tool,
 } from '../src/index.js'
+import {
+  BrowserSessionStore,
+  createBrowserTools,
+  type BrowserDriver,
+  type BrowserPage,
+} from '../../../plugins/tool-browser/src/index.js'
 import {
   compressVideo,
   DEFAULT_IMAGE_MAX_DIMENSION,

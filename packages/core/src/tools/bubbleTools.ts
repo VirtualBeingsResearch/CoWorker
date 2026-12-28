@@ -38,8 +38,7 @@ import {
 import type { SystemPromptBuilder } from '../context/systemPrompt.js'
 import type { UsageStatsStore } from '../runtime/usageStats.js'
 import { RootResolver } from './builtin.js'
-import type { BrowserSessionStore } from './browserTools.js'
-import type { Tool, ToolRegistry } from './registry.js'
+import type { Tool, ToolRegistry, ToolScopeRegistry } from './registry.js'
 
 const BUBBLE_WAIT_DEFAULT_SECONDS = 60
 const BUBBLE_WAIT_MAX_SECONDS = 600
@@ -628,8 +627,8 @@ export interface BubbleToolsOptions {
   workspaceRoot?: string
   defaultThinking?: boolean | (() => boolean)
   usageStats?: UsageStatsStore | null
-  /** Browser sessions a bubble closes for itself when it ends. */
-  browserSessions?: BrowserSessionStore | null
+  /** Tool-scope registry a bubble's scope binds through (plugin tool teardown). */
+  toolScopes?: ToolScopeRegistry | null
   /** Longest image edge for the `visual_analyze` a bubble rebuilds on its brain. */
   imageMaxDimension?: number
   /** Hard timeout of the bubbles' code jobs, the main thread's `AGENT__CODE_HARD_TIMEOUT`. */
@@ -691,7 +690,7 @@ export function startBubbleMiniLoop(
     maintainPlaceholders?: () => Promise<void>
     workspaceRoot?: string
     usageStats?: UsageStatsStore | null
-    browserSessions?: BrowserSessionStore | null
+    toolScopes?: ToolScopeRegistry | null
     imageMaxDimension?: number
     codeHardTimeoutMs?: number
     shortTermOptions?: BubbleShortTermOptions
@@ -718,7 +717,7 @@ export function startBubbleMiniLoop(
     maintainPlaceholders: options.maintainPlaceholders,
     workspaceRoot: options.workspaceRoot,
     usageStats: options.usageStats,
-    browserSessions: options.browserSessions,
+    toolScopes: options.toolScopes,
     imageMaxDimension: options.imageMaxDimension,
     codeHardTimeoutMs: options.codeHardTimeoutMs,
     shortTermOptions: options.shortTermOptions,
@@ -779,7 +778,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     maintainPlaceholders,
     workspaceRoot,
     usageStats,
-    browserSessions,
+    toolScopes,
     imageMaxDimension,
     codeHardTimeoutMs,
     shortTermOptions,
@@ -1095,7 +1094,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             maintainPlaceholders,
             workspaceRoot,
             usageStats,
-            browserSessions,
+            toolScopes,
             imageMaxDimension,
             codeHardTimeoutMs,
             shortTermOptions: bubbleShortTermOptions,
@@ -1352,7 +1351,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         maintainPlaceholders,
         workspaceRoot,
         usageStats,
-        browserSessions,
+        toolScopes,
         imageMaxDimension,
         codeHardTimeoutMs,
         shortTermOptions: bubbleShortTermOptions,

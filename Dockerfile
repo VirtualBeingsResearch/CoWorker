@@ -127,7 +127,9 @@ COPY packages/plugin-sdk/package.json packages/plugin-sdk/
 COPY packages/server-contracts/package.json packages/server-contracts/
 COPY packages/server/package.json packages/server/
 COPY packages/ui/package.json packages/ui/
-# plugins/<slug>/package.json lines are appended here as tool plugins migrate
+COPY plugins/tool-browser/package.json plugins/tool-browser/
+COPY plugins/tool-code-exec/package.json plugins/tool-code-exec/
+COPY plugins/tool-web-search/package.json plugins/tool-web-search/
 RUN pnpm install --frozen-lockfile --filter "./packages/*" --filter "./plugins/*" \
     && pnpm run browser:install --with-deps chromium
 

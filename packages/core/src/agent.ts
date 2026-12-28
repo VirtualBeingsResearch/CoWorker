@@ -44,7 +44,7 @@ import { IdleTriggerSource } from './triggers/idleSource.js'
 import { LifecycleTriggerSource } from './triggers/lifecycleSource.js'
 import { FileWatchTriggerSource } from './triggers/fileWatchSource.js'
 import type { TriggerDeliveryPayload, TriggerRuntimeConfig } from './triggers/types.js'
-import type { CodeJobRunner } from './tools/codeTools.js'
+import type { CodeJobEventSource } from './triggers/codeJobEvents.js'
 import type { UsageStatsStore } from './runtime/usageStats.js'
 import type {
   SleepExitOutcome,
@@ -230,8 +230,12 @@ export interface AgentRuntimeOptions {
   workspaceRoot?: string
   /** Treat workspaceRoot as an advisory base for file tools and file triggers. */
   allowOutsideWorkspace?: boolean
-  /** Runner whose finished jobs feed `code_job_done` lifecycle triggers. */
-  codeRunner?: CodeJobRunner | null
+  /**
+   * Source of finished code jobs feeding `code_job_done` lifecycle triggers.
+   * The code-execution plugin publishes the jobs of this runtime's tool scope
+   * here; the runtime never sees the concrete runner.
+   */
+  codeJobs?: CodeJobEventSource | null
   /** Additional paths this runtime's file watcher must not observe. */
   blockedPaths?: readonly string[]
   /** Runtime data directory, used to recognize self-triggering files. */
@@ -283,8 +287,8 @@ export class AgentRuntime {
   readonly commandProbeSource: CommandProbeTriggerSource | null
   /** Root passed to file triggers and to tools that need a workspace. */
   readonly workspaceRoot: string
-  /** Code job runner of this runtime, when one was supplied. */
-  readonly codeRunner: CodeJobRunner | null
+  /** Finished-job source of this runtime's tool scope, when one was supplied. */
+  readonly codeJobs: CodeJobEventSource | null
   readonly tasks: TaskStore | null
   readonly persons: PersonStore | null
   readonly usageStats: UsageStatsStore | null
@@ -388,7 +392,7 @@ export class AgentRuntime {
     )
     this.identity = { name: options.identityName ?? '' }
     this.workspaceRoot = path.resolve(options.workspaceRoot?.trim() || process.cwd())
-    this.codeRunner = options.codeRunner ?? null
+    this.codeJobs = options.codeJobs ?? null
     this.alarms = options.alarms ?? null
     this.triggerEngine = this.alarms
       ? new TriggerEngine({
@@ -418,7 +422,7 @@ export class AgentRuntime {
         {
           tasks: options.tasks,
           bubbles: options.bubbles?.store,
-          codeJobs: options.codeRunner ?? undefined,
+          codeJobs: options.codeJobs ?? undefined,
         },
         this.triggerEngine,
       )

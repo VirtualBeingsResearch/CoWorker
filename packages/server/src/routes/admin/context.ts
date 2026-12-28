@@ -64,9 +64,9 @@ import {
   TriggerEngine,
   type TunnelManager,
   WebhookTriggerSource,
-  type WebSearchProviderConfig,
 } from '@coworker/core'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
+import type { WebSearchProviderConfig } from '@coworker/plugin-tool-web-search'
 import { ADMIN_CONFIG_PATCHED_EVENT } from '@coworker/server-contracts'
 import { WEIXIN_MANAGER_SERVICE, WEIXIN_PLUGIN_ID } from '../../plugins/weixinPlugin.js'
 import type { ServerPluginDispatchers } from '../../plugins/serverRuntimeDispatchers.js'
@@ -858,7 +858,7 @@ export function createAdminContext(options: AdminRouterOptions) {
           {
             tasks: subject.tasks ?? undefined,
             bubbles: subject.bubbles?.store,
-            codeJobs: subject.runtime?.codeRunner ?? undefined,
+            codeJobs: subject.runtime?.codeJobs ?? undefined,
           },
           engine,
         ),

@@ -6,14 +6,15 @@ import { tr, withLocale } from '@coworker/i18n'
 import { afterEach, describe, expect, it } from 'vitest'
 import { BubbleStore } from '../src/bubble/bubble.js'
 import { TaskStore } from '../src/runtime/taskStore.js'
-import { CodeJobRunner } from '../src/tools/codeTools.js'
 import { createAlarmTools } from '../src/tools/alarmTools.js'
 import { TriggerEngine } from '../src/triggers/engine.js'
 import { FileWatchTriggerSource } from '../src/triggers/fileWatchSource.js'
+import { CodeJobEventHub, type CodeJobEventSource } from '../src/triggers/codeJobEvents.js'
 import { LifecycleTriggerSource } from '../src/triggers/lifecycleSource.js'
 import { TriggerStore } from '../src/triggers/store.js'
 import type { TriggerDeliveryPayload } from '../src/triggers/types.js'
 import { TriggerValidationError, validateTriggerSpecForCreate } from '../src/triggers/validation.js'
+import { CodeJobRunner } from '../../../plugins/tool-code-exec/src/index.js'
 import { createHarness, mountApp } from '../../server/test/helpers/runtimeHarness.js'
 
 const ADMIN = { authorization: 'Bearer adm-tok', 'content-type': 'application/json' }
@@ -71,7 +72,7 @@ function removeWorkspace(root: string): void {
 function startLifecycle(options: {
   tasks?: TaskStore
   bubbles?: BubbleStore
-  codeJobs?: CodeJobRunner
+  codeJobs?: CodeJobEventSource
 }): {
   store: TriggerStore
   engine: TriggerEngine
@@ -218,9 +219,13 @@ describe('LifecycleTriggerSource (M2)', () => {
   })
 
   it('fires when a background code job finishes and carries its exit code and output', async () => {
+    // The code-execution plugin publishes finished jobs into the owning
+    // runtime's hub; the lifecycle source only sees the generic contract.
+    const hub = new CodeJobEventHub()
     const runner = new CodeJobRunner()
+    runner.onJobFinished((snapshot) => hub.publish(snapshot))
     cleanups.push(() => runner.killAll())
-    const { store, deliveries } = startLifecycle({ codeJobs: runner })
+    const { store, deliveries } = startLifecycle({ codeJobs: hub })
     record(store, 'job-done', {
       kind: 'lifecycle',
       event: 'code_job_done',

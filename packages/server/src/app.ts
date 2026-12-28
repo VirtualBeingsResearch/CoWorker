@@ -57,7 +57,6 @@ import {
   type TriggerRuntimeConfig,
   type TunnelManager,
   type WebhookTriggerSource,
-  type WebSearchProviderConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
@@ -71,6 +70,7 @@ import { IM_RUNTIME_SERVICE } from './plugins/imPlugin.js'
 import type { ServerPluginDispatchers } from './plugins/serverRuntimeDispatchers.js'
 import type { detectTailscaleHttpsCandidates } from './tailscale.js'
 import type { AdminAuditStore } from './auditLog.js'
+import type { WebSearchProviderConfig } from '@coworker/plugin-tool-web-search'
 import {
   listAllBackupEntries,
   memoryDbDirOf,

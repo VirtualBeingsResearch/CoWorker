@@ -1,6 +1,8 @@
 import type { ContentBlock } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import { getLogger } from '../logger.js'
+import type { CodeJobDoneSnapshot } from '../triggers/codeJobEvents.js'
+import type { InboxWatcher } from '../runtime/inboxWatcher.js'
 import { localizeToolDefinition } from './schema.js'
 
 const log = getLogger('core.tools.registry')
@@ -395,6 +397,26 @@ export interface ToolScopeContext {
   readonly workspaceRoot?: string
   readonly dataDir?: string
   readonly signal?: AbortSignal
+  /**
+   * Inbox of the owning runtime, which long-running tools use to report a
+   * late completion. A bubble has none of its own, so bubble scopes omit it.
+   */
+  readonly inbox?: InboxWatcher
+  /** Longest image edge tools may send to the model (screenshots, media). */
+  readonly imageMaxDimension?: number
+  /** Hard timeout of code jobs started in this scope. */
+  readonly codeHardTimeoutMs?: number
+  /**
+   * Root used to resolve the Python interpreter of code jobs; may differ from
+   * `workspaceRoot` when a bubble runs inside a worktree without a venv.
+   */
+  readonly pythonCwd?: string
+  /**
+   * Publishes a finished code job of this scope to the owning runtime's
+   * `code_job_done` lifecycle source. Absent when nobody observes the scope's
+   * jobs (for example a bubble, which runs no trigger engine).
+   */
+  readonly codeJobDone?: (snapshot: CodeJobDoneSnapshot) => void
 }
 
 export interface ScopedToolBundle {

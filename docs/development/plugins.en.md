@@ -30,8 +30,18 @@ The CoWorker server manages outer capabilities through a **four-layer business-a
 | :--- | :--- | :--- |
 | `builtin:im` | `packages/server/src/plugins/imPlugin.ts` | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*` protocol routes, and `/api/admin/im/*` admin routes; contributes stable-keyed IM prompt guidance to `core:prompt.instructions` and provides `builtin:im.runtime` |
 | `builtin:channel-weixin` | `packages/server/src/plugins/weixinPlugin.ts` | Owns `WeixinChannelManager`, registers the channel adapter and management provider on `channels:registry`, and supports live enable/disable |
+| `builtin:tool-browser` | `plugins/tool-browser` | Owns the shared `BrowserSessionStore` and every `browser_*` tool; Playwright (optional dependency) ships with this plugin, and disabling it removes the tools from all domains and closes all sessions |
+| `builtin:tool-code-exec` | `plugins/tool-code-exec` | Owns `CodeJobRunner` plus `execute_code` / `get_code_result` / `kill_code_job`; builds an independent job runner per `main` / `sprite` / `bubble` scope, and disabling it kills every running job |
+| `builtin:tool-web-search` | `plugins/tool-web-search` | Owns `search_web` / `fetch_url` (Readability + linkedom + Turndown ship with this plugin), reading the live `web_search` config section; disabling it removes the tools from all domains |
 
-*(Official business plugins migrate incrementally into top-level `plugins/<slug>` workspace packages across Phases 1b–4.)*
+*(Since Phase 4, the heavy/high-privilege tool plugins live in top-level `plugins/<slug>` workspace packages and `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, or `turndown`; the IM and Weixin channels remain in `packages/server` until their migration phases.)*
+
+## Three-Domain Tool Scopes and Heavy Tool Plugins
+
+- **`TOOL_SERVICE.registerScopedFactory(factory)`** (backed by `@coworker/core`'s `ToolScopeRegistry`): plugins register tool factories per `main` / `sprite` / `bubble` domain. Opening a scope (the main line, each sprite, each bubble) invokes the factory immediately and attaches the tools to that domain's registry (same-name overrides of inherited tools preserve schema slot order); whichever side closes first — the business scope or the plugin — idempotently tears the bundle down once (killing jobs, closing browser sessions).
+- **Scope context**: `ToolScopeContext` carries `workspaceRoot`, `dataDir`, `inbox` (late-completion notices for long-running tools), `imageMaxDimension`, `codeHardTimeoutMs`, `pythonCwd` (a worktree bubble still resolves the Python interpreter from the main project), and a `codeJobDone` callback.
+- **The generic `code_job_done` contract**: `@coworker/core` exposes only the structural `CodeJobEventSource` / `CodeJobEventHub` (`triggers/codeJobEvents.ts`); the code-execution plugin publishes each scope's finished jobs into the owning runtime's hub, so `AgentRuntime` and `LifecycleTriggerSource` never reference the concrete runner type. Pure process primitives (`spawnShell` / `killProcessTree` / `UTF8_ENV`) stay in `@coworker/core` at `runtime/processExec.ts`, shared by the code-execution plugin and `CommandProbeTriggerSource` so probes and jobs agree on encoding and process behavior.
+- **Web Hub binding**: the `web_search` settings panel and its sidebar entry are bound to `pluginId: 'builtin:tool-web-search'`; disabling the plugin degrades the panel and hides the entry. All three tool plugins are disablable business plugins (not `critical`); manage them under **Settings → Plugin Extensions → Plugins**.
 
 ## Dependency Declarations & API v2 Rules
 

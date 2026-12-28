@@ -34,20 +34,17 @@ import {
   AttentionFeedbackScheduler,
   AttentionRouter,
   Brain,
-  BrowserSessionStore,
   BubbleHandoffMatcher,
   BubbleManager,
   bubbleParticipantId,
-  CodeJobRunner,
+  CodeJobEventHub,
   CommunicationTokenRegistry,
   CompositeCommunicateRouter,
   createAlarmTools,
-  createBrowserTools,
   configureLogging,
   flushLogging,
   flushLoggingSync,
   createBubbleTools,
-  createCodeTools,
   createCommunicateTools,
   createCoreProvider,
   createFileTools,
@@ -60,7 +57,6 @@ import {
   createSystemTools,
   createTaskTools,
   createVisionTools,
-  createWebTools,
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES,
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS,
   effectiveAdminToken,
@@ -107,9 +103,15 @@ import {
   ToolRegistry,
   TunnelManager,
   UsageStatsStore,
-  type WebSearchProviderConfig,
+  ToolScopeRegistry,
   writeAdminOverrides,
 } from '@coworker/core'
+import { createToolBrowserPlugin } from '@coworker/plugin-tool-browser'
+import { createToolCodeExecPlugin } from '@coworker/plugin-tool-code-exec'
+import {
+  createToolWebSearchPlugin,
+  type WebSearchProviderConfig,
+} from '@coworker/plugin-tool-web-search'
 import { configureLocale, createI18nProvider, tr } from '@coworker/i18n'
 import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
 import { MemoryEngine } from '@coworker/memory'
@@ -499,7 +501,6 @@ export async function createRuntimeFromConfig(
   alarms: AlarmStore
   bubbles: BubbleManager
   subconscious: SubconsciousScheduler
-  browserSessions: BrowserSessionStore
   spriteManager: SpriteManager
   mailbox: MailboxStore
   attentionFeedback: AttentionFeedbackScheduler
@@ -740,10 +741,12 @@ export async function createRuntimeFromConfig(
     typeof effAgent['code_hard_timeout'] === 'number' && effAgent['code_hard_timeout'] >= 1
       ? effAgent['code_hard_timeout']
       : config.agent.codeHardTimeout
-  const codeRunner = new CodeJobRunner({
-    hardTimeoutMs: codeHardTimeoutSec * 1000,
-    pythonCwd: workspaceRoot,
-  })
+  const codeHardTimeoutMs = codeHardTimeoutSec * 1000
+  // Tool plugins (code execution, browser sessions, web search) attach their
+  // tools through this shared scope registry; the code-execution plugin
+  // publishes this runtime's finished jobs into the lifecycle trigger source.
+  const toolScopes = new ToolScopeRegistry()
+  const codeJobs = new CodeJobEventHub()
   const bubbleMaxConcurrent =
     typeof effAgent['bubble_max_concurrent'] === 'number' && effAgent['bubble_max_concurrent'] >= 1
       ? effAgent['bubble_max_concurrent']
@@ -1064,7 +1067,7 @@ export async function createRuntimeFromConfig(
     interactionLog,
     // File triggers stay inside the main workspace and observe its code jobs.
     workspaceRoot,
-    codeRunner,
+    codeJobs,
     dataDir: config.dataDir,
     logsDirs: [logsDir],
     startupEnvironment: envSnapshot.environmentFragment,
@@ -1287,15 +1290,27 @@ export async function createRuntimeFromConfig(
     })
   })
 
-  const browserSessions = new BrowserSessionStore({
-    screenshotsDir: path.join(config.dataDir, 'browser_screenshots'),
-  })
-
   // Longest image edge sent to the model; `AGENT__IMAGE_MAX_DIMENSION` in Python.
   const imageMaxDimension =
     (typeof effAgent['image_max_dimension'] === 'number' && effAgent['image_max_dimension']) ||
     Number(process.env['AGENT__IMAGE_MAX_DIMENSION']) ||
     960
+  // The main line's tool scope: business plugins attach their domain tools
+  // here and unregister them atomically when they are disabled or unloaded.
+  const mainToolScope = toolScopes.openScope(
+    {
+      kind: 'main',
+      scopeId: 'main',
+      workspaceRoot,
+      dataDir: config.dataDir,
+      inbox: runtime.inboxWatcher,
+      imageMaxDimension,
+      codeHardTimeoutMs,
+      pythonCwd: workspaceRoot,
+      codeJobDone: (snapshot) => codeJobs.publish(snapshot),
+    },
+    runtime.tools,
+  )
 
   for (const t of [
     ...createCommunicateTools(mainCommunicateAdapter),
@@ -1345,10 +1360,6 @@ export async function createRuntimeFromConfig(
       onSleepExit: (sleepState, outcome) =>
         runtime.notifySleepExit(sleepState, outcome, 'sleep_tool'),
     }),
-    ...createCodeTools(codeRunner, workspaceRoot, { inbox: runtime.inboxWatcher }),
-    ...createWebTools(() => liveWebSearchConfig, globalThis.fetch, {
-      inbox: runtime.inboxWatcher,
-    }),
     ...createVisionTools({
       brain,
       inbox: runtime.inboxWatcher,
@@ -1356,7 +1367,6 @@ export async function createRuntimeFromConfig(
       allowBlock: false,
       imageMaxDimension,
     }),
-    ...createBrowserTools(browserSessions, { imageMaxDimension }),
     // The bubble_* tools exist only while bubble thinking is on, as in
     // Python; the flag is read when the tools are registered, so turning it on
     // or off in the admin UI takes effect on tools after a restart.
@@ -1387,12 +1397,12 @@ export async function createRuntimeFromConfig(
           workspaceRoot,
           defaultThinking: () => liveBubbleThinking,
           usageStats,
-          // A bubble closes the browser sessions it opened when it ends; the
-          // main thread's and other bubbles' sessions stay open.
-          browserSessions,
+          // A bubble's tool scope ends with the bubble; the browser plugin
+          // closes the sessions it opened, and other bubbles' stay open.
+          toolScopes,
           imageMaxDimension,
           // A bubble runs code jobs in a runner of its own, bound like the main thread's.
-          codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+          codeHardTimeoutMs,
           shortTermOptions: bubbleShortTermOptions,
         })
       : []),
@@ -1429,9 +1439,9 @@ export async function createRuntimeFromConfig(
         : 5,
     workspaceRoot,
     usageStats,
-    browserSessions,
+    toolScopes,
     imageMaxDimension,
-    codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+    codeHardTimeoutMs,
     shortTermOptions: bubbleShortTermOptions,
   })
   runtime.setSubconscious(subconscious)
@@ -1472,9 +1482,8 @@ export async function createRuntimeFromConfig(
         : config.agent.maxActiveSprites,
     hostName: identity.name,
     locale: effectiveLocale,
-    browserSessions,
     persons,
-    webSearchConfig: () => liveWebSearchConfig,
+    toolScopes,
     // Channel-backed tools need the live channel instance; their native-name
     // guard must consult this sprite's registry, not the main line's.
     toolFactory: (context) => [
@@ -1513,7 +1522,7 @@ export async function createRuntimeFromConfig(
         ? effMemory['context_budget_warn_threshold']
         : config.memory.contextBudgetWarnThreshold,
     bubbleMaxConcurrent,
-    codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+    codeHardTimeoutMs,
     imageMaxDimension,
     interactionLogRotationBytes: rotationBytes,
   })
@@ -1729,6 +1738,7 @@ export async function createRuntimeFromConfig(
   pluginHost.register(
     createCoreProvider({
       toolRegistry: runtime.tools,
+      toolScopes,
       communicate: destinationRouter,
       attention: {
         router: attentionRouter,
@@ -1741,6 +1751,11 @@ export async function createRuntimeFromConfig(
       },
     }),
   )
+  // Heavy, high-privilege tools live in their own plugin packages: disabling
+  // one removes its tools from every domain and stops its backing resources.
+  pluginHost.register(createToolBrowserPlugin())
+  pluginHost.register(createToolCodeExecPlugin())
+  pluginHost.register(createToolWebSearchPlugin({ getSearchConfig: () => liveWebSearchConfig }))
   pluginHost.register(createChannelProvider({ registry: channels }))
   pluginHost.register(createI18nProvider())
   pluginHost.register(
@@ -1856,7 +1871,6 @@ export async function createRuntimeFromConfig(
     getImPublicEndpoint,
     setImPublicEndpoint,
     auditStore,
-    browserSessions,
     spriteManager: spriteHost,
     trafficStore,
     interactionLogStore,
@@ -1906,13 +1920,15 @@ export async function createRuntimeFromConfig(
       await runTeardownStep('relay', () => relayClient.stop(), 3_000)
       await runTeardownStep('tunnel', () => tunnelManager.stop(), 3_000)
       await runTeardownStep('sprites', () => spriteHost.stopAll(), 10_000)
-      await runTeardownStep('browser', () => browserSessions.stop(), 5_000)
       await runTeardownStep('agent_loop', () => runtime.stopLoop(), 10_000)
       runtime.syncModelState()
-      codeRunner.killAll()
       bubbles.cancelAll()
       alarms.close()
       tasks.close()
+      // Releasing the main tool scope first stops the main line's code jobs
+      // and closes its browser sessions; the plugin shutdown then stops the
+      // remaining bindings (sprites close their scopes with themselves).
+      await runTeardownStep('main_tool_scope', () => mainToolScope.dispose(), 5_000)
       await runTeardownStep('plugins', () => pluginHost.shutdown(), 10_000)
       usageStats.close()
       runtime.close()

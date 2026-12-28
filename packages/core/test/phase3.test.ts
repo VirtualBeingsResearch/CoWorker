@@ -8,9 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   Brain,
-  BrowserSessionStore,
   configureLogging,
-  createBrowserTools,
   createMemoryTools,
   deriveRelayServerCertificate,
   encodeRelayFrame,
@@ -32,12 +30,16 @@ import {
   signRelayText,
   ToolRegistry,
   TunnelManager,
-  type BrowserDriver,
-  type BrowserPage,
   type LLMCompleteRequest,
   type RelayWebSocketLike,
   type TunnelProcessHandle,
 } from '../src/index.js'
+import {
+  BrowserSessionStore,
+  createBrowserTools,
+  type BrowserDriver,
+  type BrowserPage,
+} from '../../../plugins/tool-browser/src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 

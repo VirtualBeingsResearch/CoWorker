@@ -10,7 +10,6 @@ import {
   AgentRuntime,
   AlarmStore,
   Brain,
-  BrowserSessionStore,
   BUBBLE_INDEX_FILENAME,
   BUBBLE_INDEX_VERSION,
   BUBBLE_MAX_DEPTH,
@@ -18,19 +17,15 @@ import {
   BubbleMiniLoop,
   BubbleStore,
   buildMergeMessage,
-  CodeJobRunner,
   completedBubbleSummaries,
   configureLogging,
   createAlarmTools,
-  createBrowserTools,
   createBubbleClientTool,
   createBubbleTools,
-  createCodeTools,
   createPersonaTools,
   createSystemTools,
   createTaskTools,
   createVisionTools,
-  createWebTools,
   Identity,
   InboxWatcher,
   MockLLMProvider,
@@ -40,6 +35,7 @@ import {
   SystemPromptBuilder,
   TaskStore,
   ToolRegistry,
+  ToolScopeRegistry,
   UsageStatsStore,
   bubbleToDict,
   loadCompletedBubbleIndex,
@@ -50,7 +46,19 @@ import {
   type LLMCompleteRequest,
   type Tool,
 } from '../src/index.js'
-import type { BrowserDriver, BrowserPage } from '../src/tools/browserTools.js'
+import {
+  BrowserSessionStore,
+  createBrowserScopeFactory,
+  createBrowserTools,
+  type BrowserDriver,
+  type BrowserPage,
+} from '../../../plugins/tool-browser/src/index.js'
+import {
+  CodeJobRunner,
+  createCodeTools,
+  createCodeExecScopeFactory,
+} from '../../../plugins/tool-code-exec/src/index.js'
+import { createWebTools } from '../../../plugins/tool-web-search/src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 
@@ -312,6 +320,10 @@ describe('bubble tool scope', () => {
     for (const tool of createCodeTools(new CodeJobRunner(), root, { inbox, quickWaitMs: 200 })) {
       registry.register(tool)
     }
+    // The bubble's own code tools arrive through its tool scope: a runner with
+    // no inbox, so its jobs never announce on the main line's.
+    const toolScopes = new ToolScopeRegistry()
+    toolScopes.registerFactory(createCodeExecScopeFactory())
     const bubble = newBubble('run two jobs', 1)
     bubble.brain = brain.cloneForBubble()
 
@@ -323,6 +335,7 @@ describe('bubble tool scope', () => {
       bubbleStore: new BubbleStore(),
       inboxWatcher: inbox,
       logsDir: root,
+      toolScopes,
       workspaceRoot: root,
     }).run()
     // The second job is killed as the bubble ends; let its process close and a late notice land.
@@ -365,6 +378,9 @@ describe('bubble tool scope', () => {
     for (const tool of createCodeTools(new CodeJobRunner(), root, { inbox })) {
       registry.register(tool)
     }
+    // The spawned bubble's own code tools arrive through its tool scope.
+    const toolScopes = new ToolScopeRegistry()
+    toolScopes.registerFactory(createCodeExecScopeFactory())
     registry.registerMany(
       createBubbleTools({
         store,
@@ -377,6 +393,7 @@ describe('bubble tool scope', () => {
         workspaceRoot: root,
         // The runner's own default is 300 seconds, which no test would outwait.
         codeHardTimeoutMs: 1_200,
+        toolScopes,
       }),
     )
 
@@ -503,6 +520,9 @@ describe('bubble tool scope', () => {
     cleanups.push(() => store.stop())
     const registry = new ToolRegistry()
     for (const tool of createBrowserTools(store)) registry.register(tool)
+    // The bubble's scope binding is what reclaims the sessions it opened.
+    const toolScopes = new ToolScopeRegistry()
+    toolScopes.registerFactory(createBrowserScopeFactory(store).factory)
 
     // The main thread opens a page the way it always did, naming no owner.
     const opened = await registry.invoke('m1', 'browser_open', { url: 'https://example.com' })
@@ -555,7 +575,7 @@ describe('bubble tool scope', () => {
       bubbleStore: new BubbleStore(),
       inboxWatcher: new InboxWatcher(),
       logsDir: os.tmpdir(),
-      browserSessions: store,
+      toolScopes,
     }).run()
 
     expect(bubble.status).toBe('done')
@@ -1331,6 +1351,8 @@ describe('bubble scope boundaries, cleanup, and accounting', () => {
     cleanups.push(() => store.stop())
     const registry = new ToolRegistry()
     for (const tool of createBrowserTools(store)) registry.register(tool)
+    const toolScopes = new ToolScopeRegistry()
+    toolScopes.registerFactory(createBrowserScopeFactory(store).factory)
     await registry.invoke('m0', 'browser_open', { url: 'https://main.example' })
     const mainSession = store.all()[0]!.session_id
 
@@ -1369,7 +1391,7 @@ describe('bubble scope boundaries, cleanup, and accounting', () => {
         bubbleStore,
         inboxWatcher: new InboxWatcher(),
         logsDir: shots,
-        browserSessions: store,
+        toolScopes,
       }).run()
       return bubble
     }

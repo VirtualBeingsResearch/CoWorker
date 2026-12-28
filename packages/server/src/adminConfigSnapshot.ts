@@ -34,9 +34,9 @@ import {
   type JsonObject,
   type ModelPriceSpec,
   type RuntimeConfig,
-  type WebSearchProviderConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
+import type { WebSearchProviderConfig } from '@coworker/plugin-tool-web-search'
 
 const log = getLogger('server.adminConfigSnapshot')
 const memory = log.child('memory')

@@ -2,12 +2,17 @@ import { Readability } from '@mozilla/readability'
 import { parseHTML } from 'linkedom'
 import TurndownService from 'turndown'
 import { currentLocale, tr, withLocale } from '@coworker/i18n'
-import type { InboxWatcher } from '../runtime/inboxWatcher.js'
-import { getLogger } from '../logger.js'
-import { paginateText } from './paginate.js'
-import type { Tool, ToolContext, ToolDefinition, ToolExecuteOutput } from './registry.js'
+import {
+  getLogger,
+  type InboxWatcher,
+  paginateText,
+  type Tool,
+  type ToolContext,
+  type ToolDefinition,
+  type ToolExecuteOutput,
+} from '@coworker/core'
 
-const log = getLogger('core.tools.web')
+const log = getLogger('plugin.tool-web-search')
 
 const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' })
 

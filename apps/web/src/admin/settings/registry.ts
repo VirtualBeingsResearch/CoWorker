@@ -13,6 +13,7 @@ const SETTINGS_PANELS: Record<string, SettingsPanelRegistration> = {
   web_search: {
     label: '联网搜索',
     component: WebSearchSettingsPanel,
+    pluginId: 'builtin:tool-web-search',
   },
   weixin: {
     label: '微信 Claw',
