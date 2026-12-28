@@ -173,12 +173,13 @@ export class ChannelRegistry {
   }
 
   agentInstructions(): string[] {
-    const out: string[] = []
-    for (const adapter of this.adapters.values()) {
-      const text = adapter.agentInstructions?.().trim()
-      if (text) out.push(text)
-    }
-    return out
+    // Deterministic order independent of registration timing: plugin hot
+    // start/stop or startup races must never reorder the shared prompt (it
+    // would invalidate the model's prompt prefix cache).
+    return [...this.adapters.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, adapter]) => adapter.agentInstructions?.().trim() ?? '')
+      .filter((text) => text.length > 0)
   }
 
   listConnections(): ConnectionSummary[] {

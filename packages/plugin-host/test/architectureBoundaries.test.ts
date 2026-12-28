@@ -234,6 +234,12 @@ describe('Four-layer plugin architecture boundary guards', () => {
                 spec.includes('/plugins/'),
               `${path.relative(REPO_ROOT, file)} escaped via relative path ${spec}`,
             ).toBe(false)
+            // A relative import such as `../../im/src/...` escapes the plugin
+            // package without ever containing a `/plugins/` segment.
+            expect(
+              spec.startsWith('../..'),
+              `${path.relative(REPO_ROOT, file)} escaped its package via ${spec}`,
+            ).toBe(false)
           }
         }
       }
@@ -261,6 +267,66 @@ describe('Four-layer plugin architecture boundary guards', () => {
         expect(
           migratedHeavyDeps.some((dep) => spec === dep || spec.startsWith(`${dep}/`)),
           `${path.relative(REPO_ROOT, file)} must not import migrated tool dep ${spec}`,
+        ).toBe(false)
+      }
+    }
+  })
+
+  it('keeps server non-assembly sources, channels, and core free of concrete plugin imports', () => {
+    const isConcretePluginSpec = (spec: string): boolean =>
+      /^@coworker\/plugin-/.test(spec) &&
+      spec !== '@coworker/plugin-sdk' &&
+      !spec.startsWith('@coworker/plugin-sdk/') &&
+      spec !== '@coworker/plugin-host' &&
+      !spec.startsWith('@coworker/plugin-host/')
+
+    // The server assembly layer (CLI entrypoint + injected section bridges) is
+    // the only place allowed to import concrete plugin packages (Plan §1.2).
+    const serverAssemblyAllowlist = new Set(['src/cli.ts', 'src/plugins/channelConfigBridges.ts'])
+    const serverDir = path.join(PACKAGES_DIR, 'server')
+    for (const file of collectSourceFiles(path.join(serverDir, 'src'), ['.ts', '.tsx', '.mts'])) {
+      const rel = path.relative(serverDir, file).replaceAll('\\', '/')
+      const isAssembly = serverAssemblyAllowlist.has(rel)
+      for (const spec of extractSpecifiers(fs.readFileSync(file, 'utf8'))) {
+        if (!isAssembly) {
+          expect(
+            isConcretePluginSpec(spec),
+            `${path.relative(REPO_ROOT, file)} must not import concrete plugin ${spec}`,
+          ).toBe(false)
+        }
+        expect(
+          spec.startsWith('@virtualbeings/'),
+          `${path.relative(REPO_ROOT, file)} must not import ${spec}`,
+        ).toBe(false)
+      }
+    }
+
+    // channels is a shared domain package: no concrete plugin imports either.
+    const channelsDir = path.join(PACKAGES_DIR, 'channels')
+    for (const file of collectSourceFiles(path.join(channelsDir, 'src'), ['.ts', '.mts'])) {
+      for (const spec of extractSpecifiers(fs.readFileSync(file, 'utf8'))) {
+        expect(
+          isConcretePluginSpec(spec),
+          `${path.relative(REPO_ROOT, file)} must not import concrete plugin ${spec}`,
+        ).toBe(false)
+      }
+    }
+
+    // Slim-core guard: IM runtime ownership moved to plugins/im (P1c/P3).
+    const coreDir = path.join(PACKAGES_DIR, 'core')
+    const corePkg = readJson<PackageManifest>(path.join(coreDir, 'package.json'))
+    const migratedImDeps = ['@virtualbeings/im-proto', '@coworker/im-runtime']
+    for (const dep of migratedImDeps) {
+      expect(
+        allManifestDeps(corePkg),
+        `@coworker/core must not depend on migrated IM dep ${dep}`,
+      ).not.toContain(dep)
+    }
+    for (const file of collectSourceFiles(path.join(coreDir, 'src'), ['.ts', '.mts'])) {
+      for (const spec of extractSpecifiers(fs.readFileSync(file, 'utf8'))) {
+        expect(
+          migratedImDeps.some((dep) => spec === dep || spec.startsWith(`${dep}/`)),
+          `${path.relative(REPO_ROOT, file)} must not import migrated IM dep ${spec}`,
         ).toBe(false)
       }
     }

@@ -1,6 +1,9 @@
 import { tr } from '@coworker/i18n'
+import { getLogger } from '@coworker/logging'
 import { bubbleParticipantId, parseBubbleParticipantId } from '../sprite/spriteMessaging.js'
 import type { Tool } from './registry.js'
+
+const log = getLogger('core.communicate')
 
 export interface CommunicateDispatchRequest {
   participant_id: string
@@ -46,16 +49,19 @@ export interface CommunicateDestinationRoute {
  * matchers here instead of hard-wiring branches into server bootstrap.
  */
 export class CompositeCommunicateRouter {
-  private readonly routes: Array<CommunicateDestinationRoute & { order: number }> = []
+  /** Original route kept by reference so class-instance routes keep their prototype methods. */
+  private readonly routes: Array<{ route: CommunicateDestinationRoute; order: number }> = []
   private nextOrder = 1
 
   registerDestination(route: CommunicateDestinationRoute): () => void {
-    if (this.routes.some((existing) => existing.id === route.id)) {
+    if (this.routes.some((existing) => existing.route.id === route.id)) {
       throw new Error(`Communicate destination "${route.id}" is already registered`)
     }
-    const entry = { ...route, order: this.nextOrder++ }
+    const entry = { route, order: this.nextOrder++ }
     this.routes.push(entry)
-    this.routes.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.order - b.order)
+    this.routes.sort(
+      (a, b) => (b.route.priority ?? 0) - (a.route.priority ?? 0) || a.order - b.order,
+    )
 
     let disposed = false
     return () => {
@@ -68,7 +74,7 @@ export class CompositeCommunicateRouter {
 
   match(participantId: string): CommunicateDestinationRoute | undefined {
     const trimmed = participantId.trim()
-    return this.routes.find((route) => route.matches(trimmed))
+    return this.routes.find((entry) => entry.route.matches(trimmed))?.route
   }
 
   async send(actor: string, request: CommunicateDispatchRequest): Promise<string | null> {
@@ -79,9 +85,14 @@ export class CompositeCommunicateRouter {
 
   async listConnections(actor: string): Promise<ConnectionSummary[]> {
     const out: ConnectionSummary[] = []
-    for (const route of [...this.routes]) {
-      const items = await route.listConnections(actor)
-      out.push(...items)
+    // One failing destination must not hide the others' connections.
+    for (const { route } of [...this.routes]) {
+      try {
+        const items = await route.listConnections(actor)
+        out.push(...items)
+      } catch (error) {
+        log.warn(`Communicate destination "${route.id}" listConnections failed:`, error)
+      }
     }
     return out
   }

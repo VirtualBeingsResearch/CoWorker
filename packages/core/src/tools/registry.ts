@@ -430,6 +430,33 @@ function defaultScopeToolNames(target: ToolRegistry): () => ReadonlySet<string> 
   return () => new Set(target.definitions().map((definition) => definition.name))
 }
 
+/**
+ * Wraps factory-produced tools so `execute` / `prepareBatch` validate scope
+ * liveness at call time: a tool captured by an in-flight request keeps a
+ * working reference after its scope closed (plugin disabled or business scope
+ * ended), and must fail fast instead of running against torn-down resources.
+ */
+function guardScopeToolLiveness(tool: Tool, entry: ActiveScopeEntry): Tool {
+  return new Proxy(tool, {
+    get(target, prop, receiver) {
+      if (prop === 'execute' || prop === 'prepareBatch') {
+        const value = Reflect.get(target, prop, receiver)
+        if (typeof value !== 'function') return value
+        return (...args: unknown[]) => {
+          if (entry.closed) {
+            if (prop === 'prepareBatch') return undefined
+            throw new Error(
+              `Tool "${String(target.definition.name)}" is no longer available: its tool scope was closed`,
+            )
+          }
+          return (value as (...a: unknown[]) => unknown).apply(target, args)
+        }
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+}
+
 export interface ScopedToolBundle {
   readonly tools: readonly Tool[]
   dispose?(): void | Promise<void>
@@ -572,10 +599,11 @@ export class ToolScopeRegistry {
       toolNames: entry.scope.toolNames ?? defaultScopeToolNames(entry.target),
     })
     if (!bundle) return undefined
-    const names = bundle.tools.map((t) => t.definition.name)
+    const guardedTools = bundle.tools.map((tool) => guardScopeToolLiveness(tool, entry))
+    const names = guardedTools.map((t) => t.definition.name)
     if (names.length > 0) {
       try {
-        entry.target.registerMany(bundle.tools, { allowParentOverride: true })
+        entry.target.registerMany(guardedTools, { allowParentOverride: true })
       } catch (error) {
         if (bundle.dispose) {
           void Promise.resolve(bundle.dispose()).catch((err) => {

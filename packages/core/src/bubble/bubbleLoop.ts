@@ -1034,12 +1034,39 @@ export class BubbleMiniLoop {
     // own job store instead, or waits with `block=true`.
     // An inherited `call_client_tool` dispatches into a client's HTTP turn. A
     // bound bubble pins it to its own participant and conversation, the way
-    // `communicate` is pinned by `createBubbleCommunicateTool`.
+    // `communicate` is pinned by `createBubbleCommunicateTool`. The pin stays
+    // correct for the whole run: it resolves the source tool through the
+    // parent registry on every call, so a channel plugin disabled mid-run
+    // stops dispatching instead of executing a stale tool, and a bound bubble
+    // whose source was absent at start intercepts the name so a plugin enabled
+    // mid-run can never leak an unpinned tool through the parent table.
     const inheritedClientTool = this.tools.get('call_client_tool')
-    const bubbleClientTool =
-      bubble.participant_id && inheritedClientTool
-        ? createBubbleClientTool(inheritedClientTool, bubble)
-        : null
+    let bubbleClientTool: Tool | null = null
+    if (bubble.participant_id && inheritedClientTool) {
+      const clientToolSource = (): Tool | undefined => this.tools.get('call_client_tool')
+      const liveClientSource: Tool = {
+        get definition() {
+          return inheritedClientTool.definition
+        },
+        // Nothing is announced once the source is gone: unannounced calls are
+        // refused at execution time with the unavailable reason below.
+        prepareBatch: (calls) => {
+          clientToolSource()?.prepareBatch?.(calls)
+        },
+        execute: async (args, ctx) => {
+          const current = clientToolSource()
+          if (!current) {
+            throw new Error(tr('bubble.client_tool_unavailable'))
+          }
+          return current.execute(args, ctx)
+        },
+      }
+      bubbleClientTool = createBubbleClientTool(liveClientSource, bubble)
+    }
+    const scopedIntercepts = this.toolIntercepts()
+    if (bubble.participant_id && !inheritedClientTool) {
+      scopedIntercepts['call_client_tool'] = tr('bubble.client_tool_unavailable')
+    }
     const nestedTools =
       this.nestedToolsFactory && !bubble.mode && bubble.depth < BUBBLE_MAX_DEPTH
         ? this.nestedToolsFactory(bubble, stm)
@@ -1064,7 +1091,7 @@ export class BubbleMiniLoop {
     // intercepted tools from the schema and save those tokens.
     const scopedTools = this.tools.scoped({
       replacements,
-      intercepts: this.toolIntercepts(),
+      intercepts: scopedIntercepts,
       // `fresh_start` is honored as well for bubbles created before
       // `context_mode` existed or constructed directly by older callers.
       hideIntercepted: bubble.context_mode !== 'full' || bubble.fresh_start,

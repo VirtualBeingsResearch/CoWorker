@@ -51,8 +51,13 @@ function createChannelServiceFromRegistry(registry: ChannelRegistry): ChannelSer
         }
       }
       return async () => {
-        await registry.stopOne(adapter.name)
-        registry.unregister(adapter.name)
+        try {
+          await registry.stopOne(adapter.name)
+        } finally {
+          // A failed stop must not leave a zombie adapter registered: the
+          // caller-bound dispose always revokes the registration.
+          registry.unregister(adapter.name)
+        }
       }
     },
   }

@@ -80,6 +80,16 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/**
+ * Removes an update attempt whose fiber 'update' handler never consumed it
+ * (schema validation failed or Cordis superseded the update). Left in place it
+ * would be FIFO-shifted by the next update's handler and misattribute state.
+ */
+function dropPendingUpdateAttempt(record: PluginRecord, attempt: UpdateAttemptState): void {
+  const idx = record.pendingUpdateAttempts.indexOf(attempt)
+  if (idx >= 0) record.pendingUpdateAttempts.splice(idx, 1)
+}
+
 function redactConfigObject(
   source: Record<string, unknown>,
   secretPaths: readonly string[] | undefined,
@@ -92,25 +102,35 @@ function redactConfigObject(
       .map((s) => s.trim())
       .filter(Boolean)
     if (parts.length === 0) continue
-    let cursor: Record<string, unknown> | undefined = clone
-    for (let i = 0; i < parts.length - 1; i += 1) {
-      const next = cursor?.[parts[i]!]
-      if (!next || typeof next !== 'object' || Array.isArray(next)) {
-        cursor = undefined
-        break
-      }
-      cursor = next as Record<string, unknown>
-    }
-    const leaf = parts[parts.length - 1]!
-    if (
-      cursor &&
-      Object.prototype.hasOwnProperty.call(cursor, leaf) &&
-      cursor[leaf] !== undefined
-    ) {
-      cursor[leaf] = ''
-    }
+    redactAt(clone, parts)
   }
   return clone
+}
+
+/**
+ * Redacts one secret path. A `*` segment matches every key of the current
+ * object (and every element of an array), enabling patterns such as
+ * `bots.*.bot_token` for keyed bot instance maps.
+ */
+function redactAt(cursor: unknown, parts: readonly string[]): void {
+  const head = parts[0]
+  if (head === undefined) return
+  if (head === '*') {
+    if (!cursor || typeof cursor !== 'object') return
+    for (const key of Object.keys(cursor as Record<string, unknown>)) {
+      redactAt((cursor as Record<string, unknown>)[key], parts.slice(1))
+    }
+    return
+  }
+  if (!cursor || typeof cursor !== 'object') return
+  const rec = cursor as Record<string, unknown>
+  if (parts.length === 1) {
+    if (Object.prototype.hasOwnProperty.call(rec, head) && rec[head] !== undefined) {
+      rec[head] = ''
+    }
+    return
+  }
+  redactAt(rec[head], parts.slice(1))
 }
 
 function createDefaultLogger(): PluginLogger {
@@ -260,13 +280,15 @@ interface PluginRecord {
   desiredConfigFailed: boolean
   committedConfig?: Record<string, unknown>
   configRevision: number
-  lastUpdateMode?: ConfigApplyMode
+  /** FIFO queue of in-flight config updates; Cordis runs handlers serially. */
+  readonly pendingUpdateAttempts: UpdateAttemptState[]
+  /** Abort controller of the currently executing in-place update handler. */
+  activeUpdateAbort?: AbortController
   lastTeardown?: PluginTeardownReport
   readonly activeScopes: Map<string, number>
   readonly taskLabels: Map<number, string>
   readonly cleanupErrors: string[]
   readonly timedOutCleanups: string[]
-  inPlaceUpdateError?: string
   markExecDead?: () => void
   readonly updateHandlers: Set<
     (
@@ -275,6 +297,21 @@ interface PluginRecord {
       controls: PluginConfigUpdateControls,
     ) => void | Promise<void>
   >
+}
+
+/**
+ * Per-updateConfig-call state. Kept off the plugin record so concurrent update
+ * requests cannot clobber each other's mode/error bookkeeping (the newest
+ * request still owns `desiredConfig` via the revision guard below).
+ */
+interface UpdateAttemptState {
+  readonly revision: number
+  mode: ConfigApplyMode
+  /** Set once the fiber's 'update' handler actually began processing. */
+  handlerRan?: boolean
+  /** In-place update rejection captured by the fiber's 'update' handler. */
+  error?: string
+  abort?: AbortController
 }
 
 export class CoworkerPluginHost {
@@ -372,6 +409,7 @@ export class CoworkerPluginHost {
       desiredConfig: { ...desired },
       desiredConfigFailed: false,
       configRevision: 0,
+      pendingUpdateAttempts: [],
       activeScopes: new Map(),
       taskLabels: new Map(),
       cleanupErrors: [],
@@ -427,7 +465,13 @@ export class CoworkerPluginHost {
     return this.serialized(async () => {
       if (!this.started) return
       // Native Cordis 4 root fiber disposal exits all dependent consumers strictly before providers.
-      await runBounded(this.root.fiber.dispose(), this.effectTimeoutMs)
+      const res = await runBounded(this.root.fiber.dispose(), this.effectTimeoutMs)
+      if (res.timedOut) {
+        const lingering = [...this.records.values()].filter((r) => r.fiber && !r.fiber.isDisposed)
+        this.logger.warn(
+          `Plugin host shutdown timed out after ${this.effectTimeoutMs}ms with lingering fibers: ${lingering.map((r) => r.id).join(', ') || 'none'}`,
+        )
+      }
       for (const record of this.records.values()) {
         record.fiber = undefined
         record.activeScopes.clear()
@@ -615,8 +659,11 @@ export class CoworkerPluginHost {
       )
     }
 
-    if (!record.enabled || !this.started || !record.fiber || !record.fiber.isReady) {
-      return this.serialized(async () => {
+    // Hot-path eligibility is re-checked inside the operation lock below:
+    // start()/enable() may have mounted the fiber while this request was queued.
+    if (!this.isUpdateHotEligible(record)) {
+      const cold = await this.serialized(async (): Promise<ConfigApplyResult | null> => {
+        if (this.isUpdateHotEligible(record)) return null
         if (record.plugin.configSchema) {
           const checked = await record.plugin.configSchema.validate(nextConfig)
           if (!checked.ok) {
@@ -628,6 +675,9 @@ export class CoworkerPluginHost {
               reason: checked.reason,
             }
           }
+          // Adopt the schema-normalized output so remounts launch with the
+          // validated config instead of the raw request payload.
+          nextConfig = (checked.value ?? nextConfig) as Record<string, unknown>
         }
         const revision = ++record.configRevision
         record.desiredConfig = { ...nextConfig }
@@ -685,28 +735,48 @@ export class CoworkerPluginHost {
           status: 'applied_now',
         }
       })
+      if (cold !== null) return cold
     }
 
     const fiber = record.fiber
+    if (!fiber || fiber.isDisposed) {
+      // Unreachable in practice: eligibility was just re-checked and the cold
+      // path either returned or handed back to this in-place update.
+      return {
+        accepted: true,
+        applied: false,
+        revision: record.configRevision,
+        status: 'superseded',
+      }
+    }
     const revision = ++record.configRevision
-    record.lastUpdateMode = undefined
-    record.inPlaceUpdateError = undefined
+    const attempt: UpdateAttemptState = { revision, mode: 'in_place' as ConfigApplyMode }
+    record.pendingUpdateAttempts.push(attempt)
+    // Invalidate a still-running in-place update handler right away instead of
+    // waiting for Cordis to serialize the next 'update' event up to it.
+    record.activeUpdateAbort?.abort()
     try {
       await fiber.update({ ...nextConfig })
     } catch (error) {
       if (UpdateSupersededError.is(error)) {
+        dropPendingUpdateAttempt(record, attempt)
         return { accepted: true, applied: false, revision, status: 'superseded' }
       }
       if (record.fiber !== fiber || !record.enabled || fiber.isDisposed) {
+        dropPendingUpdateAttempt(record, attempt)
         return { accepted: true, applied: false, revision, status: 'superseded' }
       }
-      const isValidation =
-        record.plugin.configSchema !== undefined && record.lastUpdateMode === undefined
+      // Schema validation failures happen inside Cordis before any 'update'
+      // handler runs, so an untouched attempt means the config was rejected.
+      const isValidation = record.plugin.configSchema !== undefined && !attempt.handlerRan
+      if (!attempt.handlerRan) {
+        dropPendingUpdateAttempt(record, attempt)
+      }
       return {
         accepted: !isValidation,
         applied: false,
         revision,
-        ...(record.lastUpdateMode ? { mode: record.lastUpdateMode } : {}),
+        ...(attempt.handlerRan ? { mode: attempt.mode } : {}),
         status: isValidation ? 'validation_failed' : 'apply_failed',
         reason: errorMessage(error),
       }
@@ -722,7 +792,7 @@ export class CoworkerPluginHost {
     }
 
     const outcome = await this.settleStart(record, fiber)
-    if (record.inPlaceUpdateError !== undefined) {
+    if (attempt.error !== undefined) {
       if (record.committedConfig && record.fiber === fiber && !fiber.isDisposed) {
         fiber.config = { ...record.committedConfig }
       }
@@ -730,27 +800,41 @@ export class CoworkerPluginHost {
         accepted: true,
         applied: false,
         revision,
-        mode: 'in_place',
+        mode: attempt.mode,
         status: 'apply_failed',
-        reason: record.inPlaceUpdateError,
+        reason: attempt.error,
       }
     }
 
     if (outcome.timedOut || outcome.state === FiberState.FAILED) {
-      record.desiredConfig = { ...nextConfig }
-      this.savedDesiredConfigs.set(pluginId, { ...nextConfig })
+      // Only the newest request may publish desired state: an older request
+      // observing a failure must not overwrite a newer request's config.
+      if (record.configRevision === revision) {
+        record.desiredConfig = { ...nextConfig }
+        this.savedDesiredConfigs.set(pluginId, { ...nextConfig })
+      }
       record.desiredConfigFailed = true
       return {
         accepted: true,
         applied: false,
         revision,
-        mode: record.lastUpdateMode ?? 'restart',
+        mode: attempt.mode,
         status: 'apply_failed',
         reason: record.runtimeFailure,
       }
     }
 
     if (record.fiber !== fiber || !record.enabled || fiber.isDisposed) {
+      return {
+        accepted: true,
+        applied: false,
+        revision,
+        status: 'superseded',
+      }
+    }
+    if (record.configRevision !== revision) {
+      // A newer updateConfig request arrived while this one was settling; it
+      // owns desiredConfig and reports the applied_now outcome.
       return {
         accepted: true,
         applied: false,
@@ -767,9 +851,20 @@ export class CoworkerPluginHost {
       accepted: true,
       applied: true,
       revision,
-      mode: record.lastUpdateMode ?? 'in_place',
+      mode: attempt.mode,
       status: 'applied_now',
     }
+  }
+
+  /** Whether an in-place config update can run against the mounted fiber. */
+  private isUpdateHotEligible(record: PluginRecord): boolean {
+    return (
+      record.enabled &&
+      this.started &&
+      record.fiber !== undefined &&
+      record.fiber.isReady &&
+      !record.fiber.isDisposed
+    )
   }
 
   /**
@@ -1025,35 +1120,40 @@ export class CoworkerPluginHost {
           cordisCtx.fiber.on(
             'update',
             async (nextCfg: Record<string, unknown>, restart: () => Promise<void> | void) => {
-              activeUpdateAbort?.abort()
-              const prev = { ...liveConfigBox.value }
-              let requestedRestart = false
+              // Per-attempt state: concurrent updateConfig calls are serialized
+              // by Cordis here, so FIFO-shift the attempt this event belongs to.
+              const attempt =
+                record.pendingUpdateAttempts.shift() ??
+                ({ revision: record.configRevision, mode: 'in_place' } as UpdateAttemptState)
+              attempt.handlerRan = true
               const abort = new AbortController()
+              attempt.abort = abort
+              record.activeUpdateAbort = abort
+              activeUpdateAbort?.abort()
               activeUpdateAbort = abort
-              const controls: PluginConfigUpdateControls = {
-                signal: abort.signal,
-                requestRestart: () => {
-                  requestedRestart = true
-                  record.lastUpdateMode = 'restart'
-                },
-              }
-              record.lastUpdateMode = 'in_place'
-              record.inPlaceUpdateError = undefined
+              const prev = { ...liveConfigBox.value }
               try {
                 for (const handler of [...record.updateHandlers]) {
-                  await handler({ ...nextCfg }, prev, controls)
+                  await handler({ ...nextCfg }, prev, {
+                    signal: abort.signal,
+                    requestRestart: () => {
+                      attempt.mode = 'restart'
+                    },
+                  })
                 }
               } catch (error) {
                 if (abort.signal.aborted) return
-                if (!requestedRestart) {
+                if (attempt.mode !== 'restart') {
                   // Keep running Fiber alive on rejected in-place update without advancing liveConfigBox.
-                  record.inPlaceUpdateError = errorMessage(error)
+                  attempt.error = errorMessage(error)
                   return
                 }
                 throw error
+              } finally {
+                if (record.activeUpdateAbort === abort) record.activeUpdateAbort = undefined
               }
               if (abort.signal.aborted) return
-              if (requestedRestart) {
+              if (attempt.mode === 'restart') {
                 await restart()
               } else {
                 liveConfigBox.value = { ...nextCfg }
@@ -1348,7 +1448,14 @@ export class CoworkerPluginHost {
               subStack.push('inject:return', res)
             } else if (res && typeof (res as Promise<void | Dispose>).then === 'function') {
               return (res as Promise<void | Dispose>).then((cleanup) => {
-                if (typeof cleanup === 'function') subStack.push('inject:async-return', cleanup)
+                if (typeof cleanup !== 'function') return
+                if (!subPluginCtx.isLive()) {
+                  // The dependency was revoked while the async setup was still
+                  // settling; run the late cleanup now instead of pushing it
+                  // onto an already-executed stack where it would never run.
+                  return cleanup()
+                }
+                subStack.push('inject:async-return', cleanup)
               })
             }
           })
@@ -1599,6 +1706,7 @@ export class CoworkerPluginHost {
       },
       desiredConfigFailed: false,
       configRevision: 0,
+      pendingUpdateAttempts: [],
       activeScopes: new Map(),
       taskLabels: new Map(),
       cleanupErrors: [],

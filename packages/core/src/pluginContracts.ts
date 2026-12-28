@@ -185,9 +185,19 @@ export function provideCoreServices(
     provided.push(COMMUNICATE_SERVICE.id)
   }
   if (deps.attention) {
-    ctx.services.provide(ATTENTION_SERVICE, deps.attention, {
-      shortcut: CORE_ATTENTION_SHORTCUT,
-    })
+    const attention = deps.attention
+    // Caller-bound: a plugin subscribing through `onRead` gets its read-receipt
+    // listener auto-revoked when the calling plugin stops, instead of leaking
+    // a raw subscription it must remember to dispose itself.
+    ctx.services.provideBound(
+      ATTENTION_SERVICE,
+      (callerCtx) => ({
+        ...attention,
+        onRead: (listener: Parameters<AttentionService['onRead']>[0]) =>
+          callerCtx.effect(() => attention.onRead(listener), 'attention:onRead'),
+      }),
+      { shortcut: CORE_ATTENTION_SHORTCUT },
+    )
     provided.push(ATTENTION_SERVICE.id)
   }
   return provided
