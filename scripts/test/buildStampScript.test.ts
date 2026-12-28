@@ -7,6 +7,7 @@ import {
   BUILD_STAMP_VERSION,
   buildStampPath,
   computeBuildHash,
+  listBuildInputs,
   readBuildStamp,
   writeBuildStamp,
 } from '../../packages/server/src/buildStamp.js'
@@ -31,6 +32,9 @@ function makeBuiltWorkspace(): string {
   write('packages/server/package.json', '{"name":"@coworker/server"}\n')
   write('packages/server/src/cli.ts', 'console.log("cli")\n')
   write('packages/server/dist/cli.js', 'console.log("compiled")\n')
+  // A tool plugin package whose sources are build inputs too.
+  write('plugins/tool-browser/package.json', '{"name":"@coworker/plugin-tool-browser"}\n')
+  write('plugins/tool-browser/src/index.ts', 'export const tool = "browser"\n')
   return root
 }
 
@@ -67,6 +71,8 @@ describe('build-stamp script', () => {
       commit: null,
     })
     expect(Number.isNaN(Date.parse(stamp?.builtAt ?? ''))).toBe(false)
+    // Tool plugin packages are part of the fingerprinted sources.
+    expect(listBuildInputs(root)).toContain('plugins/tool-browser/src/index.ts')
   })
 
   it('follows the sources when they change between two builds', () => {

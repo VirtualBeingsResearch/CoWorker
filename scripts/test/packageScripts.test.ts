@@ -23,7 +23,7 @@ function readManifest(relativePath: string): PackageManifest {
 
 function scriptSources(): string[] {
   const sources = ['package.json']
-  for (const group of ['packages', 'apps']) {
+  for (const group of ['packages', 'apps', 'plugins']) {
     const groupDir = path.join(repoRoot, group)
     if (!existsSync(groupDir)) continue
     for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
@@ -75,12 +75,14 @@ describe('package.json scripts', () => {
   it('scans the root and every workspace package manifest', () => {
     const sources = scriptSources()
     expect(sources).toContain('package.json')
-    const workspaceManifests = ['packages', 'apps'].flatMap((group) =>
-      readdirSync(path.join(repoRoot, group), { withFileTypes: true })
+    const workspaceManifests = ['packages', 'apps', 'plugins'].flatMap((group) => {
+      const groupDir = path.join(repoRoot, group)
+      if (!existsSync(groupDir)) return []
+      return readdirSync(groupDir, { withFileTypes: true })
         .filter((entry) => entry.isDirectory())
         .map((entry) => `${group}/${entry.name}/package.json`)
-        .filter((relativePath) => existsSync(path.join(repoRoot, relativePath))),
-    )
+        .filter((relativePath) => existsSync(path.join(repoRoot, relativePath)))
+    })
     expect(sources).toEqual(expect.arrayContaining(workspaceManifests))
     expect(sources).toContain('apps/web/package.json')
     expect(sources).toHaveLength(workspaceManifests.length + 1)

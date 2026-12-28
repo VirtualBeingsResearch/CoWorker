@@ -34,6 +34,8 @@ function fixture(): string {
   write(root, 'packages/dsh-plugin/tsconfig.tsbuildinfo')
   write(root, 'packages/server/dist/cli.js')
   write(root, 'packages/server/tsconfig.tsbuildinfo')
+  write(root, 'plugins/x/dist/index.js')
+  write(root, 'plugins/x/tsconfig.tsbuildinfo')
   write(root, 'tsconfig.tsbuildinfo')
   write(root, 'build-root.tsbuildinfo')
 
@@ -88,6 +90,8 @@ describe('scripts/build-clean.ts', () => {
       'packages/dsh-plugin/tsconfig.tsbuildinfo',
       'packages/server/dist',
       'packages/server/tsconfig.tsbuildinfo',
+      'plugins/x/dist',
+      'plugins/x/tsconfig.tsbuildinfo',
       'build-root.tsbuildinfo',
       'tsconfig.tsbuildinfo',
     ])

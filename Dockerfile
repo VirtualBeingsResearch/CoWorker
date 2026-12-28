@@ -127,7 +127,8 @@ COPY packages/plugin-sdk/package.json packages/plugin-sdk/
 COPY packages/server-contracts/package.json packages/server-contracts/
 COPY packages/server/package.json packages/server/
 COPY packages/ui/package.json packages/ui/
-RUN pnpm install --frozen-lockfile --filter "./packages/*" \
+# plugins/<slug>/package.json lines are appended here as tool plugins migrate
+RUN pnpm install --frozen-lockfile --filter "./packages/*" --filter "./plugins/*" \
     && pnpm run browser:install --with-deps chromium
 
 # The store just populated lives in the image, outside the /app volume. Left to

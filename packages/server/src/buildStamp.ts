@@ -72,15 +72,22 @@ function collectFiles(root: string, relDir: string, out: string[]): void {
   }
 }
 
-/** Directory names under `packages/`, or none when the workspace has no such directory. */
-function packageNames(root: string): string[] {
-  try {
-    return readdirSync(path.join(root, 'packages'), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-  } catch {
-    return []
+/** Workspace groups scanned for package sources and manifests. */
+const PACKAGE_GROUPS = ['packages', 'plugins'] as const
+
+/** `{ group, name }` per package directory; a missing group directory contributes none. */
+function packageNames(root: string): Array<{ group: string; name: string }> {
+  const names: Array<{ group: string; name: string }> = []
+  for (const group of PACKAGE_GROUPS) {
+    try {
+      for (const entry of readdirSync(path.join(root, group), { withFileTypes: true })) {
+        if (entry.isDirectory()) names.push({ group, name: entry.name })
+      }
+    } catch {
+      // The group directory does not exist (yet); it holds no packages.
+    }
   }
+  return names
 }
 
 /**
@@ -90,11 +97,10 @@ function packageNames(root: string): string[] {
  */
 export function listBuildInputs(root: string): string[] {
   const files: string[] = []
-  for (const name of packageNames(root)) {
-    collectFiles(root, `packages/${name}/src`, files)
+  for (const { group, name } of packageNames(root)) {
+    collectFiles(root, `${group}/${name}/src`, files)
     for (const file of ['package.json', 'tsconfig.json']) {
-      if (existsSync(path.join(root, 'packages', name, file)))
-        files.push(`packages/${name}/${file}`)
+      if (existsSync(path.join(root, group, name, file))) files.push(`${group}/${name}/${file}`)
     }
   }
   collectFiles(root, 'packages/i18n/catalogs', files)

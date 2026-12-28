@@ -18,6 +18,7 @@ export default defineConfig({
     include: [
       'packages/*/test/**/*.test.ts',
       'packages/*/test/**/*.test.tsx',
+      'plugins/*/test/**/*.test.ts',
       'scripts/test/**/*.test.ts',
     ],
     exclude: ['packages/conformance/**'],

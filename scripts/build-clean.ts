@@ -2,8 +2,8 @@
  * 清理 TypeScript 构建产物。
  *
  * 只删除以下生成物:
- *   - packages/*\/dist
- *   - packages/*\/tsconfig.tsbuildinfo
+ *   - packages/*\/dist 与 plugins/*\/dist
+ *   - packages/*\/tsconfig.tsbuildinfo 与 plugins/*\/tsconfig.tsbuildinfo
  *   - 仓库根目录的 *.tsbuildinfo
  *
  * 绝不触碰 packages/dsh-plugin/.artifacts/（DSH profile 引用的 .tgz 安装包）、
@@ -25,7 +25,9 @@ export const USAGE = [
   '',
   'Removes only generated TypeScript build output:',
   '  packages/*/dist',
+  '  plugins/*/dist',
   '  packages/*/tsconfig.tsbuildinfo',
+  '  plugins/*/tsconfig.tsbuildinfo',
   '  *.tsbuildinfo (repository root)',
   '',
   'Leaves packages/dsh-plugin/.artifacts/, packages/server/public/, data/, outbox/ and',
@@ -62,23 +64,25 @@ export function parseArgs(argv: readonly string[]): BuildCleanArgs {
 }
 
 /**
- * The exact build outputs that `build:clean` may remove. Only `packages/<name>/dist`,
- * `packages/<name>/tsconfig.tsbuildinfo` and root-level `*.tsbuildinfo` files are
- * considered; every other path (including nested build outputs) is out of scope.
+ * The exact build outputs that `build:clean` may remove. Only `<group>/<name>/dist`
+ * and `<group>/<name>/tsconfig.tsbuildinfo` for the `packages` and `plugins` groups
+ * plus root-level `*.tsbuildinfo` files are considered; every other path (including
+ * nested build outputs) is out of scope.
  */
 export function collectTargets(root: string = ROOT): string[] {
   if (!existsSync(root)) return []
   const targets: string[] = []
-  const packagesDir = path.join(root, 'packages')
-  if (existsSync(packagesDir)) {
-    const packages = readdirSync(packagesDir, { withFileTypes: true })
+  for (const group of ['packages', 'plugins']) {
+    const groupDir = path.join(root, group)
+    if (!existsSync(groupDir)) continue
+    const packages = readdirSync(groupDir, { withFileTypes: true })
       .filter(
         (entry) =>
           entry.isDirectory() && entry.name !== 'node_modules' && !entry.name.startsWith('.'),
       )
       .sort((a, b) => a.name.localeCompare(b.name))
     for (const entry of packages) {
-      const packageDir = path.join(packagesDir, entry.name)
+      const packageDir = path.join(groupDir, entry.name)
       for (const name of ['dist', 'tsconfig.tsbuildinfo']) {
         const candidate = path.join(packageDir, name)
         if (existsSync(candidate)) targets.push(candidate)

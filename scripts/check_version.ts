@@ -59,15 +59,16 @@ export function checkVersions(
   if (existsSync(path.join(root, 'package.json'))) {
     check('package.json', String(readJson(path.join(root, 'package.json'))['version'] ?? ''))
   }
-  const packagesDir = path.join(root, 'packages')
-  if (existsSync(packagesDir)) {
-    for (const entry of readdirSync(packagesDir, { withFileTypes: true }).sort((a, b) =>
+  for (const group of ['packages', 'plugins']) {
+    const groupDir = path.join(root, group)
+    if (!existsSync(groupDir)) continue
+    for (const entry of readdirSync(groupDir, { withFileTypes: true }).sort((a, b) =>
       a.name.localeCompare(b.name),
     )) {
       if (!entry.isDirectory()) continue
-      const pkgJsonPath = path.join(packagesDir, entry.name, 'package.json')
+      const pkgJsonPath = path.join(groupDir, entry.name, 'package.json')
       if (existsSync(pkgJsonPath)) {
-        check(`packages/${entry.name}/package.json`, String(readJson(pkgJsonPath)['version'] ?? ''))
+        check(`${group}/${entry.name}/package.json`, String(readJson(pkgJsonPath)['version'] ?? ''))
       }
     }
   }

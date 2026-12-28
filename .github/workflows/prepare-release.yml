@@ -126,6 +126,9 @@ jobs:
             packages/migrate/package.json \
             packages/server/package.json \
             packages/ui/package.json \
+            plugins/tool-browser/package.json \
+            plugins/tool-code-exec/package.json \
+            plugins/tool-web-search/package.json \
             pyproject.toml \
             uv.lock \
             CHANGELOG.md

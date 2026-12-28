@@ -59,19 +59,28 @@ const MODULE_EXTENSIONS = new Set([
 ])
 const RUNTIME_CONDITIONS = ['import', 'node', 'default', 'require']
 
+const WORKSPACE_PACKAGE_ROOTS = ['packages', 'plugins']
+
 function workspacePackages(root: string): WorkspacePackage[] {
-  const packagesDir = path.join(root, 'packages')
-  return readdirSync(packagesDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .flatMap((entry) => {
-      const directory = path.join(packagesDir, entry.name)
-      const manifestPath = path.join(directory, 'package.json')
-      if (!existsSync(manifestPath)) return []
-      const manifest = readJson<PackageManifest>(manifestPath)
-      if (typeof manifest.name !== 'string' || manifest.exports == null) return []
-      return [{ directory, name: manifest.name, exports: manifest.exports }]
-    })
+  const result: WorkspacePackage[] = []
+  for (const group of WORKSPACE_PACKAGE_ROOTS) {
+    const groupDir = path.join(root, group)
+    if (!existsSync(groupDir)) continue
+    result.push(
+      ...readdirSync(groupDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .flatMap((entry) => {
+          const directory = path.join(groupDir, entry.name)
+          const manifestPath = path.join(directory, 'package.json')
+          if (!existsSync(manifestPath)) return []
+          const manifest = readJson<PackageManifest>(manifestPath)
+          if (typeof manifest.name !== 'string' || manifest.exports == null) return []
+          return [{ directory, name: manifest.name, exports: manifest.exports }]
+        }),
+    )
+  }
+  return result
 }
 
 function exportPairs(exportsField: unknown): [string, unknown][] {
@@ -96,7 +105,7 @@ function runtimeTargetOf(value: unknown): string | undefined {
   return undefined
 }
 
-/** Independent traversal of `packages/*\/package.json` exports; the loader under test must match it. */
+/** Independent traversal of `packages/*\/package.json` and `plugins/*\/package.json` exports; the loader under test must match it. */
 function moduleExports(root: string): ModuleExport[] {
   const entries: ModuleExport[] = []
   for (const pkg of workspacePackages(root)) {
