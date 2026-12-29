@@ -100,6 +100,7 @@ const LOG_HISTORY_LINES_RANGE = { fallback: 2000, min: 0, max: 20_000 }
 /** Keys the `/status` route owns itself; plugin contributions may never shadow them. */
 const RESERVED_STATUS_KEYS = new Set<string>([
   'status',
+  'node_id',
   'is_running',
   'is_sleeping',
   'provider',
@@ -343,7 +344,11 @@ export function createApp(options: ServerAppOptions): Hono {
       await next()
       return
     }
-    if (c.req.path.startsWith('/v1')) {
+    const isV1Path = c.req.path === '/v1' || c.req.path.startsWith('/v1/')
+    const openaiCompatDisabled =
+      Boolean(options.pluginHost?.has('builtin:channel-openai-compat')) &&
+      options.pluginHost?.getStatus('builtin:channel-openai-compat')?.state !== 'active'
+    if (isV1Path && !openaiCompatDisabled) {
       if (c.req.method === 'OPTIONS') {
         await next()
         return
@@ -451,10 +456,16 @@ export function createApp(options: ServerAppOptions): Hono {
       : []
     const isBuiltinContributor = (pluginId: string): boolean =>
       options.pluginHost?.getStatus(pluginId)?.trustTier === 'builtin'
-    const resolveStatusField = (key: string, visibility: StatusVisibility): unknown => {
+    const resolveImNodeId = (visibility: StatusVisibility): unknown => {
+      // `node_id` retains its public semantics exclusively for the IM owner
+      // (`builtin:im`) and is omitted when IM is disabled; other plugins cannot
+      // claim or shadow `node_id` because it is in `RESERVED_STATUS_KEYS`.
       for (const entry of statusFieldEntries) {
+        if (entry.pluginId !== 'builtin:im') continue
         const contribution = entry.contribution
-        if (contribution.key !== key || !contribution.visibility.includes(visibility)) continue
+        if (contribution.key !== 'node_id' || !contribution.visibility.includes(visibility)) {
+          continue
+        }
         if (!isBuiltinContributor(entry.pluginId)) continue
         try {
           return contribution.resolve()
@@ -480,7 +491,7 @@ export function createApp(options: ServerAppOptions): Hono {
       }
       return out
     }
-    const nodeId = (visibility: StatusVisibility) => resolveStatusField('node_id', visibility)
+    const nodeId = (visibility: StatusVisibility) => resolveImNodeId(visibility)
 
     if (tokens.isExplicit) {
       const authenticated = tokens.matches(c.req.header('authorization'))

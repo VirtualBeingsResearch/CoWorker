@@ -44,7 +44,7 @@ export function createPluginSectionBridges(config: RuntimeConfig): PluginSection
     },
     {
       pluginId: OPENAI_COMPAT_PLUGIN_ID,
-      triggers: ['api.compat_timeout_seconds'],
+      triggers: ['api.compat_timeout_seconds', 'api.compat_tool_result_fold_chars'],
       map: (desired: JsonObject) => ({
         ...openaiCompatConfigFromApiSection(asRecord(desired['api'])),
       }),

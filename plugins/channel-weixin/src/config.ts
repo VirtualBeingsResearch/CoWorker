@@ -22,15 +22,6 @@ export const WEIXIN_PLUGIN_CONFIG_DEFAULTS: WeixinPluginRuntimeConfig = {
   uploadTimeoutSeconds: 300,
 }
 
-function pickNumber(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
-}
-
-/**
- * Maps the legacy `weixin.*` section (snake_case, as persisted in
- * `admin_config.json` and surfaced by the Web Hub) onto the plugin's SDK v2
- * configuration. `defaults` seeds values that the section omits.
- */
 export function weixinConfigFromSection(
   section: unknown,
   defaults: Partial<WeixinPluginRuntimeConfig> = {},
@@ -41,9 +32,16 @@ export function weixinConfigFromSection(
       ? (section as Record<string, unknown>)
       : {}
   return {
-    enabled: typeof rec['enabled'] === 'boolean' ? rec['enabled'] : seeded.enabled,
-    maxDownloadMb: pickNumber(rec['max_download_mb'], seeded.maxDownloadMb),
-    maxUploadMb: pickNumber(rec['max_upload_mb'], seeded.maxUploadMb),
-    uploadTimeoutSeconds: pickNumber(rec['upload_timeout_seconds'], seeded.uploadTimeoutSeconds),
+    enabled: rec['enabled'] !== undefined ? (rec['enabled'] as boolean) : seeded.enabled,
+    maxDownloadMb:
+      rec['max_download_mb'] !== undefined
+        ? (rec['max_download_mb'] as number)
+        : seeded.maxDownloadMb,
+    maxUploadMb:
+      rec['max_upload_mb'] !== undefined ? (rec['max_upload_mb'] as number) : seeded.maxUploadMb,
+    uploadTimeoutSeconds:
+      rec['upload_timeout_seconds'] !== undefined
+        ? (rec['upload_timeout_seconds'] as number)
+        : seeded.uploadTimeoutSeconds,
   }
 }

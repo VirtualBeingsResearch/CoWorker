@@ -38,9 +38,7 @@ function createScopeBundle(scope: ToolScopeContext): ScopedToolBundle {
     tools: createCodeTools(runner, scope.workspaceRoot, {
       ...(scope.kind === 'bubble' ? { allowBlock: true } : { inbox: scope.inbox ?? null }),
     }),
-    dispose: () => {
-      runner.killAll()
-    },
+    dispose: () => runner.dispose(),
   }
 }
 

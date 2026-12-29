@@ -88,6 +88,7 @@ const HOT_RELOADABLE_PATHS = [
   'api.communication_token',
   'api.communication_tokens',
   'api.compat_timeout_seconds',
+  'api.compat_tool_result_fold_chars',
   'channel_access',
   'llm.managed_providers',
   'llm.max_tokens',
@@ -211,6 +212,64 @@ function expandWildcardPath(cur: unknown, parts: readonly string[], prefix = '')
   }
   if (!isRecord(cur)) return []
   return expandWildcardPath(cur[head], parts.slice(1), prefix ? `${prefix}.${head}` : head)
+}
+
+function redactPluginSecretsInRoot(
+  root: JsonObject,
+  descriptors: ReadonlyArray<{ pluginId: string; relPath: string }> | undefined,
+  statuses?: Record<string, SecretStatus>,
+): void {
+  if (!descriptors || descriptors.length === 0) return
+  const pluginsSec = root['plugins']
+  if (!isRecord(pluginsSec)) return
+  const cfgSec = pluginsSec['config']
+  if (!isRecord(cfgSec)) return
+  for (const { pluginId, relPath } of descriptors) {
+    const pluginCfg = cfgSec[pluginId]
+    if (!isRecord(pluginCfg)) continue
+    const concretePaths = relPath.includes('*')
+      ? expandWildcardPath(pluginCfg, relPath.split('.'))
+      : [relPath]
+    for (const concretePath of concretePaths) {
+      const val = getPath(pluginCfg, concretePath)
+      if (val !== undefined) {
+        if (statuses) {
+          statuses[`plugins.config.${pluginId}.${concretePath}`] = secretStatus(val)
+        }
+        setPath(pluginCfg, concretePath, '')
+      }
+    }
+  }
+}
+
+function redactStandardSecretsInOverrides(overrides: JsonObject): void {
+  for (const p of TOP_LEVEL_SECRET_PATHS) {
+    if (getPath(overrides, p) !== undefined) setPath(overrides, p, '')
+  }
+  const apiSec = overrides['api']
+  if (isRecord(apiSec) && isRecord(apiSec['communication_tokens'])) {
+    for (const key of Object.keys(apiSec['communication_tokens'])) {
+      apiSec['communication_tokens'][key] = ''
+    }
+  }
+  const tgSec = overrides['telegram']
+  if (isRecord(tgSec) && isRecord(tgSec['bots'])) {
+    for (const bot of Object.values(tgSec['bots'])) {
+      if (isRecord(bot) && 'bot_token' in bot) bot['bot_token'] = ''
+    }
+  }
+  const wecomSec = overrides['wecom']
+  if (isRecord(wecomSec) && isRecord(wecomSec['bots'])) {
+    for (const bot of Object.values(wecomSec['bots'])) {
+      if (isRecord(bot) && 'secret' in bot) bot['secret'] = ''
+    }
+  }
+  const llmSec = overrides['llm']
+  if (isRecord(llmSec) && Array.isArray(llmSec['managed_providers'])) {
+    for (const entry of llmSec['managed_providers']) {
+      if (isRecord(entry) && 'api_key' in entry) entry['api_key'] = ''
+    }
+  }
 }
 
 function collectChangedPaths(before: unknown, after: unknown, prefix = ''): Set<string> {
@@ -569,16 +628,29 @@ export function webSearchConfigFromSection(
   const llm = isRecord(llmSection) ? llmSection : {}
   const str = (key: string) => (typeof s[key] === 'string' ? s[key].trim() : '')
   const bool = (key: string) => s[key] === true
+  // Preserve explicit invalid values so the plugin's configSchema rejects them
+  // with 422 instead of silently coercing and persisting bad config.
+  const strategy =
+    s['strategy'] === undefined ? 'auto' : (s['strategy'] as WebSearchProviderConfig['strategy'])
+  const timeoutSeconds = s['timeout_seconds'] === undefined ? 30 : (s['timeout_seconds'] as number)
+  const providerOrder =
+    s['provider_order'] === undefined
+      ? undefined
+      : Array.isArray(s['provider_order'])
+        ? s['provider_order'].map((v) => String(v))
+        : (s['provider_order'] as unknown as string[])
+  const disabledProviders =
+    s['disabled_providers'] === undefined
+      ? undefined
+      : Array.isArray(s['disabled_providers'])
+        ? s['disabled_providers'].map((v) => String(v))
+        : (s['disabled_providers'] as unknown as string[])
   return {
-    strategy: s['strategy'] === 'fixed' ? 'fixed' : 'auto',
+    strategy,
     provider: str('provider'),
-    providerOrder: Array.isArray(s['provider_order'])
-      ? s['provider_order'].map((v) => String(v))
-      : undefined,
-    disabledProviders: Array.isArray(s['disabled_providers'])
-      ? s['disabled_providers'].map((v) => String(v))
-      : undefined,
-    timeoutSeconds: typeof s['timeout_seconds'] === 'number' ? s['timeout_seconds'] : 30,
+    providerOrder,
+    disabledProviders,
+    timeoutSeconds,
     ddgsBackend: str('ddgs_backend') || 'auto',
     bochaApiKey: str('bocha_api_key'),
     zhipuApiKey: str('zhipu_api_key'),
@@ -691,26 +763,11 @@ export function buildAdminConfigSnapshot(
     }
   }
 
-  // Mask plugin-declared secrets by exact pluginId key so IDs containing dots
-  // (e.g. `com.acme.sync`) are redacted accurately in both `config` and `overrides`.
-  for (const { pluginId, relPath } of options?.pluginSecretDescriptors ?? []) {
-    const statusKey = `plugins.config.${pluginId}.${relPath}`
-    const maskInRoot = (root: JsonObject, recordStatus: boolean) => {
-      const pluginsSec = root['plugins']
-      if (!isRecord(pluginsSec)) return
-      const cfgSec = pluginsSec['config']
-      if (!isRecord(cfgSec)) return
-      const pluginCfg = cfgSec[pluginId]
-      if (!isRecord(pluginCfg)) return
-      const val = getPath(pluginCfg, relPath)
-      if (val !== undefined) {
-        if (recordStatus) statuses[statusKey] = secretStatus(val)
-        setPath(pluginCfg, relPath, '')
-      }
-    }
-    maskInRoot(merged, true)
-    maskInRoot(redactedOverrides, false)
-  }
+  // Mask plugin-declared secrets by exact pluginId key (supporting `*` wildcard
+  // segments such as `bots.*.bot_token`) in both `config` and `overrides`.
+  redactPluginSecretsInRoot(merged, options?.pluginSecretDescriptors, statuses)
+  redactPluginSecretsInRoot(redactedOverrides, options?.pluginSecretDescriptors)
+  redactStandardSecretsInOverrides(redactedOverrides)
 
   const apiSection = merged['api']
   if (isRecord(apiSection) && isRecord(apiSection['communication_tokens'])) {
@@ -1079,9 +1136,31 @@ interface AdminConfigPatchResult {
   plugin_results?: Record<string, ConfigApplyResult>
 }
 
+/** Per-config-file async serialization queue preventing concurrent PATCH lost updates. */
+const adminConfigPatchChains = new Map<string, Promise<void>>()
+
+function runSerializedConfigPatch<T>(configFile: string, task: () => Promise<T>): Promise<T> {
+  const key = path.resolve(configFile)
+  const prev = adminConfigPatchChains.get(key) ?? Promise.resolve()
+  const next = prev.then(task, task)
+  const cleanup = next.then(
+    () => undefined,
+    () => undefined,
+  )
+  adminConfigPatchChains.set(key, cleanup)
+  void cleanup.finally(() => {
+    if (adminConfigPatchChains.get(key) === cleanup) {
+      adminConfigPatchChains.delete(key)
+    }
+  })
+  return next
+}
+
 /**
  * Validate, hot-apply, and only then persist an admin configuration update.
  *
+ * Concurrent PATCHes against the same config file are serialized so an older
+ * request can never overwrite a newer request's persisted snapshot.
  * Rejections carry the HTTP status Python's `ConfigUpdateError` uses. A failure
  * while applying the new values to the running process is reported as 400 and
  * leaves `admin_config.json` untouched.
@@ -1092,17 +1171,19 @@ export async function applyAdminConfigPatch(
   body: Record<string, unknown>,
   hooks: AdminConfigHotHooks = {},
 ): Promise<AdminConfigPatchResult> {
-  try {
-    return await patchAdminConfig(config, runtime, body, hooks)
-  } catch (err) {
-    if (err instanceof AdminConfigError) throw err
-    throw new AdminConfigError(
-      400,
-      tr('api.admin.runtime_apply_failed', {
-        error: err instanceof Error ? err.message : String(err),
-      }),
-    )
-  }
+  return runSerializedConfigPatch(config.admin.configFile, async () => {
+    try {
+      return await patchAdminConfig(config, runtime, body, hooks)
+    } catch (err) {
+      if (err instanceof AdminConfigError) throw err
+      throw new AdminConfigError(
+        400,
+        tr('api.admin.runtime_apply_failed', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      )
+    }
+  })
 }
 
 /** A validated and merged configuration update that is neither applied nor written yet. */
@@ -1601,7 +1682,11 @@ async function patchAdminConfig(
         pluginResults[hooks.webSearchPluginId] = wsResult
       }
     }
-    if (webSearchSectionChanged && (!wsResult || wsResult.applied !== false)) {
+    if (
+      webSearchSectionChanged &&
+      hooks.onWebSearchChange &&
+      (!wsResult || wsResult.applied !== false)
+    ) {
       appliedNow.push('web_search')
     }
   }
@@ -1626,7 +1711,7 @@ async function patchAdminConfig(
     if (result) {
       pluginResults[bridge.pluginId] = result
     }
-    if (!result || result.applied !== false) {
+    if (result?.applied === true) {
       appliedNow.push(label)
     }
   }
@@ -1673,32 +1758,27 @@ async function patchAdminConfig(
     }
   }
 
-  // Everything applied cleanly to the running process; persist only now so a
-  // rejected hot-apply never leaves `admin_config.json` ahead of the runtime.
-  try {
-    writeAdminOverrides(config.admin.configFile, sparse)
-  } catch (err) {
-    throw new AdminConfigError(500, err instanceof Error ? err.message : String(err))
+  const pluginResList = Object.values(pluginResults)
+  const superseded = pluginResList.some((r) => r.status === 'superseded')
+
+  // Everything applied cleanly to the running process; persist only when not
+  // superseded by a newer revision so an older request never clobbers disk.
+  if (!superseded) {
+    try {
+      writeAdminOverrides(config.admin.configFile, sparse)
+    } catch (err) {
+      throw new AdminConfigError(500, err instanceof Error ? err.message : String(err))
+    }
   }
 
   const redactedOverrides = deepClone(sparse)
-  for (const { pluginId, relPath } of hooks.pluginSecretDescriptors ?? []) {
-    const pluginsSec = redactedOverrides['plugins']
-    if (!isRecord(pluginsSec)) continue
-    const cfgSec = pluginsSec['config']
-    if (!isRecord(cfgSec)) continue
-    const pluginCfg = cfgSec[pluginId]
-    if (!isRecord(pluginCfg)) continue
-    if (getPath(pluginCfg, relPath) !== undefined) {
-      setPath(pluginCfg, relPath, '')
-    }
-  }
+  redactPluginSecretsInRoot(redactedOverrides, hooks.pluginSecretDescriptors)
+  redactStandardSecretsInOverrides(redactedOverrides)
 
   const requiresRestart = [...restartReasons].sort()
   hooks.onRestartReasons?.(requiresRestart)
 
-  if (hooks.onAdminConfigPatched && changedPaths.size > 0) {
-    const pluginResList = Object.values(pluginResults)
+  if (hooks.onAdminConfigPatched && changedPaths.size > 0 && !superseded) {
     const maxRevision = pluginResList.reduce((acc, item) => Math.max(acc, item.revision), 0)
     const result: AdminConfigPatchedEvent['result'] = pluginResList.some(
       (r) => r.status === 'apply_failed' || r.status === 'validation_failed',
@@ -1717,7 +1797,7 @@ async function patchAdminConfig(
   }
 
   return {
-    saved: true,
+    saved: !superseded,
     overrides: redactedOverrides,
     pending_restart: requiresRestart.length > 0,
     applied_now: [...new Set(appliedNow)].sort(),

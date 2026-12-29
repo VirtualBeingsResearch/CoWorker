@@ -950,7 +950,10 @@ export class WeComChannelManager implements ChannelAdapter {
     return tr('prompt.channel.wecom')
   }
 
+  private stopPromise: Promise<void> | null = null
+
   async start(onInbound: InboundHandler, signal: AbortSignal): Promise<void> {
+    this.stopPromise = null
     this.inboundHandler = onInbound
     this.started = true
     signal.addEventListener(
@@ -966,10 +969,20 @@ export class WeComChannelManager implements ChannelAdapter {
   }
 
   async stop(): Promise<void> {
-    this.started = false
-    for (const instanceId of [...this.instances.keys()]) {
-      this.stopInstance(instanceId)
-    }
+    if (this.stopPromise) return this.stopPromise
+    const run = (async () => {
+      this.started = false
+      this.inboundHandler = null
+      const ids = [...this.instances.keys()]
+      await Promise.all(ids.map((instanceId) => this.stopInstance(instanceId)))
+    })()
+    const tracked = run.finally(() => {
+      if (this.stopPromise === tracked) {
+        this.stopPromise = null
+      }
+    })
+    this.stopPromise = tracked
+    return tracked
   }
 
   /** Wait until every background attachment upload of every Bot instance finished. */
@@ -979,7 +992,7 @@ export class WeComChannelManager implements ChannelAdapter {
 
   async reconfigure(bots: Record<string, WeComBotEntry>): Promise<void> {
     this.configuredBots = normalizeBotMap(bots)
-    if (!this.started) return
+    if (!this.started || !this.inboundHandler) return
 
     const desiredIds = new Set(
       Object.entries(this.configuredBots)
@@ -989,11 +1002,12 @@ export class WeComChannelManager implements ChannelAdapter {
 
     for (const activeId of [...this.instances.keys()]) {
       if (!desiredIds.has(activeId)) {
-        this.stopInstance(activeId)
+        await this.stopInstance(activeId)
       }
     }
 
     for (const instanceId of desiredIds) {
+      if (!this.started || !this.inboundHandler) return
       const cfg = this.configuredBots[instanceId]!
       const running = this.instances.get(instanceId)
       const botId = String(cfg.bot_id ?? '').trim()
@@ -1012,8 +1026,9 @@ export class WeComChannelManager implements ChannelAdapter {
         continue
       }
       if (running) {
-        this.stopInstance(instanceId)
+        await this.stopInstance(instanceId)
       }
+      if (!this.started || !this.inboundHandler) return
       this.startInstance(instanceId, cfg)
     }
   }
@@ -1130,12 +1145,12 @@ export class WeComChannelManager implements ChannelAdapter {
     conn.connect()
   }
 
-  private stopInstance(instanceId: string): void {
+  private async stopInstance(instanceId: string): Promise<void> {
     const inst = this.instances.get(instanceId)
     if (!inst) return
     this.instances.delete(instanceId)
-    void inst.uploads.cancel()
     inst.conn.disconnect()
+    await inst.uploads.cancel().catch(() => {})
   }
 
   private async handleInboundFrame(inst: ManagedWeComInstance, frame: WeComWsFrame): Promise<void> {

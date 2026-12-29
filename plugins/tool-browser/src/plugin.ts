@@ -26,11 +26,17 @@ export interface ToolBrowserPluginOptions {
  * store is owned by this plugin: unloading it closes every session exactly
  * once, whichever side — business scope or plugin lifecycle — goes first.
  */
-function createScopeBundle(store: BrowserSessionStore, scope: ToolScopeContext): ScopedToolBundle {
+function createScopeBundle(
+  store: BrowserSessionStore,
+  scope: ToolScopeContext,
+  closedBubbleOwners: Set<string>,
+): ScopedToolBundle {
   if (scope.kind === 'bubble') {
+    closedBubbleOwners.delete(scope.scopeId)
     return {
       tools: [],
       dispose: async () => {
+        closedBubbleOwners.add(scope.scopeId)
         await store.closeByOwner(scope.scopeId)
       },
     }
@@ -40,6 +46,11 @@ function createScopeBundle(store: BrowserSessionStore, scope: ToolScopeContext):
     tools: createBrowserTools(store, {
       imageMaxDimension: scope.imageMaxDimension,
       ...(owner ? { defaultOwner: owner } : {}),
+      assertOwnerLive: (callerOwner) => {
+        if (closedBubbleOwners.has(callerOwner)) {
+          throw new Error(`Browser tool is no longer available: scope "${callerOwner}" was closed`)
+        }
+      },
     }),
     dispose: async () => {
       await store.closeByOwner(owner ?? 'main')
@@ -59,9 +70,13 @@ export function createBrowserScopeFactory(
     storeOrOptions instanceof BrowserSessionStore
       ? storeOrOptions
       : new BrowserSessionStore(storeOrOptions)
+  const closedBubbleOwners = new Set<string>()
   return {
-    factory: (scope) => createScopeBundle(store, scope),
-    dispose: () => store.stop(),
+    factory: (scope) => createScopeBundle(store, scope, closedBubbleOwners),
+    dispose: async () => {
+      closedBubbleOwners.clear()
+      await store.stop()
+    },
   }
 }
 

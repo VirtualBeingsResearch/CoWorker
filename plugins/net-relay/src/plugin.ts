@@ -1,6 +1,7 @@
 import WebSocket from 'ws'
 import {
   coworkerVersion,
+  tr,
   type CommunicationTokenRegistry,
   type RuntimeConfig,
 } from '@coworker/core'
@@ -56,8 +57,9 @@ function asRelayStatus(client: RelayClient): RelayStatusService {
 
 /**
  * Outbound E2EE relay client plugin. Owns the relay WebSocket session and the
- * `/api/admin/relay*` management routes; stopping the plugin disconnects the
- * relay and withdraws its routes and status service atomically.
+ * `/api/admin/relay*` management routes; stopping the plugin stops the active
+ * session (preserving persisted enrollment credentials) and withdraws its
+ * routes and status service atomically.
  */
 export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPlugin {
   return {
@@ -83,7 +85,7 @@ export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPl
           },
           createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
         })
-      ctx.effect(() => () => relayClient.disconnect(), 'net-relay:client')
+      ctx.effect(() => () => relayClient.stop(), 'net-relay:client')
       // Wire forwarding on every activation (initial boot, re-enable, reload) so
       // a freshly created client never runs without its dispatch target.
       if (options.dispatchRequest) {
@@ -146,7 +148,7 @@ export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPl
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err)
             audit?.('relay.connect', 'relay', 'failed', msg)
-            return json({ detail: msg }, 502)
+            return json({ detail: tr('api.relay.connect_failed', { error: msg }) }, 502)
           }
         },
       })
@@ -160,7 +162,7 @@ export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPl
             return json(result)
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err)
-            return json({ detail: msg }, 502)
+            return json({ detail: tr('api.relay.test_failed', { error: msg }) }, 502)
           }
         },
       })
@@ -184,7 +186,7 @@ export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPl
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err)
             audit?.('relay.token.rotate', 'relay', 'failed', msg)
-            return json({ detail: msg }, 502)
+            return json({ detail: tr('api.relay.token_rotation_failed', { error: msg }) }, 502)
           }
         },
       })

@@ -25,8 +25,8 @@ const weixinConfigSchema: PluginConfigSchema<WeixinPluginRuntimeConfig> = {
     const numberField = (key: string, fallback: number): number | string => {
       const value = rec[key]
       if (value === undefined) return fallback
-      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-        return `${key} must be a positive finite number`
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 1) {
+        return `${key} must be a finite number >= 1`
       }
       return value
     }

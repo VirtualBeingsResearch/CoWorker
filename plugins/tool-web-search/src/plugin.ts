@@ -52,6 +52,15 @@ const webSearchPluginConfigSchema: PluginConfigSchema<WebSearchProviderConfig> =
     ) {
       return { ok: false, reason: 'timeoutSeconds must be a positive finite number' }
     }
+    for (const listKey of ['providerOrder', 'disabledProviders'] as const) {
+      const value = rec[listKey]
+      if (
+        value !== undefined &&
+        (!Array.isArray(value) || value.some((item) => typeof item !== 'string'))
+      ) {
+        return { ok: false, reason: `${listKey} must be an array of strings` }
+      }
+    }
     return { ok: true, value: { ...rec } as WebSearchProviderConfig }
   },
 }
@@ -89,12 +98,17 @@ export function createWebSearchScopeFactory(
 function createScopeBundle(
   scope: ToolScopeContext,
   options: ToolWebSearchPluginOptions,
-): { tools: ReturnType<typeof createWebTools> } | undefined {
+): { tools: ReturnType<typeof createWebTools>; dispose: () => void } | undefined {
   if (scope.kind === 'bubble') return undefined
+  const scopeAbort = new AbortController()
   return {
     tools: createWebTools(options.getSearchConfig ?? {}, options.fetchImpl ?? globalThis.fetch, {
       inbox: scope.inbox ?? null,
+      signal: scopeAbort.signal,
     }),
+    dispose: () => {
+      scopeAbort.abort()
+    },
   }
 }
 

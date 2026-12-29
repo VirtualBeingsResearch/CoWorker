@@ -541,13 +541,13 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       expect.arrayContaining([
         'llm.max_tokens',
         'agent.paused',
-        'api.compat_timeout_seconds',
         'api.communication_token',
         'channel_access',
         'web_search',
-        'telegram',
       ]),
     )
+    expect(patched.applied_now).not.toContain('api.compat_timeout_seconds')
+    expect(patched.applied_now).not.toContain('telegram')
     // Hot-applied effects in running instances
     expect(brain.getMaxTokens()).toBe(16384)
     expect(runtime.state.paused).toBe(true)
@@ -817,9 +817,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
         'agent.concurrency_hint_threshold',
         'memory.mem0_llm_provider',
         'llm.model_prices',
-        'weixin',
       ]),
     )
+    expect(patched.applied_now).not.toContain('weixin')
 
     // Verify live effects
     expect(promptBuilder.isChannelProgressEnabled).toBe(true)

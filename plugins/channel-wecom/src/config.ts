@@ -24,10 +24,18 @@ export function wecomConfigFromSection(
   section: unknown,
   defaults: Partial<WeComPluginRuntimeConfig> = {},
 ): WeComPluginRuntimeConfig {
-  const folded = foldLegacyWeComConfig(asRecord(section))
-  const bots = asRecord(folded['bots'])
+  const raw = asRecord(section)
   const seeded = { ...WECOM_PLUGIN_CONFIG_DEFAULTS, ...defaults }
-  return {
-    bots: Object.keys(bots).length > 0 ? (bots as Record<string, WeComBotEntry>) : seeded.bots,
+  if (
+    'bots' in raw &&
+    raw['bots'] !== undefined &&
+    (typeof raw['bots'] !== 'object' || raw['bots'] === null || Array.isArray(raw['bots']))
+  ) {
+    return { bots: raw['bots'] as Record<string, WeComBotEntry> }
   }
+  const folded = foldLegacyWeComConfig(raw)
+  if ('bots' in folded && folded['bots'] !== undefined) {
+    return { bots: folded['bots'] as Record<string, WeComBotEntry> }
+  }
+  return { bots: seeded.bots }
 }

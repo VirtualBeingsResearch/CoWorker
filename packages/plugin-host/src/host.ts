@@ -309,6 +309,8 @@ interface UpdateAttemptState {
   mode: ConfigApplyMode
   /** Set once the fiber's 'update' handler actually began processing. */
   handlerRan?: boolean
+  /** Schema-normalized config observed by the fiber's 'update' handler. */
+  normalizedConfig?: Record<string, unknown>
   /** In-place update rejection captured by the fiber's 'update' handler. */
   error?: string
   abort?: AbortController
@@ -843,8 +845,9 @@ export class CoworkerPluginHost {
       }
     }
 
-    record.desiredConfig = { ...nextConfig }
-    this.savedDesiredConfigs.set(pluginId, { ...nextConfig })
+    const effectiveCfg = attempt.normalizedConfig ?? nextConfig
+    record.desiredConfig = { ...effectiveCfg }
+    this.savedDesiredConfigs.set(pluginId, { ...effectiveCfg })
     record.desiredConfigFailed = false
     await this.awaitConvergence()
     return {
@@ -1126,6 +1129,15 @@ export class CoworkerPluginHost {
                 record.pendingUpdateAttempts.shift() ??
                 ({ revision: record.configRevision, mode: 'in_place' } as UpdateAttemptState)
               attempt.handlerRan = true
+              attempt.normalizedConfig = { ...nextCfg }
+              // Plugins that do not register any `ctx.config.onUpdate` handler
+              // only read config in `apply()`; restart the Fiber instead of
+              // silently claiming an in-place hot apply.
+              if (record.updateHandlers.size === 0) {
+                attempt.mode = 'restart'
+                await restart()
+                return
+              }
               const abort = new AbortController()
               attempt.abort = abort
               record.activeUpdateAbort = abort

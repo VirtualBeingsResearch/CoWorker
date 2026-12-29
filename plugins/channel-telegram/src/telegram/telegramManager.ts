@@ -48,6 +48,7 @@ interface ManagedBotInstance {
   pollTimeoutSeconds: number
   channel: TelegramChannel
   controller: AbortController
+  removeRootAbort?: () => void
 }
 
 /**
@@ -119,8 +120,10 @@ export class TelegramChannelManager implements ChannelAdapter {
     return out
   }
 
+  private stopPromise: Promise<void> | null = null
+
   private async startInstance(instanceId: string, entry: TelegramBotEntry): Promise<void> {
-    if (!this.inboundHandler) return
+    if (!this.started || !this.inboundHandler || this.rootSignal?.aborted) return
     const botToken = String(entry.bot_token ?? '').trim()
     if (entry.enabled === false || !botToken) return
     const apiBaseUrl = String(entry.api_base_url ?? 'https://api.telegram.org').trim()
@@ -135,7 +138,9 @@ export class TelegramChannelManager implements ChannelAdapter {
 
     const controller = new AbortController()
     const onRootAbort = () => controller.abort()
-    this.rootSignal?.addEventListener('abort', onRootAbort, { once: true })
+    const rootSig = this.rootSignal
+    rootSig?.addEventListener('abort', onRootAbort, { once: true })
+    const removeRootAbort = () => rootSig?.removeEventListener('abort', onRootAbort)
     const channel = new TelegramChannel({
       botToken,
       dataDir: this.options.dataDir,
@@ -154,7 +159,18 @@ export class TelegramChannelManager implements ChannelAdapter {
       accessController: this.access ?? undefined,
       activity: this.activity,
     })
-    await channel.start(this.inboundHandler, controller.signal)
+    try {
+      await channel.start(this.inboundHandler, controller.signal)
+    } catch (error) {
+      removeRootAbort()
+      throw error
+    }
+    if (!this.started || !this.inboundHandler || rootSig?.aborted) {
+      removeRootAbort()
+      controller.abort()
+      await channel.stop().catch(() => {})
+      return
+    }
     this.activeInstances.set(instanceId, {
       instanceId,
       botToken,
@@ -167,6 +183,7 @@ export class TelegramChannelManager implements ChannelAdapter {
       pollTimeoutSeconds,
       channel,
       controller,
+      removeRootAbort,
     })
   }
 
@@ -174,11 +191,13 @@ export class TelegramChannelManager implements ChannelAdapter {
     const inst = this.activeInstances.get(instanceId)
     if (!inst) return
     this.activeInstances.delete(instanceId)
+    inst.removeRootAbort?.()
     inst.controller.abort(new Error(`Telegram instance ${instanceId} reconfigured`))
     await inst.channel.stop().catch(() => {})
   }
 
   async start(onInbound: InboundHandler, signal: AbortSignal): Promise<void> {
+    this.stopPromise = null
     this.inboundHandler = onInbound
     this.rootSignal = signal
     this.started = true
@@ -195,10 +214,22 @@ export class TelegramChannelManager implements ChannelAdapter {
   }
 
   async stop(): Promise<void> {
-    this.started = false
-    for (const instanceId of [...this.activeInstances.keys()]) {
-      await this.stopInstance(instanceId)
-    }
+    if (this.stopPromise) return this.stopPromise
+    const run = (async () => {
+      this.started = false
+      this.inboundHandler = null
+      this.rootSignal = null
+      for (const instanceId of [...this.activeInstances.keys()]) {
+        await this.stopInstance(instanceId)
+      }
+    })()
+    const tracked = run.finally(() => {
+      if (this.stopPromise === tracked) {
+        this.stopPromise = null
+      }
+    })
+    this.stopPromise = tracked
+    return tracked
   }
 
   async drainUploads(): Promise<void> {
@@ -206,6 +237,7 @@ export class TelegramChannelManager implements ChannelAdapter {
   }
 
   async reconfigure(bots: Record<string, TelegramBotEntry>): Promise<void> {
+    const prevBots = this.configuredBots
     this.configuredBots = normalizeBotMap(bots)
     if (!this.started || !this.inboundHandler) return
 
@@ -215,43 +247,49 @@ export class TelegramChannelManager implements ChannelAdapter {
         .map(([id]) => id),
     )
 
-    for (const activeId of [...this.activeInstances.keys()]) {
-      if (!desiredIds.has(activeId)) {
-        await this.stopInstance(activeId)
+    try {
+      for (const activeId of [...this.activeInstances.keys()]) {
+        if (!desiredIds.has(activeId)) {
+          await this.stopInstance(activeId)
+        }
       }
-    }
 
-    for (const instanceId of desiredIds) {
-      const desired = this.configuredBots[instanceId]!
-      const running = this.activeInstances.get(instanceId)
-      const desiredToken = String(desired.bot_token ?? '').trim()
-      const desiredBase = String(desired.api_base_url ?? 'https://api.telegram.org').trim()
-      const desiredDisplay = String(desired.display_name ?? '').trim()
-      const desiredLocal = Boolean(desired.local_mode)
-      const desiredMaxDl =
-        typeof desired.max_download_mb === 'number' ? desired.max_download_mb : 20
-      const desiredMaxUl = typeof desired.max_upload_mb === 'number' ? desired.max_upload_mb : 50
-      const desiredUlTimeout =
-        typeof desired.upload_timeout_seconds === 'number' ? desired.upload_timeout_seconds : 60
-      const desiredPollTimeout =
-        typeof desired.poll_timeout_seconds === 'number' ? desired.poll_timeout_seconds : 30
-      if (
-        running &&
-        running.botToken === desiredToken &&
-        running.apiBaseUrl === desiredBase &&
-        running.displayName === desiredDisplay &&
-        running.localMode === desiredLocal &&
-        running.maxDownloadMb === desiredMaxDl &&
-        running.maxUploadMb === desiredMaxUl &&
-        running.uploadTimeoutSeconds === desiredUlTimeout &&
-        running.pollTimeoutSeconds === desiredPollTimeout
-      ) {
-        continue
+      for (const instanceId of desiredIds) {
+        if (!this.started || !this.inboundHandler || this.rootSignal?.aborted) return
+        const desired = this.configuredBots[instanceId]!
+        const running = this.activeInstances.get(instanceId)
+        const desiredToken = String(desired.bot_token ?? '').trim()
+        const desiredBase = String(desired.api_base_url ?? 'https://api.telegram.org').trim()
+        const desiredDisplay = String(desired.display_name ?? '').trim()
+        const desiredLocal = Boolean(desired.local_mode)
+        const desiredMaxDl =
+          typeof desired.max_download_mb === 'number' ? desired.max_download_mb : 20
+        const desiredMaxUl = typeof desired.max_upload_mb === 'number' ? desired.max_upload_mb : 50
+        const desiredUlTimeout =
+          typeof desired.upload_timeout_seconds === 'number' ? desired.upload_timeout_seconds : 60
+        const desiredPollTimeout =
+          typeof desired.poll_timeout_seconds === 'number' ? desired.poll_timeout_seconds : 30
+        if (
+          running &&
+          running.botToken === desiredToken &&
+          running.apiBaseUrl === desiredBase &&
+          running.displayName === desiredDisplay &&
+          running.localMode === desiredLocal &&
+          running.maxDownloadMb === desiredMaxDl &&
+          running.maxUploadMb === desiredMaxUl &&
+          running.uploadTimeoutSeconds === desiredUlTimeout &&
+          running.pollTimeoutSeconds === desiredPollTimeout
+        ) {
+          continue
+        }
+        if (running) {
+          await this.stopInstance(instanceId)
+        }
+        await this.startInstance(instanceId, desired)
       }
-      if (running) {
-        await this.stopInstance(instanceId)
-      }
-      await this.startInstance(instanceId, desired)
+    } catch (error) {
+      this.configuredBots = prevBots
+      throw error
     }
   }
 

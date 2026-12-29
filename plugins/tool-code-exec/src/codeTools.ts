@@ -100,6 +100,7 @@ export class CodeJobRunner {
   private readonly jobs = new Map<string, InternalJob>()
   private readonly finishedListeners = new Set<CodeJobFinishedListener>()
   private sweepTimer: NodeJS.Timeout | null = null
+  private disposed = false
   private _hardTimeoutMs: number
   private readonly jobTtlMs: number
   private readonly cleanupIntervalMs: number
@@ -114,6 +115,10 @@ export class CodeJobRunner {
 
   get hardTimeoutMs(): number {
     return this._hardTimeoutMs
+  }
+
+  get isDisposed(): boolean {
+    return this.disposed
   }
 
   /** Interpreter Python jobs run with, chosen as in `resolvePython`. */
@@ -133,6 +138,9 @@ export class CodeJobRunner {
     cwd?: string
     timeoutMs?: number
   }): string {
+    if (this.disposed) {
+      throw new Error('CodeJobRunner has been disposed')
+    }
     const id = randomBytes(4).toString('hex')
     // Without an explicit timeout the job may run until the hard timeout.
     const timeoutMs = Math.min(
@@ -386,6 +394,41 @@ export class CodeJobRunner {
       this.kill(id)
     }
   }
+
+  /**
+   * Permanently shuts down the runner: refuses new jobs, kills all running
+   * processes, clears the expiry sweep timer and listeners, and waits briefly
+   * for killed child processes to exit so workspace cleanup does not race them.
+   */
+  async dispose(waitMs = 1_500): Promise<void> {
+    this.disposed = true
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer)
+      this.sweepTimer = null
+    }
+    const waiting: Promise<void>[] = []
+    for (const job of this.jobs.values()) {
+      if (job.status === 'running') {
+        waiting.push(job.donePromise)
+      }
+    }
+    this.killAll()
+    this.finishedListeners.clear()
+    if (waiting.length > 0 && waitMs > 0) {
+      let timer: NodeJS.Timeout | undefined
+      try {
+        await Promise.race([
+          Promise.allSettled(waiting),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, waitMs)
+            timer.unref?.()
+          }),
+        ])
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
+    }
+  }
 }
 
 export interface CodeToolsOptions {
@@ -463,7 +506,7 @@ export function createCodeTools(
 
   const announceCompletion = (id: string, outputLimitChars: number, locale: SupportedLocale) => {
     void runner.whenDone(id).then((snapshot) => {
-      if (!snapshot || muted.has(id)) return
+      if (!snapshot || muted.has(id) || runner.isDisposed) return
       // The notice is composed in the locale of the call that started the job.
       withLocale(locale, () => {
         const lines = [

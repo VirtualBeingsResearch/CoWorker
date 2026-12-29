@@ -1540,9 +1540,15 @@ export async function createRuntimeFromConfig(
   // The tunnel is owned by `builtin:net-tunnel`; its URL is read lazily via
   // the tunnel status service so network plugins can toggle independently.
   const activeTunnelUrl = (): string => {
-    const tunnelStatus = pluginHostRef?.getService(TUNNEL_STATUS_SERVICE) as
-      TunnelStatusService | undefined
-    return tunnelStatus?.snapshot().url ?? ''
+    const snap = (
+      pluginHostRef?.getService(TUNNEL_STATUS_SERVICE) as TunnelStatusService | undefined
+    )?.snapshot()
+    if (!snap) return ''
+    if (snap.url) return snap.url
+    if (snap.mode === 'named' && snap.phase === 'starting' && snap.public_url) {
+      return snap.public_url
+    }
+    return ''
   }
 
   const effIm = asRec(overrides['im'])

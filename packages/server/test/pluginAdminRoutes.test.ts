@@ -979,6 +979,27 @@ describe('plugin admin API and dynamic HTTP routing', () => {
       expect((await app.request('/api/admin/shortcut-admin/ok', { headers: AUTH })).status).toBe(
         404,
       )
+
+      // 6. Concurrent PATCH /api/admin/config calls serialize cleanly without clobbering disk.
+      const [c1, c2] = await Promise.all([
+        app.request('/api/admin/config', {
+          method: 'PATCH',
+          headers: { ...AUTH, 'content-type': 'application/json' },
+          body: JSON.stringify({ changes: { agent: { idle_sleep_seconds: 120 } } }),
+        }),
+        app.request('/api/admin/config', {
+          method: 'PATCH',
+          headers: { ...AUTH, 'content-type': 'application/json' },
+          body: JSON.stringify({ changes: { agent: { inbox_batch_max: 9 } } }),
+        }),
+      ])
+      expect(c1.status).toBe(200)
+      expect(c2.status).toBe(200)
+      const afterConcurrent = (await (
+        await app.request('/api/admin/config', { headers: AUTH })
+      ).json()) as { config: { agent?: { idle_sleep_seconds?: number; inbox_batch_max?: number } } }
+      expect(afterConcurrent.config.agent?.idle_sleep_seconds).toBe(120)
+      expect(afterConcurrent.config.agent?.inbox_batch_max).toBe(9)
     } finally {
       await host.shutdown()
       await harness.close()

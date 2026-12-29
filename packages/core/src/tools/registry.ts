@@ -361,6 +361,20 @@ export class ToolRegistry {
     return entries
   }
 
+  /**
+   * Lists the names of all currently active tools (including `textModelOnly`
+   * and `visionModelOnly` tools), excluding intercepted ones.
+   */
+  toolNames(): Set<string> {
+    const names = new Set<string>()
+    for (const tool of this.listEffectiveTools()) {
+      if (!this.intercepts.has(tool.definition.name)) {
+        names.add(tool.definition.name)
+      }
+    }
+    return names
+  }
+
   private resolveTool(name: string): Tool | undefined {
     const local = this.tools.get(name)
     if (local !== undefined) return local
@@ -427,26 +441,35 @@ export interface ToolScopeContext {
 }
 
 function defaultScopeToolNames(target: ToolRegistry): () => ReadonlySet<string> {
-  return () => new Set(target.definitions().map((definition) => definition.name))
+  return () => target.toolNames()
 }
 
 /**
- * Wraps factory-produced tools so `execute` / `prepareBatch` validate scope
- * liveness at call time: a tool captured by an in-flight request keeps a
- * working reference after its scope closed (plugin disabled or business scope
- * ended), and must fail fast instead of running against torn-down resources.
+ * Wraps factory-produced tools so `execute` / `prepareBatch` validate both
+ * business-scope liveness and factory-binding liveness at call time: a tool
+ * captured before the business scope closed OR before its owning plugin
+ * unloaded must fail fast instead of running against torn-down resources.
  */
-function guardScopeToolLiveness(tool: Tool, entry: ActiveScopeEntry): Tool {
+function guardScopeToolLiveness(
+  tool: Tool,
+  entry: ActiveScopeEntry,
+  binding: ActiveFactoryBinding,
+): Tool {
   return new Proxy(tool, {
     get(target, prop, receiver) {
       if (prop === 'execute' || prop === 'prepareBatch') {
         const value = Reflect.get(target, prop, receiver)
         if (typeof value !== 'function') return value
         return (...args: unknown[]) => {
-          if (entry.closed) {
+          if (entry.closed || binding.disposed) {
             if (prop === 'prepareBatch') return undefined
-            throw new Error(
-              `Tool "${String(target.definition.name)}" is no longer available: its tool scope was closed`,
+            const reason = entry.closed
+              ? 'its tool scope was closed'
+              : 'its owning plugin was unloaded'
+            return Promise.reject(
+              new Error(
+                `Tool "${String(target.definition.name)}" is no longer available: ${reason}`,
+              ),
             )
           }
           return (value as (...a: unknown[]) => unknown).apply(target, args)
@@ -474,6 +497,7 @@ interface ActiveFactoryBinding {
   readonly names: string[]
   readonly target: ToolRegistry
   readonly disposeBundle?: () => void | Promise<void>
+  disposed: boolean
   disposePromise?: Promise<void>
 }
 
@@ -518,10 +542,9 @@ export class ToolScopeRegistry {
       throw error
     }
     this.factories.set(factoryId, factory)
-    let removed = false
-    return async () => {
-      if (removed) return
-      removed = true
+    let factoryDisposePromise: Promise<void> | null = null
+    return () => {
+      if (factoryDisposePromise) return factoryDisposePromise
       this.factories.delete(factoryId)
       const disposals: Array<Promise<void>> = []
       for (const entry of this.scopes.values()) {
@@ -537,7 +560,13 @@ export class ToolScopeRegistry {
           if (!disposals.includes(pending)) disposals.push(pending)
         }
       }
-      await Promise.all(disposals)
+      factoryDisposePromise = Promise.allSettled(disposals).then((results) => {
+        const firstRejected = results.find(
+          (r): r is PromiseRejectedResult => r.status === 'rejected',
+        )
+        if (firstRejected) throw firstRejected.reason
+      })
+      return factoryDisposePromise
     }
   }
 
@@ -583,7 +612,12 @@ export class ToolScopeRegistry {
         for (const pending of entry.inFlightDisposals) {
           if (!disposals.includes(pending)) disposals.push(pending)
         }
-        scopeDisposePromise = Promise.all(disposals).then(() => undefined)
+        scopeDisposePromise = Promise.allSettled(disposals).then((results) => {
+          const firstRejected = results.find(
+            (r): r is PromiseRejectedResult => r.status === 'rejected',
+          )
+          if (firstRejected) throw firstRejected.reason
+        })
         return scopeDisposePromise
       },
     }
@@ -599,12 +633,20 @@ export class ToolScopeRegistry {
       toolNames: entry.scope.toolNames ?? defaultScopeToolNames(entry.target),
     })
     if (!bundle) return undefined
-    const guardedTools = bundle.tools.map((tool) => guardScopeToolLiveness(tool, entry))
-    const names = guardedTools.map((t) => t.definition.name)
+    const names = bundle.tools.map((t) => t.definition.name)
+    const binding: ActiveFactoryBinding = {
+      factoryId,
+      names,
+      target: entry.target,
+      ...(bundle.dispose ? { disposeBundle: bundle.dispose } : {}),
+      disposed: false,
+    }
+    const guardedTools = bundle.tools.map((tool) => guardScopeToolLiveness(tool, entry, binding))
     if (names.length > 0) {
       try {
         entry.target.registerMany(guardedTools, { allowParentOverride: true })
       } catch (error) {
+        binding.disposed = true
         if (bundle.dispose) {
           void Promise.resolve(bundle.dispose()).catch((err) => {
             log.warn(`Scoped tool bundle rollback dispose failed:`, err)
@@ -613,18 +655,13 @@ export class ToolScopeRegistry {
         throw error
       }
     }
-    const binding: ActiveFactoryBinding = {
-      factoryId,
-      names,
-      target: entry.target,
-      ...(bundle.dispose ? { disposeBundle: bundle.dispose } : {}),
-    }
     entry.bindings.set(factoryId, binding)
     return binding
   }
 
   private teardownBinding(entry: ActiveScopeEntry, binding: ActiveFactoryBinding): Promise<void> {
     if (binding.disposePromise) return binding.disposePromise
+    binding.disposed = true
     if (binding.names.length > 0) {
       binding.target.unregister(binding.names)
     }

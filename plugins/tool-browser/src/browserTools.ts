@@ -143,6 +143,7 @@ export class BrowserSessionStore {
   readonly screenshotsDir: string
   private readonly sessions = new Map<string, BrowserSession>()
   private driver: BrowserDriver | null
+  private stopped = false
   private readonly driverFactory: () => Promise<BrowserDriver>
 
   constructor(options: BrowserSessionStoreOptions = {}) {
@@ -172,7 +173,14 @@ export class BrowserSessionStore {
     ignoreHttpsErrors?: boolean
     extraHttpHeaders?: Record<string, string>
     cookies?: Array<Record<string, unknown>>
+    signal?: AbortSignal
   }): Promise<{ session: BrowserSession; title: string }> {
+    if (this.stopped) {
+      throw new Error('Browser session store has been stopped')
+    }
+    if (options.signal?.aborted) {
+      throw new Error('Browser open cancelled before launch')
+    }
     const sessionId = randomBytes(4).toString('hex')
     const session: BrowserSession = {
       session_id: sessionId,
@@ -186,10 +194,19 @@ export class BrowserSessionStore {
     }
     this.sessions.set(sessionId, session)
 
+    const isAborted = (): boolean =>
+      this.stopped || this.sessions.get(sessionId) !== session || Boolean(options.signal?.aborted)
+
     let browser: BrowserInstance | null = null
     try {
       const driver = await this.getDriver()
+      if (isAborted()) {
+        throw new Error('Browser session was closed before launch completed')
+      }
       browser = await driver.launch({ headless: options.headless ?? true })
+      if (isAborted()) {
+        throw new Error('Browser session was closed during launch')
+      }
       const ctxOpts: Record<string, unknown> = {
         viewport: {
           width: options.viewportWidth ?? 1280,
@@ -203,14 +220,23 @@ export class BrowserSessionStore {
       if (options.extraHttpHeaders) ctxOpts['extraHTTPHeaders'] = options.extraHttpHeaders
 
       const context = await browser.newContext(ctxOpts)
+      if (isAborted()) {
+        throw new Error('Browser session was closed during context creation')
+      }
       if (options.cookies && options.cookies.length > 0 && context.addCookies) {
         await context.addCookies(options.cookies)
       }
       const page = await context.newPage()
+      if (isAborted()) {
+        throw new Error('Browser session was closed before navigation')
+      }
       await page.goto(options.url, {
         waitUntil: 'domcontentloaded',
         timeout: options.timeoutMs ?? 30_000,
       })
+      if (isAborted()) {
+        throw new Error('Browser session was closed during navigation')
+      }
       session.browser = browser
       session.context = context
       session.page = page
@@ -221,7 +247,9 @@ export class BrowserSessionStore {
       if (browser) {
         await browser.close().catch(() => {})
       }
-      this.sessions.delete(sessionId)
+      if (this.sessions.get(sessionId) === session) {
+        this.sessions.delete(sessionId)
+      }
       throw err
     }
   }
@@ -259,6 +287,7 @@ export class BrowserSessionStore {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true
     const current = [...this.sessions.values()]
     this.sessions.clear()
     for (const s of current) {
@@ -312,6 +341,11 @@ export interface BrowserToolsOptions {
    * (Python's `agent.image_max_dimension`). `full_resolution` bypasses it.
    */
   imageMaxDimension?: number
+  /**
+   * Optional liveness check for delegated callers (e.g. a Bubble that inherits
+   * Main/Sprite's browser tools); throws if that caller's scope was closed.
+   */
+  assertOwnerLive?: (owner: string) => void
 }
 
 /**
@@ -394,11 +428,14 @@ export function createBrowserTools(
       },
     },
     async execute(args, ctx) {
+      const owner = ownerOf(ctx)
+      options.assertOwnerLive?.(owner)
       const url = String(args['url'] ?? '').trim()
       if (!url) throw new Error('url is required')
       const { session, title } = await store.open({
         url,
-        owner: ownerOf(ctx),
+        owner,
+        signal: ctx.signal,
         headless: typeof args['headless'] === 'boolean' ? args['headless'] : true,
         viewportWidth: typeof args['viewport_width'] === 'number' ? args['viewport_width'] : 1280,
         viewportHeight: typeof args['viewport_height'] === 'number' ? args['viewport_height'] : 720,
@@ -630,10 +667,10 @@ export function createBrowserTools(
         const title = await page.title().catch(() => '')
         pages.push([title, page.url])
       }
-      if (session.browser) {
-        await session.browser.close()
-      }
       store.remove(sessionId)
+      if (session.browser) {
+        await session.browser.close().catch(() => {})
+      }
       const summary = pages
         .map(([title, url], idx) => `${idx + 1}. title=${title}\n   url=${url}`)
         .join('\n')

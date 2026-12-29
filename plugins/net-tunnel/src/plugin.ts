@@ -105,7 +105,7 @@ export function createNetTunnelPlugin(options: NetTunnelPluginOptions): Coworker
         if (!pre.communication_token) {
           return tr('api.tunnel.communication_token_required')
         }
-        return ''
+        return null
       }
 
       const persistTunnelSettings = (opts: {
@@ -148,12 +148,15 @@ export function createNetTunnelPlugin(options: NetTunnelPluginOptions): Coworker
       const asTunnelStatus = (): TunnelStatusService => ({
         snapshot: () => {
           const snap = tunnelManager.snapshot()
+          const rawUrl = typeof snap['url'] === 'string' ? snap['url'].trim() : ''
+          const rawPublicUrl =
+            typeof snap['public_url'] === 'string' ? snap['public_url'].trim() : ''
           return {
             mode: (snap['mode'] as 'off' | 'quick' | 'named') ?? 'off',
             configured: Boolean(snap['configured']),
             phase: String(snap['phase'] ?? 'stopped') as TunnelPhase,
-            url: (snap['url'] as string | null) ?? null,
-            public_url: (snap['public_url'] as string | null) ?? null,
+            url: rawUrl || null,
+            public_url: rawPublicUrl || null,
             token_configured: Boolean(snap['token_configured']),
             protocol: (snap['protocol'] as 'auto' | 'http2' | 'quic') ?? 'auto',
           }

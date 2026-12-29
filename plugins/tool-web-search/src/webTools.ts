@@ -176,10 +176,19 @@ function resolveSearchKey(explicit?: string, useLlmKey?: boolean, llmKey?: strin
   return ''
 }
 
-function sleep(ms: number): Promise<void> {
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve()
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
     timer.unref?.()
+    signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
 
@@ -1167,6 +1176,8 @@ export interface WebToolsOptions {
   inlineWaitMs?: number
   retryDelaysMs?: number[]
   maxAttempts?: number
+  /** Aborted when the owning scope closes or the web-search plugin unloads. */
+  signal?: AbortSignal
 }
 
 /**
@@ -1189,22 +1200,34 @@ export function createWebTools(
   const inlineWaitMs = options.inlineWaitMs ?? WEB_TOOL_INLINE_WAIT_MS
   const retryDelays = options.retryDelaysMs ?? WEB_TOOL_RETRY_DELAYS_MS
   const maxAttempts = Math.max(1, options.maxAttempts ?? WEB_TOOL_MAX_ATTEMPTS)
+  const scopeSignal = options.signal
+
+  const effectiveSignal = (callSignal?: AbortSignal): AbortSignal | undefined => {
+    if (scopeSignal && callSignal) return AbortSignal.any([scopeSignal, callSignal])
+    return scopeSignal ?? callSignal
+  }
 
   /** Runs the action, retrying failures that another attempt may overcome. */
   const executeWithRetries = async (
-    action: () => Promise<WebResult>,
+    action: (signal?: AbortSignal) => Promise<WebResult>,
     toolName: string,
+    signal?: AbortSignal,
   ): Promise<WebResult> => {
     let lastError: unknown = null
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (signal?.aborted) {
+        lastError = new Error('Web action aborted')
+        break
+      }
       try {
-        return await action()
+        return await action(signal)
       } catch (err) {
         lastError = err
+        if (signal?.aborted) break
         // Unexpected errors are retried too; only a backend that refused is final.
         const retryable = !(err instanceof WebSearchError) || err.retryable
         if (!retryable || attempt === maxAttempts - 1) break
-        await sleep(retryDelays[Math.min(attempt, retryDelays.length - 1)] ?? 0)
+        await sleep(retryDelays[Math.min(attempt, retryDelays.length - 1)] ?? 0, signal)
       }
     }
     return {
@@ -1222,26 +1245,37 @@ export function createWebTools(
 
   /** Returns the result inline when it is ready, or hands it to the inbox. */
   const runWebAction = async (
-    action: () => Promise<WebResult>,
+    action: (signal?: AbortSignal) => Promise<WebResult>,
     toolName: string,
     request: string,
     ctx: ToolContext,
   ): Promise<ToolExecuteOutput> => {
+    const signal = effectiveSignal(ctx.signal)
     // Only the main loop receives background results: a bubble has no inbox of
     // its own, so there the call waits for the result, as it does without any.
     if (!inbox || ctx.owner !== undefined) {
-      const result = await executeWithRetries(action, toolName)
+      const result = await executeWithRetries(action, toolName, signal)
       return result.isError ? { content: result.content, is_error: true } : result.content
     }
 
     // executeWithRetries never rejects: failures come back as error results.
-    const pending = executeWithRetries(action, toolName)
-    const settled = await Promise.race([pending, sleep(inlineWaitMs).then(() => null)])
+    const pending = executeWithRetries(action, toolName, signal)
+    const settled = await Promise.race([pending, sleep(inlineWaitMs, signal).then(() => null)])
     if (settled === null) {
+      if (signal?.aborted) {
+        return {
+          content: tr('tool_result.web_search.failed', {
+            tool: toolName,
+            attempts: 1,
+            error: 'aborted',
+          }),
+          is_error: true,
+        }
+      }
       // Compose the asynchronous message in the locale of the call that started it.
       const locale = currentLocale()
       void pending.then((result) => {
-        if (ctx.signal?.aborted) return
+        if (signal?.aborted) return
         withLocale(locale, () => {
           inbox.push({
             participant_id: toolName,
@@ -1315,9 +1349,9 @@ export function createWebTools(
       const offset = Math.max(0, intArg(args['offset']) ?? 0)
 
       return runWebAction(
-        async () => {
+        async (actionSignal) => {
           const timeout = AbortSignal.timeout(30_000)
-          const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout
+          const signal = actionSignal ? AbortSignal.any([actionSignal, timeout]) : timeout
           let res: Response
           try {
             res = await fetchImpl(rawUrl, {
@@ -1330,7 +1364,7 @@ export function createWebTools(
           } catch {
             throw new WebSearchError(
               tr('tool_result.web_search.connect', { provider: target.host }),
-              !ctx.signal?.aborted,
+              !actionSignal?.aborted,
             )
           }
           if (!res.ok) {
@@ -1399,13 +1433,13 @@ export function createWebTools(
           : undefined
 
       return runWebAction(
-        async () => {
+        async (actionSignal) => {
           const { provider: used, hits } = await executeWebSearch(query, resolveConfig(), {
             maxResults,
             freshness,
             summary,
             provider,
-            signal: ctx.signal,
+            signal: actionSignal,
             fetchImpl,
           })
           return { content: formatHits(used, hits) }

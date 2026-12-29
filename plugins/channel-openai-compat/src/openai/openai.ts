@@ -678,13 +678,18 @@ export class OpenAIChannel implements ChannelAdapter {
     return out
   }
 
+  private stopped = false
+
   async start(onInbound: InboundHandler): Promise<void> {
+    this.stopped = false
     this.inboundHandler = onInbound
     this.running = true
   }
 
   async stop(): Promise<void> {
+    this.stopped = true
     this.running = false
+    this.inboundHandler = null
     for (const turn of this.sessions.allInFlight()) {
       turn.expire()
     }
@@ -926,6 +931,9 @@ export class OpenAIChannel implements ChannelAdapter {
     attachments?: IncomingAttachment[]
     stream: boolean
   }): Promise<OpenAITurn> {
+    if (this.stopped) {
+      throw new Error('OpenAI-compatible channel has been stopped')
+    }
     if (this.sessions.isAwaitingTools(options.participantId, options.conversationId)) {
       throw new BusyError('tools')
     }
@@ -1006,6 +1014,9 @@ export class OpenAIChannel implements ChannelAdapter {
     stream: boolean
     attachments?: IncomingAttachment[]
   }): Promise<OpenAITurn> {
+    if (this.stopped) {
+      throw new Error('OpenAI-compatible channel has been stopped')
+    }
     const prev = this.sessions.pendingToolTurn(options.participantId, options.conversationId)
     const turn = new OpenAITurn({
       participantId: options.participantId,

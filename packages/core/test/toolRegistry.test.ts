@@ -484,4 +484,66 @@ describe('ToolRegistry error reporting is localized (T12)', () => {
     expect(scopeResolved).toBe(true)
     expect(factoryResolved).toBe(true)
   })
+
+  it('rejects captured tool references on plugin unload or scope close and coalesces concurrent factory unregisters', async () => {
+    const scopeRegistry = new ToolScopeRegistry()
+    const mainTools = new ToolRegistry()
+    mainTools.register({
+      textModelOnly: true,
+      definition: { name: 'text_only_helper', description: 'text', parameters: { type: 'object' } },
+      execute: async () => 'text-ok',
+    })
+    let seenToolNames: ReadonlySet<string> | undefined
+    let releaseDispose!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseDispose = resolve
+    })
+    let disposeCalls = 0
+    const unregisterFactory = scopeRegistry.registerFactory((scope) => {
+      seenToolNames = scope.toolNames?.()
+      return {
+        tools: [echoTool('guarded_tool', 'live')],
+        dispose: async () => {
+          disposeCalls += 1
+          await gate
+        },
+      }
+    })
+    const handle = scopeRegistry.openScope({ kind: 'main', scopeId: 'main' }, mainTools)
+    // `toolNames()` includes textModelOnly tools as well.
+    expect(seenToolNames?.has('text_only_helper')).toBe(true)
+
+    const captured = mainTools.get('guarded_tool')!
+    expect(await captured.execute({}, {})).toBe('live')
+
+    // Two concurrent unregisterFactory calls must both await the same async disposal.
+    let firstDone = false
+    let secondDone = false
+    const p1 = unregisterFactory().then(() => {
+      firstDone = true
+    })
+    const p2 = unregisterFactory().then(() => {
+      secondDone = true
+    })
+    // Captured tool fails fast immediately upon plugin unload even while scope stays open!
+    await expect(captured.execute({}, {})).rejects.toThrow(/owning plugin was unloaded/i)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(firstDone).toBe(false)
+    expect(secondDone).toBe(false)
+
+    releaseDispose()
+    await Promise.all([p1, p2])
+    expect(disposeCalls).toBe(1)
+    expect(firstDone).toBe(true)
+    expect(secondDone).toBe(true)
+
+    // Scope-close liveness rejection still works on newly attached tools too.
+    const unregister2 = scopeRegistry.registerFactory(() => ({
+      tools: [echoTool('scope_guarded', 'ok')],
+    }))
+    const captured2 = mainTools.get('scope_guarded')!
+    await handle.dispose()
+    await expect(captured2.execute({}, {})).rejects.toThrow(/tool scope was closed/i)
+    await unregister2()
+  })
 })

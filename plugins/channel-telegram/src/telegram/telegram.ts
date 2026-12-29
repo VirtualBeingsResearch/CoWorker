@@ -345,6 +345,8 @@ export class TelegramChannel implements ChannelAdapter {
   private ready = false
   private announcedAllowedUpdates = false
   private pollController: AbortController | null = null
+  private pollTask: Promise<void> | null = null
+  private stopPromise: Promise<void> | null = null
   /** Update offset and known chats; persisted per Bot instance when a data directory is set. */
   private readonly state: TelegramState
   private readonly stateStore: TelegramStateStore | null
@@ -504,7 +506,13 @@ export class TelegramChannel implements ChannelAdapter {
     if (bot.api.getUpdates) {
       const pollController = new AbortController()
       this.pollController = pollController
-      void this.runPollingLoop(bot, AbortSignal.any([signal, pollController.signal]))
+      this.pollTask = this.runPollingLoop(bot, AbortSignal.any([signal, pollController.signal]))
+        .catch(() => {})
+        .finally(() => {
+          if (this.pollController === pollController) {
+            this.pollController = null
+          }
+        })
       return
     }
     // A bot without `getUpdates` (custom clients, test doubles) drives the
@@ -833,14 +841,29 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   async stop(): Promise<void> {
-    if (!this.running) return
-    this.running = false
-    this.ready = false
-    this.pollController?.abort(new Error('Telegram polling stopped'))
-    this.pollController = null
-    await this.uploads.cancel()
-    await this.bot?.stop()
-    this.bot = null
+    if (this.stopPromise) return this.stopPromise
+    if (!this.running && !this.pollTask && !this.bot) return
+    const run = (async () => {
+      this.running = false
+      this.ready = false
+      this.pollController?.abort(new Error('Telegram polling stopped'))
+      this.pollController = null
+      const pollTask = this.pollTask
+      this.pollTask = null
+      await this.uploads.cancel()
+      await this.bot?.stop()
+      this.bot = null
+      if (pollTask) {
+        await pollTask
+      }
+    })()
+    const tracked = run.finally(() => {
+      if (this.stopPromise === tracked) {
+        this.stopPromise = null
+      }
+    })
+    this.stopPromise = tracked
+    return tracked
   }
 
   async drainUploads(): Promise<void> {

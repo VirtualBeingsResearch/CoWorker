@@ -24,9 +24,9 @@ export function telegramConfigFromSection(
   defaults: Partial<TelegramPluginRuntimeConfig> = {},
 ): TelegramPluginRuntimeConfig {
   const rec = asRecord(section)
-  const bots = asRecord(rec['bots'])
   const seeded = { ...TELEGRAM_PLUGIN_CONFIG_DEFAULTS, ...defaults }
-  return {
-    bots: Object.keys(bots).length > 0 ? (bots as Record<string, TelegramBotEntry>) : seeded.bots,
+  if ('bots' in rec && rec['bots'] !== undefined) {
+    return { bots: rec['bots'] as Record<string, TelegramBotEntry> }
   }
+  return { bots: seeded.bots }
 }

@@ -473,6 +473,7 @@ describe('admin response shapes and status codes', () => {
 
     it('reports a failed relay operation as 502', async () => {
       const fakeRelay = {
+        stop: async () => {},
         snapshot: () => ({ status: 'disabled', instance_id: '' }),
         enroll: async () => {
           throw new Error('pairing rejected')

@@ -169,6 +169,17 @@ describe('Four-layer plugin architecture boundary guards', () => {
           }
         }
       }
+      // Built public declarations of every package (including plugin-host!) must not leak Cordis types.
+      const pkgDistDir = path.join(dir, 'dist')
+      if (fs.existsSync(pkgDistDir)) {
+        for (const file of collectSourceFiles(pkgDistDir, ['.d.ts'])) {
+          const dts = stripComments(fs.readFileSync(file, 'utf8'))
+          expect(
+            /\bcordis\b|@cordisjs\/core/i.test(dts),
+            `${path.relative(REPO_ROOT, file)} leaked Cordis type in public .d.ts`,
+          ).toBe(false)
+        }
+      }
     }
   })
 
@@ -234,12 +245,16 @@ describe('Four-layer plugin architecture boundary guards', () => {
                 spec.includes('/plugins/'),
               `${path.relative(REPO_ROOT, file)} escaped via relative path ${spec}`,
             ).toBe(false)
-            // A relative import such as `../../im/src/...` escapes the plugin
-            // package without ever containing a `/plugins/` segment.
-            expect(
-              spec.startsWith('../..'),
-              `${path.relative(REPO_ROOT, file)} escaped its package via ${spec}`,
-            ).toBe(false)
+            // Resolve relative imports explicitly so nested subdirectories
+            // cannot escape the plugin package boundary.
+            if (spec.startsWith('.')) {
+              const resolvedTarget = path.resolve(path.dirname(file), spec)
+              const relFromPlugin = path.relative(pluginDir, resolvedTarget)
+              expect(
+                relFromPlugin.startsWith('..') || path.isAbsolute(relFromPlugin),
+                `${path.relative(REPO_ROOT, file)} escaped its package via ${spec}`,
+              ).toBe(false)
+            }
           }
         }
       }
@@ -301,14 +316,16 @@ describe('Four-layer plugin architecture boundary guards', () => {
       }
     }
 
-    // channels is a shared domain package: no concrete plugin imports either.
-    const channelsDir = path.join(PACKAGES_DIR, 'channels')
-    for (const file of collectSourceFiles(path.join(channelsDir, 'src'), ['.ts', '.mts'])) {
-      for (const spec of extractSpecifiers(fs.readFileSync(file, 'utf8'))) {
-        expect(
-          isConcretePluginSpec(spec),
-          `${path.relative(REPO_ROOT, file)} must not import concrete plugin ${spec}`,
-        ).toBe(false)
+    // channels, core, and i18n are shared domain packages: no concrete plugin imports either.
+    for (const sharedPkg of ['channels', 'core', 'i18n'] as const) {
+      const sharedDir = path.join(PACKAGES_DIR, sharedPkg)
+      for (const file of collectSourceFiles(path.join(sharedDir, 'src'), ['.ts', '.mts'])) {
+        for (const spec of extractSpecifiers(fs.readFileSync(file, 'utf8'))) {
+          expect(
+            isConcretePluginSpec(spec),
+            `${path.relative(REPO_ROOT, file)} must not import concrete plugin ${spec}`,
+          ).toBe(false)
+        }
       }
     }
 

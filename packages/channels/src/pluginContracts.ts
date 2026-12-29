@@ -46,18 +46,28 @@ function createChannelServiceFromRegistry(registry: ChannelRegistry): ChannelSer
         try {
           await registry.startOne(adapter.name)
         } catch (error) {
-          registry.unregister(adapter.name)
+          if (registry.get(adapter.name) === adapter) {
+            registry.unregister(adapter.name)
+          }
           throw error
         }
       }
-      return async () => {
-        try {
-          await registry.stopOne(adapter.name)
-        } finally {
-          // A failed stop must not leave a zombie adapter registered: the
-          // caller-bound dispose always revokes the registration.
-          registry.unregister(adapter.name)
-        }
+      let disposePromise: Promise<void> | null = null
+      return () => {
+        if (disposePromise) return disposePromise
+        disposePromise = (async () => {
+          if (registry.get(adapter.name) !== adapter) return
+          try {
+            await registry.stopOne(adapter.name)
+          } finally {
+            // A failed stop must not leave a zombie adapter registered: the
+            // caller-bound dispose always revokes the registration if still owned.
+            if (registry.get(adapter.name) === adapter) {
+              registry.unregister(adapter.name)
+            }
+          }
+        })()
+        return disposePromise
       }
     },
   }

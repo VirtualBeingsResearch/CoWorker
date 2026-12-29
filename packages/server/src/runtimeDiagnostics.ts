@@ -157,13 +157,35 @@ export function mergeRuntimeDiagnosticContributions(
       continue
     }
     if (resolved === null || resolved === undefined) continue
+    const rec =
+      typeof resolved === 'object' && !Array.isArray(resolved)
+        ? (resolved as Record<string, unknown>)
+        : null
+    let done = false
+    let waitingAt = entry.category
+    if (rec) {
+      if (typeof rec['done'] === 'boolean') {
+        done = rec['done']
+      } else if (typeof rec['phase'] === 'string') {
+        const phase = rec['phase']
+        done = phase !== 'running' && phase !== 'starting'
+        waitingAt =
+          phase === 'running' && typeof rec['url'] === 'string' && rec['url']
+            ? `running (${rec['url']})`
+            : `${entry.category}:${phase}`
+      } else if (typeof rec['status'] === 'string') {
+        const status = rec['status']
+        done = status === 'disabled' || status === 'stopped'
+        waitingAt = `${entry.category}:${status}`
+      }
+    }
     result.tasks.push({
       name: entry.id,
       coro: `${entry.id}()`,
-      done: false,
+      done,
       cancelled: false,
       current: false,
-      waiting_at: entry.category,
+      waiting_at: waitingAt,
       details: resolved,
     })
   }

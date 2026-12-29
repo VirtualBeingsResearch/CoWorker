@@ -42,6 +42,7 @@ export function createNetTailscalePlugin(options: NetTailscalePluginOptions = {}
       const detect = options.detectCandidates ?? detectTailscaleHttpsCandidates
       const refresh = async () => {
         const candidates = await detect()
+        if (stopped) return
         // Publish every discovered candidate, best first; consumers rank or
         // dedupe as needed.
         latest = candidates.map((candidate) => ({
@@ -64,13 +65,22 @@ export function createNetTailscalePlugin(options: NetTailscalePluginOptions = {}
         },
         'net-tailscale:poller',
       )
-      void refresh().catch(() => {})
+      let initialRefreshDone = false
+      const initialRefresh = refresh()
+        .catch(() => {})
+        .finally(() => {
+          initialRefreshDone = true
+        })
 
       ctx.extensionPoints.contribute(
         NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
         {
           id: NET_TAILSCALE_PLUGIN_ID,
-          resolve: () => (stopped ? [] : [...latest]),
+          resolve: async () => {
+            if (stopped) return []
+            if (!initialRefreshDone) await initialRefresh
+            return stopped ? [] : [...latest]
+          },
         },
         { key: NET_TAILSCALE_PLUGIN_ID, priority: 0 },
       )

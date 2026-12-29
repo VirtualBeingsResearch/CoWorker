@@ -1493,19 +1493,24 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     expect(evCount).toBe(0)
     expect(host.extensionPoints.snapshot().pending).toEqual([])
 
-    // Nested sub-plugin independent toggle, config persistence across parent reload, and cascade disable.
+    // Nested sub-plugin independent toggle, config restart when no onUpdate is
+    // registered, config persistence across parent reload, and cascade disable.
     expect(parentStarts).toBe(1)
     expect(childStarts).toBe(1)
-    await host.updateConfig('builtin:nested-parent/child', { label: 'updated' })
+    const childUpd = await host.updateConfig('builtin:nested-parent/child', { label: 'updated' })
+    expect(childUpd.status).toBe('applied_now')
+    expect(childUpd.mode).toBe('restart')
+    expect(childStarts).toBe(2)
+    expect(childLastCfg).toEqual({ label: 'updated' })
     await host.disable('builtin:nested-parent/child')
     expect(parentStarts).toBe(1)
     expect(host.getStatus('builtin:nested-parent')?.state).toBe('active')
     await host.enable('builtin:nested-parent/child')
     expect(parentStarts).toBe(1)
-    expect(childStarts).toBe(2)
+    expect(childStarts).toBe(3)
     expect(childLastCfg).toEqual({ label: 'updated' })
     await host.reload('builtin:nested-parent')
-    expect(childStarts).toBe(3)
+    expect(childStarts).toBe(4)
     expect(childLastCfg).toEqual({ label: 'updated' })
     await host.disable('builtin:nested-parent')
     expect(host.getStatus('builtin:nested-parent/child')).toBeUndefined()

@@ -302,8 +302,12 @@ export class WeixinChannelManager implements ChannelAdapter {
 
   private onInbound: InboundHandler | null = null
   private accountAborts = new Map<string, AbortController>()
+  private readonly pollerTasks = new Set<Promise<void>>()
   private pairing: PairingSession | null = null
   private pairingAbort: AbortController | null = null
+  private pairingTask: Promise<void> | null = null
+  private stopPromise: Promise<void> | null = null
+  private stopped = false
 
   constructor(options: WeixinManagerOptions) {
     const memoryDir = path.resolve(channelStateDir(options.dataDir, options.stateDir))
@@ -500,6 +504,8 @@ export class WeixinChannelManager implements ChannelAdapter {
   }
 
   async start(onInbound: InboundHandler, signal: AbortSignal): Promise<void> {
+    this.stopped = false
+    this.stopPromise = null
     this.onInbound = onInbound
     signal.addEventListener(
       'abort',
@@ -512,12 +518,29 @@ export class WeixinChannelManager implements ChannelAdapter {
   }
 
   async stop(): Promise<void> {
-    this.cancelPairing()
-    await this.uploads.cancel()
-    for (const ac of this.accountAborts.values()) {
-      ac.abort()
-    }
-    this.accountAborts.clear()
+    if (this.stopPromise) return this.stopPromise
+    const run = (async () => {
+      this.stopped = true
+      this.onInbound = null
+      this.cancelPairing()
+      for (const ac of this.accountAborts.values()) {
+        ac.abort()
+      }
+      this.accountAborts.clear()
+      await this.uploads.cancel()
+      const tasks = [...this.pollerTasks]
+      if (this.pairingTask) tasks.push(this.pairingTask)
+      if (tasks.length > 0) {
+        await Promise.allSettled(tasks)
+      }
+    })()
+    const tracked = run.finally(() => {
+      if (this.stopPromise === tracked) {
+        this.stopPromise = null
+      }
+    })
+    this.stopPromise = tracked
+    return tracked
   }
 
   async drainUploads(): Promise<void> {
@@ -548,6 +571,9 @@ export class WeixinChannelManager implements ChannelAdapter {
         this.uploadTimeoutSeconds = next.uploadTimeoutSeconds
       }
     }
+    if (!this.enabled) {
+      this.cancelPairing()
+    }
     this.syncAccountPollers()
   }
 
@@ -556,12 +582,17 @@ export class WeixinChannelManager implements ChannelAdapter {
       ac.abort()
     }
     this.accountAborts.clear()
-    if (!this.enabled || !this.onInbound) return
+    if (this.stopped || !this.enabled || !this.onInbound) return
     for (const conn of this.connections.values()) {
       if (!conn.enabled || !conn.token) continue
       const ac = new AbortController()
       this.accountAborts.set(conn.bot_instance_id, ac)
-      void this.runAccountPoller(conn, ac.signal)
+      const task = this.runAccountPoller(conn, ac.signal)
+        .catch(() => {})
+        .finally(() => {
+          this.pollerTasks.delete(task)
+        })
+      this.pollerTasks.add(task)
     }
   }
 
@@ -1582,6 +1613,9 @@ export class WeixinChannelManager implements ChannelAdapter {
     }
     const qrcodePath = path.join(memoryDir, `${PAIRING_IMAGE_PREFIX}${sessionId}.png`)
     const png = await renderWeixinLoginQr(qrContent)
+    if (this.stopped || !this.enabled) {
+      throw new Error(tr('channel.weixin.disabled'))
+    }
     writeFileSync(qrcodePath, png)
     const session: PairingSession = {
       sessionId,
@@ -1595,21 +1629,44 @@ export class WeixinChannelManager implements ChannelAdapter {
     this.pairing = session
     const ac = new AbortController()
     this.pairingAbort = ac
-    void this.watchPairing(session.sessionId, ac.signal)
+    const task = this.watchPairing(session.sessionId, ac.signal)
+      .catch(() => {})
+      .finally(() => {
+        if (this.pairingTask === task) this.pairingTask = null
+      })
+    this.pairingTask = task
     return this.formatPairing(session)
   }
 
   private async watchPairing(sessionId: string, signal: AbortSignal): Promise<void> {
-    while (!signal.aborted && this.pairing?.sessionId === sessionId) {
+    while (!signal.aborted && !this.stopped && this.pairing?.sessionId === sessionId) {
       if (TERMINAL_PAIRING_STATUSES.has(this.pairing.status)) break
       try {
         await this.pollPairingOnce(sessionId, '', signal)
       } catch (err) {
-        if (signal.aborted) break
+        if (signal.aborted || this.stopped) break
         log.debug(tr('channel.weixin.pairing_poll_failed', { session: sessionId, error: '' }), err)
       }
-      if (!this.pairing || TERMINAL_PAIRING_STATUSES.has(this.pairing.status)) break
-      await new Promise((r) => setTimeout(r, PAIRING_POLL_MS))
+      if (
+        signal.aborted ||
+        this.stopped ||
+        !this.pairing ||
+        TERMINAL_PAIRING_STATUSES.has(this.pairing.status)
+      ) {
+        break
+      }
+      await new Promise<void>((resolve) => {
+        const onAbort = () => {
+          clearTimeout(timer)
+          resolve()
+        }
+        const timer = setTimeout(() => {
+          signal.removeEventListener('abort', onAbort)
+          resolve()
+        }, PAIRING_POLL_MS)
+        timer.unref?.()
+        signal.addEventListener('abort', onAbort, { once: true })
+      })
     }
   }
 

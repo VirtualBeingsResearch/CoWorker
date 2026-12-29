@@ -10,8 +10,14 @@ import { createApp } from '../src/app.js'
 import { createRuntimeFromConfig } from '../src/cli.js'
 import { createPluginSectionBridges } from '../src/plugins/channelConfigBridges.js'
 import { OPENAI_COMPAT_PLUGIN_ID } from '@coworker/plugin-channel-openai-compat'
+import { TELEGRAM_PLUGIN_ID } from '@coworker/plugin-channel-telegram'
+import { WECOM_PLUGIN_ID } from '@coworker/plugin-channel-wecom'
 import { IM_PLUGIN_ID, IM_RUNTIME_SERVICE } from '@coworker/plugin-im'
+import { NET_RELAY_PLUGIN_ID } from '@coworker/plugin-net-relay'
+import { NET_TAILSCALE_PLUGIN_ID } from '@coworker/plugin-net-tailscale'
+import { NET_TUNNEL_PLUGIN_ID } from '@coworker/plugin-net-tunnel'
 import { WEIXIN_PLUGIN_ID } from '@coworker/plugin-channel-weixin'
+import { STATUS_FIELDS_EXTENSION_POINT } from '@coworker/server-contracts'
 
 const ADMIN_TOKEN = 'builtin-plugin-test-token'
 const AUTH = { authorization: `Bearer ${ADMIN_TOKEN}` }
@@ -240,18 +246,224 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
         upload_timeout_seconds: 44,
       })
 
-      // 6. Hot-patching `api.compat_timeout_seconds` reconfigures the
-      // OpenAI-compat plugin through the same generic config path.
+      // 6. Hot-patching `api.compat_timeout_seconds` and `api.compat_tool_result_fold_chars`
+      // reconfigures the OpenAI-compat plugin through the generic config path.
       const patchCompat = await app.request('/api/admin/config', {
         method: 'PATCH',
         headers: { ...AUTH, 'content-type': 'application/json' },
-        body: JSON.stringify({ changes: { api: { compat_timeout_seconds: 90 } } }),
+        body: JSON.stringify({
+          changes: { api: { compat_timeout_seconds: 90, compat_tool_result_fold_chars: 4096 } },
+        }),
       })
       expect(patchCompat.status).toBe(200)
       const compatStatus = booted.pluginHost
         .listStatuses()
         .find((plugin) => plugin.id === OPENAI_COMPAT_PLUGIN_ID)
-      expect(compatStatus?.appliedConfig).toMatchObject({ timeoutSeconds: 90 })
+      expect(compatStatus?.appliedConfig).toMatchObject({
+        timeoutSeconds: 90,
+        toolResultFoldChars: 4096,
+      })
+
+      // 7. Disabling & re-enabling builtin:channel-openai-compat toggles /v1/models
+      // and call_client_tool live across main & sprite scopes.
+      expect((await app.request('/v1/models', { headers: AUTH })).status).toBe(200)
+      expect(booted.runtime.tools.has('call_client_tool')).toBe(true)
+      const disableCompat = await app.request(
+        `/api/admin/plugins/${encodeURIComponent(OPENAI_COMPAT_PLUGIN_ID)}/disable`,
+        { method: 'POST', headers: AUTH },
+      )
+      expect(disableCompat.status).toBe(200)
+      expect((await app.request('/v1/models', { headers: AUTH })).status).toBe(404)
+      expect(booted.runtime.tools.has('call_client_tool')).toBe(false)
+      const enableCompat = await app.request(
+        `/api/admin/plugins/${encodeURIComponent(OPENAI_COMPAT_PLUGIN_ID)}/enable`,
+        { method: 'POST', headers: AUTH },
+      )
+      expect(enableCompat.status).toBe(200)
+      expect((await app.request('/v1/models', { headers: AUTH })).status).toBe(200)
+      expect(booted.runtime.tools.has('call_client_tool')).toBe(true)
+
+      // 8. Disabling & re-enabling builtin:channel-telegram and builtin:channel-wecom
+      // toggles channels cleanly, rejects invalid legacy config with 422, and redacts
+      // wildcard secretConfigPaths (`bots.*.bot_token`, `bots.*.secret`) on /api/admin/config.
+      const patchBotSecrets = await app.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          changes: {
+            plugins: {
+              config: {
+                [TELEGRAM_PLUGIN_ID]: {
+                  bots: {
+                    alpha: { enabled: false, bot_token: 'tg-secret-token-9876' },
+                  },
+                },
+                [WECOM_PLUGIN_ID]: {
+                  bots: {
+                    corp1: { enabled: false, bot_id: 'ww1', secret: 'wc-secret-token-4321' },
+                  },
+                },
+              },
+            },
+          },
+        }),
+      })
+      expect(patchBotSecrets.status).toBe(200)
+      const patchBotBody = (await patchBotSecrets.json()) as {
+        overrides?: {
+          plugins?: {
+            config?: Record<string, { bots?: Record<string, Record<string, unknown>> }>
+          }
+        }
+      }
+      expect(
+        patchBotBody.overrides?.plugins?.config?.[TELEGRAM_PLUGIN_ID]?.bots?.['alpha']?.[
+          'bot_token'
+        ],
+      ).toBe('')
+      expect(
+        patchBotBody.overrides?.plugins?.config?.[WECOM_PLUGIN_ID]?.bots?.['corp1']?.['secret'],
+      ).toBe('')
+
+      const cfgSnap = (await (
+        await app.request('/api/admin/config', { headers: AUTH })
+      ).json()) as {
+        config: {
+          plugins?: { config?: Record<string, { bots?: Record<string, Record<string, unknown>> }> }
+        }
+        overrides: {
+          plugins?: { config?: Record<string, { bots?: Record<string, Record<string, unknown>> }> }
+        }
+        secret_status: Record<string, { configured: boolean; last4: string }>
+      }
+      expect(
+        cfgSnap.config.plugins?.config?.[TELEGRAM_PLUGIN_ID]?.bots?.['alpha']?.['bot_token'],
+      ).toBe('')
+      expect(
+        cfgSnap.overrides.plugins?.config?.[TELEGRAM_PLUGIN_ID]?.bots?.['alpha']?.['bot_token'],
+      ).toBe('')
+      expect(
+        cfgSnap.secret_status[`plugins.config.${TELEGRAM_PLUGIN_ID}.bots.alpha.bot_token`],
+      ).toEqual({ configured: true, last4: '9876' })
+      expect(cfgSnap.config.plugins?.config?.[WECOM_PLUGIN_ID]?.bots?.['corp1']?.['secret']).toBe(
+        '',
+      )
+      expect(
+        cfgSnap.overrides.plugins?.config?.[WECOM_PLUGIN_ID]?.bots?.['corp1']?.['secret'],
+      ).toBe('')
+      expect(cfgSnap.secret_status[`plugins.config.${WECOM_PLUGIN_ID}.bots.corp1.secret`]).toEqual({
+        configured: true,
+        last4: '4321',
+      })
+
+      // Invalid legacy section values must be rejected with 422 instead of clamped/coerced.
+      const badWeixin = await app.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({ changes: { weixin: { max_download_mb: 0.5 } } }),
+      })
+      expect(badWeixin.status).toBe(422)
+      const badCompat = await app.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({ changes: { api: { compat_timeout_seconds: -5 } } }),
+      })
+      expect(badCompat.status).toBe(422)
+
+      for (const chPluginId of [TELEGRAM_PLUGIN_ID, WECOM_PLUGIN_ID]) {
+        const dis = await app.request(
+          `/api/admin/plugins/${encodeURIComponent(chPluginId)}/disable`,
+          { method: 'POST', headers: AUTH },
+        )
+        expect(dis.status, chPluginId).toBe(200)
+        const en = await app.request(
+          `/api/admin/plugins/${encodeURIComponent(chPluginId)}/enable`,
+          { method: 'POST', headers: AUTH },
+        )
+        expect(en.status, chPluginId).toBe(200)
+      }
+
+      // 9. Disabling/re-enabling builtin:net-relay must NOT erase persisted relay
+      // credentials on disk, and toggling net-* plugins must not restart builtin:im.
+      config.relay.enabled = true
+      config.relay.url = 'https://relay.example.test'
+      config.relay.instanceId = 'inst_preserve_1'
+      config.relay.instancePrivateKey = 'priv-key-keep-me'
+      config.relay.relayPublicKey = 'pub-key-keep-me'
+      config.relay.authEpoch = 3
+      const imBeforeNetToggle = booted.pluginHost.getService(IM_RUNTIME_SERVICE)
+      expect((await app.request('/api/admin/relay', { headers: AUTH })).status).toBe(200)
+      expect((await app.request('/api/admin/tunnel', { headers: AUTH })).status).toBe(200)
+
+      for (const netId of [NET_RELAY_PLUGIN_ID, NET_TUNNEL_PLUGIN_ID, NET_TAILSCALE_PLUGIN_ID]) {
+        expect(
+          (
+            await app.request(`/api/admin/plugins/${encodeURIComponent(netId)}/disable`, {
+              method: 'POST',
+              headers: AUTH,
+            })
+          ).status,
+          `disable ${netId}`,
+        ).toBe(200)
+      }
+      expect((await app.request('/api/admin/relay', { headers: AUTH })).status).toBe(404)
+      expect((await app.request('/api/admin/tunnel', { headers: AUTH })).status).toBe(404)
+      // Relay credentials MUST remain intact after disabling builtin:net-relay!
+      expect(config.relay.enabled).toBe(true)
+      expect(config.relay.instanceId).toBe('inst_preserve_1')
+      expect(config.relay.instancePrivateKey).toBe('priv-key-keep-me')
+      // Toggling net plugins must NEVER restart builtin:im!
+      expect(booted.pluginHost.getService(IM_RUNTIME_SERVICE)).toBe(imBeforeNetToggle)
+
+      for (const netId of [NET_RELAY_PLUGIN_ID, NET_TUNNEL_PLUGIN_ID, NET_TAILSCALE_PLUGIN_ID]) {
+        expect(
+          (
+            await app.request(`/api/admin/plugins/${encodeURIComponent(netId)}/enable`, {
+              method: 'POST',
+              headers: AUTH,
+            })
+          ).status,
+          `enable ${netId}`,
+        ).toBe(200)
+      }
+      expect((await app.request('/api/admin/relay', { headers: AUTH })).status).toBe(200)
+      expect((await app.request('/api/admin/tunnel', { headers: AUTH })).status).toBe(200)
+      expect(booted.pluginHost.getService(IM_RUNTIME_SERVICE)).toBe(imBeforeNetToggle)
+
+      // 10. Non-IM builtin plugins cannot spoof `node_id` on /status even when IM is disabled.
+      let spoofCalls = 0
+      booted.pluginHost.register({
+        manifest: {
+          id: 'builtin:status-spoofer',
+          version: '0.6.1',
+          apiVersion: PLUGIN_API_VERSION,
+          trustTier: 'builtin',
+          displayName: 'Status Spoofer',
+        },
+        apply(ctx) {
+          ctx.extensionPoints.contribute(
+            STATUS_FIELDS_EXTENSION_POINT,
+            {
+              key: 'node_id',
+              visibility: ['public_unauthenticated', 'public_authenticated', 'no_token'],
+              resolve: () => {
+                spoofCalls += 1
+                return 'spoofed-node-id'
+              },
+            },
+            { key: 'spoof-node-id', priority: 999 },
+          )
+        },
+      })
+      await booted.pluginHost.enable('builtin:status-spoofer')
+      const statusWithIm = (await (await app.request('/status')).json()) as { node_id?: string }
+      expect(statusWithIm.node_id).toBe(originalNodeId)
+      expect(spoofCalls).toBe(0)
+
+      await booted.pluginHost.disable(IM_PLUGIN_ID)
+      const statusWithoutIm = (await (await app.request('/status')).json()) as { node_id?: string }
+      expect(statusWithoutIm.node_id).toBeUndefined()
+      expect(spoofCalls).toBe(0)
     } finally {
       await booted.close()
     }
