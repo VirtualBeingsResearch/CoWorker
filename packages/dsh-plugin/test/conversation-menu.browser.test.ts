@@ -119,7 +119,8 @@ it.skipIf(!ready)(
       const outside = page.getByRole('button', { name: 'Restrict invites' })
       const menu = page.getByRole('menu', { name: 'Options for Projects' })
       const edit = menu.getByRole('menuitem', { name: 'Edit local name' })
-      const active = () => page.locator(':focus').innerText()
+      const active = () =>
+        page.evaluate(() => (document.activeElement as HTMLElement | null)?.innerText?.trim() ?? '')
       const following = page.locator('[data-following]')
       const followingY = (await following.boundingBox())!.y
 
@@ -154,17 +155,17 @@ it.skipIf(!ready)(
       expect(
         await form.evaluate((node: Element) => node.closest('[data-test-portal]') !== null),
       ).toBe(true)
-      await expect
-        .poll(() => input.evaluate((node: Element) => node === document.activeElement))
-        .toBe(true)
+      await poll(() => input.evaluate((node: Element) => node === document.activeElement)).toBe(
+        true,
+      )
       expect(await trigger.getAttribute('aria-controls')).toBe(await form.getAttribute('id'))
       expect(await trigger.getAttribute('aria-haspopup')).toBe(null)
       await page.keyboard.press('Escape')
       await poll(active).toBe('Edit local name')
       await page.keyboard.press('Escape')
-      await expect
-        .poll(() => trigger.evaluate((node: Element) => node === document.activeElement))
-        .toBe(true)
+      await poll(() => trigger.evaluate((node: Element) => node === document.activeElement)).toBe(
+        true,
+      )
       await menu.waitFor({ state: 'hidden' })
 
       await row.focus()
@@ -193,36 +194,34 @@ it.skipIf(!ready)(
       expect(await menu.getByRole('menuitem', { name: 'Invite' }).count()).toBe(0)
       const manage = menu.getByRole('menuitem', { name: 'Manage room' })
       await page.setViewportSize({ width: 390, height: 480 })
-      await expect
-        .poll(() =>
-          manage.evaluate((node: Element) => {
-            const rect = node.getBoundingClientRect()
-            const hit = node.ownerDocument.elementFromPoint(
-              rect.left + rect.width / 2,
-              rect.top + rect.height / 2,
-            )
-            return Boolean(hit && (hit === node || node.contains(hit)))
-          }),
-        )
-        .toBe(true)
+      await poll(() =>
+        manage.evaluate((node: Element) => {
+          const rect = node.getBoundingClientRect()
+          const hit = node.ownerDocument.elementFromPoint(
+            rect.left + rect.width / 2,
+            rect.top + rect.height / 2,
+          )
+          return Boolean(hit && (hit === node || node.contains(hit)))
+        }),
+      ).toBe(true)
       await page.setViewportSize({ width: 390, height: 640 })
       await manage.click()
       await menu.waitFor({ state: 'hidden' })
       expect(await page.getByRole('status').textContent()).toBe('manage')
       await trigger.click()
       await menu.getByRole('menuitem', { name: 'Pin chat' }).click()
-      await expect
-        .poll(() => trigger.evaluate((node: Element) => node === document.activeElement))
-        .toBe(true)
+      await poll(() => trigger.evaluate((node: Element) => node === document.activeElement)).toBe(
+        true,
+      )
       await trigger.click()
       expect(await menu.getByRole('menuitem', { name: 'Unpin chat' }).isVisible()).toBe(true)
       await edit.click()
       await input.fill(' Filtered ')
       await input.press('Enter')
       await poll(() => page.getByRole('status').textContent()).toBe('Filtered')
-      await expect
-        .poll(() => search.evaluate((node: Element) => node === document.activeElement))
-        .toBe(true)
+      await poll(() => search.evaluate((node: Element) => node === document.activeElement)).toBe(
+        true,
+      )
     } finally {
       await browser.close()
     }
@@ -333,7 +332,8 @@ it.skipIf(!ready)(
         name: en['conversations.deleteAction'],
         exact: true,
       })
-      const active = () => page.locator(':focus').innerText()
+      const active = () =>
+        page.evaluate(() => (document.activeElement as HTMLElement | null)?.innerText?.trim() ?? '')
 
       await trigger.click()
       await menu.getByRole('menuitem', { name: en['conversations.delete'] }).click()
@@ -347,9 +347,9 @@ it.skipIf(!ready)(
       await poll(active).toBe(en['conversations.delete']!)
       await page.keyboard.press('Escape')
       await menu.waitFor({ state: 'hidden' })
-      await expect
-        .poll(() => trigger.evaluate((node: Element) => node === document.activeElement))
-        .toBe(true)
+      await poll(() => trigger.evaluate((node: Element) => node === document.activeElement)).toBe(
+        true,
+      )
 
       await page.getByRole('button', { name: 'Fail next delete' }).click()
       await trigger.click()
@@ -365,9 +365,9 @@ it.skipIf(!ready)(
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
       await poll(active).toBe(en['conversations.delete']!)
       await page.keyboard.press('Escape')
-      await expect
-        .poll(() => trigger.evaluate((node: Element) => node === document.activeElement))
-        .toBe(true)
+      await poll(() => trigger.evaluate((node: Element) => node === document.activeElement)).toBe(
+        true,
+      )
 
       await page.getByRole('button', { name: 'Succeed next delete' }).click()
       await trigger.click()
@@ -375,9 +375,9 @@ it.skipIf(!ready)(
       await confirm.click()
       await poll(() => confirm.isDisabled()).toBe(true)
       await poll(() => page.getByRole('status').textContent()).toBe('Deleted')
-      await expect
-        .poll(() => search.evaluate((node: Element) => node === document.activeElement))
-        .toBe(true)
+      await poll(() => search.evaluate((node: Element) => node === document.activeElement)).toBe(
+        true,
+      )
       expect(await page.getByRole('button', { name: 'Options for Lin' }).count()).toBe(0)
       expect(await page.locator('[data-calls]').textContent()).toBe('2')
     } finally {

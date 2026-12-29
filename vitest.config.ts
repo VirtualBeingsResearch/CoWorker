@@ -25,6 +25,12 @@ export default defineConfig({
     exclude: ['packages/conformance/**'],
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    expect: {
+      poll: {
+        // Vitest's 1s default expires under heavy parallel CI load (e.g. Chromium tests).
+        timeout: 8_000,
+      },
+    },
     env: {
       COWORKER_IGNORE_DOTENV: '1',
       // Runtime logs would otherwise fill the test output; raise it to see them.

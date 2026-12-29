@@ -75,10 +75,12 @@ export function ConversationRowControls({
   const heldPointer = useRef<number | undefined>(undefined)
   const [alias, setAlias] = useState<string>()
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [deleteFailed, setDeleteFailed] = useState(false)
+  const [deleteFailureCount, setDeleteFailureCount] = useState(0)
   const [deleting, setDeleting] = useState(false)
   const focusActions = useRef<'first' | 'last' | false>('first')
+  const returnMenuFocus = useRef<'alias' | 'delete' | null>(null)
   const editingAlias = alias !== undefined
+  const deleteFailed = deleteFailureCount > 0
   const dialogOpen = editingAlias || confirmDelete
   const portal = usePortalContainer(trigger.current)
 
@@ -127,6 +129,20 @@ export function ConversationRowControls({
   useEffect(() => {
     if (open && confirmDelete) deleteCancel.current?.focus()
   }, [open, confirmDelete])
+  // Focus after React commits `disabled={false}` on retryable delete failures;
+  // a `requestAnimationFrame` callback can fire before commit and be ignored.
+  useEffect(() => {
+    if (open && confirmDelete && !deleting && deleteFailureCount > 0) {
+      deleteConfirm.current?.focus()
+    }
+  }, [open, confirmDelete, deleting, deleteFailureCount])
+  useEffect(() => {
+    if (!open || dialogOpen || !returnMenuFocus.current) return
+    const target = returnMenuFocus.current
+    returnMenuFocus.current = null
+    if (target === 'alias') aliasAction.current?.focus()
+    else deleteAction.current?.focus()
+  }, [open, dialogOpen])
 
   function startPress(event: PointerEvent<HTMLDivElement>) {
     cancelPress()
@@ -152,54 +168,56 @@ export function ConversationRowControls({
 
   function show(focus: 'first' | 'last' | false = 'first') {
     focusActions.current = focus
+    returnMenuFocus.current = null
     setAlias(undefined)
     setConfirmDelete(false)
-    setDeleteFailed(false)
+    setDeleteFailureCount(0)
     toggle(true)
     if (open && focus) menu.current?.focus(focus)
   }
 
   function cancelAlias() {
     focusActions.current = false
+    returnMenuFocus.current = 'alias'
     setAlias(undefined)
-    requestAnimationFrame(() => aliasAction.current?.focus())
   }
 
   function startDelete() {
-    setDeleteFailed(false)
+    returnMenuFocus.current = null
+    setDeleteFailureCount(0)
     setConfirmDelete(true)
   }
 
   function cancelDelete() {
     if (deletePending.current) return
     focusActions.current = false
+    returnMenuFocus.current = 'delete'
     setConfirmDelete(false)
-    setDeleteFailed(false)
-    requestAnimationFrame(() => deleteAction.current?.focus())
+    setDeleteFailureCount(0)
   }
 
   async function removeChat() {
     if (deletePending.current) return
     deletePending.current = true
     setDeleting(true)
-    setDeleteFailed(false)
+    setDeleteFailureCount(0)
     const removed = await actions.remove(row).catch(() => false)
     deletePending.current = false
     if (removed) {
       setDeleting(false)
       setConfirmDelete(false)
-      setDeleteFailed(false)
+      setDeleteFailureCount(0)
       close(true)
     } else {
       setDeleting(false)
-      setDeleteFailed(true)
-      requestAnimationFrame(() => deleteConfirm.current?.focus())
+      setDeleteFailureCount((count) => count + 1)
     }
   }
 
   function close(focus = false) {
+    returnMenuFocus.current = null
     setConfirmDelete(false)
-    setDeleteFailed(false)
+    setDeleteFailureCount(0)
     toggle(false)
     if (focus) {
       // Reordering or renaming can move the button or remove the current search match.
