@@ -156,6 +156,29 @@ export function validateWebUiContribution(item: WebUiContribution): {
     if (typeof bundle.webApiVersion !== 'number' || !Number.isInteger(bundle.webApiVersion)) {
       return { ok: false, reason: 'clientBundle webApiVersion must be an integer' }
     }
+    if (bundle.cssFiles !== undefined) {
+      if (!Array.isArray(bundle.cssFiles)) {
+        return { ok: false, reason: 'clientBundle cssFiles must be an array' }
+      }
+      for (const cssRel of bundle.cssFiles) {
+        if (typeof cssRel !== 'string' || !cssRel.trim()) {
+          return { ok: false, reason: 'clientBundle cssFiles entries must be non-empty strings' }
+        }
+        const normalized = cssRel.replace(/\\/g, '/')
+        if (
+          normalized.startsWith('/') ||
+          normalized.includes('\0') ||
+          cssRel.includes('\\') ||
+          normalized.split('/').some((seg) => !seg || seg === '.' || seg === '..') ||
+          !normalized.toLowerCase().endsWith('.css')
+        ) {
+          return {
+            ok: false,
+            reason: `clientBundle cssFiles entry "${cssRel}" must be a safe relative .css path`,
+          }
+        }
+      }
+    }
   }
   if (item.standalonePage) {
     const page = item.standalonePage
@@ -270,6 +293,31 @@ export function buildReleaseInfoFromEntry(entryPath?: string): WebReleaseInfo {
     }
   }
   return { version, commit: null, hash: `source-${version}` }
+}
+
+function hasUnsafePathSyntax(rawRelativePath: string): boolean {
+  if (rawRelativePath.includes('\0') || rawRelativePath.includes('\\')) return true
+  const stripped = rawRelativePath.replace(/^\/+/, '')
+  if (!stripped) return false
+  for (const segment of stripped.split('/')) {
+    if (!segment) continue
+    let decoded: string
+    try {
+      decoded = decodeURIComponent(segment)
+    } catch {
+      return true
+    }
+    if (
+      decoded === '.' ||
+      decoded === '..' ||
+      decoded.includes('/') ||
+      decoded.includes('\\') ||
+      decoded.includes('\0')
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 export interface WebUiRegistryOptions {
@@ -633,6 +681,10 @@ export class WebUiRegistry {
     const stripped = rawRelativePath.replace(/^\/+/, '')
 
     if (stripped) {
+      // Reject traversal or malformed encodings explicitly instead of falling back to index.html.
+      if (hasUnsafePathSyntax(stripped)) {
+        return new Response('Not Found', { status: 404 })
+      }
       const target = resolveSafeAssetPath(rootDir, stripped)
       if (target) {
         const ext = path.extname(target).toLowerCase()

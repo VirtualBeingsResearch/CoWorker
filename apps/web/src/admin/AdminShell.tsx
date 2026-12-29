@@ -163,8 +163,15 @@ export function AdminShell({
   const pluginCommandEntries = useHostSlotEntries(ADMIN_COMMAND_EP)
   const translatePlugin = useCallback(
     (namespace: string, key: string) =>
-      webPluginHost ? webPluginHost.provider.translate(namespace, key) : key,
-    [webPluginHost],
+      webPluginHost
+        ? webPluginHost.provider.translate(
+            namespace,
+            key,
+            undefined,
+            language === 'zh' ? 'zh-CN' : 'en',
+          )
+        : key,
+    [webPluginHost, language],
   )
   const sortedPluginNav = useMemo(
     () => [...pluginNavEntries].sort((a, b) => a.contribution.order - b.contribution.order),

@@ -554,6 +554,30 @@ export default canaryPlugin
         'expected plugin style/link tag in <head>',
       )
 
+      // Verify switching language updates plugin nav label and route title immediately (no stale frame).
+      await adminPage.locator('.admin-language-toggle [data-cw-select-trigger="true"]').click()
+      await adminPage.getByRole('option', { name: 'English' }).click()
+      await adminPage.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-cw-plugin-nav="local:canary-fullstack:home"]')
+            ?.textContent?.trim() === 'Canary Plugin' &&
+          document.querySelector('[data-canary-title="true"]')?.textContent?.trim() ===
+            'Canary Workbench',
+        null,
+        { timeout: 5000 },
+      )
+      await adminPage.locator('.admin-language-toggle [data-cw-select-trigger="true"]').click()
+      await adminPage.getByRole('option', { name: /^(?:Chinese|中文|简体中文)$/ }).click()
+      await adminPage.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-cw-plugin-nav="local:canary-fullstack:home"]')
+            ?.textContent?.trim() === '金丝雀插件',
+        null,
+        { timeout: 5000 },
+      )
+
       // Prove React singleton identity: bare `import('react')` matches Import Map module.
       const singletonOk = await adminPage.evaluate(async () => {
         const map = JSON.parse(document.querySelector('script[type="importmap"]').textContent)

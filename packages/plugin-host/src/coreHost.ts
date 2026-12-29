@@ -289,6 +289,8 @@ function createSerialCleanupStack(
       return async () => {
         if (entry.done) return
         entry.done = true
+        const idx = entries.indexOf(entry)
+        if (idx >= 0) entries.splice(idx, 1)
         await fn()
       }
     },
@@ -874,6 +876,7 @@ export class CoworkerPluginHost {
 
         // If an enabled plugin is currently failed/unmounted, attempt recovery immediately
         // using the newly validated config under the unified startupTimeoutMs guard.
+        const before = this.captureStates()
         if (record.fiber && !record.fiber.isDisposed) {
           await this.disposeFiberBounded(record)
         }
@@ -881,6 +884,7 @@ export class CoworkerPluginHost {
         const outcome = await this.settleStart(record, fiber)
         if (outcome.timedOut || outcome.state === FIBER_STATE.FAILED) {
           record.desiredConfigFailed = true
+          this.notifyGraphChanges(before, pluginId)
           return {
             accepted: true,
             applied: false,
@@ -891,6 +895,7 @@ export class CoworkerPluginHost {
           }
         }
         await this.awaitConvergence()
+        this.notifyGraphChanges(before, pluginId)
         return {
           accepted: true,
           applied: true,

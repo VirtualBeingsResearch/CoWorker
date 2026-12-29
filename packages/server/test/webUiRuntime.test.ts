@@ -296,7 +296,7 @@ describe('Web UI manifest, capability assets, standalone pages, and admin SSE', 
       },
     }
 
-    const { app } = await setupServer([standalonePlugin])
+    const { app, webUiRegistry } = await setupServer([standalonePlugin])
     const pageRes = await app.request('/p/demo-app')
     expect(pageRes.status).toBe(200)
     expect(pageRes.headers.get('content-type')).toContain('text/html')
@@ -309,6 +309,61 @@ describe('Web UI manifest, capability assets, standalone pages, and admin SSE', 
     expect(assetRes.status).toBe(200)
     expect(assetRes.headers.get('content-type')).toContain('application/javascript')
     expect((await app.request('/p/demo-app/missing.js')).status).toBe(404)
+    expect((await app.request('/p/demo-app/%2e%2e/package.json')).status).toBe(404)
+    // Bypass WHATWG URL normalization (which collapses `sub/%2e%2e/` before routing)
+    // to confirm the registry rejects both raw and percent-encoded `..` segments directly.
+    expect(
+      webUiRegistry.serveStandalonePage('demo-app', 'sub/../secret', 'anonymous')?.status,
+    ).toBe(404)
+    expect(
+      webUiRegistry.serveStandalonePage('demo-app', 'sub/%2e%2e/secret', 'anonymous')?.status,
+    ).toBe(404)
+  })
+
+  it('rejects unsafe cssFiles entries in server:web.ui and handles pre-aborted SSE requests', async () => {
+    const dir = makeTempDir('cw-webui-bad-css-')
+    const assetsDir = path.join(dir, 'dist/web')
+    mkdirSync(assetsDir, { recursive: true })
+    writeFileSync(path.join(assetsDir, 'index.js'), 'export default {}')
+
+    const { validateWebUiContribution } = await import('../src/plugins/index.js')
+    for (const badCss of ['../escape.css', '/abs.css', 'a\\b.css', 'page.html', '']) {
+      const check = validateWebUiContribution({
+        id: 'bad',
+        surface: 'admin',
+        clientBundle: {
+          entryFile: path.join(assetsDir, 'index.js'),
+          assetsDir,
+          cssFiles: [badCss],
+          webApiVersion: SERVER_WEB_API_VERSION,
+        },
+      })
+      expect(check.ok, `expected "${badCss}" to be rejected`).toBe(false)
+    }
+
+    const okCheck = validateWebUiContribution({
+      id: 'good',
+      surface: 'admin',
+      clientBundle: {
+        entryFile: path.join(assetsDir, 'index.js'),
+        assetsDir,
+        cssFiles: ['index.css', 'chunks/panel.css'],
+        webApiVersion: SERVER_WEB_API_VERSION,
+      },
+    })
+    expect(okCheck.ok).toBe(true)
+
+    const { app, webUiRegistry } = await setupServer([])
+    const aborted = new AbortController()
+    aborted.abort()
+    const sseRes = await app.request('/api/admin/events', {
+      headers: AUTH_ADMIN,
+      signal: aborted.signal,
+    })
+    expect(sseRes.status).toBe(200)
+    await sseRes.body?.cancel()
+    // Pre-aborted SSE must not leave dangling subscribers emitting errors.
+    expect(() => webUiRegistry.emitConfigPatched(['agent'])).not.toThrow()
   })
 
   it('streams hello, plugin.graph_changed, and config.patched over Bearer-authenticated /api/admin/events', async () => {

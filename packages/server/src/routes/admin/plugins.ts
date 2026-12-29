@@ -152,6 +152,10 @@ export function registerPluginRoutes(app: Hono, ctx: AdminContext): void {
           }
         }
         cleanup = dispose
+        if (c.req.raw.signal.aborted) {
+          dispose()
+          return
+        }
         c.req.raw.signal.addEventListener('abort', onAbort, { once: true })
         writeEvent({ type: 'hello', release: webUiRegistry?.release ?? releaseInfo })
       },

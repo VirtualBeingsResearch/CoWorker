@@ -92,6 +92,7 @@ export interface WebProviderController {
     namespace: string,
     key: string,
     values?: Readonly<Record<string, string | number>>,
+    overrideLanguage?: WebLanguage,
   ): string
   setLocation(href: string): void
   setSession(session: WebSessionSnapshot): void
@@ -408,8 +409,9 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
       language = next
       for (const listener of [...langListeners]) listener()
     },
-    translate(namespace, key, values) {
-      const dict = dicts.get(namespace)?.[language]
+    translate(namespace, key, values, overrideLanguage) {
+      const targetLang = overrideLanguage ?? language
+      const dict = dicts.get(namespace)?.[targetLang]
       const template = dict && Object.prototype.hasOwnProperty.call(dict, key) ? dict[key]! : key
       return interpolate(template, values)
     },

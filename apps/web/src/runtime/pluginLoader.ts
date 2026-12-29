@@ -138,9 +138,11 @@ export class WebPluginLoader {
   }
 
   async reloadPlugin(pluginId: string): Promise<void> {
-    if (this.disposed) return
-    const entry = this.handle.getSnapshot().manifestPlugins.find((p) => p.id === pluginId)
-    if (!entry || !entry.entryUrl || entry.incompatible) {
+    if (this.disposed || this.handle.getSnapshot().releaseMismatch) return
+    const entry = this.handle
+      .getSnapshot()
+      .manifestPlugins.find((p) => p.id === pluginId && Boolean(p.entryUrl) && !p.incompatible)
+    if (!entry) {
       await this.refresh()
       return
     }
@@ -197,8 +199,11 @@ export class WebPluginLoader {
     }
 
     const activeIds = new Set<string>()
+    const bundlePluginsThisPass = new Set<string>()
+    const incompatiblePluginsThisPass = new Set<string>()
     for (const entry of manifest.plugins) {
       if (entry.incompatible) {
+        incompatiblePluginsThisPass.add(entry.id)
         this.runtimeById.set(entry.id, {
           id: entry.id,
           rev: entry.rev,
@@ -211,17 +216,27 @@ export class WebPluginLoader {
         continue
       }
       if (!entry.entryUrl) {
-        // Tier 1 / Tier 3-only contribution (no embedded ESM bundle).
-        this.runtimeById.set(entry.id, {
-          id: entry.id,
-          rev: entry.rev,
-          phase: 'active',
-          entryUrl: null,
-          cssUrls: [],
-          manifest: entry,
-        })
+        // Tier 1 / Tier 3-only contribution: never overwrite a real clientBundle's
+        // runtime record (active / load_failed / incompatible) for the same plugin ID.
+        if (
+          !bundlePluginsThisPass.has(entry.id) &&
+          !incompatiblePluginsThisPass.has(entry.id) &&
+          !this.mounted.has(entry.id)
+        ) {
+          this.runtimeById.set(entry.id, {
+            id: entry.id,
+            rev: entry.rev,
+            phase: 'active',
+            entryUrl: null,
+            cssUrls: [],
+            manifest: entry,
+          })
+        }
         continue
       }
+      // Keep the deterministic first clientBundle contribution per (pluginId, surface).
+      if (bundlePluginsThisPass.has(entry.id)) continue
+      bundlePluginsThisPass.add(entry.id)
       activeIds.add(entry.id)
       const current = this.mounted.get(entry.id)
       if (!current || current.rev !== entry.rev || current.entryUrl !== entry.entryUrl) {
@@ -229,7 +244,8 @@ export class WebPluginLoader {
       }
     }
 
-    // Disable plugins that disappeared or became incompatible.
+    // Also drop stale metadata-only status if a plugin was previously metadata-only
+    // and now only has a different surface or failed entry; and unmount removed bundles.
     for (const pluginId of [...this.mounted.keys()]) {
       if (!activeIds.has(pluginId)) {
         await this.unmountPlugin(pluginId)

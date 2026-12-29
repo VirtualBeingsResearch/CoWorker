@@ -209,7 +209,11 @@ export function transformCssModule(
       if (!/^(?:animation|animation-name)$/i.test(decl.prop)) return
       let value = decl.value
       for (const [raw, scoped] of keyframesMap) {
-        value = value.replace(new RegExp(`(?<![a-zA-Z0-9_-])${raw}(?![a-zA-Z0-9_-])`, 'g'), scoped)
+        const escaped = raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        value = value.replace(
+          new RegExp(`(?<![a-zA-Z0-9_-])${escaped}(?![a-zA-Z0-9_-])`, 'g'),
+          scoped,
+        )
       }
       decl.value = value
     })
