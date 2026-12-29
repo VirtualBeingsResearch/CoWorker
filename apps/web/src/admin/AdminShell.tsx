@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import { CommandPalette } from '@coworker/ui/patterns'
 import { Button, SearchField } from '@coworker/ui/primitives'
 import {
@@ -24,7 +32,7 @@ import {
   contentLayout,
   pageCrumbs,
   sectionHref,
-  sectionPluginId,
+  sectionPluginIds,
   SETTINGS_GROUPS,
   SETTINGS_ITEMS,
   settingsItemHref,
@@ -145,23 +153,32 @@ export function AdminShell({
     return () => window.removeEventListener('keydown', shortcut)
   }, [])
   const { isPluginActive } = usePluginRuntime()
-  const visiblePrimary = useMemo(
-    () => PRIMARY.filter(([id]) => isPluginActive(sectionPluginId(id))),
+  const isNavActive = useCallback(
+    (pluginId?: string, pluginIds?: readonly string[]): boolean => {
+      if (pluginIds && pluginIds.length > 0) {
+        return pluginIds.some((id) => isPluginActive(id))
+      }
+      return isPluginActive(pluginId)
+    },
     [isPluginActive],
+  )
+  const visiblePrimary = useMemo(
+    () => PRIMARY.filter(([id]) => isNavActive(undefined, sectionPluginIds(id))),
+    [isNavActive],
   )
   const visibleSecondary = useMemo(
-    () => SECONDARY.filter((id) => isPluginActive(sectionPluginId(id))),
-    [isPluginActive],
+    () => SECONDARY.filter((id) => isNavActive(undefined, sectionPluginIds(id))),
+    [isNavActive],
   )
   const visibleSettingsItems = useMemo(
-    () => SETTINGS_ITEMS.filter((item) => isPluginActive(item.pluginId)),
-    [isPluginActive],
+    () => SETTINGS_ITEMS.filter((item) => isNavActive(item.pluginId, item.pluginIds)),
+    [isNavActive],
   )
   const params = new URL(href).searchParams
   const settingsMode = contentLayout(section, params) === 'settings'
   const normalizedQuery = settingsQuery.trim().toLocaleLowerCase()
   const settingsGroups = SETTINGS_GROUPS.map((group) => {
-    const activeItems = group.items.filter((item) => isPluginActive(item.pluginId))
+    const activeItems = group.items.filter((item) => isNavActive(item.pluginId, item.pluginIds))
     return {
       labelKey: group.labelKey,
       items: tr(group.labelKey).toLocaleLowerCase().includes(normalizedQuery)

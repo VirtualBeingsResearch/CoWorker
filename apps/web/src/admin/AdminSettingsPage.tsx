@@ -1126,6 +1126,18 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     )
   }
 
+  const openaiCompatDisabledNotice =
+    group === 'api' &&
+    pluginsManaged &&
+    pluginsLoaded &&
+    !isPluginActive(OPENAI_COMPAT_PLUGIN_ID) ? (
+      <NoticeBanner tone="neutral">
+        {t(
+          '兼容接口插件（OpenAI-Compatible API）已停用：/v1 接口与 call_client_tool 均不可用，可在“插件管理”页重新启用。',
+        )}
+      </NoticeBanner>
+    ) : null
+
   if (settingsCards) {
     return (
       <SettingsPage>
@@ -1135,6 +1147,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
             {t('存在等待重启的修改')}
           </NoticeBanner>
         )}
+        {openaiCompatDisabledNotice}
         {overrideStrip}
         {settingsCards}
         {messageNotice}
@@ -1164,16 +1177,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
           {visibleEntries.map(([key, value]) => renderField(key, value))}
         </div>
       </SettingsCard>
-      {group === 'api' &&
-        pluginsManaged &&
-        pluginsLoaded &&
-        !isPluginActive(OPENAI_COMPAT_PLUGIN_ID) && (
-          <NoticeBanner tone="neutral">
-            {t(
-              '兼容接口插件（OpenAI-Compatible API）已停用：/v1 接口与 call_client_tool 均不可用，可在“插件管理”页重新启用。',
-            )}
-          </NoticeBanner>
-        )}
+      {openaiCompatDisabledNotice}
       {group === 'api' && (
         <ExtraCommunicationTokens
           tokens={

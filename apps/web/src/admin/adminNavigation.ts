@@ -46,6 +46,8 @@ export const NAV: Array<{
   icon: typeof Activity
   /** Optional owning server plugin ID; hidden when that plugin is inactive. */
   pluginId?: string
+  /** Optional list of owning plugin IDs; stays visible while ANY one is active. */
+  pluginIds?: readonly string[]
 }> = [
   {
     id: 'overview',
@@ -138,7 +140,7 @@ export const NAV: Array<{
     description: '安全连接自托管 Relay 或 Cloudflare Tunnel',
     workspace: 'advanced',
     icon: CloudUpload,
-    pluginId: 'builtin:net-relay',
+    pluginIds: ['builtin:net-relay', 'builtin:net-tunnel'],
   },
   {
     id: 'plugins',
@@ -224,6 +226,8 @@ export type SettingsNavItem = {
   breadcrumbGroup?: boolean
   /** Optional owning server plugin ID; hidden when that plugin is inactive. */
   pluginId?: string
+  /** Optional list of owning plugin IDs; stays visible while ANY one is active. */
+  pluginIds?: readonly string[]
 }
 
 export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[] }> = [
@@ -305,7 +309,7 @@ export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[]
         labelKey: 'web.hub.remote_access',
         groupLabelKey: 'web.hub.connections',
         breadcrumbGroup: true,
-        pluginId: 'builtin:net-relay',
+        pluginIds: ['builtin:net-relay', 'builtin:net-tunnel'],
       },
     ],
   },
@@ -410,6 +414,12 @@ export function pageCrumbs(
 
 export function sectionPluginId(section: Section): string | undefined {
   return NAV.find((item) => item.id === section)?.pluginId
+}
+
+export function sectionPluginIds(section: Section): readonly string[] | undefined {
+  const item = NAV.find((entry) => entry.id === section)
+  if (item?.pluginIds && item.pluginIds.length > 0) return item.pluginIds
+  return item?.pluginId ? [item.pluginId] : undefined
 }
 
 export const SECTION_LABEL_KEY: Partial<Record<Section, string>> = {
