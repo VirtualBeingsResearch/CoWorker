@@ -198,23 +198,79 @@ describe('Container image & compose definitions', () => {
 
     // On a volume, pnpm otherwise creates an empty `.pnpm-store` inside the
     // Agent's Git workspace and downloads every package again to fill it.
-    expect(dockerfile).toContain('ENV npm_config_store_dir=/root/.local/share/pnpm/store')
+    const storeEnvIndex = dockerfile.indexOf(
+      'ENV npm_config_store_dir=/root/.local/share/pnpm/store',
+    )
+    const installIndex = dockerfile.indexOf('pnpm install --frozen-lockfile')
+    expect(storeEnvIndex).toBeGreaterThan(-1)
+    expect(installIndex).toBeGreaterThan(storeEnvIndex)
 
     // The Dev Container's remote user installs into a bind-mounted workspace
     // and has to reach the store the image warmed.
     const devcontainer = readFileSync(path.join(ROOT, '.devcontainer', 'Dockerfile'), 'utf8')
     expect(devcontainer).toContain('npm_config_store_dir=/opt/pnpm-store')
-    expect(devcontainer).toContain(
-      'chown -R vscode:vscode /opt/venv /opt/ms-playwright /opt/pnpm-store',
-    )
+    for (const dir of ['/opt/venv', '/opt/ms-playwright', '/opt/pnpm-store']) {
+      expect(devcontainer, `.devcontainer/Dockerfile should chown ${dir} to vscode`).toMatch(
+        new RegExp(`chown -R vscode:vscode[^\\n]*${dir.replaceAll('/', '\\/')}`),
+      )
+    }
   })
 
   it('keeps the uv cache in a BuildKit cache mount', () => {
-    const dockerfile = readFileSync(DOCKERFILE, 'utf8')
+    for (const file of ['Dockerfile', '.devcontainer/Dockerfile']) {
+      const dockerfile = readFileSync(path.join(ROOT, file), 'utf8')
 
-    // One failed wheel download must not discard the whole Python stack.
-    expect(dockerfile).toContain('RUN --mount=type=cache,id=coworker-uv,target=/root/.cache/uv')
-    expect(dockerfile).toContain('UV_LINK_MODE=copy')
+      // One failed wheel download must not discard the whole Python stack.
+      expect(dockerfile, file).toContain(
+        'RUN --mount=type=cache,id=coworker-uv,target=/root/.cache/uv',
+      )
+      expect(dockerfile, file).toContain('UV_LINK_MODE=copy')
+    }
+  })
+
+  it('isolates Python deps, cloudflared, and the embedding model from TS build layers', () => {
+    const dockerfile = readFileSync(DOCKERFILE, 'utf8').replaceAll('\r\n', '\n')
+
+    expect(dockerfile).toContain('FROM python:3.14-bookworm AS cloudflared')
+    expect(dockerfile).toContain('FROM python:3.14-bookworm AS python-deps')
+    expect(dockerfile).toContain('FROM python-deps AS embedder-model')
+    expect(dockerfile).toContain(
+      'COPY --link --from=embedder-model /opt/huggingface /opt/huggingface',
+    )
+
+    const baseStage = dockerfile.slice(
+      dockerfile.indexOf('FROM python:3.14-bookworm AS base'),
+      dockerfile.indexOf('FROM base AS with-embedder'),
+    )
+    const pnpmInstallIndex = baseStage.indexOf('pnpm install --frozen-lockfile')
+    const pnpmBuildIndex = baseStage.indexOf('RUN pnpm run build')
+    expect(pnpmInstallIndex).toBeGreaterThan(-1)
+    expect(pnpmBuildIndex).toBeGreaterThan(pnpmInstallIndex)
+
+    // Editing tsconfig.base.json must not invalidate pnpm install or Chromium.
+    expect(baseStage.slice(0, pnpmInstallIndex)).not.toContain('tsconfig.base.json')
+
+    // Independent binary/Python stages and repository URL/ref metadata attach
+    // after `pnpm run build` so they never bust Node, Chromium, or TS build layers.
+    for (const marker of [
+      'COPY --link --from=cloudflared /usr/local/bin/cloudflared /usr/local/bin/cloudflared',
+      'COPY --link --from=python-deps /usr/local/bin/uv /usr/local/bin/uv',
+      'COPY --link --from=python-deps /opt/venv /opt/venv',
+      'COWORKER_BUNDLED_REPOSITORY_URL=${COWORKER_BUNDLE_REPOSITORY_URL}',
+      'COWORKER_BUNDLED_REPOSITORY_REF=${COWORKER_BUNDLE_REPOSITORY_REF}',
+    ]) {
+      expect(baseStage.indexOf(marker), `${marker} should follow pnpm run build`).toBeGreaterThan(
+        pnpmBuildIndex,
+      )
+    }
+
+    // Playwright's `--with-deps` runs `apt-get update`; clean apt lists in the same layer.
+    for (const file of ['Dockerfile', '.devcontainer/Dockerfile']) {
+      const content = readFileSync(path.join(ROOT, file), 'utf8').replaceAll('\r\n', '\n')
+      expect(content, `${file} should clean apt lists after browser:install`).toMatch(
+        /pnpm run browser:install --with-deps chromium \\\n\s+&& rm -rf \/var\/lib\/apt\/lists\/\*/,
+      )
+    }
   })
 
   it('container-entrypoint.sh uses the TS runtime description and preserves POSIX structure', () => {
