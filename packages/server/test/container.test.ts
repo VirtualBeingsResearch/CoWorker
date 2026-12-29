@@ -120,9 +120,15 @@ describe('Container image & compose definitions', () => {
     }
 
     // The entrypoint fingerprints the whole TS source tree: a container-managed
-    // checkout that only changes `plugins/*` must still trigger one rebuild.
+    // checkout that only changes `plugins/*` must still trigger one rebuild, and
+    // missing optional files must not abort fingerprinting of later paths.
     const entrypoint = readFileSync(ENTRYPOINT, 'utf8').replaceAll('\r\n', '\n')
-    const fingerprint = entrypoint.match(/ts_source_state\(\) \{([\s\S]*?)\n\}/)?.[1] ?? ''
+    const fingerprint = (entrypoint.match(/ts_source_state\(\) \{([\s\S]*?)\n\}/)?.[1] ?? '')
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('#'))
+      .join('\n')
+    expect(fingerprint).toContain('ls-tree HEAD --')
+    expect(fingerprint).not.toContain('rev-parse HEAD:')
     for (const tree of ['packages', 'plugins', 'pnpm-workspace.yaml', 'tsconfig.base.json']) {
       expect(fingerprint, `ts_source_state tracks ${tree}`).toContain(tree)
     }
@@ -429,6 +435,10 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
     git(repo, 'add', '-A')
     git(repo, 'commit', '-m', 'second')
     const second = git(repo, 'rev-parse', 'HEAD')
+    write('plugins/im/src/index.ts', 'v1\n')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-m', 'third')
+    const third = git(repo, 'rev-parse', 'HEAD')
     const bundle = path.join(tmp, 'repository.bundle')
     git(repo, 'bundle', 'create', bundle, '--all')
     const branchFile = path.join(tmp, 'repository.branch')
@@ -525,6 +535,17 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
     const restarted = run()
     expect(restarted.status, restarted.stderr).toBe(0)
     expect(builds()).toBe(1)
+
+    // A revision that only touches `plugins/*` also triggers one rebuild.
+    writeFileSync(revisionFile, third + '\n', 'utf8')
+    const pluginUpgraded = run()
+    expect(pluginUpgraded.status, pluginUpgraded.stderr).toBe(0)
+    expect(git(workspace, 'rev-parse', 'HEAD')).toBe(third)
+    expect(builds()).toBe(2)
+
+    const pluginRestarted = run()
+    expect(pluginRestarted.status, pluginRestarted.stderr).toBe(0)
+    expect(builds()).toBe(2)
   })
 
   it('refuses to start a managed workspace whose TypeScript build fails', () => {
