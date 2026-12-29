@@ -1,0 +1,118 @@
+.page {
+  display: grid;
+  gap: 18px;
+  inline-size: 100%;
+  max-inline-size: 1040px;
+  min-inline-size: 0;
+  margin-inline: auto;
+}
+
+.wide {
+  max-inline-size: 1360px;
+}
+
+.card {
+  border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
+  border-radius: var(--cw-radius-xl);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
+  overflow: hidden;
+}
+
+.cardHead {
+  align-items: flex-start;
+  padding: 18px 24px 16px;
+  border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+.cardHeading {
+  flex: 1 1 320px;
+  gap: 3px;
+}
+
+.cardActions {
+  margin-inline-start: auto;
+}
+
+.cardBody {
+  padding: 18px 24px 20px;
+}
+
+.overrideStrip {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  padding: 14px 18px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-lg);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-muted) 5%, var(--cw-alias-panel));
+}
+
+.overrideHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.overrideTitle {
+  color: var(--cw-alias-text);
+  font-size: var(--cw-text-sm);
+  font-weight: 500;
+}
+
+.overrideAll {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cw-alias-accent);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .overrideAll:hover {
+    text-decoration: underline;
+  }
+}
+
+.overrideChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.overridePending {
+  border-color: color-mix(in srgb, var(--cw-alias-status-warning) 55%, var(--cw-alias-border));
+}
+
+.overrideIcon {
+  flex: none;
+  color: var(--cw-alias-accent);
+}
+
+.overridePending .overrideIcon {
+  color: var(--cw-alias-status-warning);
+}
+
+@media (max-width: 720px) {
+  .cardHead {
+    padding: 14px 16px;
+  }
+
+  .cardBody {
+    padding: 16px;
+  }
+
+  .overrideStrip {
+    padding: 14px 16px;
+  }
+
+  .overrideAll {
+    margin-inline-start: auto;
+  }
+}

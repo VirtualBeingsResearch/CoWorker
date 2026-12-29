@@ -200,6 +200,9 @@ describe('builtin:tool-browser scoped factory', () => {
         if (typeof cleanup === 'function') lifoStack.push(cleanup)
         return () => undefined
       },
+      extensionPoints: {
+        contribute: () => () => undefined,
+      },
       services: {
         optional(_token: unknown) {
           return undefined

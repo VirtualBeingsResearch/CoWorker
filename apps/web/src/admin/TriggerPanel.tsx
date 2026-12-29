@@ -28,6 +28,7 @@ import type {
   TriggerStatusFilter,
 } from '../api/types'
 import { t } from '../i18n/admin'
+import { useChannelMetaMap } from '../runtime/channelMeta'
 import { Tag, DisclosureRow, Button, Input, Textarea, Select } from '@coworker/ui/primitives'
 import { NoticeBanner, CopyButton, useConfirm } from '@coworker/ui/patterns'
 import { noticeTone } from './noticeTone'
@@ -101,8 +102,19 @@ const OUTSIDE_POLICY_OPTIONS = (
   >
 ).map(([value, label]) => ({ value, label }))
 
-function phrase(parts: readonly TriggerPhrase[]): string {
-  return parts.map((part) => t(part.text, part.values)).join(' · ')
+function phrase(
+  parts: readonly TriggerPhrase[],
+  resolveChannel?: (id: string) => string | undefined,
+): string {
+  return parts
+    .map((part) => {
+      if (part.text === '来源 {{source}}' && typeof part.values?.source === 'string') {
+        const label = resolveChannel?.(part.values.source)
+        return t(part.text, { source: label ?? part.values.source })
+      }
+      return t(part.text, part.values)
+    })
+    .join(' · ')
 }
 
 export function TriggerPanel({
@@ -114,6 +126,8 @@ export function TriggerPanel({
   archived?: boolean
   onCount?: (count: number) => void
 }) {
+  const channelMetaMap = useChannelMetaMap()
+  const resolveChannel = (id: string) => channelMetaMap.get(id)?.label
   const { data, error, loading, reload } = useLoad(
     () => api<AlarmsResponse>(withSpriteQuery('/api/admin/alarms?status=all', spriteId)),
     [spriteId],
@@ -680,7 +694,9 @@ export function TriggerPanel({
                     </div>
                     <b className="trigger-title">{record.message}</b>
                   </div>
-                  <p className="trigger-condition">{phrase(triggerConditionParts(record))}</p>
+                  <p className="trigger-condition">
+                    {phrase(triggerConditionParts(record), resolveChannel)}
+                  </p>
                   <div className="trigger-facts">
                     {triggerRuntimeParts(record).map((part) => (
                       <span key={part.text + JSON.stringify(part.values ?? {})}>

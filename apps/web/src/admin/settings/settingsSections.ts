@@ -69,14 +69,13 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
     {
       id: 'loop',
       title: '生命循环与唤醒',
-      description: '决定她空闲时的唤醒节奏、消息时间标记与代码执行的硬性上限。',
+      description: '决定她空闲时的唤醒节奏、消息时间标记与图片尺寸上限。',
       fields: [
         'tick',
         'passive_mode',
         'idle_sleep_seconds',
         'message_time_prefix',
         'image_max_dimension',
-        'code_hard_timeout',
       ],
     },
     {
@@ -153,12 +152,6 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
       title: '监听与访问',
       description: '本机监听地址、公开访问地址与允许访问管理员 API 的浏览器来源。',
       fields: ['host', 'port', 'public_url', 'cors_origins'],
-    },
-    {
-      id: 'compat',
-      title: 'OpenAI 兼容接口',
-      description: '兼容接口的请求超时与工具结果折叠阈值。',
-      fields: ['compat_timeout_seconds', 'compat_tool_result_fold_chars'],
     },
     {
       id: 'tokens',

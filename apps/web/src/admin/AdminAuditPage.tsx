@@ -3,6 +3,7 @@ import { Search, Activity, RefreshCw } from 'lucide-react'
 import { Tag, type SelectEntry, Select, Button, SearchField } from '@coworker/ui/primitives'
 import type { Json } from './settings/types'
 import { t } from '../i18n/admin'
+import { useChannelMetaMap } from '../runtime/channelMeta'
 import { Panel, Loading, Empty, useLoad, api } from './primitives'
 import { HubTabs, usePageChrome } from './pageChrome'
 import { formatDateTime, formatTime, formatDate, localDateKey } from '../lib/dateTime'
@@ -104,7 +105,20 @@ const TRAFFIC_COLUMNS = [
 ] as const
 
 function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string }) {
+  const channelMetaMap = useChannelMetaMap()
   const [query, setQuery] = useState('')
+  const resolveChannelLabel = (id: unknown) => {
+    const raw = String(id || '').trim()
+    if (!raw) return '—'
+    return channelMetaMap.get(raw)?.label ?? raw
+  }
+  const resolveSourceLabel = (id: unknown) => {
+    const raw = String(id || '').trim()
+    if (!raw) return t('未知')
+    const meta = channelMetaMap.get(raw)
+    if (meta) return meta.label
+    return t(TRAFFIC_SOURCES[raw] || raw)
+  }
   const [direction, setDirection] = useState('')
   const [status, setStatus] = useState('')
   const [actorFilter, setActorFilter] = useState('')
@@ -261,7 +275,7 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
                   )}
                   <span>{actorInfo.name}</span>
                 </span>
-                <code>{entry.channel || '—'}</code>
+                <code title={entry.channel || undefined}>{resolveChannelLabel(entry.channel)}</code>
                 <code className="hub-traffic-peer" title={entry.participant_id}>
                   {entry.participant_id || '—'}
                 </code>
@@ -269,7 +283,7 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
                   {t(TRAFFIC_STATUSES[entry.status] || entry.status || '未知')}
                 </Tag>
                 <small className="hub-traffic-source">
-                  {t(TRAFFIC_SOURCES[entry.source] || entry.source || '未知')}
+                  {resolveSourceLabel(entry.source)}
                   {entry.reason ? ` · ${t(TRAFFIC_REASONS[entry.reason] || entry.reason)}` : ''}
                 </small>
               </article>

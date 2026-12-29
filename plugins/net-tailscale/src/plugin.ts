@@ -2,6 +2,7 @@ import { coworkerVersion } from '@coworker/core'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import {
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
+  WEB_UI_EXTENSION_POINT,
   type NetworkEndpointCandidate,
 } from '@coworker/server-contracts'
 import { detectTailscaleHttpsCandidates, type EndpointCandidate } from './tailscale.js'
@@ -83,6 +84,48 @@ export function createNetTailscalePlugin(options: NetTailscalePluginOptions = {}
           },
         },
         { key: NET_TAILSCALE_PLUGIN_ID, priority: 0 },
+      )
+
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'settings',
+          surface: 'admin',
+          declarativeConfig: {
+            binding: { mode: 'plugin_config', pluginId: NET_TAILSCALE_PLUGIN_ID },
+            settingsGroup: 'network',
+            navId: 'net-tailscale',
+            titleKey: 'title',
+            descriptionKey: 'description',
+            order: 30,
+            cards: [
+              {
+                id: 'discovery',
+                titleKey: 'card.discovery.title',
+                descriptionKey: 'card.discovery.description',
+                fields: [],
+              },
+            ],
+          },
+          locales: {
+            'zh-CN': {
+              title: 'Tailscale 端点发现',
+              description: '自动探测本机 Tailscale HTTPS 端点并发布为远程访问候选地址。',
+              'card.discovery.title': '自动探测状态',
+              'card.discovery.description':
+                '每 30 秒执行一次 tailscale status --json；无需额外配置，停用后立即停止探测并清空候选列表。',
+            },
+            en: {
+              title: 'Tailscale Discovery',
+              description:
+                'Automatically probes local Tailscale HTTPS endpoints and publishes remote access candidates.',
+              'card.discovery.title': 'Discovery Status',
+              'card.discovery.description':
+                'Runs tailscale status --json every 30 seconds; no extra configuration is required. Disabling stops probing and clears published candidates.',
+            },
+          },
+        },
+        { key: 'settings' },
       )
     },
   }

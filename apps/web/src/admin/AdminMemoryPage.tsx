@@ -39,6 +39,7 @@ import {
 } from 'lucide-react'
 import type { Json } from './settings/types'
 import { t } from '../i18n/admin'
+import { useChannelMetaMap, type ResolvedChannelMeta } from '../runtime/channelMeta'
 import { isTargetBubbleRecord } from './interactionNavigation'
 import { mergeBubbleSnapshot, mergeBubbleEvent, bubbleTokenTotal } from './bubbleEvents'
 import { type BubbleStreamStatus, useBubbleEventStream } from '../hooks/useBubbleEventStream'
@@ -205,12 +206,20 @@ const MEMORY_SOURCE: Record<string, string> = {
   sleep_interrupt: '唤醒消息',
 }
 
-function memorySourceName(source: unknown) {
+function memorySourceName(
+  source: unknown,
+  channelMetaMap?: ReadonlyMap<string, ResolvedChannelMeta>,
+) {
   const names = String(source || '')
     .split(' + ')
-    .map((item) => MEMORY_SOURCE[item])
-    .filter((item): item is string => Boolean(item))
-  return names.length ? names.map((item) => t(item)).join(' + ') : t('消息')
+    .map((item) => {
+      const meta = channelMetaMap?.get(item)
+      if (meta) return meta.label
+      const fallback = MEMORY_SOURCE[item]
+      return fallback ? t(fallback) : ''
+    })
+    .filter(Boolean)
+  return names.length ? names.join(' + ') : t('消息')
 }
 
 function memoryContentText(content: unknown) {
@@ -331,12 +340,13 @@ function MemoryMessage({
   defaultOpen?: boolean
   coworkerName?: string
 }) {
+  const channelMetaMap = useChannelMetaMap()
   const [open, setOpen] = useState(defaultOpen)
   const role =
     message.role === 'assistant' && coworkerName && coworkerName.toLowerCase() !== 'coworker'
       ? coworkerName
       : message.role === 'user'
-        ? memorySourceName(message.source)
+        ? memorySourceName(message.source, channelMetaMap)
         : t(MEMORY_ROLE[message.role] || message.role)
   const requestMetrics =
     message.role === 'assistant' && message.usage
@@ -562,6 +572,7 @@ function ShortTermMemoryView({
   const [actionError, setActionError] = useState('')
   const [actionMessage, setActionMessage] = useState('')
   const [rail, setRail] = useState<'tree' | 'pinned'>('tree')
+  const channelMetaMap = useChannelMetaMap()
   const [messageQuery, setMessageQuery] = useState('')
   const [messageFilter, setMessageFilter] = useState<MessageFilter>('all')
   const { tailRef, onTailScroll } = useFollowTail(data?.messages)
@@ -607,7 +618,7 @@ function ShortTermMemoryView({
           memoryContentText(message.content),
           String(message.reasoning_content || ''),
           String(message.role || ''),
-          memorySourceName(message.source),
+          memorySourceName(message.source, channelMetaMap),
           memoryPreview(message),
         ]
           .join(' ')

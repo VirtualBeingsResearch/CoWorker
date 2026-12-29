@@ -26,7 +26,12 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react'
-import { ADMIN_COMMAND_EP, ADMIN_NAV_EP, ADMIN_ROUTE_EP } from '@coworker/web-contracts'
+import {
+  ADMIN_COMMAND_EP,
+  ADMIN_NAV_EP,
+  ADMIN_ROUTE_EP,
+  ADMIN_SETTINGS_PANEL_EP,
+} from '@coworker/web-contracts'
 import { useHostSlotEntries, useWebPluginHost } from '../runtime/WebPluginHostContext'
 import { matchPluginRoutePattern, parseAdminPluginPath } from '../shell/pluginPaths'
 import { LanguageSwitch, t, tr } from '../i18n/admin'
@@ -79,6 +84,22 @@ const SECONDARY_ICONS: Partial<Record<Section, typeof Activity>> = {
   identity: Fingerprint,
   content: FileCog,
   people: Users,
+}
+
+const SETTINGS_GROUP_LABEL_KEY = {
+  models: 'web.hub.model_routing',
+  runtime: 'web.hub.core_runtime',
+  tools: 'web.hub.core_runtime',
+  channels: 'web.hub.connections',
+  network: 'web.hub.connections',
+  plugins: 'web.hub.plugin_extensions',
+} as const
+
+function settingsPanelGroupHref(group: string, field?: string): string {
+  const params = new URLSearchParams()
+  params.set('section', 'settings')
+  params.set('group', group)
+  return `/admin?${params.toString()}${field ? `#setting-${field}` : ''}`
 }
 
 function followLink(event: MouseEvent<HTMLAnchorElement>, navigate: (href: string) => void) {
@@ -160,6 +181,7 @@ export function AdminShell({
   const webPluginHost = useWebPluginHost()
   const pluginNavEntries = useHostSlotEntries(ADMIN_NAV_EP)
   const pluginRouteEntries = useHostSlotEntries(ADMIN_ROUTE_EP)
+  const pluginSettingsEntries = useHostSlotEntries(ADMIN_SETTINGS_PANEL_EP)
   const pluginCommandEntries = useHostSlotEntries(ADMIN_COMMAND_EP)
   const translatePlugin = useCallback(
     (namespace: string, key: string) =>
@@ -221,21 +243,99 @@ export function AdminShell({
     : undefined
   const settingsMode = contentLayout(section, params) === 'settings'
   const normalizedQuery = settingsQuery.trim().toLocaleLowerCase()
+  const settingsGroupParam = params.get('group') || 'llm'
+  const activeSettingsPlugin =
+    !activePluginPath && section === 'settings'
+      ? pluginSettingsEntries.find((entry) => entry.contribution.group === settingsGroupParam)
+      : undefined
+  const dynamicSettingsItems = useMemo(
+    () =>
+      [...pluginSettingsEntries]
+        .sort((a, b) => a.contribution.order - b.contribution.order)
+        .map((entry) => {
+          const panel = entry.contribution
+          const groupLabelKey =
+            SETTINGS_GROUP_LABEL_KEY[panel.settingsGroup ?? 'plugins'] ??
+            'web.hub.plugin_extensions'
+          const label = translatePlugin(panel.namespace, panel.navLabelKey)
+          const description = panel.descriptionKey
+            ? translatePlugin(panel.namespace, panel.descriptionKey)
+            : ''
+          return {
+            entry,
+            id: `plugin-setting:${entry.pluginId}:${panel.key}`,
+            group: panel.group,
+            groupLabelKey,
+            label,
+            description,
+            href: settingsPanelGroupHref(panel.group),
+            searchTerms: panel.searchTerms ?? [],
+          }
+        }),
+    [pluginSettingsEntries, translatePlugin],
+  )
   const settingsGroups = SETTINGS_GROUPS.map((group) => {
     const activeItems = group.items.filter((item) => isNavActive(item.pluginId, item.pluginIds))
+    const dynamicForGroup = dynamicSettingsItems.filter(
+      (item) => item.groupLabelKey === group.labelKey,
+    )
+    const groupMatchesQuery = tr(group.labelKey).toLocaleLowerCase().includes(normalizedQuery)
+    const filteredCore = groupMatchesQuery
+      ? activeItems
+      : activeItems.filter((item) =>
+          tr(item.labelKey).toLocaleLowerCase().includes(normalizedQuery),
+        )
+    const filteredDynamic = groupMatchesQuery
+      ? dynamicForGroup
+      : dynamicForGroup.filter(
+          (item) =>
+            item.label.toLocaleLowerCase().includes(normalizedQuery) ||
+            item.description.toLocaleLowerCase().includes(normalizedQuery) ||
+            item.searchTerms.some((term) => term.toLocaleLowerCase().includes(normalizedQuery)),
+        )
     return {
       labelKey: group.labelKey,
-      items: tr(group.labelKey).toLocaleLowerCase().includes(normalizedQuery)
-        ? activeItems
-        : activeItems.filter((item) =>
-            tr(item.labelKey).toLocaleLowerCase().includes(normalizedQuery),
-          ),
+      items: filteredCore,
+      dynamicItems: filteredDynamic,
     }
-  }).filter((group) => group.items.length > 0)
+  }).filter((group) => group.items.length > 0 || group.dynamicItems.length > 0)
+  const dynamicMatchedFields = useMemo(() => {
+    if (!normalizedQuery) return []
+    const matches: Array<{
+      id: string
+      label: string
+      groupLabelKey: string
+      cardTitle: string
+      href: string
+    }> = []
+    for (const entry of pluginSettingsEntries) {
+      const panel = entry.contribution
+      const groupLabelKey =
+        SETTINGS_GROUP_LABEL_KEY[panel.settingsGroup ?? 'plugins'] ?? 'web.hub.plugin_extensions'
+      for (const sf of panel.searchFields ?? []) {
+        const label = translatePlugin(panel.namespace, sf.labelKey)
+        const cardTitle = translatePlugin(panel.namespace, sf.cardTitleKey)
+        const haystack = [label, cardTitle, sf.field, `${panel.group}.${sf.field}`]
+        if (haystack.some((part) => part.toLocaleLowerCase().includes(normalizedQuery))) {
+          matches.push({
+            id: `plugin-field:${entry.pluginId}:${panel.group}:${sf.field}`,
+            label,
+            groupLabelKey,
+            cardTitle,
+            href: settingsPanelGroupHref(panel.group, sf.field),
+          })
+        }
+      }
+    }
+    return matches
+  }, [normalizedQuery, pluginSettingsEntries, translatePlugin])
   const matchedFields = normalizedQuery
-    ? searchSettingsFields(normalizedQuery, t, 8).filter((entry) =>
-        isPluginActive(settingsPanelRegistration(entry.group)?.pluginId),
-      )
+    ? [
+        ...searchSettingsFields(normalizedQuery, t, 8).filter((entry) =>
+          isPluginActive(settingsPanelRegistration(entry.group)?.pluginId),
+        ),
+        ...dynamicMatchedFields,
+      ].slice(0, 12)
     : []
   const activeItem = activeSettingsItem(section, params)
   const lifeLabel =
@@ -262,10 +362,29 @@ export function AdminShell({
           key: `plugin:${activePluginPath.slug}`,
         },
       ]
-    : pageCrumbs(section, params).map((crumb) => ({
-        label: tr(crumb.labelKey),
-        key: crumb.labelKey,
-      }))
+    : activeSettingsPlugin
+      ? [
+          { label: tr('web.hub.settings_root'), key: 'web.hub.settings_root' },
+          {
+            label: tr(
+              SETTINGS_GROUP_LABEL_KEY[
+                activeSettingsPlugin.contribution.settingsGroup ?? 'plugins'
+              ] ?? 'web.hub.plugin_extensions',
+            ),
+            key: `plugin-group:${activeSettingsPlugin.contribution.settingsGroup ?? 'plugins'}`,
+          },
+          {
+            label: translatePlugin(
+              activeSettingsPlugin.contribution.namespace,
+              activeSettingsPlugin.contribution.navLabelKey,
+            ),
+            key: `plugin-setting:${activeSettingsPlugin.pluginId}:${activeSettingsPlugin.contribution.key}`,
+          },
+        ]
+      : pageCrumbs(section, params).map((crumb) => ({
+          label: tr(crumb.labelKey),
+          key: crumb.labelKey,
+        }))
   const secondaryLink = (id: Section) => {
     const ItemIcon = PRIMARY.find(([sectionId]) => sectionId === id)?.[2] ?? SECONDARY_ICONS[id]
     const selected = !activePluginPath && section === id
@@ -339,6 +458,30 @@ export function AdminShell({
             onNavigateHref(entry.href)
           },
         })),
+        ...dynamicSettingsItems.map((item) => ({
+          id: item.id,
+          label: item.label,
+          hint: tr(item.groupLabelKey),
+          run: () => {
+            setPaletteOpen(false)
+            onNavigateHref(item.href)
+          },
+        })),
+        ...pluginSettingsEntries.flatMap((entry) => {
+          const panel = entry.contribution
+          const groupLabelKey =
+            SETTINGS_GROUP_LABEL_KEY[panel.settingsGroup ?? 'plugins'] ??
+            'web.hub.plugin_extensions'
+          return (panel.searchFields ?? []).map((sf) => ({
+            id: `plugin-cmd-field:${entry.pluginId}:${panel.group}:${sf.field}`,
+            label: `${translatePlugin(panel.namespace, sf.labelKey)} (${sf.field})`,
+            hint: `${tr(groupLabelKey)} · ${translatePlugin(panel.namespace, sf.cardTitleKey)}`,
+            run: () => {
+              setPaletteOpen(false)
+              onNavigateHref(settingsPanelGroupHref(panel.group, sf.field))
+            },
+          }))
+        }),
         ...pluginCommandEntries.map((entry) => ({
           id: `plugin-cmd:${entry.pluginId}:${entry.contribution.id}`,
           label: translatePlugin(entry.contribution.namespace, entry.contribution.labelKey),
@@ -388,9 +531,11 @@ export function AdminShell({
                   <h2>{tr(group.labelKey)}</h2>
                   {group.items.map((item) => (
                     <a
-                      className={`workspace-section-link${activeItem?.id === item.id ? ' active' : ''}`}
+                      className={`workspace-section-link${!activeSettingsPlugin && activeItem?.id === item.id ? ' active' : ''}`}
                       href={settingsItemHref(item)}
-                      aria-current={activeItem?.id === item.id ? 'page' : undefined}
+                      aria-current={
+                        !activeSettingsPlugin && activeItem?.id === item.id ? 'page' : undefined
+                      }
                       key={item.id}
                       onClick={(event) => followLink(event, onNavigateHref)}
                     >
@@ -398,6 +543,24 @@ export function AdminShell({
                       <span>{tr(item.labelKey)}</span>
                     </a>
                   ))}
+                  {group.dynamicItems.map((item) => {
+                    const selected =
+                      activeSettingsPlugin?.pluginId === item.entry.pluginId &&
+                      activeSettingsPlugin?.contribution.key === item.entry.contribution.key
+                    return (
+                      <a
+                        className={`workspace-section-link${selected ? ' active' : ''}`}
+                        href={item.href}
+                        aria-current={selected ? 'page' : undefined}
+                        data-cw-plugin-setting={`${item.entry.contribution.namespace}:${item.entry.contribution.key}`}
+                        key={item.id}
+                        onClick={(event) => followLink(event, onNavigateHref)}
+                      >
+                        <Settings2 size={16} />
+                        <span>{item.label}</span>
+                      </a>
+                    )
+                  })}
                 </section>
               ))}
               {settingsPluginNav.length > 0 && (
@@ -409,19 +572,24 @@ export function AdminShell({
               {matchedFields.length > 0 && (
                 <section className="settings-sidebar-group settings-sidebar-matches">
                   <h2>{t('匹配的配置项')}</h2>
-                  {matchedFields.map((entry) => (
-                    <a
-                      className="workspace-section-link settings-sidebar-field-link"
-                      href={entry.href}
-                      key={entry.id}
-                      onClick={(event) => followLink(event, onNavigateHref)}
-                    >
-                      <span>{t(entry.label)}</span>
-                      <small>
-                        {tr(entry.groupLabelKey)} · {t(entry.cardTitle)}
-                      </small>
-                    </a>
-                  ))}
+                  {matchedFields.map((entry) => {
+                    const isPluginField = entry.id.startsWith('plugin-field:')
+                    const displayLabel = isPluginField ? entry.label : t(entry.label)
+                    const displayCard = isPluginField ? entry.cardTitle : t(entry.cardTitle)
+                    return (
+                      <a
+                        className="workspace-section-link settings-sidebar-field-link"
+                        href={entry.href}
+                        key={entry.id}
+                        onClick={(event) => followLink(event, onNavigateHref)}
+                      >
+                        <span>{displayLabel}</span>
+                        <small>
+                          {tr(entry.groupLabelKey)} · {displayCard}
+                        </small>
+                      </a>
+                    )
+                  })}
                 </section>
               )}
             </nav>

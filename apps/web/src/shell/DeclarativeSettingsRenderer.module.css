@@ -1,0 +1,29 @@
+.saveBar {
+  position: sticky;
+  inset-block-end: 16px;
+  z-index: 5;
+}
+
+.saveState {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--cw-alias-muted);
+}
+
+.saveStateDirty {
+  color: var(--cw-alias-status-warning);
+}
+
+.highlightRow {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  border-radius: var(--cw-radius-sm);
+}
+
+.pageMeta {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}

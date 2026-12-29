@@ -31,7 +31,6 @@ import {
   WEB_SLOTS_SERVICE,
   WEB_STYLE_SERVICE,
   type WebChromePayload,
-  type WebConfigSnapshot,
   type WebLanguage,
   type WebLocaleBundle,
   type WebLocationSnapshot,
@@ -42,6 +41,7 @@ import { adminApi } from '../api/client'
 import { formatDateTime } from '../lib/dateTime'
 import type { BrowserPluginHostHandle } from '../runtime/browserHost'
 import { mountPluginCss, mountPluginStylesheet } from '../runtime/styleRegistry'
+import { createConfigMirror, type ConfigMirrorController } from './configMirror'
 
 export const WEB_PROVIDER_PLUGIN_ID = 'builtin:web-provider'
 
@@ -87,6 +87,7 @@ function createObservable<T>(initial: T) {
 
 export interface WebProviderController {
   readonly plugin: CoworkerPlugin
+  readonly configMirror: ConfigMirrorController
   setLanguage(language: WebLanguage): void
   translate(
     namespace: string,
@@ -140,13 +141,9 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
   const locationStore = createObservable<WebLocationSnapshot>(
     locationSnapshotFromHref(options.initialHref ?? window.location.href),
   )
-  const configStore = createObservable<WebConfigSnapshot>({
-    loaded: false,
-    config: {},
-    overrides: {},
-    secretStatus: {},
-    pendingRestart: false,
-    error: null,
+  const configMirror = createConfigMirror({
+    surface: options.surface,
+    request: adminApi,
   })
   let language: WebLanguage = options.initialLanguage
   const langListeners = new Set<() => void>()
@@ -155,43 +152,7 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
   const dynamicMounts = new Map<string, Dispose>()
   let providerMountFn: ((plugin: CoworkerPlugin) => Promise<Dispose>) | null = null
 
-  const refreshConfig = async (): Promise<void> => {
-    if (options.surface !== 'admin') return
-    try {
-      const result = await adminApi<{
-        config?: Record<string, unknown>
-        overrides?: Record<string, unknown>
-        secret_status?: Record<string, unknown>
-        pending_restart?: boolean
-      }>('/api/admin/config')
-      configStore.set({
-        loaded: true,
-        config: result.config ?? {},
-        overrides: result.overrides ?? {},
-        secretStatus: result.secret_status ?? {},
-        pendingRestart: Boolean(result.pending_restart),
-        error: null,
-      })
-    } catch (error) {
-      configStore.set({
-        ...configStore.getSnapshot(),
-        loaded: true,
-        error: error instanceof Error ? error.message : String(error),
-      })
-    }
-  }
-
-  const patchConfig = async (changes: Record<string, unknown>): Promise<unknown> => {
-    if (options.surface !== 'admin') {
-      throw new Error('Config patching is only available on the admin surface')
-    }
-    const result = await adminApi('/api/admin/config', {
-      method: 'PATCH',
-      body: JSON.stringify({ changes }),
-    })
-    await refreshConfig()
-    return result
-  }
+  const refreshConfig = (): Promise<void> => configMirror.refresh()
 
   const plugin: CoworkerPlugin = {
     manifest: {
@@ -362,12 +323,13 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
       ctx.services.provideBound(
         WEB_CONFIG_SERVICE,
         () => ({
-          getSnapshot: () => configStore.getSnapshot(),
-          subscribe: (listener) => configStore.subscribe(listener),
-          refresh: refreshConfig,
+          getSnapshot: () => configMirror.getSnapshot(),
+          subscribe: (listener) => configMirror.subscribe(listener),
+          refresh: () => configMirror.refresh(),
           patchPluginConfig: (pluginId, partial) =>
-            patchConfig({ plugins: { config: { [pluginId]: partial } } }),
-          patchLegacyGroup: (group, partial) => patchConfig({ [group]: partial }),
+            configMirror.patchPluginConfig(pluginId, partial),
+          patchLegacyGroup: (group, partial) => configMirror.patchLegacyGroup(group, partial),
+          patch: (payload) => configMirror.patch(payload),
         }),
         { shortcut: 'webConfig' },
       )
@@ -404,6 +366,7 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
 
   return {
     plugin,
+    configMirror,
     setLanguage(next) {
       if (language === next) return
       language = next

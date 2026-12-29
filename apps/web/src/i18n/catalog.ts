@@ -3236,6 +3236,20 @@ export const ENGLISH_PHRASES: Record<string, string> = {
   '无法访问本机 IM 节点接口（{{error}}）。如果已停用 builtin:im 插件，可前往设置中的插件管理重新启用。':
     'Unable to reach the local IM node API ({{error}}). If builtin:im was disabled, re-enable it under Settings → Plugins.',
   前往插件管理: 'Open Plugins',
+  '该设置面板所属插件当前未启用或暂不可用，可前往插件管理查看。':
+    'The plugin owning this settings panel is currently disabled or unavailable. Check Plugins to re-enable it.',
+  'Tier 1 声明式': 'Tier 1 declarative',
+  'Tier 2 运行中': 'Tier 2 active',
+  'Tier 2 加载中': 'Tier 2 loading',
+  'Tier 3 整页': 'Tier 3 standalone',
+  前端加载失败: 'Web bundle failed',
+  前端版本不兼容: 'Incompatible web API',
+  重试加载: 'Retry load',
+  '{{channel}} 连接': '{{channel}} connection',
+  '该插件当前无需额外配置参数。': 'This plugin requires no extra configuration parameters.',
+  暂无条目: 'No items yet',
+  清除密钥: 'Clear secret',
+  已关闭: 'Off',
 }
 
 /*

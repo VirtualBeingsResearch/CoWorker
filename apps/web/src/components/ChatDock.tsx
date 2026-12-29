@@ -42,6 +42,7 @@ import {
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import { PUBLIC_CHAT_TOOLBAR_EP, type WebPrincipalKind } from '@coworker/web-contracts'
 import { useHostSlotEntries } from '../runtime/WebPluginHostContext'
+import { useChannelMetaMap } from '../runtime/channelMeta'
 import { PluginErrorBoundary } from '../shell/PluginErrorBoundary'
 import { getChatEventStreamUrl, getChatSprites, postMessage } from '../api/client'
 import type { ChatSpriteSummary } from '../api/types'
@@ -560,6 +561,7 @@ export function ChatDock({
   principal?: WebPrincipalKind
 }) {
   const { guards: guardComposition } = useCompositionGuard()
+  const channelMetaMap = useChannelMetaMap()
   const chatToolEntries = useHostSlotEntries(PUBLIC_CHAT_TOOLBAR_EP)
   const visibleChatTools = useMemo(
     () =>
@@ -1439,9 +1441,15 @@ export function ChatDock({
               {message.connectionStatus && (
                 <span className="chat-message-note">
                   <strong>
-                    {t(
-                      message.connectionStatus.channel === 'weixin' ? '微信 Claw 连接' : '信道连接',
-                    )}
+                    {(() => {
+                      const meta = channelMetaMap.get(message.connectionStatus.channel)
+                      if (meta) return t('{{channel}} 连接', { channel: meta.label })
+                      return t(
+                        message.connectionStatus.channel === 'weixin'
+                          ? '微信 Claw 连接'
+                          : '信道连接',
+                      )
+                    })()}
                   </strong>
                   <em>{t(message.connectionStatus.status)}</em>
                 </span>

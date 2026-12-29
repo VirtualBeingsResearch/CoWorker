@@ -50,7 +50,6 @@ const GROUP_KEYS = {
     'channel_progress_enabled',
     'channel_progress_reply_reminder_seconds',
     'channel_progress_timeout_seconds',
-    'code_hard_timeout',
     'image_max_dimension',
     'message_time_prefix',
     'bubble_thinking',
@@ -65,15 +64,7 @@ const GROUP_KEYS = {
     'subconscious_summarize_before_compress',
     'subconscious_max_cycles',
   ],
-  api: [
-    'host',
-    'port',
-    'public_url',
-    'communication_token',
-    'compat_timeout_seconds',
-    'compat_tool_result_fold_chars',
-    'cors_origins',
-  ],
+  api: ['host', 'port', 'public_url', 'communication_token', 'cors_origins'],
   i18n: ['locale'],
 }
 

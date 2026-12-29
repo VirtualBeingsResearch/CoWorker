@@ -13,7 +13,11 @@ import {
   type CoworkerPlugin,
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
-import { NODE_HOST_ENV_SERVICE, PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
+import {
+  NODE_HOST_ENV_SERVICE,
+  PUBLIC_HTTP_SERVICE,
+  WEB_UI_EXTENSION_POINT,
+} from '@coworker/server-contracts'
 import {
   OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS,
   type OpenAiCompatPluginRuntimeConfig,
@@ -166,6 +170,91 @@ export function createOpenAiCompatChannelPlugin(
         const clientTool = createClientTool(channel, () => new Set(scope.toolNames?.() ?? []))
         return { tools: [clientTool] }
       })
+
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'settings',
+          surface: 'admin',
+          declarativeConfig: {
+            binding: {
+              mode: 'legacy_group',
+              group: 'api',
+              keys: ['compat_timeout_seconds', 'compat_tool_result_fold_chars'],
+            },
+            settingsGroup: 'channels',
+            navId: 'openai-compat',
+            titleKey: 'title',
+            descriptionKey: 'description',
+            order: 40,
+            cards: [
+              {
+                id: 'compat',
+                titleKey: 'card.compat.title',
+                descriptionKey: 'card.compat.description',
+                fields: [
+                  {
+                    key: 'compat_timeout_seconds',
+                    type: 'integer',
+                    labelKey: 'field.compat_timeout_seconds.label',
+                    hintKey: 'field.compat_timeout_seconds.hint',
+                    hotReload: true,
+                    min: 1,
+                    max: 3600,
+                    step: 1,
+                  },
+                  {
+                    key: 'compat_tool_result_fold_chars',
+                    type: 'integer',
+                    labelKey: 'field.compat_tool_result_fold_chars.label',
+                    hintKey: 'field.compat_tool_result_fold_chars.hint',
+                    hotReload: true,
+                    min: 1,
+                    max: 1_000_000,
+                    step: 1,
+                  },
+                ],
+              },
+            ],
+          },
+          channelMeta: {
+            channelId: 'openai',
+            labelKey: 'channel.label',
+            iconName: 'Plug',
+          },
+          locales: {
+            'zh-CN': {
+              title: 'OpenAI 兼容接口',
+              description: '管理 /v1 Chat Completions 兼容端点与 call_client_tool 桥接参数。',
+              'channel.label': 'OpenAI 兼容 API',
+              'card.compat.title': '兼容接口参数',
+              'card.compat.description': '请求超时与工具结果折叠阈值，保存后立即生效。',
+              'field.compat_timeout_seconds.label': 'OpenAI 兼容请求超时（秒）',
+              'field.compat_timeout_seconds.hint':
+                '单次 /v1 兼容请求等待完成的最长秒数（1–3600）。',
+              'field.compat_tool_result_fold_chars.label': '工具结果折叠阈值（字符）',
+              'field.compat_tool_result_fold_chars.hint':
+                '单个工具结果超过该字符数时折叠为可读的详情文件，避免占满上下文。',
+            },
+            en: {
+              title: 'OpenAI-Compatible API',
+              description:
+                'Configure the /v1 Chat Completions compatibility endpoint and call_client_tool bridge.',
+              'channel.label': 'OpenAI-Compatible API',
+              'card.compat.title': 'Compatibility Parameters',
+              'card.compat.description':
+                'Request timeout and tool-result folding threshold; applied immediately on save.',
+              'field.compat_timeout_seconds.label': 'OpenAI-compatible request timeout (seconds)',
+              'field.compat_timeout_seconds.hint':
+                'Maximum seconds a /v1 compatibility request waits to complete (1–3600).',
+              'field.compat_tool_result_fold_chars.label': 'Tool result folding threshold (chars)',
+              'field.compat_tool_result_fold_chars.hint':
+                'Tool results longer than this character count fold into a readable detail file to preserve context.',
+            },
+          },
+        },
+        { key: 'settings' },
+      )
     },
   }
 }

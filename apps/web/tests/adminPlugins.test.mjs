@@ -573,9 +573,10 @@ test(
       )
       await page.locator('.admin-sidebar').getByText('远程访问', { exact: true }).waitFor()
 
-      // OpenAI-compatible API disabled notice must render on ?section=settings&group=api.
+      // Core api settings no longer embed a hardcoded plugin notice; plugin-owned
+      // settings panels disappear when their plugin is disabled.
       await page.goto('http://hub-plugins.test/admin?section=settings&group=api')
-      await page.getByText(/兼容接口插件（OpenAI-Compatible API）已停用/).waitFor()
+      assert.equal(await page.getByText(/兼容接口插件（OpenAI-Compatible API）已停用/).count(), 0)
 
       // Remote Access stays reachable while net-tunnel is active, defaults to the active Tunnel tab,
       // and shows the degraded Relay view (without polling /api/admin/relay) on the Relay tab.

@@ -5,6 +5,10 @@ import {
   CopyableField,
   DangerZone,
   PageHeader,
+  SchemaForm,
+  SettingsCard,
+  SettingsOverrideStrip,
+  SettingsPage,
   SettingsRow,
   SettingsSection,
   StickyActionBar,
@@ -19,6 +23,14 @@ export function SettingsSectionDemo() {
   const notify = useToast()
   const [autoReply, setAutoReply] = useState(true)
   const [pendingRemove, setPendingRemove] = useState(false)
+  const [pendingOverrides, setPendingOverrides] = useState<string[]>([])
+  const [schemaValues, setSchemaValues] = useState<Record<string, unknown>>({
+    enabled: true,
+    timeout_seconds: 30,
+    mode: 'auto',
+    allow_list: ['example:*'],
+  })
+  const [schemaSecret, setSchemaSecret] = useState<Record<string, string>>({})
   const nameField = useRef<HTMLInputElement>(null)
 
   function save() {
@@ -156,6 +168,124 @@ export function SettingsSectionDemo() {
         >
           <Input defaultValue={text('示例模型', 'example-model')} />
         </SectionCard>
+      </Demo>
+      <Demo
+        title={['声明式设置页与 SchemaForm', 'Declarative settings shell and SchemaForm']}
+        caption={[
+          'SettingsPage、SettingsCard、SettingsOverrideStrip 与 SchemaForm 为 Tier 1 插件提供统一的声明式配置渲染能力。',
+          'SettingsPage, SettingsCard, SettingsOverrideStrip and SchemaForm power Tier 1 declarative plugin configuration.',
+        ]}
+        flow="col"
+      >
+        <SettingsPage>
+          <SettingsOverrideStrip
+            items={[
+              {
+                path: 'demo.timeout_seconds',
+                label: text('请求超时', 'Request timeout'),
+                pending: pendingOverrides.includes('demo.timeout_seconds'),
+              },
+            ]}
+            title={text('管理端覆盖（1 项）', 'Admin overrides (1 field)')}
+            restoreAllLabel={text('全部恢复继承', 'Restore all')}
+            undoAllLabel={text('撤销全部恢复', 'Undo all')}
+            restoreItemLabel={(label) => text(`恢复继承：${label}`, `Restore: ${label}`)}
+            pendingItemLabel={(label) => text(`保存后恢复：${label}`, `Pending restore: ${label}`)}
+            onToggle={(path) =>
+              setPendingOverrides((current) =>
+                current.includes(path)
+                  ? current.filter((item) => item !== path)
+                  : [...current, path],
+              )
+            }
+            onToggleAll={() =>
+              setPendingOverrides((current) => (current.length > 0 ? [] : ['demo.timeout_seconds']))
+            }
+          />
+          <SettingsCard
+            title={text('外壳卡片', 'SettingsCard')}
+            description={text(
+              '用于分组承载声明式或自定义表单。',
+              'Groups declarative or custom forms.',
+            )}
+            badge={{ label: text('热更新生效', 'Hot reload'), tone: 'success' }}
+          >
+            <Input defaultValue={text('示例参数', 'example-value')} aria-label="demo-setting" />
+          </SettingsCard>
+          <SchemaForm
+            cards={[
+              {
+                id: 'demo-schema',
+                titleKey: text('插件参数', 'Plugin parameters'),
+                descriptionKey: text(
+                  '由 Schema 声明自动生成字段、提示与条件显隐。',
+                  'Fields, hints and visibility rules generated from a declarative schema.',
+                ),
+                fields: [
+                  {
+                    key: 'enabled',
+                    type: 'boolean',
+                    labelKey: text('启用插件', 'Enable plugin'),
+                    hotReload: true,
+                  },
+                  {
+                    key: 'mode',
+                    type: 'select',
+                    labelKey: text('运行模式', 'Mode'),
+                    options: [
+                      { value: 'auto', labelKey: text('自动', 'Auto') },
+                      { value: 'manual', labelKey: text('手动', 'Manual') },
+                    ],
+                  },
+                  {
+                    key: 'timeout_seconds',
+                    type: 'integer',
+                    labelKey: text('超时秒数', 'Timeout (seconds)'),
+                    min: 1,
+                    max: 300,
+                    hotReload: true,
+                  },
+                  {
+                    key: 'api_key',
+                    type: 'secret',
+                    labelKey: text('访问密钥', 'API key'),
+                  },
+                  {
+                    key: 'allow_list',
+                    type: 'string_list',
+                    labelKey: text('允许列表', 'Allow list'),
+                  },
+                ],
+              },
+            ]}
+            values={schemaValues}
+            onChange={(key, value) => setSchemaValues((current) => ({ ...current, [key]: value }))}
+            secretInputs={schemaSecret}
+            onSecretChange={(key, value) =>
+              setSchemaSecret((current) => ({ ...current, [key]: value }))
+            }
+            secretStatus={{ api_key: { configured: true, last4: '9c81' } }}
+            labels={{
+              hotReload: text('热更新生效', 'Hot reload'),
+              restartRequired: text('需重启', 'Restart required'),
+              partialHotReload: text('部分热更新', 'Partial hot reload'),
+              showSecret: text('显示密钥', 'Show secret'),
+              hideSecret: text('隐藏密钥', 'Hide secret'),
+              clearSecret: text('清除密钥', 'Clear secret'),
+              secretConfigured: (last4) =>
+                text(`当前已配置 · 尾号 ${last4}`, `Configured · ends with ${last4}`),
+              secretUnset: text('当前未配置', 'Not configured'),
+              secretKeepPlaceholder: (last4) =>
+                text(`••••••••${last4}（留空保留）`, `••••••••${last4} (keep)`),
+              addListItem: text('添加规则', 'Add item'),
+              removeListItem: (value) => text(`删除 ${value}`, `Remove ${value}`),
+              emptyList: text('暂无条目', 'Empty'),
+              invalidJson: text('JSON 格式无效', 'Invalid JSON'),
+              enabled: text('已开启', 'On'),
+              disabled: text('已关闭', 'Off'),
+            }}
+          />
+        </SettingsPage>
       </Demo>
     </Demo>
   )

@@ -1,5 +1,24 @@
 export { PageHeader, SettingsSection, SettingsRow } from './Settings.js'
 export {
+  SettingsPage,
+  SettingsCard,
+  SettingsOverrideStrip,
+  type SettingsPageProps,
+  type SettingsCardBadge,
+  type SettingsCardProps,
+  type SettingsOverrideItem,
+  type SettingsOverrideStripProps,
+} from './SettingsPage.js'
+export {
+  SchemaForm,
+  type SchemaFormOption,
+  type SchemaFormField,
+  type SchemaFormCard,
+  type SchemaFormSecretStatus,
+  type SchemaFormLabels,
+  type SchemaFormProps,
+} from './SchemaForm.js'
+export {
   CopyableField,
   ConfirmDialog,
   type ConfirmDialogInput,

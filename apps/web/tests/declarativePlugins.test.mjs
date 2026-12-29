@@ -1,0 +1,361 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { loadWebBrowserDeps } from './helpers/browserTest.mjs'
+
+const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
+const publicDir = path.join(repoRoot, 'packages/server/public')
+const deps = loadWebBrowserDeps()
+const serverCliDist = path.join(repoRoot, 'packages/server/dist/cli.js')
+const serverAppDist = path.join(repoRoot, 'packages/server/dist/app.js')
+const requireServer = createRequire(path.join(repoRoot, 'packages/server/package.json'))
+
+function loadServerServe() {
+  try {
+    return requireServer('@hono/node-server').serve
+  } catch (error) {
+    if (process.env.WEB_BROWSER_TEST_REQUIRED === '1') throw error
+    return null
+  }
+}
+
+const serverServe =
+  existsSync(serverCliDist) && existsSync(serverAppDist) ? loadServerServe() : null
+const e2eReady = Boolean(deps && serverServe)
+
+test(
+  'Tier 1 declarative engine mounts four built-in plugins with zero plugin TSX, supports hot reload, 422 draft retention, channelMeta, search, and live disable cleanup',
+  { skip: !e2eReady, timeout: 60_000 },
+  async () => {
+    const { loadConfig, flushLogging, resetLogging } = await import(
+      pathToFileURL(path.join(repoRoot, 'packages/core/dist/index.js')).href
+    )
+    const { createRuntimeFromConfig } = await import(pathToFileURL(serverCliDist).href)
+    const { createApp } = await import(pathToFileURL(serverAppDist).href)
+    const { createPluginSectionBridges } = await import(
+      pathToFileURL(path.join(repoRoot, 'packages/server/dist/plugins/channelConfigBridges.js'))
+        .href
+    )
+    const { WebUiRegistry } = await import(
+      pathToFileURL(path.join(repoRoot, 'packages/server/dist/plugins/webUiRegistry.js')).href
+    )
+
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'cw-declarative-e2e-'))
+    const prevMock = process.env['COWORKER_ENABLE_MOCK_PROVIDER']
+    process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = '1'
+    const adminToken = 'declarative-e2e-admin-token'
+
+    let server
+    let browser
+    let booted
+    let webUiRegistry
+
+    try {
+      const config = loadConfig({
+        COWORKER_DATA_DIR: tmp,
+        COWORKER_PROFILE: 'desktop',
+        COWORKER_ENABLE_MOCK_PROVIDER: '1',
+        MEMORY__BACKEND: 'file',
+        ADMIN__TOKEN: adminToken,
+        WEIXIN__ENABLED: 'false',
+      })
+      booted = await createRuntimeFromConfig(config)
+      webUiRegistry = new WebUiRegistry({ pluginHost: booted.pluginHost })
+      const app = createApp({
+        config,
+        inheritedConfig: booted.inheritedConfig,
+        runtime: booted.runtime,
+        tokens: booted.tokens,
+        channels: booted.channels,
+        trafficStore: booted.trafficStore,
+        progressCoordinator: booted.progressCoordinator,
+        pluginDispatchers: booted.pluginDispatchers,
+        adminToken,
+        staticDir: publicDir,
+        pluginHost: booted.pluginHost,
+        webUiRegistry,
+        pluginSectionBridges: createPluginSectionBridges(config),
+      })
+
+      // Seed one OpenAI channel traffic entry so Audit verifies channelMeta resolution.
+      booted.trafficStore.record({
+        direction: 'inbound',
+        status: 'received',
+        channel: 'openai',
+        participant_id: 'openai:default',
+        actor: 'main',
+        source: 'openai',
+      })
+
+      await new Promise((resolve) => {
+        server = serverServe({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, resolve)
+      })
+      const addr = server.address()
+      assert.ok(addr && typeof addr === 'object')
+      const baseUrl = `http://127.0.0.1:${addr.port}`
+
+      // Verify manifest exposes all 4 Tier 1 plugins with zero client bundles.
+      const manifestRes = await fetch(`${baseUrl}/api/admin/plugins/ui-manifest`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+      assert.equal(manifestRes.status, 200)
+      const manifest = await manifestRes.json()
+      const byId = new Map(manifest.plugins.map((entry) => [entry.id, entry]))
+      for (const id of [
+        'builtin:tool-browser',
+        'builtin:tool-code-exec',
+        'builtin:net-tailscale',
+        'builtin:channel-openai-compat',
+      ]) {
+        const entry = byId.get(id)
+        assert.ok(entry, `missing Tier 1 manifest entry for ${id}`)
+        assert.equal(entry.entryUrl, null, `${id} should be Tier 1 with no ESM bundle`)
+        assert.ok(entry.declarativeConfig, `${id} should declare declarativeConfig`)
+      }
+      assert.equal(byId.get('builtin:channel-openai-compat').channelMeta?.channelId, 'openai')
+
+      browser = await deps.chromium.launch({ executablePath: deps.chromium.executablePath() })
+      const page = await browser.newPage({
+        locale: 'zh-CN',
+        viewport: { width: 1280, height: 860 },
+      })
+      page.setDefaultTimeout(6000)
+      const pageErrors = []
+      page.on('pageerror', (error) => pageErrors.push(error))
+      await page.addInitScript(
+        (token) => localStorage.setItem('coworker-admin-token', token),
+        adminToken,
+      )
+
+      // 1. PluginsPage displays Tier 1 + admin tags for all 4 plugins.
+      await page.goto(`${baseUrl}/admin?section=plugins`)
+      for (const id of [
+        'builtin:tool-browser',
+        'builtin:tool-code-exec',
+        'builtin:net-tailscale',
+        'builtin:channel-openai-compat',
+      ]) {
+        const card = page.locator('.plugin-card').filter({ hasText: id })
+        await card.waitFor()
+        await card.getByText('Tier 1 声明式').waitFor()
+        await card.getByText('admin', { exact: true }).waitFor()
+      }
+
+      // 2. Navigate via sidebar search to code_hard_timeout and verify declarative panel renders.
+      await page.goto(`${baseUrl}/admin?section=settings&group=i18n`)
+      const searchBox = page.locator('.settings-sidebar-search input')
+      await searchBox.fill('code_hard_timeout')
+      await page
+        .locator('.settings-sidebar-field-link')
+        .filter({ hasText: '代码执行硬超时' })
+        .click()
+      await page.locator('[data-cw-schema-field="code_hard_timeout"]').waitFor()
+
+      // 3. Clear search, navigate to OpenAI-compatible declarative panel, save valid hot update, verify override strip.
+      await searchBox.fill('')
+      await page
+        .locator('[data-cw-plugin-setting="builtin:channel-openai-compat:openai-compat"]')
+        .click()
+      const timeoutRow = page.locator('[data-cw-schema-field="compat_timeout_seconds"]')
+      await timeoutRow.waitFor()
+      const timeoutInput = timeoutRow.locator('input[type="number"]')
+      await timeoutInput.fill('95')
+      await page.getByRole('button', { name: '保存覆盖' }).click()
+      await page.getByText(/已保存，.*项修改已立即生效/).waitFor()
+      await page.locator('[data-cw-settings-overrides]').waitFor()
+      await page
+        .locator('[data-cw-settings-overrides]')
+        .getByText('OpenAI 兼容请求超时（秒）')
+        .waitFor()
+
+      // 4. Verify 422 validation failure preserves the edited draft value.
+      await timeoutInput.fill('-5')
+      await page.getByRole('button', { name: '保存覆盖' }).click()
+      await page.locator('[role="alert"]').first().waitFor()
+      assert.equal(await timeoutInput.inputValue(), '-5')
+
+      // Discard invalid draft so we can navigate without dirty-guard prompt.
+      await page.getByRole('button', { name: '放弃本组修改' }).click()
+      assert.equal(await timeoutInput.inputValue(), '95')
+
+      // 5. Audit traffic panel resolves channelMeta ('openai' -> 'OpenAI 兼容 API').
+      await page.goto(`${baseUrl}/admin?section=audit`)
+      await page.getByRole('tab', { name: /消息流量|流量/ }).click()
+      await page
+        .locator('.hub-traffic-row')
+        .filter({ hasText: 'OpenAI 兼容 API' })
+        .first()
+        .waitFor()
+
+      // 6. Disable builtin:tool-code-exec and builtin:channel-openai-compat -> sidebar & search vanish live.
+      await page.goto(`${baseUrl}/admin?section=plugins`)
+      for (const id of ['builtin:tool-code-exec', 'builtin:channel-openai-compat']) {
+        await page
+          .locator('.plugin-card')
+          .filter({ hasText: id })
+          .getByRole('button', { name: '停用' })
+          .click()
+        await page.getByText(`已停用插件 ${id}`).waitFor()
+      }
+
+      await page.goto(`${baseUrl}/admin?section=settings&group=i18n`)
+      await page.locator('[data-cw-plugin-setting="builtin:tool-browser:tool-browser"]').waitFor()
+      assert.equal(
+        await page
+          .locator('[data-cw-plugin-setting="builtin:tool-code-exec:tool-code-exec"]')
+          .count(),
+        0,
+      )
+      assert.equal(
+        await page
+          .locator('[data-cw-plugin-setting="builtin:channel-openai-compat:openai-compat"]')
+          .count(),
+        0,
+      )
+      const searchAfter = page.locator('.settings-sidebar-search input')
+      await searchAfter.fill('code_hard_timeout')
+      assert.equal(await page.locator('.settings-sidebar-field-link').count(), 0)
+      await searchAfter.fill('compat_timeout_seconds')
+      assert.equal(await page.locator('.settings-sidebar-field-link').count(), 0)
+
+      // Core api settings stay clean without plugin-owned fields leaking into "其他设置".
+      await page.goto(`${baseUrl}/admin?section=settings&group=api`)
+      assert.equal(await page.locator('#setting-compat_timeout_seconds').count(), 0)
+      assert.equal(await page.locator('#setting-compat_tool_result_fold_chars').count(), 0)
+
+      assert.deepEqual(pageErrors, [])
+    } finally {
+      await browser?.close()
+      if (server) await new Promise((resolve) => server.close(resolve))
+      webUiRegistry?.dispose()
+      await booted?.close()
+      await flushLogging()
+      resetLogging()
+      if (prevMock === undefined) delete process.env['COWORKER_ENABLE_MOCK_PROVIDER']
+      else process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = prevMock
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+    }
+  },
+)
+
+test(
+  'PluginsPage surfaces load_failed state for broken Tier 2 bundles and triggers reload retry',
+  { skip: !e2eReady, timeout: 45_000 },
+  async () => {
+    const { loadConfig, flushLogging, resetLogging } = await import(
+      pathToFileURL(path.join(repoRoot, 'packages/core/dist/index.js')).href
+    )
+    const { createRuntimeFromConfig } = await import(pathToFileURL(serverCliDist).href)
+    const { createApp } = await import(pathToFileURL(serverAppDist).href)
+    const { WebUiRegistry } = await import(
+      pathToFileURL(path.join(repoRoot, 'packages/server/dist/plugins/webUiRegistry.js')).href
+    )
+
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'cw-plugins-retry-'))
+    const prevMock = process.env['COWORKER_ENABLE_MOCK_PROVIDER']
+    process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = '1'
+    const adminToken = 'retry-e2e-admin-token'
+    let server
+    let browser
+    let booted
+    let webUiRegistry
+
+    try {
+      const config = loadConfig({
+        COWORKER_DATA_DIR: tmp,
+        COWORKER_PROFILE: 'desktop',
+        COWORKER_ENABLE_MOCK_PROVIDER: '1',
+        MEMORY__BACKEND: 'file',
+        ADMIN__TOKEN: adminToken,
+        WEIXIN__ENABLED: 'false',
+      })
+      booted = await createRuntimeFromConfig(config)
+      webUiRegistry = new WebUiRegistry({ pluginHost: booted.pluginHost })
+      const app = createApp({
+        config,
+        inheritedConfig: booted.inheritedConfig,
+        runtime: booted.runtime,
+        tokens: booted.tokens,
+        channels: booted.channels,
+        pluginDispatchers: booted.pluginDispatchers,
+        adminToken,
+        staticDir: publicDir,
+        pluginHost: booted.pluginHost,
+        webUiRegistry,
+      })
+
+      await new Promise((resolve) => {
+        server = serverServe({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, resolve)
+      })
+      const addr = server.address()
+      const baseUrl = `http://127.0.0.1:${addr.port}`
+
+      browser = await deps.chromium.launch({ executablePath: deps.chromium.executablePath() })
+      const page = await browser.newPage({
+        locale: 'zh-CN',
+        viewport: { width: 1280, height: 860 },
+      })
+      page.setDefaultTimeout(6000)
+      await page.addInitScript(
+        (token) => localStorage.setItem('coworker-admin-token', token),
+        adminToken,
+      )
+
+      let bundleRequests = 0
+      await page.route('**/api/admin/plugins/ui-manifest', async (route) => {
+        const res = await route.fetch()
+        const json = await res.json()
+        json.plugins.push({
+          id: 'builtin:tool-browser',
+          contributionId: 'broken-tier2',
+          version: '0.6.1',
+          trustTier: 'builtin',
+          displayName: 'Browser Automation Tools',
+          surface: 'admin',
+          principals: ['admin'],
+          rev: 'rev-broken',
+          entryUrl: `${baseUrl}/api/fake-broken-bundle.js`,
+          cssUrls: [],
+        })
+        await route.fulfill({ json })
+      })
+      await page.route('**/api/fake-broken-bundle.js*', async (route) => {
+        bundleRequests += 1
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/javascript',
+          body: 'throw new Error("boom")',
+        })
+      })
+
+      await page.goto(`${baseUrl}/admin?section=plugins`)
+      const card = page.locator('.plugin-card').filter({ hasText: 'builtin:tool-browser' })
+      await card.getByText('前端加载失败').waitFor()
+      const initialRequests = bundleRequests
+      assert.ok(initialRequests >= 1)
+      await card.getByRole('button', { name: '重试加载' }).click()
+      const deadline = Date.now() + 5000
+      while (bundleRequests <= initialRequests && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      assert.ok(
+        bundleRequests > initialRequests,
+        'retry button should re-request the failed bundle',
+      )
+    } finally {
+      await browser?.close()
+      if (server) await new Promise((resolve) => server.close(resolve))
+      webUiRegistry?.dispose()
+      await booted?.close()
+      await flushLogging()
+      resetLogging()
+      if (prevMock === undefined) delete process.env['COWORKER_ENABLE_MOCK_PROVIDER']
+      else process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = prevMock
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+    }
+  },
+)

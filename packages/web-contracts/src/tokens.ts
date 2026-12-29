@@ -103,6 +103,12 @@ export interface WebApiService {
   request<T = unknown>(path: string, init?: RequestInit): Promise<T>
 }
 
+export interface WebConfigPatchPayload {
+  readonly changes: Record<string, unknown>
+  readonly secrets?: Record<string, string | null>
+  readonly clear_overrides?: readonly string[]
+}
+
 export interface WebConfigSnapshot {
   readonly loaded: boolean
   readonly config: Readonly<Record<string, unknown>>
@@ -110,12 +116,16 @@ export interface WebConfigSnapshot {
   readonly secretStatus: Readonly<Record<string, unknown>>
   readonly pendingRestart: boolean
   readonly error: string | null
+  readonly overriddenFields?: readonly string[]
+  readonly hotReloadable?: readonly string[]
+  readonly overridePath?: string
 }
 
 export interface WebConfigService extends WebObservable<WebConfigSnapshot> {
   refresh(): Promise<void>
   patchPluginConfig(pluginId: string, partial: Record<string, unknown>): Promise<unknown>
   patchLegacyGroup(group: string, partial: Record<string, unknown>): Promise<unknown>
+  patch?(payload: WebConfigPatchPayload): Promise<unknown>
 }
 
 export interface WebStyleService {
@@ -206,14 +216,22 @@ export interface AdminRouteContribution {
   readonly Component: ComponentType<PluginRouteComponentProps>
 }
 
+export interface AdminSettingsSearchField {
+  readonly field: string
+  readonly labelKey: string
+  readonly cardTitleKey: string
+}
+
 export interface AdminSettingsPanelContribution {
   readonly key: string
   readonly group: string
+  readonly settingsGroup?: 'models' | 'runtime' | 'tools' | 'channels' | 'network' | 'plugins'
   readonly navLabelKey: string
   readonly descriptionKey?: string
   readonly namespace: string
   readonly order: number
   readonly searchTerms?: readonly string[]
+  readonly searchFields?: readonly AdminSettingsSearchField[]
   readonly Component: ComponentType<{ readonly pluginId: string }>
 }
 

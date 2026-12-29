@@ -18,6 +18,7 @@ import {
   type PluginStatusItem,
   type PluginsResponse,
 } from './pluginRuntime'
+import { useWebPluginHost, useWebPluginHostSnapshot } from '../runtime/WebPluginHostContext'
 import { api, Loading, Panel, useLoad } from './primitives'
 
 function stateBadge(state: PluginLifecycleState): { label: string; tone: TagTone } {
@@ -94,6 +95,8 @@ function matchesQuery(plugin: PluginStatusItem, query: string): boolean {
 export function PluginsPage() {
   const { language } = useAdminI18n()
   const pluginRuntime = usePluginRuntime()
+  const webPluginHost = useWebPluginHost()
+  const webHostSnapshot = useWebPluginHostSnapshot()
   const loaded = useLoad<PluginsResponse>(() => api('/api/admin/plugins'), [])
   const [busyId, setBusyId] = useState('')
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -132,7 +135,13 @@ export function PluginsPage() {
         </Tag>
         <Button
           size="sm"
-          onClick={() => void Promise.all([loaded.reload(), pluginRuntime.refresh()])}
+          onClick={() =>
+            void Promise.all([
+              loaded.reload(),
+              pluginRuntime.refresh(),
+              webPluginHost?.loader.refresh(),
+            ])
+          }
           disabled={loaded.loading}
           aria-label={t('刷新')}
         >
@@ -177,7 +186,7 @@ export function PluginsPage() {
       } else {
         setNotice({ kind: 'success', text: t('已重载插件 {{id}}', { id: plugin.id }) })
       }
-      await Promise.all([loaded.reload(), pluginRuntime.refresh()])
+      await Promise.all([loaded.reload(), pluginRuntime.refresh(), webPluginHost?.loader.refresh()])
     } catch (error) {
       setNotice({
         kind: 'error',
@@ -248,13 +257,64 @@ export function PluginsPage() {
     )
   }
 
-  /** Meta facts as compact chips: identity, lifecycle wiring, and impact hints. */
+  /** Meta facts as compact chips: identity, frontend mount state, lifecycle wiring, and impact hints. */
   function renderMeta(plugin: PluginStatusItem) {
     const residualTasks = plugin.residualTasks ?? []
+    const manifestEntries = webHostSnapshot.manifestPlugins.filter((item) => item.id === plugin.id)
+    const runtimeRecord = webHostSnapshot.runtimeById.get(plugin.id)
+    const hasTier1 = manifestEntries.some((item) =>
+      Boolean(item.declarativeConfig || item.channelMeta),
+    )
+    const hasTier2 = Boolean(runtimeRecord?.entryUrl || runtimeRecord?.phase === 'incompatible')
+    const hasTier3 = manifestEntries.some((item) => Boolean(item.standalonePage))
+    const surfaces = new Set<'admin' | 'public'>()
+    for (const item of manifestEntries) {
+      if (item.surface === 'both') {
+        surfaces.add('admin')
+        surfaces.add('public')
+      } else {
+        surfaces.add(item.surface)
+      }
+    }
     return (
       <div className="plugin-card-meta">
         <code className="plugin-meta-id">{plugin.id}</code>
         <span className="plugin-meta-item">v{plugin.version}</span>
+        {hasTier1 && <Tag tone="neutral">{t('Tier 1 声明式')}</Tag>}
+        {hasTier2 && runtimeRecord?.phase === 'active' && (
+          <Tag tone="success">{t('Tier 2 运行中')}</Tag>
+        )}
+        {hasTier2 && runtimeRecord?.phase === 'loading' && (
+          <Tag tone="info">{t('Tier 2 加载中')}</Tag>
+        )}
+        {hasTier2 && runtimeRecord?.phase === 'incompatible' && (
+          <Tag tone="danger">{t('前端版本不兼容')}</Tag>
+        )}
+        {hasTier2 && runtimeRecord?.phase === 'load_failed' && (
+          <>
+            <Tag tone="danger">{t('前端加载失败')}</Tag>
+            {runtimeRecord.error && (
+              <span role="alert">
+                <Tag tone="danger">{runtimeRecord.error}</Tag>
+              </span>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!webPluginHost}
+              onClick={() => void webPluginHost?.loader.reloadPlugin(plugin.id)}
+            >
+              <RotateCcw size={13} />
+              {t('重试加载')}
+            </Button>
+          </>
+        )}
+        {hasTier3 && <Tag tone="accent">{t('Tier 3 整页')}</Tag>}
+        {[...surfaces].map((surface) => (
+          <Tag key={surface} tone={surface === 'public' ? 'info' : 'neutral'}>
+            {surface}
+          </Tag>
+        ))}
         {plugin.parentId && (
           <span className="plugin-meta-item">
             {t('隶属 {{parent}}', { parent: plugin.parentId })}

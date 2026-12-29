@@ -1,17 +1,24 @@
-import type { CoworkerPlugin, Dispose } from '@coworker/plugin-sdk'
+import { PLUGIN_API_VERSION, type CoworkerPlugin, type Dispose } from '@coworker/plugin-sdk'
 import {
+  ADMIN_SETTINGS_PANEL_EP,
   WEB_CONFIG_PATCHED_EVENT,
   WEB_CONTRACTS_API_VERSION,
   WEB_I18N_SERVICE,
   WEB_PLUGIN_GRAPH_CHANGED_EVENT,
   WEB_RUNTIME_STATUS_EVENT,
+  WEB_SLOTS_SERVICE,
   type AdminSseEvent,
   type UiManifestPluginEntry,
   type UiManifestResponse,
   type WebReleaseInfo,
 } from '@coworker/web-contracts'
+import { createElement } from 'react'
 import { readAdminToken } from '../lib/adminToken'
 import type { WebProviderController } from '../provider/webProvider'
+import {
+  buildDeclarativeSearchTerms,
+  DeclarativeSettingsRenderer,
+} from '../shell/DeclarativeSettingsRenderer'
 import type { BrowserPluginHostHandle, WebPluginRuntimeRecord } from './browserHost'
 import { clearPluginStyles, mountPluginStylesheet, prefetchStylesheet } from './styleRegistry'
 
@@ -59,6 +66,7 @@ export class WebPluginLoader {
   private readonly getCommunicationToken: () => string
   private readonly onConfigPatched?: (groups: readonly string[]) => void
   private readonly mounted = new Map<string, MountedEntry>()
+  private readonly mountedDeclarative = new Map<string, string>()
   private readonly runtimeById = new Map<string, WebPluginRuntimeRecord>()
   private initialRelease: WebReleaseInfo | null = null
   private lastRefreshAt = 0
@@ -152,6 +160,10 @@ export class WebPluginLoader {
 
   dispose(): void {
     this.disposed = true
+    for (const mountKey of [...this.mountedDeclarative.keys()]) {
+      void this.provider.unmountDynamicPlugin(mountKey)
+    }
+    this.mountedDeclarative.clear()
     for (const [pluginId, mounted] of this.mounted) {
       for (const dispose of mounted.styleDisposers) void dispose()
       clearPluginStyles(pluginId)
@@ -199,9 +211,22 @@ export class WebPluginLoader {
     }
 
     const activeIds = new Set<string>()
+    const activeDeclarativeKeys = new Set<string>()
     const bundlePluginsThisPass = new Set<string>()
     const incompatiblePluginsThisPass = new Set<string>()
     for (const entry of manifest.plugins) {
+      if (this.surface === 'admin' && entry.declarativeConfig && !entry.incompatible) {
+        const safeContribId =
+          entry.contributionId
+            .toLowerCase()
+            .replace(/[^a-z0-9._-]+/g, '-')
+            .replace(/^-+|-+$/g, '') || 'default'
+        const mountKey = `${entry.id}/declarative/${safeContribId}`
+        activeDeclarativeKeys.add(mountKey)
+        if (this.mountedDeclarative.get(mountKey) !== entry.rev) {
+          await this.mountDeclarativeEntry(mountKey, entry)
+        }
+      }
       if (entry.incompatible) {
         incompatiblePluginsThisPass.add(entry.id)
         this.runtimeById.set(entry.id, {
@@ -244,8 +269,13 @@ export class WebPluginLoader {
       }
     }
 
-    // Also drop stale metadata-only status if a plugin was previously metadata-only
-    // and now only has a different surface or failed entry; and unmount removed bundles.
+    // Also unmount removed declarative Tier 1 entries and removed Tier 2 bundles.
+    for (const mountKey of [...this.mountedDeclarative.keys()]) {
+      if (!activeDeclarativeKeys.has(mountKey)) {
+        this.mountedDeclarative.delete(mountKey)
+        await this.provider.unmountDynamicPlugin(mountKey).catch(() => undefined)
+      }
+    }
     for (const pluginId of [...this.mounted.keys()]) {
       if (!activeIds.has(pluginId)) {
         await this.unmountPlugin(pluginId)
@@ -262,6 +292,65 @@ export class WebPluginLoader {
     }
 
     this.commitState(manifest.plugins)
+  }
+
+  private async mountDeclarativeEntry(
+    mountKey: string,
+    entry: UiManifestPluginEntry,
+  ): Promise<void> {
+    const configUi = entry.declarativeConfig
+    if (!configUi || this.disposed) return
+    const pluginId = entry.id
+    const locales = entry.locales
+    const searchTerms = buildDeclarativeSearchTerms(entry, configUi)
+    const searchFields = configUi.cards.flatMap((card) =>
+      card.fields.map((field) => ({
+        field: field.key,
+        labelKey: field.labelKey,
+        cardTitleKey: card.titleKey,
+      })),
+    )
+
+    const declarativePlugin: CoworkerPlugin = {
+      manifest: {
+        id: mountKey,
+        version: entry.version,
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: entry.trustTier,
+        target: 'browser',
+        displayName: entry.displayName,
+        defaultEnabled: true,
+      },
+      apply(ctx) {
+        if (locales) {
+          ctx.services.optional(WEB_I18N_SERVICE)?.register(pluginId, locales)
+        }
+        const slots = ctx.services.optional(WEB_SLOTS_SERVICE)
+        slots?.registerKeyed(
+          ADMIN_SETTINGS_PANEL_EP,
+          {
+            key: configUi.navId,
+            group: configUi.navId,
+            settingsGroup: configUi.settingsGroup,
+            navLabelKey: configUi.titleKey,
+            descriptionKey: configUi.descriptionKey,
+            namespace: pluginId,
+            order: configUi.order ?? 100,
+            searchTerms,
+            searchFields,
+            Component: () => createElement(DeclarativeSettingsRenderer, { entry }),
+          },
+          { priority: configUi.order !== undefined ? -configUi.order : 0 },
+        )
+      },
+    }
+
+    try {
+      await this.provider.mountDynamicPlugin(mountKey, declarativePlugin)
+      this.mountedDeclarative.set(mountKey, entry.rev)
+    } catch {
+      this.mountedDeclarative.delete(mountKey)
+    }
   }
 
   private async loadAndSwapPlugin(

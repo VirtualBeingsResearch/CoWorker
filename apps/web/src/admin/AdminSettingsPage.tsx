@@ -10,6 +10,9 @@ import {
   Plus,
   Save,
 } from 'lucide-react'
+import { ADMIN_SETTINGS_PANEL_EP } from '@coworker/web-contracts'
+import { useHostSlotEntries, useWebPluginHostSnapshot } from '../runtime/WebPluginHostContext'
+import { PluginErrorBoundary } from '../shell/PluginErrorBoundary'
 import { useNavigationGuard } from './useAdminNavigation'
 import { settingsPanelLabels, settingsPanelRegistration } from './settings/registry'
 import {
@@ -45,7 +48,6 @@ import {
   WEIXIN_PLUGIN_ID,
   CHANNEL_WECOM_PLUGIN_ID,
   CHANNEL_TELEGRAM_PLUGIN_ID,
-  OPENAI_COMPAT_PLUGIN_ID,
 } from './pluginRuntime'
 import { useLoad, api, Loading, Panel, Field } from './primitives'
 import {
@@ -110,7 +112,10 @@ const HIDDEN_CONFIG = new Set([
   'admin.token',
   'agent.system_prompt_template',
   'agent.paused',
+  'agent.code_hard_timeout',
   'api.communication_tokens',
+  'api.compat_timeout_seconds',
+  'api.compat_tool_result_fold_chars',
 ])
 
 /** The pricing frame's startup card keeps this fixed order and nothing else. */
@@ -260,6 +265,9 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const requestConfirm = useConfirm()
   const notify = useToast()
   const { isPluginActive, managed: pluginsManaged, loaded: pluginsLoaded } = usePluginRuntime()
+  const webHostSnapshot = useWebPluginHostSnapshot()
+  const slotSettingsPanels = useHostSlotEntries(ADMIN_SETTINGS_PANEL_EP)
+  const slotSettingsEntry = slotSettingsPanels.find((entry) => entry.contribution.group === group)
   const weixinPluginActive = isPluginActive(WEIXIN_PLUGIN_ID)
   const wecomPluginActive = isPluginActive(CHANNEL_WECOM_PLUGIN_ID)
   const telegramPluginActive = isPluginActive(CHANNEL_TELEGRAM_PLUGIN_ID)
@@ -900,6 +908,15 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     )
   }
 
+  if (slotSettingsEntry) {
+    const SlotPanel = slotSettingsEntry.contribution.Component
+    return (
+      <PluginErrorBoundary pluginId={slotSettingsEntry.pluginId}>
+        <SlotPanel pluginId={slotSettingsEntry.pluginId} />
+      </PluginErrorBoundary>
+    )
+  }
+
   if (panelPluginPending) {
     return <Loading error="" />
   }
@@ -1126,17 +1143,31 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     )
   }
 
-  const openaiCompatDisabledNotice =
-    group === 'api' &&
-    pluginsManaged &&
-    pluginsLoaded &&
-    !isPluginActive(OPENAI_COMPAT_PLUGIN_ID) ? (
-      <NoticeBanner tone="neutral">
-        {t(
-          '兼容接口插件（OpenAI-Compatible API）已停用：/v1 接口与 call_client_tool 均不可用，可在“插件管理”页重新启用。',
-        )}
-      </NoticeBanner>
-    ) : null
+  const knownConfigGroup = Boolean(
+    data.config && Object.prototype.hasOwnProperty.call(data.config, group),
+  )
+  const declarativePending =
+    !CustomSettingsPanel && !knownConfigGroup && pluginsManaged && !webHostSnapshot.loaded
+  if (declarativePending) {
+    return <Loading error="" />
+  }
+  if (!CustomSettingsPanel && !knownConfigGroup) {
+    return (
+      <SettingsPage>
+        <Panel
+          title={group}
+          note={t('该设置面板所属插件当前未启用或暂不可用，可前往插件管理查看。')}
+          className="config-panel"
+        >
+          <div className="row-actions">
+            <Button size="sm" variant="primary" onClick={() => navigate(sectionHref('plugins'))}>
+              {t('前往插件管理')}
+            </Button>
+          </div>
+        </Panel>
+      </SettingsPage>
+    )
+  }
 
   if (settingsCards) {
     return (
@@ -1147,7 +1178,6 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
             {t('存在等待重启的修改')}
           </NoticeBanner>
         )}
-        {openaiCompatDisabledNotice}
         {overrideStrip}
         {settingsCards}
         {messageNotice}
@@ -1177,7 +1207,6 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
           {visibleEntries.map(([key, value]) => renderField(key, value))}
         </div>
       </SettingsCard>
-      {openaiCompatDisabledNotice}
       {group === 'api' && (
         <ExtraCommunicationTokens
           tokens={
