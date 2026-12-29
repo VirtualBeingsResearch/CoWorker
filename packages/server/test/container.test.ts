@@ -44,6 +44,42 @@ afterEach(() => {
   }
 })
 
+/**
+ * Builds a matcher for workspace manifests copied before `pnpm install`,
+ * supporting both explicit `COPY <manifest> <dir>/` lines and BuildKit's
+ * `COPY --parents <globs...> ./` directive.
+ */
+function dockerfileManifestMatcher(
+  dockerfile: string,
+  file: string,
+): (manifest: string) => boolean {
+  const normalized = dockerfile.replaceAll('\r\n', '\n')
+  const parentsPatterns: RegExp[] = []
+
+  for (const match of normalized.matchAll(/^COPY\s+--parents\s+(.+)\s+\.\/?$/gm)) {
+    const sources = match[1]!.trim().split(/\s+/)
+    for (const pattern of sources) {
+      const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/]+')
+      parentsPatterns.push(new RegExp(`^${escaped}$`))
+    }
+  }
+
+  if (parentsPatterns.length > 0) {
+    // COPY --parents stabilized in docker/dockerfile:1.20; parser directives
+    // only take effect on the very first line of a Dockerfile.
+    expect(
+      normalized,
+      `${file} must declare >= docker/dockerfile:1.20 on line 1 for COPY --parents`,
+    ).toMatch(
+      /^# syntax=docker\/dockerfile:1\.(?:[2-9]\d|\d{3,})(?:\.\d+)?(?:@sha256:[0-9a-f]{64})?\n/,
+    )
+  }
+
+  return (manifest: string) =>
+    normalized.includes(`COPY ${manifest} ${path.dirname(manifest)}/`) ||
+    parentsPatterns.some((re) => re.test(manifest))
+}
+
 describe('Container image & compose definitions', () => {
   it('runs an init process for Coworker to reap orphaned children', () => {
     const compose = YAML.parse(readFileSync(COMPOSE_FILE, 'utf8')) as {
@@ -70,10 +106,17 @@ describe('Container image & compose definitions', () => {
 
     for (const file of ['Dockerfile', '.devcontainer/Dockerfile']) {
       const dockerfile = readFileSync(path.join(ROOT, file), 'utf8')
-      const missing = workspaceManifests.filter(
-        (manifest) => !dockerfile.includes(`COPY ${manifest} ${path.dirname(manifest)}/`),
-      )
-      expect(missing, `${file} is missing COPY lines for`).toEqual([])
+      const matchesManifest = dockerfileManifestMatcher(dockerfile, file)
+      const missing = workspaceManifests.filter((manifest) => !matchesManifest(manifest))
+      expect(missing, `${file} is missing COPY coverage for`).toEqual([])
+
+      const copyIndex = dockerfile.indexOf('COPY --parents ')
+      const installIndex = dockerfile.search(/pnpm\b.*install --frozen-lockfile/)
+      expect(
+        copyIndex,
+        `${file} should copy workspace manifests with COPY --parents`,
+      ).toBeGreaterThan(-1)
+      expect(installIndex, `${file} should run frozen pnpm install`).toBeGreaterThan(copyIndex)
     }
 
     // The entrypoint fingerprints the whole TS source tree: a container-managed
@@ -210,7 +253,12 @@ describe('Chromium installer', () => {
       expect(read(file), file).not.toContain('pnpm exec playwright')
     }
     const devcontainer = read('.devcontainer/Dockerfile')
-    expect(devcontainer).toContain('COPY plugins/tool-browser/package.json plugins/tool-browser/')
+    expect(
+      dockerfileManifestMatcher(
+        devcontainer,
+        '.devcontainer/Dockerfile',
+      )('plugins/tool-browser/package.json'),
+    ).toBe(true)
     expect(devcontainer).toContain(
       'pnpm --filter @coworker/plugin-tool-browser install --frozen-lockfile',
     )
