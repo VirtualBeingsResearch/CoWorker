@@ -420,7 +420,7 @@ export function PluginsPage() {
         <div className="plugin-boundary">
           <div className="plugin-boundary-status">
             <Tag tone={externalAllowed ? 'warning' : 'neutral'}>
-              <ShieldAlert size={12} />{' '}
+              <ShieldAlert size={12} />
               {t(externalAllowed ? '已允许白名单加载' : '已关闭（仅内置插件）')}
             </Tag>
             <span className="plugin-boundary-summary">

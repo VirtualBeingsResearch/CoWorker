@@ -23,6 +23,16 @@
   forced-color-adjust: none;
 }
 
+
+/* A tag carrying an inline icon centers the icon with its text as one flex line. */
+.tag:has(> svg) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.tag:has(> svg) > svg {
+  flex: none;
+}
 .tag[data-cw-shape='pill'] {
   display: inline-flex;
   align-items: center;
