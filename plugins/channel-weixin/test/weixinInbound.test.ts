@@ -9,7 +9,9 @@ import { WeixinChannelManager, formatByteSize } from '../src/index.js'
 
 const tmpDirs: string[] = []
 
-afterEach(() => {
+afterEach(async () => {
+  // Let pending file-log writes settle before removing temporary directories.
+  await flushLogging()
   resetLogging()
   vi.restoreAllMocks()
   while (tmpDirs.length > 0) {
