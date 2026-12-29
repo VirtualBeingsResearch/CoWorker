@@ -290,25 +290,27 @@ export function PluginsPage() {
         {hasTier2 && runtimeRecord?.phase === 'incompatible' && (
           <Tag tone="danger">{t('前端版本不兼容')}</Tag>
         )}
-        {hasTier2 && runtimeRecord?.phase === 'load_failed' && (
-          <>
-            <Tag tone="danger">{t('前端加载失败')}</Tag>
-            {runtimeRecord.error && (
-              <span role="alert">
-                <Tag tone="danger">{runtimeRecord.error}</Tag>
-              </span>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!webPluginHost}
-              onClick={() => void webPluginHost?.loader.reloadPlugin(plugin.id)}
-            >
-              <RotateCcw size={13} />
-              {t('重试加载')}
-            </Button>
-          </>
-        )}
+        {hasTier2 &&
+          runtimeRecord?.phase !== 'incompatible' &&
+          (runtimeRecord?.phase === 'load_failed' || Boolean(runtimeRecord?.error)) && (
+            <>
+              <Tag tone="danger">{t('前端加载失败')}</Tag>
+              {runtimeRecord?.error && (
+                <span role="alert">
+                  <Tag tone="danger">{runtimeRecord.error}</Tag>
+                </span>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!webPluginHost}
+                onClick={() => void webPluginHost?.loader.reloadPlugin(plugin.id)}
+              >
+                <RotateCcw size={13} />
+                {t('重试加载')}
+              </Button>
+            </>
+          )}
         {hasTier3 && <Tag tone="accent">{t('Tier 3 整页')}</Tag>}
         {[...surfaces].map((surface) => (
           <Tag key={surface} tone={surface === 'public' ? 'info' : 'neutral'}>

@@ -165,7 +165,7 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
     }
     return (
       !query ||
-      `${entry.channel} ${entry.participant_id} ${entry.actor || ''} ${entry.actor_name || ''} ${entry.source} ${entry.reason}`
+      `${entry.channel} ${resolveChannelLabel(entry.channel)} ${entry.participant_id} ${entry.actor || ''} ${entry.actor_name || ''} ${entry.source} ${resolveSourceLabel(entry.source)} ${entry.reason}`
         .toLowerCase()
         .includes(query.toLowerCase())
     )

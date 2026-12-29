@@ -187,29 +187,76 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
 
   const [draft, setDraft] = useState<Record<string, unknown>>({})
   const [initializedFor, setInitializedFor] = useState<string>('')
+  const [syncedSection, setSyncedSection] = useState<Record<string, unknown>>({})
+  const [syncedSectionJson, setSyncedSectionJson] = useState<string>('')
   const [secretInputs, setSecretInputs] = useState<Record<string, string>>({})
   const [clearOverridePaths, setClearOverridePaths] = useState<Set<string>>(() => new Set())
   const [invalidJsonDrafts, setInvalidJsonDrafts] = useState<Map<string, string>>(() => new Map())
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+  const [hashTarget, setHashTarget] = useState(() => ({
+    hash: window.location.hash,
+    seq: 0,
+  }))
 
+  const serverSectionJson = useMemo(() => JSON.stringify(serverSection), [serverSection])
   const identityKey = `${entry.id}:${entry.contributionId}:${entry.rev}`
   useEffect(() => {
     if (!snapshot.loaded || !configUi) return
     if (initializedFor !== identityKey) {
       setDraft(pickInitialDraft(serverSection, fields))
+      setSyncedSection(serverSection)
+      setSyncedSectionJson(serverSectionJson)
       setSecretInputs({})
       setClearOverridePaths(new Set())
       setInvalidJsonDrafts(new Map())
       setNotice(null)
       setInitializedFor(identityKey)
+      return
     }
-  }, [snapshot.loaded, configUi, identityKey, initializedFor, serverSection, fields])
+    if (serverSectionJson === syncedSectionJson) return
+    const hasDraftDiff = Object.keys(changedDraftFields(syncedSection, draft, fields)).length > 0
+    const hasSecrets = Object.values(secretInputs).some((value) => value !== '')
+    if (
+      !hasDraftDiff &&
+      !hasSecrets &&
+      clearOverridePaths.size === 0 &&
+      invalidJsonDrafts.size === 0
+    ) {
+      setDraft(pickInitialDraft(serverSection, fields))
+      setSyncedSection(serverSection)
+      setSyncedSectionJson(serverSectionJson)
+    }
+  }, [
+    snapshot.loaded,
+    configUi,
+    identityKey,
+    initializedFor,
+    serverSection,
+    serverSectionJson,
+    syncedSection,
+    syncedSectionJson,
+    draft,
+    secretInputs,
+    clearOverridePaths,
+    invalidJsonDrafts,
+    fields,
+  ])
+
+  useEffect(() => {
+    const syncHash = () =>
+      setHashTarget((current) => ({ hash: window.location.hash, seq: current.seq + 1 }))
+    window.addEventListener('popstate', syncHash)
+    window.addEventListener('hashchange', syncHash)
+    return () => {
+      window.removeEventListener('popstate', syncHash)
+      window.removeEventListener('hashchange', syncHash)
+    }
+  }, [])
 
   // Highlight `#setting-<field>` deep links from settings search or command palette.
   useEffect(() => {
-    const hash = window.location.hash
-    const targetId = hash.startsWith('#') ? hash.slice(1) : ''
+    const targetId = hashTarget.hash.startsWith('#') ? hashTarget.hash.slice(1) : ''
     if (!targetId.startsWith('setting-')) return
     let timer: number | undefined
     const frame = window.requestAnimationFrame(() => {
@@ -223,7 +270,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
       window.cancelAnimationFrame(frame)
       if (timer !== undefined) window.clearTimeout(timer)
     }
-  }, [entry.id, snapshot.loaded])
+  }, [entry.id, snapshot.loaded, hashTarget])
 
   const resolveText = (key: string): string => {
     if (webHost) {
@@ -248,6 +295,15 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
     invalidJsonDrafts.size > 0
 
   useNavigationGuard(`declarative:${configUi?.navId ?? entry.id}`, isDirty)
+
+  useEffect(() => {
+    if (!isDirty) return
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+    }
+    window.addEventListener('beforeunload', warnBeforeUnload)
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload)
+  }, [isDirty])
 
   if (!configUi) return null
   if (!snapshot.loaded) {
@@ -348,6 +404,60 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
       setNotice({ kind: 'error', text: t('请先修正标出的 JSON 格式。') })
       return
     }
+    const validateFields = (): string | null => {
+      for (const field of fields) {
+        if (field.visibleWhen && draft[field.visibleWhen.key] !== field.visibleWhen.equals) {
+          continue
+        }
+        const label = resolveText(field.labelKey)
+        if (field.type === 'secret') {
+          const configured = Boolean(secretStatusByKey[field.key]?.configured)
+          if (field.required && !configured && !(secretInputs[field.key] ?? '').trim()) {
+            return t('{{field}} 不能为空。', { field: label })
+          }
+          continue
+        }
+        const val = draft[field.key]
+        if (field.required) {
+          if (
+            val === '' ||
+            val === null ||
+            val === undefined ||
+            (Array.isArray(val) && val.length === 0)
+          ) {
+            return t('{{field}} 不能为空。', { field: label })
+          }
+        }
+        if (field.type === 'number' || field.type === 'integer') {
+          const hadNumericDefault = typeof serverSection[field.key] === 'number'
+          if (
+            (val === '' || val === null || val === undefined) &&
+            !hadNumericDefault &&
+            !field.required
+          ) {
+            continue
+          }
+          if (typeof val !== 'number' || !Number.isFinite(val)) {
+            return t('{{field}} 必须是有效数字。', { field: label })
+          }
+          if (field.type === 'integer' && !Number.isInteger(val)) {
+            return t('{{field}} 必须是整数。', { field: label })
+          }
+          if (field.min !== undefined && val < field.min) {
+            return t('{{field}} 不能小于 {{min}}。', { field: label, min: field.min })
+          }
+          if (field.max !== undefined && val > field.max) {
+            return t('{{field}} 不能大于 {{max}}。', { field: label, max: field.max })
+          }
+        }
+      }
+      return null
+    }
+    const validationError = validateFields()
+    if (validationError) {
+      setNotice({ kind: 'error', text: validationError })
+      return
+    }
 
     let payload: WebConfigPatchPayload
     if (configUi.binding.mode === 'legacy_group') {
@@ -380,6 +490,8 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
       const result = await mirror.patch(payload)
       const freshSection = bindingSection(mirror.getSnapshot().config, configUi.binding)
       setDraft(pickInitialDraft(freshSection, fields))
+      setSyncedSection(freshSection)
+      setSyncedSectionJson(JSON.stringify(freshSection))
       setSecretInputs({})
       setClearOverridePaths(new Set())
       setInvalidJsonDrafts(new Map())

@@ -3250,6 +3250,11 @@ export const ENGLISH_PHRASES: Record<string, string> = {
   暂无条目: 'No items yet',
   清除密钥: 'Clear secret',
   已关闭: 'Off',
+  '{{field}} 不能为空。': '{{field}} is required.',
+  '{{field}} 必须是有效数字。': '{{field}} must be a valid number.',
+  '{{field}} 必须是整数。': '{{field}} must be an integer.',
+  '{{field}} 不能小于 {{min}}。': '{{field}} must be at least {{min}}.',
+  '{{field}} 不能大于 {{max}}。': '{{field}} must be at most {{max}}.',
 }
 
 /*

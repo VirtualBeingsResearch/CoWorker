@@ -10,8 +10,12 @@ import {
   Plus,
   Save,
 } from 'lucide-react'
-import { ADMIN_SETTINGS_PANEL_EP } from '@coworker/web-contracts'
-import { useHostSlotEntries, useWebPluginHostSnapshot } from '../runtime/WebPluginHostContext'
+import { ADMIN_SETTINGS_PANEL_EP, WEB_CONFIG_PATCHED_EVENT } from '@coworker/web-contracts'
+import {
+  useHostSlotEntries,
+  useWebPluginHost,
+  useWebPluginHostSnapshot,
+} from '../runtime/WebPluginHostContext'
 import { PluginErrorBoundary } from '../shell/PluginErrorBoundary'
 import { useNavigationGuard } from './useAdminNavigation'
 import { settingsPanelLabels, settingsPanelRegistration } from './settings/registry'
@@ -230,9 +234,27 @@ function ChannelStatusRow({
 }
 
 export function Settings() {
-  const { data, error, setData } = useLoad(() => api<Json>('/api/admin/config'), [])
+  const { data, error, setData, reload } = useLoad(() => api<Json>('/api/admin/config'), [])
+  const webHost = useWebPluginHost()
+  useEffect(() => {
+    if (!webHost) return
+    const dispose = webHost.handle.host.events.on(
+      'core:admin-settings',
+      WEB_CONFIG_PATCHED_EVENT,
+      () => {
+        void reload()
+      },
+    )
+    return () => {
+      void dispose()
+    }
+  }, [webHost, reload])
+  const updateAndSync = (next: Json) => {
+    setData(next)
+    void webHost?.provider.configMirror.refresh()
+  }
   if (!data) return <Loading error={error} />
-  return <SettingsForm data={data} setData={setData} />
+  return <SettingsForm data={data} setData={updateAndSync} />
 }
 
 function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => void }) {
@@ -910,9 +932,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
 
   if (slotSettingsEntry) {
     const SlotPanel = slotSettingsEntry.contribution.Component
+    const ownerPluginId = slotSettingsEntry.contribution.namespace || slotSettingsEntry.pluginId
     return (
-      <PluginErrorBoundary pluginId={slotSettingsEntry.pluginId}>
-        <SlotPanel pluginId={slotSettingsEntry.pluginId} />
+      <PluginErrorBoundary key={slotSettingsEntry.contribution.key} pluginId={ownerPluginId}>
+        <SlotPanel pluginId={ownerPluginId} />
       </PluginErrorBoundary>
     )
   }

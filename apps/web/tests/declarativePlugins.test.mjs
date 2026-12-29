@@ -160,6 +160,7 @@ test(
       await page
         .locator('[data-cw-plugin-setting="builtin:channel-openai-compat:openai-compat"]')
         .click()
+      await page.locator('[data-cw-declarative-settings="builtin:channel-openai-compat"]').waitFor()
       const timeoutRow = page.locator('[data-cw-schema-field="compat_timeout_seconds"]')
       await timeoutRow.waitFor()
       const timeoutInput = timeoutRow.locator('input[type="number"]')
@@ -172,19 +173,58 @@ test(
         .getByText('OpenAI 兼容请求超时（秒）')
         .waitFor()
 
-      // 4. Verify 422 validation failure preserves the edited draft value.
+      // 4a. Client-side validation rejects out-of-range values without sending PATCH and preserves draft.
+      let patchCountDuringInvalid = 0
+      const countInvalidPatch = async (route) => {
+        if (route.request().method() === 'PATCH') patchCountDuringInvalid += 1
+        await route.continue()
+      }
+      await page.route('**/api/admin/config', countInvalidPatch)
       await timeoutInput.fill('-5')
       await page.getByRole('button', { name: '保存覆盖' }).click()
-      await page.locator('[role="alert"]').first().waitFor()
+      await page.getByText(/不能小于 1/).waitFor()
       assert.equal(await timeoutInput.inputValue(), '-5')
+      assert.equal(patchCountDuringInvalid, 0)
+      await page.unroute('**/api/admin/config', countInvalidPatch)
+
+      // 4b. Server HTTP 422 validation failure displays server error and preserves draft.
+      const reject422 = async (route) => {
+        if (route.request().method() === 'PATCH') {
+          await route.fulfill({
+            status: 422,
+            contentType: 'application/json',
+            body: JSON.stringify({ detail: 'Server rejected timeout 120' }),
+          })
+          return
+        }
+        await route.continue()
+      }
+      await page.route('**/api/admin/config', reject422)
+      await timeoutInput.fill('120')
+      await page.getByRole('button', { name: '保存覆盖' }).click()
+      await page.getByText('Server rejected timeout 120').waitFor()
+      assert.equal(await timeoutInput.inputValue(), '120')
+      await page.unroute('**/api/admin/config', reject422)
 
       // Discard invalid draft so we can navigate without dirty-guard prompt.
       await page.getByRole('button', { name: '放弃本组修改' }).click()
       assert.equal(await timeoutInput.inputValue(), '95')
 
-      // 5. Audit traffic panel resolves channelMeta ('openai' -> 'OpenAI 兼容 API').
+      // 4c. Saving a restart-required field syncs pending_restart back into AdminSettingsPage in-app.
+      await page.locator('[data-cw-plugin-setting="builtin:tool-code-exec:tool-code-exec"]').click()
+      const codeTimeoutInput = page.locator(
+        '[data-cw-schema-field="code_hard_timeout"] input[type="number"]',
+      )
+      await codeTimeoutInput.fill('120')
+      await page.getByRole('button', { name: '保存覆盖' }).click()
+      await page.getByText(/将在安全重启后生效/).waitFor()
+      await page.locator('.admin-sidebar a[href*="group=agent"]').click()
+      await page.getByText('存在等待重启的修改').waitFor()
+
+      // 5. Audit traffic panel resolves channelMeta ('openai' -> 'OpenAI 兼容 API') and searches by localized label.
       await page.goto(`${baseUrl}/admin?section=audit`)
       await page.getByRole('tab', { name: /消息流量|流量/ }).click()
+      await page.getByRole('searchbox', { name: /搜索信道/ }).fill('OpenAI 兼容')
       await page
         .locator('.hub-traffic-row')
         .filter({ hasText: 'OpenAI 兼容 API' })

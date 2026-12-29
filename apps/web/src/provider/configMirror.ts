@@ -41,6 +41,7 @@ const EMPTY_CONFIG_SNAPSHOT: WebConfigSnapshot = {
 export function createConfigMirror(options: {
   readonly surface: 'admin' | 'public'
   readonly request?: <T = unknown>(path: string, init?: RequestInit) => Promise<T>
+  readonly onPatched?: (groups: readonly string[]) => void
 }): ConfigMirrorController {
   const request = options.request ?? adminApi
   let snapshot: WebConfigSnapshot = EMPTY_CONFIG_SNAPSHOT
@@ -84,6 +85,16 @@ export function createConfigMirror(options: {
       body: JSON.stringify(payload),
     })
     await refresh()
+    const groups = new Set<string>(Object.keys(payload.changes ?? {}))
+    for (const key of Object.keys(payload.secrets ?? {})) {
+      const group = key.split('.')[0]
+      if (group) groups.add(group)
+    }
+    for (const key of payload.clear_overrides ?? []) {
+      const group = key.split('.')[0]
+      if (group) groups.add(group)
+    }
+    options.onPatched?.([...groups])
     return result
   }
 

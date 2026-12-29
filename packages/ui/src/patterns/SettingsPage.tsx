@@ -1,11 +1,11 @@
-import type { ReactNode } from 'react'
+import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 import { Retry } from '../icons/index.js'
 import { Chip } from '../primitives/Chip.js'
 import type { TagTone } from '../primitives/Status.js'
 import { SectionCard } from './SectionCard.js'
 import css from './SettingsPage.module.css'
 
-export interface SettingsPageProps {
+export interface SettingsPageProps extends ComponentPropsWithoutRef<'div'> {
   children: ReactNode
   /** Expands max inline size for wide console workspaces. */
   wide?: boolean
@@ -13,9 +13,10 @@ export interface SettingsPageProps {
 }
 
 /** Centered vertical stack for settings pages and declarative plugin forms. */
-export function SettingsPage({ children, wide = false, className }: SettingsPageProps) {
+export function SettingsPage({ children, wide = false, className, ...props }: SettingsPageProps) {
   return (
     <div
+      {...props}
       className={[css.page, wide && css.wide, className].filter(Boolean).join(' ')}
       data-cw-settings-page=""
     >

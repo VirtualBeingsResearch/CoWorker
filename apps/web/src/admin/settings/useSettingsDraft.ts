@@ -26,6 +26,7 @@ function selectedSettingsGroup() {
 
 export function useSettingsDraft({ serverData, updateServerData, request }: SettingsDraftOptions) {
   const [draft, setDraft] = useState(() => loadSettingsDraft(serverData.config))
+  const [syncedServerConfig, setSyncedServerConfig] = useState<Json>(() => serverData.config || {})
   const [group, setGroup] = useState(selectedSettingsGroup)
   const [secretInputs, setSecretInputs] = useState<Record<string, string>>({})
   const [clearOverridePaths, setClearOverridePaths] = useState<Set<string>>(new Set())
@@ -34,6 +35,34 @@ export function useSettingsDraft({ serverData, updateServerData, request }: Sett
     () => new Map(),
   )
   const [saving, setSaving] = useState(false)
+
+  // Keep clean groups aligned when `/api/admin/config` refreshes externally
+  // (for example after saving a Tier 1 declarative panel or SSE config.patched),
+  // without discarding edits inside dirty groups.
+  useEffect(() => {
+    const incoming = serverData.config || {}
+    if (incoming === syncedServerConfig) return
+    setSyncedServerConfig(incoming)
+    setDraft((current) => {
+      let next: Json | null = null
+      for (const key of new Set([...Object.keys(incoming), ...Object.keys(current)])) {
+        const prevGroup = syncedServerConfig[key] || {}
+        const curGroup = current[key] || {}
+        const nextGroup = incoming[key] || {}
+        if (JSON.stringify(prevGroup) === JSON.stringify(nextGroup)) continue
+        const hasLocalEdits = Object.keys(changedConfigFields(prevGroup, curGroup)).length > 0
+        const hasSecrets = Object.entries(secretInputs).some(
+          ([path, value]) => value && path.startsWith(`${key}.`),
+        )
+        const hasClears = [...clearOverridePaths].some((path) => path.startsWith(`${key}.`))
+        if (!hasLocalEdits && !hasSecrets && !hasClears) {
+          if (!next) next = { ...current }
+          next[key] = loadSettingsGroup(key, nextGroup, curGroup)
+        }
+      }
+      return next ?? current
+    })
+  }, [serverData.config, syncedServerConfig, secretInputs, clearOverridePaths])
 
   const dirtyGroups = useMemo(
     () => collectDirtyGroups(serverData, draft, secretInputs, clearOverridePaths),

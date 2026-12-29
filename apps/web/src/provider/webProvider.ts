@@ -144,6 +144,9 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
   const configMirror = createConfigMirror({
     surface: options.surface,
     request: adminApi,
+    onPatched: (groups) => {
+      options.handle.host.events.emit(WEB_CONFIG_PATCHED_EVENT, { groups })
+    },
   })
   let language: WebLanguage = options.initialLanguage
   const langListeners = new Set<() => void>()
