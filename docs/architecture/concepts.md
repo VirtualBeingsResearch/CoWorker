@@ -126,9 +126,9 @@ coworker/
 ├── scripts/                   # TypeScript 维护与发布脚本
 ├── pnpm-workspace.yaml        # pnpm workspace 定义：packages/*、plugins/* 与 apps/*
 ├── packages/
-│   ├── plugin-sdk/            # 零依赖插件 SDK 契约（@coworker/plugin-sdk，API v2）
-│   ├── plugin-host/           # Cordis 4 运行时适配、生命周期、扩展点与事件总线
-│   ├── server-contracts/      # Server 跨包契约（路由、状态、网络候选、诊断令牌）
+│   ├── plugin-sdk/            # 零依赖、运行时无关的插件 SDK 契约（@coworker/plugin-sdk，API v2）
+│   ├── plugin-host/           # Cordis 4 同构运行时适配（./node 与 ./browser）、生命周期、扩展点与事件总线
+│   ├── server-contracts/      # Server 跨包契约（路由、宿主环境路径、状态、网络候选、诊断令牌）
 │   ├── contracts/             # 共享类型与 Zod schema
 │   ├── i18n/                  # TOML catalog（en / zh-CN）与翻译工具
 │   ├── logging/               # 共享日志工具（@coworker/logging）

@@ -140,9 +140,9 @@ coworker/
 ├── scripts/                 # TypeScript maintenance and release scripts
 ├── pnpm-workspace.yaml      # pnpm workspace definition: packages/*, plugins/*, and apps/*
 ├── packages/
-│   ├── plugin-sdk/          # Zero-dependency plugin SDK contracts (@coworker/plugin-sdk, API v2)
-│   ├── plugin-host/         # Cordis 4 runtime adapter, lifecycles, extension points, and event bus
-│   ├── server-contracts/    # Server cross-package contracts (routes, status, candidates, diagnostics)
+│   ├── plugin-sdk/          # Zero-dependency, runtime-agnostic plugin SDK contracts (@coworker/plugin-sdk, API v2)
+│   ├── plugin-host/         # Isomorphic Cordis 4 runtime adapter (./node & ./browser), lifecycles, extension points, and event bus
+│   ├── server-contracts/    # Server cross-package contracts (routes, host env paths, status, candidates, diagnostics)
 │   ├── contracts/           # Shared types and Zod schemas
 │   ├── i18n/                # Domain TOML catalogs (en / zh-CN) and translator
 │   ├── logging/             # Shared logger (@coworker/logging)
