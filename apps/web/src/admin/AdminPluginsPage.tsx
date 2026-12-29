@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Power, RefreshCw, RotateCcw, Search, ShieldAlert } from 'lucide-react'
-import { ConfirmDialog, NoticeBanner, SettingsRow } from '@coworker/ui/patterns'
+import { ConfirmDialog, NoticeBanner } from '@coworker/ui/patterns'
 import {
   Button,
   EmptyState,
@@ -105,6 +105,7 @@ export function PluginsPage() {
   const coreProviders = useMemo(() => plugins.filter((p) => p.critical), [plugins])
   const businessPlugins = useMemo(() => plugins.filter((p) => !p.critical), [plugins])
   const activeCount = useMemo(() => plugins.filter((p) => p.state === 'active').length, [plugins])
+  const localPlugins = useMemo(() => plugins.filter((p) => p.trustTier === 'local'), [plugins])
 
   const grouped = useMemo(() => {
     const out = new Map<PluginCategory, PluginStatusItem[]>()
@@ -416,17 +417,44 @@ export function PluginsPage() {
         title="外部本地插件安全边界"
         note="外部本地插件与 CoWorker 运行在同一 Node.js 进程中，拥有本机进程同等信任级别，默认关闭。"
       >
-        <SettingsRow
-          label={t('外部白名单加载状态')}
-          hint={t(
-            '需同时配置环境变量 COWORKER_ALLOW_EXTERNAL_PLUGINS=1 与显式白名单 plugins.external（不支持自动扫描目录或通配符）。',
+        <div className="plugin-boundary">
+          <div className="plugin-boundary-status">
+            <Tag tone={externalAllowed ? 'warning' : 'neutral'}>
+              <ShieldAlert size={12} />{' '}
+              {t(externalAllowed ? '已允许白名单加载' : '已关闭（仅内置插件）')}
+            </Tag>
+            <span className="plugin-boundary-summary">
+              {externalAllowed
+                ? t('外部白名单已开启，仅加载显式列出的条目。')
+                : t('外部白名单加载未开启。')}
+            </span>
+          </div>
+          {!externalAllowed && (
+            <div className="plugin-boundary-enable">
+              <span className="plugin-meta-label">{t('开启方式（需同时满足）')}</span>
+              <ol className="plugin-boundary-steps">
+                <li>
+                  {t(
+                    '设置环境变量 COWORKER_ALLOW_EXTERNAL_PLUGINS=1（或配置 PLUGINS__ALLOW_EXTERNAL=true）。',
+                  )}
+                </li>
+                <li>
+                  {t(
+                    '在 PLUGINS__EXTERNAL 或 admin_config.json 的 plugins.external 中显式列出本地绝对路径或已安装包名（不支持自动扫描目录或通配符）。',
+                  )}
+                </li>
+              </ol>
+            </div>
           )}
-        >
-          <Tag tone={externalAllowed ? 'warning' : 'neutral'}>
-            <ShieldAlert size={12} />{' '}
-            {t(externalAllowed ? '已允许白名单加载' : '已关闭（仅内置插件）')}
-          </Tag>
-        </SettingsRow>
+          {localPlugins.length > 0 && (
+            <div className="plugin-meta-chips">
+              <span className="plugin-meta-label">{t('已加载的外部插件')}</span>
+              {localPlugins.map((item) => (
+                <code key={item.id}>{item.id}</code>
+              ))}
+            </div>
+          )}
+        </div>
       </Panel>
 
       {confirmDisable && (

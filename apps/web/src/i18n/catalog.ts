@@ -3189,6 +3189,15 @@ export const ENGLISH_PHRASES: Record<string, string> = {
   依赖: 'Requires',
   提供服务: 'Provides',
   没有匹配的插件: 'No plugins match',
+  '外部白名单已开启，仅加载显式列出的条目。':
+    'External whitelist is on; only explicitly listed entries load.',
+  '外部白名单加载未开启。': 'External whitelist loading is off.',
+  '开启方式（需同时满足）': 'How to enable (both required)',
+  '设置环境变量 COWORKER_ALLOW_EXTERNAL_PLUGINS=1（或配置 PLUGINS__ALLOW_EXTERNAL=true）。':
+    'Set the environment variable COWORKER_ALLOW_EXTERNAL_PLUGINS=1 (or configure PLUGINS__ALLOW_EXTERNAL=true).',
+  '在 PLUGINS__EXTERNAL 或 admin_config.json 的 plugins.external 中显式列出本地绝对路径或已安装包名（不支持自动扫描目录或通配符）。':
+    'List local absolute paths or installed package names explicitly in PLUGINS__EXTERNAL or plugins.external of admin_config.json (directory scanning and wildcards are not supported).',
+  已加载的外部插件: 'Loaded external plugins',
   '调整搜索词或状态筛选后重试。': 'Adjust the search term or status filter and try again.',
   '隶属 {{parent}}': 'Mounted under {{parent}}',
   '依赖：{{deps}}': 'Requires: {{deps}}',

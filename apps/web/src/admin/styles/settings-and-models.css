@@ -428,6 +428,14 @@ html:not([data-input-modality='pointer']) .transport-list-editor input:focus-vis
   .plugin-card-head { flex-direction: column; align-items: stretch; }
   .plugin-card-head > .row-actions { justify-content: flex-start; }
 }
+.plugin-boundary { display: grid; gap: 12px; }
+.plugin-boundary-status { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.plugin-boundary-summary { color: var(--cw-alias-muted); font-size: 13px; }
+.plugin-boundary-enable { display: grid; gap: 6px; padding: 12px 14px; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-md); background: var(--hub-inset); }
+.plugin-boundary-enable > .plugin-meta-label { color: var(--cw-alias-muted); font-size: 12px; }
+.plugin-boundary-steps { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: var(--cw-alias-muted); font-size: 12px; line-height: 1.55; }
+.plugin-boundary-steps > li { overflow-wrap: anywhere; }
+.plugin-boundary .plugin-meta-chips > .plugin-meta-label { font-size: 12px; }
 
 /* Channel access console: directory rail beside a 2×2 rule grid */
 .channel-console { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 24px; align-items: start; margin-top: 2px; }
