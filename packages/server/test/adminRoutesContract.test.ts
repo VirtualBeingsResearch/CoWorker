@@ -316,13 +316,12 @@ describe('admin router shared-state contracts', () => {
     const dispatchers = new ServerPluginDispatchers({
       adminReservedOwners: [{ prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID }],
     })
-    const pluginHost = new CoworkerPluginHost({
-      dataDir: harness.config.dataDir,
-      workspaceRoot: harness.tmp,
-    })
+    const pluginHost = new CoworkerPluginHost({})
     pluginHost.register(
       createServerProvider({
         dispatchers,
+        dataDir: harness.config.dataDir,
+        workspaceRoot: harness.tmp,
         serverInfo: {
           identityName: () => 'test',
           listActiveSpriteIds: () => [],

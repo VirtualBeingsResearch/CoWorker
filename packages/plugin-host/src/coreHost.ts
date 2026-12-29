@@ -1,6 +1,4 @@
-import path from 'node:path'
 import { Context, FiberState, UpdateSupersededError, type Fiber } from 'cordis'
-import { getLogger } from '@coworker/logging'
 import {
   PluginHostError,
   validatePluginManifest,
@@ -16,11 +14,20 @@ import {
   type PluginScopeHandle,
   type PluginServiceProvideOptions,
   type PluginStatusSnapshot,
+  type PluginTarget,
   type PluginTeardownReport,
   type ServiceToken,
 } from '@coworker/plugin-sdk'
 import { PluginEventBus } from './eventBus.js'
 import { ExtensionPointBus } from './extensionPoints.js'
+
+/**
+ * Runtime a host is assembled for; the browser entry point defaults to
+ * `'browser'`. Plugins declaring an incompatible `manifest.target` are
+ * rejected before `apply()` instead of failing mid-startup with
+ * environment-specific errors.
+ */
+export type PluginHostTarget = 'node' | 'browser'
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000
 const DEFAULT_EFFECT_TIMEOUT_MS = 5_000
@@ -28,8 +35,6 @@ const DEFAULT_EFFECT_TIMEOUT_MS = 5_000
 const RESERVED_SHORTCUT_NAMES = new Set<string>([
   'pluginId',
   'instanceId',
-  'dataDir',
-  'workspaceRoot',
   'logger',
   'signal',
   'isLive',
@@ -133,16 +138,32 @@ function redactAt(cursor: unknown, parts: readonly string[]): void {
   redactAt(rec[head], parts.slice(1))
 }
 
-function createDefaultLogger(): PluginLogger {
-  const base = getLogger('plugin.host')
-  const wrap = (logger: ReturnType<typeof getLogger>): PluginLogger => ({
-    debug: (message, ...args) => logger.debug(message, ...args),
-    info: (message, ...args) => logger.info(message, ...args),
-    warn: (message, ...args) => logger.warn(message, ...args),
-    error: (message, ...args) => logger.error(message, ...args),
-    child: (name) => wrap(logger.child(name)),
+/**
+ * Minimal console fallback so the isomorphic core never imports
+ * `@coworker/logging` (Node-only). The Node and browser entry points inject
+ * their own defaults; callers may always pass `options.logger` explicitly.
+ */
+function createConsoleLogger(scope: string): PluginLogger {
+  const wrap = (prefix: string): PluginLogger => ({
+    debug: (message, ...args) => console.debug(`[${prefix}]`, message, ...args),
+    info: (message, ...args) => console.info(`[${prefix}]`, message, ...args),
+    warn: (message, ...args) => console.warn(`[${prefix}]`, message, ...args),
+    error: (message, ...args) => console.error(`[${prefix}]`, message, ...args),
+    child: (name) => wrap(`${prefix}:${name}`),
   })
-  return wrap(base)
+  return wrap(scope)
+}
+
+/**
+ * Yields one macrotask turn so deferred fiber work (inertia, sibling effects)
+ * can settle before re-checking. `setImmediate` does not exist in browsers,
+ * where `setTimeout(0)` provides the equivalent single-tick yield.
+ */
+function yieldMacrotask(): Promise<void> {
+  if (typeof setImmediate === 'function') {
+    return new Promise((resolve) => setImmediate(resolve))
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 async function runBounded<T>(
@@ -250,9 +271,28 @@ export interface PluginLoadFailureEntry {
   readonly message: string
 }
 
+/**
+ * Returns a rejection reason when a plugin's declared `manifest.target` cannot
+ * run on a host of `hostTarget`. Omitted plugin targets and `'isomorphic'`
+ * always load; this only guards explicit concrete-runtime mismatches.
+ */
+function targetMismatchReason(
+  hostTarget: PluginHostTarget | undefined,
+  manifestTarget: PluginTarget | undefined,
+): string | undefined {
+  if (!hostTarget || !manifestTarget || manifestTarget === 'isomorphic') return undefined
+  if (manifestTarget === hostTarget) return undefined
+  return `Plugin declares target "${manifestTarget}", which is incompatible with host target "${hostTarget}"`
+}
+
 export interface CoworkerPluginHostOptions {
-  readonly dataDir: string
-  readonly workspaceRoot: string
+  /**
+   * Runtime this host is assembled for (`'node'` on the Node entry point,
+   * `'browser'` on the browser entry point). When set, plugins whose
+   * `manifest.target` declares a different concrete runtime are rejected
+   * before `apply()`; omitted targets keep loading everywhere.
+   */
+  readonly target?: PluginHostTarget
   readonly disabledPlugins?: readonly string[]
   readonly enabledPlugins?: readonly string[]
   readonly loadFailures?: readonly PluginLoadFailureEntry[]
@@ -264,15 +304,21 @@ export interface CoworkerPluginHostOptions {
   readonly logger?: PluginLogger
 }
 
+/** Registration-time rejection: invalid manifest or incompatible runtime target. */
+interface RegistrationRejection {
+  readonly code: 'invalid_manifest' | 'target_mismatch'
+  readonly reason: string
+}
+
 interface PluginRecord {
   readonly id: string
   readonly plugin: CoworkerPlugin
   readonly parentId: string | null
   readonly parentCordisCtx: Context
   readonly children: Set<string>
-  readonly invalidManifest: boolean
+  /** Set when the plugin was rejected at registration and may never `apply()`. */
+  readonly registrationRejection?: RegistrationRejection
   enabled: boolean
-  rejectedReason?: string
   runtimeFailure?: string
   failureSince?: string
   fiber?: Fiber
@@ -322,8 +368,7 @@ export class CoworkerPluginHost {
 
   private readonly root = new Context()
   private readonly logger: PluginLogger
-  private readonly dataDir: string
-  private readonly workspaceRoot: string
+  private readonly target: PluginHostTarget | undefined
   private readonly onDisabledChange?: (disabledIds: string[]) => void | Promise<void>
   private readonly onToggleStateChange?: (state: PluginToggleState) => void | Promise<void>
   private readonly startupTimeoutMs: number
@@ -343,9 +388,8 @@ export class CoworkerPluginHost {
   private operationChain: Promise<void> = Promise.resolve()
 
   constructor(options: CoworkerPluginHostOptions) {
-    this.dataDir = options.dataDir
-    this.workspaceRoot = options.workspaceRoot
-    this.logger = options.logger ?? createDefaultLogger()
+    this.target = options.target
+    this.logger = options.logger ?? createConsoleLogger('plugin.host')
     this.onDisabledChange = options.onDisabledChange
     this.onToggleStateChange = options.onToggleStateChange
     this.startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS
@@ -400,13 +444,24 @@ export class CoworkerPluginHost {
         ? true
         : defaultEnabled
 
+    const targetIssue = targetMismatchReason(this.target, rawPlugin.manifest.target)
+    const registrationRejection: RegistrationRejection | undefined =
+      manifestIssues.length > 0
+        ? {
+            code: 'invalid_manifest',
+            reason: `Invalid manifest: ${manifestIssues.join('; ')}`,
+          }
+        : targetIssue
+          ? { code: 'target_mismatch', reason: `Incompatible target: ${targetIssue}` }
+          : undefined
+
     const record: PluginRecord = {
       id,
       plugin: rawPlugin,
       parentId: null,
       parentCordisCtx: this.root,
       children: new Set(),
-      invalidManifest: manifestIssues.length > 0,
+      registrationRejection,
       enabled,
       desiredConfig: { ...desired },
       desiredConfigFailed: false,
@@ -419,14 +474,13 @@ export class CoworkerPluginHost {
       updateHandlers: new Set(),
     }
 
-    if (manifestIssues.length > 0) {
+    if (registrationRejection) {
       record.enabled = false
-      record.rejectedReason = `Invalid manifest: ${manifestIssues.join('; ')}`
       record.failureSince = new Date().toISOString()
       this.records.set(id, record)
-      this.logger.warn(`Plugin "${id}" rejected before apply(): ${record.rejectedReason}`)
+      this.logger.warn(`Plugin "${id}" rejected before apply(): ${registrationRejection.reason}`)
       if (rawPlugin.manifest?.critical) {
-        throw new PluginHostError('invalid_manifest', record.rejectedReason)
+        throw new PluginHostError(registrationRejection.code, registrationRejection.reason)
       }
       return
     }
@@ -443,7 +497,7 @@ export class CoworkerPluginHost {
 
       const mounted: Array<{ record: PluginRecord; fiber: Fiber }> = []
       for (const record of this.records.values()) {
-        if (record.parentId !== null || record.invalidManifest || !record.enabled) continue
+        if (record.parentId !== null || record.registrationRejection || !record.enabled) continue
         mounted.push({ record, fiber: this.mountFiber(record) })
       }
 
@@ -520,10 +574,10 @@ export class CoworkerPluginHost {
       if (!record) {
         throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
       }
-      if (record.invalidManifest) {
+      if (record.registrationRejection) {
         throw new PluginHostError(
-          'invalid_manifest',
-          record.rejectedReason ?? `Plugin "${pluginId}" has an invalid manifest`,
+          record.registrationRejection.code,
+          record.registrationRejection.reason,
         )
       }
       record.enabled = true
@@ -610,10 +664,10 @@ export class CoworkerPluginHost {
       if (!record) {
         throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
       }
-      if (record.invalidManifest) {
+      if (record.registrationRejection) {
         throw new PluginHostError(
-          'invalid_manifest',
-          record.rejectedReason ?? `Plugin "${pluginId}" has an invalid manifest`,
+          record.registrationRejection.code,
+          record.registrationRejection.reason,
         )
       }
       if (!record.enabled || !this.started) {
@@ -654,10 +708,10 @@ export class CoworkerPluginHost {
     if (!record) {
       throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
     }
-    if (record.invalidManifest) {
+    if (record.registrationRejection) {
       throw new PluginHostError(
-        'invalid_manifest',
-        record.rejectedReason ?? `Plugin "${pluginId}" has an invalid manifest`,
+        record.registrationRejection.code,
+        record.registrationRejection.reason,
       )
     }
 
@@ -965,7 +1019,9 @@ export class CoworkerPluginHost {
    * enabled plugins (never drives Cordis scheduling).
    */
   diagnoseCircularDependencies(): string[][] {
-    const enabledRecords = [...this.records.values()].filter((r) => r.enabled && !r.invalidManifest)
+    const enabledRecords = [...this.records.values()].filter(
+      (r) => r.enabled && !r.registrationRejection,
+    )
     const serviceProviders = new Map<string, string[]>()
     for (const record of enabledRecords) {
       for (const svc of record.plugin.manifest.providesServices ?? []) {
@@ -1231,11 +1287,6 @@ export class CoworkerPluginHost {
     }
 
     const pluginLogger = this.logger.child(scopeName ? `${record.id}:${scopeName}` : record.id)
-    const pluginDataDir = path.join(
-      this.dataDir,
-      'plugins',
-      record.id.replace(/[^a-zA-Z0-9._-]/g, '_'),
-    )
 
     const validateShortcut = (prop: string, tokenId: string): void => {
       const trimmed = prop.trim()
@@ -1333,8 +1384,6 @@ export class CoworkerPluginHost {
     const baseCtx: PluginHostContext = {
       pluginId: scopeName ? `${record.id}:${scopeName}` : record.id,
       instanceId,
-      dataDir: pluginDataDir,
-      workspaceRoot: this.workspaceRoot,
       logger: pluginLogger,
       signal: cordisCtx.fiber.signal,
       isLive,
@@ -1690,6 +1739,10 @@ export class CoworkerPluginHost {
         `Invalid sub-plugin manifest: ${issues.join('; ')}`,
       )
     }
+    const targetIssue = targetMismatchReason(this.target, subPlugin.manifest.target)
+    if (targetIssue) {
+      throw new PluginHostError('target_mismatch', `Incompatible sub-plugin target: ${targetIssue}`)
+    }
     const id = subPlugin.manifest.id
     if (this.records.has(id)) {
       throw new PluginHostError('duplicate_plugin', `Sub-plugin "${id}" is already registered`)
@@ -1708,7 +1761,7 @@ export class CoworkerPluginHost {
       parentId: parentRecord.id,
       parentCordisCtx,
       children: new Set(),
-      invalidManifest: false,
+      registrationRejection: undefined,
       enabled,
       desiredConfig: {
         ...(this.savedDesiredConfigs.get(id) ??
@@ -1808,7 +1861,7 @@ export class CoworkerPluginHost {
         (r): r is PluginRecord & { fiber: Fiber } => Boolean(r.fiber && r.fiber.inertia),
       )
       if (inertial.length === 0) {
-        await new Promise((resolve) => setImmediate(resolve))
+        await yieldMacrotask()
         const woke = [...this.records.values()].filter((r): r is PluginRecord & { fiber: Fiber } =>
           Boolean(r.fiber && r.fiber.inertia),
         )
@@ -1821,7 +1874,7 @@ export class CoworkerPluginHost {
   }
 
   private deriveState(record: PluginRecord): PluginLifecycleState {
-    if (record.invalidManifest) return 'rejected'
+    if (record.registrationRejection) return 'rejected'
     if (!record.enabled) return 'disabled'
     if (!record.fiber) {
       if (record.runtimeFailure) return 'failed'
@@ -1879,7 +1932,7 @@ export class CoworkerPluginHost {
   private snapshotOf(record: PluginRecord): PluginStatusSnapshot {
     const manifest = record.plugin.manifest
     const failureMessage =
-      record.rejectedReason ??
+      record.registrationRejection?.reason ??
       (record.fiber?.snapshot.state === FiberState.FAILED
         ? errorMessage(record.fiber.snapshot.reason)
         : record.runtimeFailure)

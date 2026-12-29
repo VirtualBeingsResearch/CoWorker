@@ -167,6 +167,25 @@ export interface WebSearchProviderConfig {
   llmDeepseekApiKey?: string
 }
 
+/**
+ * Node-only host filesystem paths for plugins. Replaces the former
+ * `ctx.dataDir` / `ctx.workspaceRoot` SDK-context properties so
+ * `@coworker/plugin-sdk` (and `@coworker/plugin-host/browser`) stay free of
+ * Node environment coupling. Provided by `builtin:server-provider`; absent in
+ * pure unit-test hosts, where plugins fall back to their own defaults.
+ */
+export interface NodeHostEnvironment {
+  /** Global state root directory (the server's `config.dataDir`). */
+  readonly dataDir: string
+  /** Per-plugin isolated data directory: `<dataDir>/plugins/<sanitizedPluginId>`. */
+  readonly pluginDataDir: string
+  /** Workspace root directory. */
+  readonly workspaceRoot: string
+}
+
+export const NODE_HOST_ENV_SERVICE = defineServiceToken<NodeHostEnvironment>('server:host_env')
+export const SERVER_HOST_ENV_SHORTCUT = 'hostEnv' as const
+
 export const PUBLIC_HTTP_SERVICE = defineServiceToken<HttpRouteRegistry>('server:http')
 export const ADMIN_HTTP_SERVICE = defineServiceToken<AdminRouteRegistry>('server:admin')
 export const UPGRADE_ROUTE_SERVICE = defineServiceToken<UpgradeRouteRegistry>('server:upgrades')
@@ -184,6 +203,7 @@ declare module '@coworker/plugin-sdk' {
     readonly admin?: AdminRouteRegistry
     readonly upgrades?: UpgradeRouteRegistry
     readonly serverInfo?: ServerRuntimeInfo
+    readonly hostEnv?: NodeHostEnvironment
   }
 }
 

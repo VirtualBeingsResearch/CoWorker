@@ -1,14 +1,18 @@
+/**
+ * Root entry point (Node). Re-exports the Node host assembly for 100%
+ * backward compatibility; browser consumers must import
+ * `@coworker/plugin-host/browser`, which excludes every `node:*` dependency.
+ */
 export {
   CoworkerPluginHost,
-  type CoworkerPluginHostOptions,
-  type PluginLoadFailureEntry,
-  type PluginToggleState,
-} from './host.js'
-export { ExtensionPointBus } from './extensionPoints.js'
-export { PluginEventBus } from './eventBus.js'
-export {
+  ExtensionPointBus,
+  PluginEventBus,
   loadExternalPlugins,
+  type CoworkerPluginHostOptions,
   type ExternalPluginLoadFailure,
   type ExternalPluginLoadResult,
   type LoadExternalPluginsOptions,
-} from './externalLoader.js'
+  type PluginHostTarget,
+  type PluginLoadFailureEntry,
+  type PluginToggleState,
+} from './node.js'

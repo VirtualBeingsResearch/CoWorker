@@ -25,10 +25,7 @@ describe('admin response shapes and status codes', () => {
     harness: Harness,
     fakes: { relay?: RelayClient; tunnel?: TunnelManager },
   ): Promise<{ pluginHost: CoworkerPluginHost; pluginDispatchers: ServerPluginDispatchers }> {
-    const pluginHost = new CoworkerPluginHost({
-      dataDir: harness.config.dataDir,
-      workspaceRoot: harness.config.dataDir,
-    })
+    const pluginHost = new CoworkerPluginHost({})
     const dispatchers = new ServerPluginDispatchers({
       adminReservedOwners: [
         { prefix: '/relay', ownerPluginId: NET_RELAY_PLUGIN_ID },
@@ -38,6 +35,8 @@ describe('admin response shapes and status codes', () => {
     pluginHost.register(
       createServerProvider({
         dispatchers,
+        dataDir: harness.config.dataDir,
+        workspaceRoot: harness.config.dataDir,
         serverInfo: {
           identityName: () => 'test',
           listActiveSpriteIds: () => [],

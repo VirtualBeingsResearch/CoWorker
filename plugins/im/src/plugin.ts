@@ -10,6 +10,7 @@ import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@co
 import {
   ADMIN_HTTP_SERVICE,
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
+  NODE_HOST_ENV_SERVICE,
   PUBLIC_HTTP_SERVICE,
   RELAY_STATUS_SERVICE,
   SERVER_RUNTIME_INFO_SERVICE,
@@ -53,6 +54,9 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         // without them and re-resolves per request as relay/tunnel toggle.
         RELAY_STATUS_SERVICE.id,
         TUNNEL_STATUS_SERVICE.id,
+        // Workspace root for outbound file attachments; falls back to the
+        // process working directory when the host provides no environment.
+        NODE_HOST_ENV_SERVICE.id,
       ],
       providesServices: [IM_RUNTIME_SERVICE.id],
       defaultEnabled: true,
@@ -118,7 +122,10 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         matches: (participantId) => imTools.isDestination(participantId),
         send: (actor, request) =>
           imTools.send(actor, request.actor_name ?? actor, request, {
-            workspaceRoot: request.workspace_root || ctx.workspaceRoot,
+            workspaceRoot:
+              request.workspace_root ||
+              ctx.services.optional(NODE_HOST_ENV_SERVICE)?.workspaceRoot ||
+              process.cwd(),
           }),
         listConnections: (actor) => imTools.listConnections(actor),
       })

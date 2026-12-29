@@ -35,16 +35,15 @@ describe('plugin admin API and dynamic HTTP routing', () => {
     const harness = await createHarness({ adminToken: ADMIN_TOKEN })
     const svc = defineServiceToken<string>('demo.service')
     const dispatchers = new ServerPluginDispatchers()
-    const host = new CoworkerPluginHost({
-      dataDir: harness.tmp,
-      workspaceRoot: harness.tmp,
-    })
+    const host = new CoworkerPluginHost({})
 
     host.register(createCoreProvider({ toolRegistry: harness.runtime.tools }))
     host.register(createI18nProvider())
     host.register(
       createServerProvider({
         dispatchers,
+        dataDir: harness.tmp,
+        workspaceRoot: harness.tmp,
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
@@ -225,13 +224,12 @@ describe('plugin admin API and dynamic HTTP routing', () => {
   it('allows allowBeforeSetup plugin routes in setup mode while blocking others', async () => {
     const harness = await createHarness({ adminToken: ADMIN_TOKEN, setupMode: true })
     const dispatchers = new ServerPluginDispatchers()
-    const host = new CoworkerPluginHost({
-      dataDir: harness.tmp,
-      workspaceRoot: harness.tmp,
-    })
+    const host = new CoworkerPluginHost({})
     host.register(
       createServerProvider({
         dispatchers,
+        dataDir: harness.tmp,
+        workspaceRoot: harness.tmp,
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
@@ -289,10 +287,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
 
   it('redacts dotted plugin secretConfigPaths in both config and overrides snapshots', async () => {
     const harness = await createHarness({ adminToken: ADMIN_TOKEN })
-    const host = new CoworkerPluginHost({
-      dataDir: harness.tmp,
-      workspaceRoot: harness.tmp,
-    })
+    const host = new CoworkerPluginHost({})
     const receivedConfigs: Array<Record<string, unknown>> = []
     host.register({
       manifest: {
@@ -378,13 +373,12 @@ describe('plugin admin API and dynamic HTTP routing', () => {
   it('attributes routes registered via formal Server providers directly to calling plugin and auto-revokes on disable', async () => {
     const harness = await createHarness({ adminToken: ADMIN_TOKEN })
     const dispatchers = new ServerPluginDispatchers()
-    const host = new CoworkerPluginHost({
-      dataDir: harness.tmp,
-      workspaceRoot: harness.tmp,
-    })
+    const host = new CoworkerPluginHost({})
     host.register(
       createServerProvider({
         dispatchers,
+        dataDir: harness.tmp,
+        workspaceRoot: harness.tmp,
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
@@ -443,10 +437,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
   it('prevents stale caller closures from leaking routes/tools and enforces PATCH /api/admin/config validation, scoping, and secret preservation', async () => {
     const harness = await createHarness({ adminToken: ADMIN_TOKEN })
     const dispatchers = new ServerPluginDispatchers()
-    const host = new CoworkerPluginHost({
-      dataDir: harness.tmp,
-      workspaceRoot: harness.tmp,
-    })
+    const host = new CoworkerPluginHost({})
 
     let stolenRegisterPublic:
       ((route: { method: 'GET'; path: string; handler: () => Response }) => unknown) | undefined
@@ -461,6 +452,8 @@ describe('plugin admin API and dynamic HTTP routing', () => {
     host.register(
       createServerProvider({
         dispatchers,
+        dataDir: harness.tmp,
+        workspaceRoot: harness.tmp,
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
@@ -668,10 +661,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
 
   it('awaits channels.startOne on hot channel registration, rolls back failed startOne, and isolates/invalidates Main + Sprite prompt instructions', async () => {
     const harness = await createHarness({ adminToken: ADMIN_TOKEN })
-    const host = new CoworkerPluginHost({
-      dataDir: harness.tmp,
-      workspaceRoot: harness.tmp,
-    })
+    const host = new CoworkerPluginHost({})
 
     // Start the ChannelRegistry before registering channel plugins to exercise hot-start!
     await harness.channels.startAll(async () => undefined)
@@ -866,10 +856,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
   it('returns 409 when disabling critical providers, supports BusinessContextExtensions shortcuts, defines Server extension points, and emits ADMIN_CONFIG_PATCHED_EVENT', async () => {
     const harness = await createHarness({ adminToken: ADMIN_TOKEN })
     const dispatchers = new ServerPluginDispatchers()
-    const host = new CoworkerPluginHost({
-      dataDir: harness.tmp,
-      workspaceRoot: harness.tmp,
-    })
+    const host = new CoworkerPluginHost({})
     const patchedEvents: AdminConfigPatchedEvent[] = []
 
     host.register(createCoreProvider({ toolRegistry: harness.runtime.tools }))
@@ -878,6 +865,8 @@ describe('plugin admin API and dynamic HTTP routing', () => {
     host.register(
       createServerProvider({
         dispatchers,
+        dataDir: harness.tmp,
+        workspaceRoot: harness.tmp,
         serverInfo: {
           identityName: () => 'ShortcutHost',
           listActiveSpriteIds: () => [],

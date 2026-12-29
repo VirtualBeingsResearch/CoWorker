@@ -1643,8 +1643,6 @@ export async function createRuntimeFromConfig(
     ],
   })
   const pluginHost = new CoworkerPluginHost({
-    dataDir: config.dataDir,
-    workspaceRoot,
     disabledPlugins,
     enabledPlugins,
     pluginConfigs,
@@ -1695,6 +1693,8 @@ export async function createRuntimeFromConfig(
   pluginHost.register(
     createServerProvider({
       dispatchers: pluginDispatchers,
+      dataDir: config.dataDir,
+      workspaceRoot,
       serverInfo: {
         identityName: () => identity.name,
         listActiveSpriteIds: () => spriteManager?.listActive().map(({ id }) => id) ?? [],

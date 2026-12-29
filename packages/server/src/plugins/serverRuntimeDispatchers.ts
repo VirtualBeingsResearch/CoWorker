@@ -1,12 +1,15 @@
 import { PROMPT_INSTRUCTIONS_EXTENSION_POINT, coworkerVersion } from '@coworker/core'
+import path from 'node:path'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { PLUGIN_API_VERSION, type CoworkerPlugin, type PluginLogger } from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
+  NODE_HOST_ENV_SERVICE,
   PUBLIC_HTTP_SERVICE,
   RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
   SERVER_ADMIN_SHORTCUT,
+  SERVER_HOST_ENV_SHORTCUT,
   SERVER_HTTP_SHORTCUT,
   SERVER_INFO_SHORTCUT,
   SERVER_RUNTIME_INFO_SERVICE,
@@ -142,13 +145,26 @@ export function resolvePromptInstructions(
 export interface ServerProviderOptions {
   readonly dispatchers: ServerPluginDispatchers
   readonly serverInfo: ServerRuntimeInfo
+  /** Global state root directory exposed to plugins as `NODE_HOST_ENV_SERVICE.dataDir`. */
+  readonly dataDir: string
+  /** Workspace root directory exposed to plugins as `NODE_HOST_ENV_SERVICE.workspaceRoot`. */
+  readonly workspaceRoot: string
 }
 
 export const SERVER_PROVIDER_PLUGIN_ID = 'builtin:server-provider'
 
 /**
+ * Per-plugin data directory under the global state root. Mirrors the historic
+ * `ctx.dataDir` layout exactly (`<dataDir>/plugins/<sanitizedPluginId>`) so
+ * existing plugin state directories keep their on-disk paths.
+ */
+export function resolvePluginDataDir(dataDir: string, pluginId: string): string {
+  return path.join(dataDir, 'plugins', pluginId.replace(/[^a-zA-Z0-9._-]/g, '_'))
+}
+
+/**
  * Server-owned built-in provider plugin exposing caller-bound HTTP, Admin HTTP,
- * WebSocket Upgrade, and runtime metadata services.
+ * WebSocket Upgrade, Node host environment, and runtime metadata services.
  *
  * Route registration executes inside `callerCtx.effect(...)` so inactive caller
  * contexts are rejected before any dispatcher mutation occurs.
@@ -162,9 +178,10 @@ export function createServerProvider(options: ServerProviderOptions): CoworkerPl
       trustTier: 'builtin',
       displayName: 'CoWorker Server Services',
       description:
-        'Provides caller-bound Server HTTP, Admin HTTP, Upgrade, and runtime info services',
+        'Provides caller-bound Server HTTP, Admin HTTP, Upgrade, Node host environment, and runtime info services',
       providesServices: [
         SERVER_RUNTIME_INFO_SERVICE.id,
+        NODE_HOST_ENV_SERVICE.id,
         PUBLIC_HTTP_SERVICE.id,
         ADMIN_HTTP_SERVICE.id,
         UPGRADE_ROUTE_SERVICE.id,
@@ -213,6 +230,15 @@ export function createServerProvider(options: ServerProviderOptions): CoworkerPl
       ctx.services.provide(SERVER_RUNTIME_INFO_SERVICE, options.serverInfo, {
         shortcut: SERVER_INFO_SHORTCUT,
       })
+      ctx.services.provideBound(
+        NODE_HOST_ENV_SERVICE,
+        (callerCtx) => ({
+          dataDir: options.dataDir,
+          pluginDataDir: resolvePluginDataDir(options.dataDir, callerCtx.pluginId),
+          workspaceRoot: options.workspaceRoot,
+        }),
+        { shortcut: SERVER_HOST_ENV_SHORTCUT },
+      )
       ctx.services.provideBound(
         PUBLIC_HTTP_SERVICE,
         (callerCtx) => ({

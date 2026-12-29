@@ -193,15 +193,17 @@ describe('builtin:tool-browser scoped factory', () => {
       mainRegistry,
     )
 
-    const plugin = createToolBrowserPlugin({ driver: asyncDriver })
+    const plugin = createToolBrowserPlugin({ driver: asyncDriver, dataDir: root })
     const fakeCtx = {
-      dataDir: root,
       effect(setup: () => void | Dispose) {
         const cleanup = setup()
         if (typeof cleanup === 'function') lifoStack.push(cleanup)
         return () => undefined
       },
       services: {
+        optional(_token: unknown) {
+          return undefined
+        },
         require(token: unknown) {
           expect(token).toBe(TOOL_SERVICE)
           return {

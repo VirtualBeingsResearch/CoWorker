@@ -2,6 +2,13 @@ export const PLUGIN_API_VERSION = 2 as const
 
 export type PluginTrustTier = 'builtin' | 'local'
 
+/**
+ * Runtime a plugin is built for. Omitted manifests are treated as
+ * `isomorphic`; hosts may reject explicit mismatches before `apply()`
+ * (for example a `target: 'node'` plugin on a `target: 'browser'` host).
+ */
+export type PluginTarget = 'node' | 'browser' | 'isomorphic'
+
 export type PluginLifecycleState =
   | 'registered'
   | 'disabled'
@@ -26,6 +33,8 @@ export interface PluginManifest {
   /** Must equal `PLUGIN_API_VERSION` (2). API v1 plugins are rejected before `apply()`. */
   readonly apiVersion: typeof PLUGIN_API_VERSION
   readonly trustTier: PluginTrustTier
+  /** Runtime this plugin is built for; defaults to `isomorphic` when omitted. */
+  readonly target?: PluginTarget
   readonly displayName: string
   readonly description?: string
   /**
@@ -137,6 +146,14 @@ export function validatePluginManifest(
   }
   if (m.trustTier !== 'builtin' && m.trustTier !== 'local') {
     issues.push(`Plugin manifest.trustTier must be "builtin" or "local"`)
+  }
+  if (
+    m.target !== undefined &&
+    m.target !== 'node' &&
+    m.target !== 'browser' &&
+    m.target !== 'isomorphic'
+  ) {
+    issues.push(`Plugin manifest.target must be "node", "browser", or "isomorphic"`)
   }
   if (typeof m.displayName !== 'string' || !m.displayName.trim()) {
     issues.push('Plugin manifest.displayName must be a non-empty string')

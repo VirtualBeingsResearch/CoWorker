@@ -21,6 +21,8 @@
       "@coworker/memory": ["./packages/memory/src/index.ts"],
       "@coworker/migrate": ["./packages/migrate/src/index.ts"],
       "@coworker/plugin-host": ["./packages/plugin-host/src/index.ts"],
+      "@coworker/plugin-host/browser": ["./packages/plugin-host/src/browser.ts"],
+      "@coworker/plugin-host/node": ["./packages/plugin-host/src/node.ts"],
       "@coworker/plugin-sdk": ["./packages/plugin-sdk/src/index.ts"],
       "@coworker/plugin-channel-weixin": ["./plugins/channel-weixin/src/index.ts"],
       "@coworker/plugin-channel-telegram": ["./plugins/channel-telegram/src/index.ts"],

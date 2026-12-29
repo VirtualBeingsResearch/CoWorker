@@ -132,8 +132,6 @@ export interface PluginHostContext<
 > extends BusinessContextExtensions {
   readonly pluginId: string
   readonly instanceId: number
-  readonly dataDir: string
-  readonly workspaceRoot: string
   readonly logger: PluginLogger
   /** Abort signal fired immediately when this execution begins unloading. */
   readonly signal: AbortSignal

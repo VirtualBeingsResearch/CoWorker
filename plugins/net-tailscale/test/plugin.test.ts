@@ -32,10 +32,7 @@ describe('builtin:net-tailscale endpoint discovery', () => {
       { kind: 'tailscale' as const, label: 'host-a', url: 'https://host-a.ts.net' },
       { kind: 'tailscale' as const, label: 'host-b', url: 'https://host-b.ts.net' },
     ]
-    const host = new CoworkerPluginHost({
-      dataDir: '/tmp/coworker-tailscale-test',
-      workspaceRoot: '/tmp/coworker-tailscale-test',
-    })
+    const host = new CoworkerPluginHost({})
     defineEndpointCandidatesPoint(host)
     host.register(createNetTailscalePlugin({ detectCandidates: async () => detected }))
     await host.start()
@@ -54,10 +51,7 @@ describe('builtin:net-tailscale endpoint discovery', () => {
   })
 
   it('keeps publishing an empty list when discovery finds nothing or fails', async () => {
-    const host = new CoworkerPluginHost({
-      dataDir: '/tmp/coworker-tailscale-test',
-      workspaceRoot: '/tmp/coworker-tailscale-test',
-    })
+    const host = new CoworkerPluginHost({})
     defineEndpointCandidatesPoint(host)
     host.register(
       createNetTailscalePlugin({

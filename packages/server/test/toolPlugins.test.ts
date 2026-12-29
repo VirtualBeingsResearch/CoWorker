@@ -219,10 +219,10 @@ describe('builtin tool plugins (browser / code-exec / web-search)', () => {
       bubbleRegistry,
     )
 
-    const host = new CoworkerPluginHost({ dataDir: tmp, workspaceRoot: tmp })
+    const host = new CoworkerPluginHost({})
     cleanups.push(() => host.shutdown())
     host.register(createCoreProvider({ toolRegistry: mainRegistry, toolScopes }))
-    host.register(createToolBrowserPlugin({ driver }))
+    host.register(createToolBrowserPlugin({ driver, dataDir: tmp }))
     await host.start()
 
     expect(
@@ -301,10 +301,10 @@ describe('builtin tool plugins (browser / code-exec / web-search)', () => {
       bubbleRegistry,
     )
 
-    const host = new CoworkerPluginHost({ dataDir: tmp, workspaceRoot: tmp })
+    const host = new CoworkerPluginHost({})
     cleanups.push(() => host.shutdown())
     host.register(createCoreProvider({ toolRegistry: mainRegistry, toolScopes }))
-    host.register(createToolBrowserPlugin({ driver }))
+    host.register(createToolBrowserPlugin({ driver, dataDir: tmp }))
     await host.start()
 
     const capturedOpen = mainRegistry.get('browser_open')!

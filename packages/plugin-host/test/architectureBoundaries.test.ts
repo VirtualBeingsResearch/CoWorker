@@ -405,8 +405,6 @@ describe('Four-layer plugin architecture boundary guards', () => {
     const seenEvents: string[] = []
 
     const host = new CoworkerPluginHost({
-      dataDir: '/tmp/canary-data',
-      workspaceRoot: '/tmp/canary-ws',
       logger,
     })
 

@@ -262,6 +262,10 @@ importers:
       cordis:
         specifier: 4.0.0-rc.16
         version: 4.0.0-rc.16
+    devDependencies:
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
 
   packages/plugin-sdk: {}
 
@@ -550,6 +554,9 @@ importers:
       '@coworker/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@coworker/server-contracts':
+        specifier: workspace:*
+        version: link:../../packages/server-contracts
     optionalDependencies:
       playwright:
         specifier: ^1.66.0

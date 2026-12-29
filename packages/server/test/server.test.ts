@@ -149,13 +149,12 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       path: '/v1/*',
       handler: ({ request }) => compatService.fetch(request),
     })
-    const pluginHost = new CoworkerPluginHost({
-      dataDir: config.dataDir,
-      workspaceRoot: config.dataDir,
-    })
+    const pluginHost = new CoworkerPluginHost({})
     pluginHost.register(
       createServerProvider({
         dispatchers,
+        dataDir: config.dataDir,
+        workspaceRoot: config.dataDir,
         serverInfo: {
           identityName: () => 'test',
           listActiveSpriteIds: () => [],
@@ -1517,13 +1516,12 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
         { prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID },
       ],
     })
-    const pluginHost = new CoworkerPluginHost({
-      dataDir: tmp,
-      workspaceRoot: tmp,
-    })
+    const pluginHost = new CoworkerPluginHost({})
     pluginHost.register(
       createServerProvider({
         dispatchers: pluginDispatchers,
+        dataDir: tmp,
+        workspaceRoot: tmp,
         serverInfo: {
           identityName: () => 'test',
           listActiveSpriteIds: () => [],

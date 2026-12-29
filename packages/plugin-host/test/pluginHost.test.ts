@@ -55,8 +55,6 @@ function createHost(
 ): CoworkerPluginHost {
   const { logger } = silentLogger()
   return new CoworkerPluginHost({
-    dataDir: '/tmp/coworker-test-data',
-    workspaceRoot: '/tmp/coworker-test-ws',
     logger,
     startupTimeoutMs: 2_000,
     effectTimeoutMs: 250,

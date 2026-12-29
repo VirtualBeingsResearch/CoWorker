@@ -7,6 +7,7 @@ import {
   type ToolScopeContext,
 } from '@coworker/core'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import { NODE_HOST_ENV_SERVICE } from '@coworker/server-contracts'
 import { BrowserSessionStore, createBrowserTools, type BrowserDriver } from './browserTools.js'
 
 export const TOOL_BROWSER_PLUGIN_ID = 'builtin:tool-browser'
@@ -16,6 +17,12 @@ export interface ToolBrowserPluginOptions {
   readonly version?: string
   /** Optional driver override (primarily for tests); defaults to lazy Playwright loading. */
   readonly driver?: BrowserDriver
+  /**
+   * Root data directory for the shared screenshot store; defaults to
+   * `<NODE_HOST_ENV_SERVICE.dataDir>/browser_screenshots` and falls back to
+   * `<cwd>/browser_screenshots` in hosts that provide no host environment.
+   */
+  readonly dataDir?: string
 }
 
 /**
@@ -96,6 +103,7 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
       displayName: 'Browser Automation Tools',
       description: 'browser_* tools sharing one Chromium session store owned by this plugin',
       requires: [TOOL_SERVICE.id],
+      optionalRequires: [NODE_HOST_ENV_SERVICE.id],
       defaultEnabled: true,
     },
     apply(ctx) {
@@ -103,8 +111,10 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
       if (!tools.registerScopedFactory) {
         throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')
       }
+      const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
+      const dataDir = options.dataDir ?? hostEnv?.dataDir ?? process.cwd()
       const { factory, dispose } = createBrowserScopeFactory({
-        screenshotsDir: path.join(ctx.dataDir, 'browser_screenshots'),
+        screenshotsDir: path.join(dataDir, 'browser_screenshots'),
         ...(options.driver ? { driver: options.driver } : {}),
       })
       // Host cleanups run strictly LIFO: register store teardown BEFORE the

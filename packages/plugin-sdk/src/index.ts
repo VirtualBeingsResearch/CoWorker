@@ -13,6 +13,7 @@ export {
   type PluginManifest,
   type PluginStatusError,
   type PluginStatusSnapshot,
+  type PluginTarget,
   type PluginTeardownReport,
   type PluginTrustTier,
 } from './manifest.js'

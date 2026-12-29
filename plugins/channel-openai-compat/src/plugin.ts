@@ -13,7 +13,7 @@ import {
   type CoworkerPlugin,
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
-import { PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
+import { NODE_HOST_ENV_SERVICE, PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
 import {
   OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS,
   type OpenAiCompatPluginRuntimeConfig,
@@ -99,6 +99,11 @@ export function createOpenAiCompatChannelPlugin(
       displayName: 'OpenAI-Compatible API',
       description: 'OpenAI-compatible /v1 chat completions endpoint with client tool bridge',
       requires: [CHANNEL_SERVICE.id, TOOL_SERVICE.id, PUBLIC_HTTP_SERVICE.id],
+      optionalRequires: [
+        // Host data directories; explicit plugin options take precedence and
+        // pure unit-test hosts fall back to the process working directory.
+        NODE_HOST_ENV_SERVICE.id,
+      ],
       defaultEnabled: true,
     },
     configSchema: openaiCompatConfigSchema,
@@ -111,17 +116,16 @@ export function createOpenAiCompatChannelPlugin(
       // Persisted compatibility paths: fold details live next to the memory
       // database (`<memoryDb>/openai_details`, as before the plugin migration)
       // and uploaded attachments under the instance data directory.
+      const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
+      const dataDir = options.dataDir ?? hostEnv?.dataDir ?? process.cwd()
       const channel = new OpenAIChannel({
         timeoutMs: Math.max(1, live.timeoutSeconds) * 1000,
         toolResultFoldChars: live.toolResultFoldChars,
-        detailsDir: path.join(
-          options.stateDir ?? path.join(ctx.dataDir, 'memory'),
-          'openai_details',
-        ),
+        detailsDir: path.join(options.stateDir ?? path.join(dataDir, 'memory'), 'openai_details'),
       })
       // Images sent with a request are stored under the data directory, not
       // the system temporary directory.
-      channel.setAttachmentsDir(path.join(options.dataDir ?? ctx.dataDir, 'attachments'))
+      channel.setAttachmentsDir(path.join(dataDir, 'attachments'))
       const shortTerm = options.getShortTerm?.()
       if (shortTerm) channel.setShortTerm(shortTerm)
       channel.setPersonStore(options.getPersonStore?.() ?? null)
