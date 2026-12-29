@@ -32,9 +32,9 @@ CoWorker 服务端采用 **「四层业务自治架构」**，以原生 `cordis@
 | `builtin:channel-weixin`        | `plugins/channel-weixin`        | 托管 `WeixinChannelManager`、通过 `channels:registry` 注册渠道与管理快照，支持运行时热启停；`weixin.*` 顶层配置键经装配层桥接到插件 SDK v2 配置                                                          |
 | `builtin:channel-telegram`      | `plugins/channel-telegram`      | 托管 `TelegramChannelManager`（grammy 随本插件安装），`telegram.*` 顶层配置段桥接到插件 SDK v2 配置                                                                                                      |
 | `builtin:channel-wecom`         | `plugins/channel-wecom`         | 托管 `WeComChannelManager`（`ws` 适配随本插件安装），`wecom.*` 顶层配置段（含旧版扁平键折叠）桥接到插件 SDK v2 配置                                                                                      |
-| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | 拥有 `/v1/*` 保留前缀（装配层授予 `reservedOwners`）与 `call_client_tool` 三域作用域工具；`api.compat_timeout_seconds` 热更新经插件配置桥接                                                              |
-| `builtin:net-relay`             | `plugins/net-relay`             | 拥有出站 E2EE Relay 会话与 `/api/admin/relay*` 管理路由，提供 `server:relay_status` 只读快照并贡献运行时诊断                                                                                             |
-| `builtin:net-tunnel`            | `plugins/net-tunnel`            | 拥有 `cloudflared` 监督器与 `/api/admin/tunnel*` 管理路由（含端点 QR），提供 `server:tunnel_status` 只读快照                                                                                             |
+| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | 拥有 `/v1/*` 保留前缀（装配层授予 `reservedOwners`）与 `call_client_tool` 三域作用域工具；`api.compat_timeout_seconds` 与 `api.compat_tool_result_fold_chars` 热更新经插件配置桥接 |
+| `builtin:net-relay`             | `plugins/net-relay`             | 拥有出站 E2EE Relay 会话与 `/api/admin/relay*` 管理路由，提供 `server:relay_status` 只读快照并贡献 `server:runtime.diagnostics` 运行时诊断                                                  |
+| `builtin:net-tunnel`            | `plugins/net-tunnel`            | 拥有 `cloudflared` 监督器与 `/api/admin/tunnel*` 管理路由（含端点 QR），提供 `server:tunnel_status` 只读快照，并贡献 `server:network.endpoint_candidates` 与 `server:runtime.diagnostics` |
 | `builtin:net-tailscale`         | `plugins/net-tailscale`         | 周期探测 Tailscale HTTPS 端点并经 `server:network.endpoint_candidates` 扩展点发布候选                                                                                                                    |
 | `builtin:tool-browser`          | `plugins/tool-browser`          | 托管共享 `BrowserSessionStore` 与全部 `browser_*` 工具；Playwright（可选依赖）随本插件安装，停用即从所有域撤下工具并关闭全部会话                                                                         |
 | `builtin:tool-code-exec`        | `plugins/tool-code-exec`        | 托管 `CodeJobRunner` 与 `execute_code` / `get_code_result` / `kill_code_job`；按 `main` / `sprite` / `bubble` 三域各建独立作业运行器，停用即停掉全部在跑作业                                             |
@@ -69,20 +69,30 @@ _(注：自 Phase 4 起重型/高权限工具插件已迁入顶层 `plugins/<slu
 
 ## 选型与回退（Phase 0 记录）
 
-插件运行时选型采用 **Cordis 4.0.0-rc.16**（原生隔离域 + Fiber 生命周期），封装严格限制在 `@coworker/plugin-host` 内；`@coworker/plugin-sdk` 保持零依赖，不暴露 Cordis 类型。这一决定与回退路径绑定：
+在 Node 24 / TypeScript 6 环境下对 `@cordisjs/core@3.18.1` 与 `cordis@4.0.0-rc.16` 评估后，选定 **`cordis@4.0.0-rc.16`** 并精确锁版封装在 `@coworker/plugin-host` 内部；`@coworker/plugin-sdk` 保持 `dependencies: {}` 且不泄漏任何 Cordis 类型：
 
-- **回退步骤**：业务插件只依赖 `@coworker/plugin-sdk` 与 domain 契约包（`@coworker/server-contracts`、`@coworker/channels`、`@coworker/core`），若未来需要更换宿主实现，仅需替换 `plugin-host` 内部的调度实现（`ServerPluginDispatchers` 的测试替身装配方式即为该边界的可执行证明），插件与装配层代码无需改动。
-- **架构守卫**：`packages/plugin-host/test/architectureBoundaries.test.ts` 持续验证 SDK 零依赖、Cordis 不外泄、server 非装配文件不导入具体插件包等约束；回归即失败。
+- **原生与适配层职责划分**：
+  - **Cordis 4 原生承担**：组件 `Fiber` 生命周期、服务能力硬依赖（`inject`）、`isolate()` 作用域隔离、Standard Schema 异步校验与并发 supersede（`fiber.update`）、托管任务与取消信号（`fiber.task` / `fiber.signal`）、逆序停机（`root.fiber.dispose`）。
+  - **`@coworker/plugin-host` 适配层补齐**：串行 LIFO 异步清理栈（补偿 Cordis 4 并发执行兄弟 effect）、执行期 `execAlive` 令牌（阻断超时或重启后的迟到注册）、有界启动/卸载超时与残留任务诊断、调用方绑定服务包装（`provideBound` + `BusinessContextExtensions` 快捷入口防冲突）、无 `onUpdate` 处理器时的配置自动重启，以及通用 `ExtensionPointBus` / `PluginEventBus`。
+- **预发布风险与回退边界**：显式接受 `4.0.0-rc.16` 的预发布风险并通过精确锁版 + `packages/plugin-host/test/pluginHost.test.ts` 行为套件回归兜底。回退仅涉及替换 `packages/plugin-host` 内部适配器实现与锁文件依赖（将 `packages/plugin-host/package.json` 中的 `cordis@4.0.0-rc.16` 换回 `@cordisjs/core@3.18.1` 并重生成 `pnpm-lock.yaml`），不改变任何插件 ID、用户数据目录、配置键或 11 个业务插件代码。
+- **架构守卫**：`packages/plugin-host/test/architectureBoundaries.test.ts` 持续验证 SDK 零依赖、全仓源码与 `.d.ts` 产物无 Cordis 泄漏、非装配文件不导入具体插件、工作区无循环依赖及业务自治金丝雀校验。
 
 ## 从 SDK v1 迁移（v1 → v2）
 
-v1 插件清单与 v2 不兼容，宿主会拒载 `apiVersion !== 2` 的插件。迁移要点：
+v1 插件清单与 v2 不兼容，宿主会在 `apply()` 执行前拒载 `apiVersion !== 2` 的插件（`state: 'rejected'`）。迁移要点：
 
-1. **`requires` / `optionalRequires` 改写为服务能力令牌 ID**（如 `core:tools`、`server:http`、`channels:registry`、`server:tunnel_status`），不再引用插件 ID；
-2. **服务获取改为 `ctx.services.require/optional/inject`**，业务注册一律通过 `provideBound` / caller-bound 效果（`ctx.effect(() => dispose, key)`），使注册随调用方插件停用自动撤销；
-3. **配置改为 `configSchema`（挂载在 CoworkerPlugin 对象，而非 manifest）+ `ctx.config.get()/onUpdate`**；manifest 上的 `secretConfigPaths` 声明需要脱敏的配置路径（支持 `bots.*.field` 通配）；
-4. **扩展点改为 `ctx.extensionPoints.define/contribute`**，`core:prompt.instructions` 贡献必须携带稳定 `key`；
-5. **测试不回退到生产兜底**：需要替身的测试在装配层（`ServerPluginDispatchers` / `CoworkerPluginHost` 选项）注入，业务插件包内不得包含生产 fallback。
+1. **升级 `manifest.apiVersion: 2`**，并将 `requires` / `optionalRequires` 全部改写为**服务能力令牌 ID**（如 `core:tools`、`server:http`、`channels:registry`、`server:tunnel_status`），不再引用插件 ID；
+2. **移除旧 `ctx.core` / `ctx.core.attention` 与 SDK 内置业务适配器**（`PluginCoreServices`、`PluginToolAdapter`、`PluginChannelAdapter`、`PluginCommunicateAdapter`、`PluginI18nAdapter`），改为从各自领域契约包导入令牌（`TOOL_SERVICE`、`CHANNEL_SERVICE`、`COMMUNICATE_SERVICE`、`ATTENTION_SERVICE`、`PUBLIC_HTTP_SERVICE`、`ADMIN_HTTP_SERVICE`、`I18N_SERVICE`）并通过 `ctx.services.require/optional/inject` 或可选快捷属性访问；
+3. **移除旧 IM 服务令牌**（`IM_TOOLS_SERVICE`、`IM_BRIDGE_SERVICE`），IM 对外统一通过 `builtin:im.runtime`（`IM_RUNTIME_SERVICE`）、`COMMUNICATE_SERVICE` 目的地注册与 `ATTENTION_SERVICE.onRead` 绑定；
+4. **副作用与注册归属调用方**：通过 `provideBound` 或 `ctx.effect(() => dispose, label)` 登记，使路由、工具、信道与监听随调用插件停用自动按 LIFO 撤销；
+5. **配置与扩展点**：将配置校验以 `configSchema` 挂在 `CoworkerPlugin` 对象上并配合 `ctx.config.get()/onUpdate`（`manifest.secretConfigPaths` 支持 `bots.*.field` 通配脱敏）；旧 `prompt.instructions` 扩展点已重命名为 `core:prompt.instructions` 且强制携带稳定 `key`；
+6. **测试装配隔离**：需要替身的测试在测试装配层（`CoworkerPluginHost` / `ServerPluginDispatchers` 选项）注入，不在生产路由或业务插件中保留 fallback。
+
+## 模型可见改动说明
+
+- **`core:prompt.instructions` 确定性拼装**：主线与精灵的 `[CHANNELS]` 段落按 `priority` 降序 → `pluginId` 升序 → `key` 码点升序稳定输出，插件乱序启停或重载后不破坏 Prompt Cache 前缀。
+- **动态工具集可见性**：`browser_*`、`execute_code`/`get_code_result`/`kill_code_job`、`search_web`/`fetch_url`、`call_client_tool` 与 IM 工具随对应插件启停在主线、精灵与泡泡作用域实时增删；停用插件不会移除纯进程原语，也不会破坏 `CommandProbeTriggerSource`。
+- **泡泡客户端工具停用提示**：当泡泡运行期间 `builtin:channel-openai-compat` 被停用导致继承的 `call_client_tool` 不可用时，模型会收到双语提示 `bubble.client_tool_unavailable`（`packages/i18n/catalogs/{zh-CN,en}/runtime.toml`）。
 
 ## 外部本地插件安全边界
 
@@ -96,7 +106,7 @@ v1 插件清单与 v2 不兼容，宿主会拒载 `apiVersion !== 2` 的插件�
 ## 验证命令
 
 ```bash
-pnpm test packages/plugin-host/test packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/adminRoutesContract.test.ts
+pnpm test packages/plugin-host/test packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts plugins/
 pnpm run build:clean
 pnpm run verify:ci
 pnpm run server:check

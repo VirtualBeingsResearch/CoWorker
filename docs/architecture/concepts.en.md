@@ -55,7 +55,7 @@ internally by mem0, model providers, or other third-party libraries are not copi
 
 ## Main tools
 
-The following tools are registered by default at startup:
+The following tools are registered by default at startup (Web, Browser, and Code tools are managed by default-enabled built-in plugins and can be toggled live in Plugin Management):
 
 - File tools: `read_file`, `write_file`, `list_directory`, `find_files`, `grep_files`
 - Web tools: `search_web` (DDGS, Bocha, Zhipu, Zhipu Coding Plan, Qianfan, DeepSeek, LinkAI, AnySearch, Serply, Tavily, SearXNG, and Keenable, switchable from the administration page), `fetch_url` (a call occupies the main line for at most one second; when it has not returned by then it continues in the background and its result arrives later as an asynchronous message, without repeating the same request; a bubble has no inbox to deliver to, so inside one both tools wait for the result instead)
@@ -138,13 +138,16 @@ coworker/
 ├── .coworker/palaces/       # Memory palaces (domain orientation cards)
 ├── examples/                # API and WebSocket examples
 ├── scripts/                 # TypeScript maintenance and release scripts
-├── pnpm-workspace.yaml      # pnpm workspace definition: packages/* and apps/*
+├── pnpm-workspace.yaml      # pnpm workspace definition: packages/*, plugins/*, and apps/*
 ├── packages/
+│   ├── plugin-sdk/          # Zero-dependency plugin SDK contracts (@coworker/plugin-sdk, API v2)
+│   ├── plugin-host/         # Cordis 4 runtime adapter, lifecycles, extension points, and event bus
+│   ├── server-contracts/    # Server cross-package contracts (routes, status, candidates, diagnostics)
 │   ├── contracts/           # Shared types and Zod schemas
 │   ├── i18n/                # Domain TOML catalogs (en / zh-CN) and translator
 │   ├── logging/             # Shared logger (@coworker/logging)
 │   ├── memory/              # Short-term memory, file/Chroma long-term backends, SQLite, indexes
-│   ├── core/                # Agent loop, multi-provider LLM, tools, identity, subconscious
+│   ├── core/                # Agent loop, multi-provider LLM, tool scopes, identity, subconscious
 │   ├── migrate/             # Legacy persistence migration utilities
 │   ├── channels/            # Shared channel layer (shared/* state and access policy, desktop/*)
 │   ├── conformance/         # TypeScript API/interop conformance harness

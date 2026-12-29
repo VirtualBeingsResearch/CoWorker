@@ -32,9 +32,9 @@ The CoWorker server manages outer capabilities through a **four-layer business-a
 | `builtin:channel-weixin`        | `plugins/channel-weixin`        | Owns `WeixinChannelManager`, registers the channel adapter and management provider on `channels:registry`, and supports live enable/disable; the legacy `weixin.*` top-level section is bridged onto the plugin's SDK v2 config by the assembly layer |
 | `builtin:channel-telegram`      | `plugins/channel-telegram`      | Owns `TelegramChannelManager` (grammy ships with this plugin); the legacy `telegram.*` section is bridged onto the plugin's SDK v2 config                                                                                                             |
 | `builtin:channel-wecom`         | `plugins/channel-wecom`         | Owns `WeComChannelManager` (the `ws` adapter ships with this plugin); the legacy `wecom.*` section (incl. flat-key folding) is bridged onto the plugin's SDK v2 config                                                                                |
-| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | Owns the reserved `/v1/*` prefix (granted via `reservedOwners` by the assembly) and the `call_client_tool` scoped tool across domains; `api.compat_timeout_seconds` hot patches flow through the plugin config bridge                                 |
-| `builtin:net-relay`             | `plugins/net-relay`             | Owns the outbound E2EE relay session and the `/api/admin/relay*` management routes; provides the read-only `server:relay_status` snapshot and contributes runtime diagnostics                                                                         |
-| `builtin:net-tunnel`            | `plugins/net-tunnel`            | Owns the `cloudflared` supervisor and the `/api/admin/tunnel*` management routes (incl. the endpoint QR); provides the read-only `server:tunnel_status` snapshot                                                                                      |
+| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | Owns the reserved `/v1/*` prefix (granted via `reservedOwners` by the assembly) and the `call_client_tool` scoped tool across domains; `api.compat_timeout_seconds` and `api.compat_tool_result_fold_chars` hot patches flow through the plugin config bridge |
+| `builtin:net-relay`             | `plugins/net-relay`             | Owns the outbound E2EE relay session and the `/api/admin/relay*` management routes; provides the read-only `server:relay_status` snapshot and contributes `server:runtime.diagnostics` runtime diagnostics                                                 |
+| `builtin:net-tunnel`            | `plugins/net-tunnel`            | Owns the `cloudflared` supervisor and the `/api/admin/tunnel*` management routes (incl. the endpoint QR); provides `server:tunnel_status` and contributes `server:network.endpoint_candidates` and `server:runtime.diagnostics`                           |
 | `builtin:net-tailscale`         | `plugins/net-tailscale`         | Periodically probes Tailscale HTTPS endpoints and publishes candidates on the `server:network.endpoint_candidates` extension point                                                                                                                    |
 | `builtin:tool-browser`          | `plugins/tool-browser`          | Owns the shared `BrowserSessionStore` and every `browser_*` tool; Playwright (optional dependency) ships with this plugin, and disabling it removes the tools from all domains and closes all sessions                                                |
 | `builtin:tool-code-exec`        | `plugins/tool-code-exec`        | Owns `CodeJobRunner` plus `execute_code` / `get_code_result` / `kill_code_job`; builds an independent job runner per `main` / `sprite` / `bubble` scope, and disabling it kills every running job                                                     |
@@ -69,20 +69,30 @@ In CoWorker Hub, plugin management lives under **Settings → Plugin Extensions 
 
 ## Selection & Rollback (Phase 0 record)
 
-The plugin runtime choice is **Cordis 4.0.0-rc.16** (native isolation realms + Fiber lifecycle), encapsulated strictly inside `@coworker/plugin-host`; `@coworker/plugin-sdk` stays zero-dependency and never exposes Cordis types. The decision is tied to an explicit rollback path:
+After evaluating `@cordisjs/core@3.18.1` against `cordis@4.0.0-rc.16` under Node 24 / TypeScript 6, **`cordis@4.0.0-rc.16`** was selected, pinned to an exact version, and encapsulated solely inside `@coworker/plugin-host`; `@coworker/plugin-sdk` stays at `dependencies: {}` and emits zero Cordis types:
 
-- **Rollback steps**: business plugins depend only on `@coworker/plugin-sdk` and domain contract packages (`@coworker/server-contracts`, `@coworker/channels`, `@coworker/core`). Replacing the host implementation later only touches the dispatcher inside `plugin-host` — the test-double assembly via `ServerPluginDispatchers` is the executable proof of that boundary — with no changes to plugins or the assembly layer.
-- **Architecture guard**: `packages/plugin-host/test/architectureBoundaries.test.ts` continuously enforces SDK zero-dependency, no Cordis leakage, and no concrete-plugin imports in non-assembly server files; regressions fail the suite.
+- **Native vs. adapter responsibilities**:
+  - **Native Cordis 4**: component `Fiber` lifecycles, hard service-capability dependencies (`inject`), `isolate()` realm isolation, Standard Schema async config validation with concurrent supersede (`fiber.update`), managed tasks and cancellation (`fiber.task` / `fiber.signal`), and reverse-dependency shutdown (`root.fiber.dispose`).
+  - **`@coworker/plugin-host` adapter**: serial LIFO async cleanup stack (compensating for Cordis 4 running sibling effects concurrently), per-execution `execAlive` guards (rejecting late registrations after timeout or restart), bounded startup/teardown timeouts with residual-task diagnostics, caller-bound service wrappers (`provideBound` + collision-guarded `BusinessContextExtensions` shortcuts), automatic Fiber restart on config update when no `onUpdate` handler is registered, and the generic `ExtensionPointBus` / `PluginEventBus`.
+- **Pre-release risk & rollback boundary**: RC pre-release risk is explicitly accepted and mitigated by exact version pinning plus the behavioral suite in `packages/plugin-host/test/pluginHost.test.ts`. Rollback is bounded strictly to replacing the internal adapter inside `packages/plugin-host`, switching `packages/plugin-host/package.json` back from `cordis@4.0.0-rc.16` to `@cordisjs/core@3.18.1`, and refreshing `pnpm-lock.yaml` — with zero changes to plugin IDs, user data directories, persisted config keys, or any of the 11 business plugins.
+- **Architecture guard**: `packages/plugin-host/test/architectureBoundaries.test.ts` continuously enforces SDK zero-dependency, zero Cordis leakage in both source and emitted `.d.ts` declarations, no concrete-plugin imports in non-assembly server or domain packages, an acyclic workspace dependency graph, and a business-autonomy canary test.
 
 ## Migrating from SDK v1 (v1 → v2)
 
-v1 manifests are incompatible; the host rejects any plugin whose `apiVersion !== 2`. Migration checklist:
+v1 manifests are incompatible; the host rejects any plugin whose `apiVersion !== 2` before `apply()` runs (`state: 'rejected'`). Migration checklist:
 
-1. **Rewrite `requires` / `optionalRequires` as service capability token IDs** (e.g. `core:tools`, `server:http`, `channels:registry`, `server:tunnel_status`), never plugin IDs;
-2. **Resolve services via `ctx.services.require/optional/inject`**, and register business state through `provideBound` / caller-bound effects (`ctx.effect(() => dispose, key)`) so registrations revoke automatically when the calling plugin stops;
-3. **Declare configuration as `configSchema` (on the CoworkerPlugin object, not the manifest) and read it via `ctx.config.get()/onUpdate`**; manifest `secretConfigPaths` declares redacted config paths (wildcards such as `bots.*.field` are supported);
-4. **Use `ctx.extensionPoints.define/contribute` for extension points**; `core:prompt.instructions` contributions must carry a stable `key`;
-5. **No production fallbacks in tests**: tests needing doubles inject them at the assembly layer (`ServerPluginDispatchers` / `CoworkerPluginHost` options); plugin packages must not contain production fallbacks.
+1. **Bump `manifest.apiVersion: 2`** and rewrite `requires` / `optionalRequires` as **service capability token IDs** (e.g. `core:tools`, `server:http`, `channels:registry`, `server:tunnel_status`), never plugin IDs;
+2. **Remove legacy `ctx.core` / `ctx.core.attention` and built-in SDK business adapters** (`PluginCoreServices`, `PluginToolAdapter`, `PluginChannelAdapter`, `PluginCommunicateAdapter`, `PluginI18nAdapter`); import domain tokens from each owning package (`TOOL_SERVICE`, `CHANNEL_SERVICE`, `COMMUNICATE_SERVICE`, `ATTENTION_SERVICE`, `PUBLIC_HTTP_SERVICE`, `ADMIN_HTTP_SERVICE`, `I18N_SERVICE`) and access them via `ctx.services.require/optional/inject` or optional shortcuts;
+3. **Remove legacy IM service tokens** (`IM_TOOLS_SERVICE`, `IM_BRIDGE_SERVICE`); IM now integrates through `builtin:im.runtime` (`IM_RUNTIME_SERVICE`), `COMMUNICATE_SERVICE` destination registration, and `ATTENTION_SERVICE.onRead`;
+4. **Caller-bound side effects**: register routes, tools, channels, and listeners through `provideBound` or `ctx.effect(() => dispose, label)` so every resource tears down in LIFO order when the calling plugin unloads;
+5. **Configuration & extension points**: attach `configSchema` on the `CoworkerPlugin` object with `ctx.config.get()/onUpdate` (`manifest.secretConfigPaths` supports wildcards such as `bots.*.field`); the legacy `prompt.instructions` token is renamed to `core:prompt.instructions` and requires a non-empty stable `key`;
+6. **Assembly-level test isolation**: tests needing doubles inject them at the assembly layer (`CoworkerPluginHost` / `ServerPluginDispatchers` options); do not keep production fallbacks inside core routes or plugin packages.
+
+## Model-Facing Prompt and Tool Changes
+
+- **Deterministic `core:prompt.instructions` assembly**: `[CHANNELS]` instructions for both the main line and sprites sort by `priority` desc → `pluginId` asc → `key` code-point asc so prompt-cache prefixes stay stable across startup order changes and reloads.
+- **Dynamic tool availability**: `browser_*`, `execute_code`/`get_code_result`/`kill_code_job`, `search_web`/`fetch_url`, `call_client_tool`, and IM tools attach and detach live across main, sprite, and bubble scopes as their owning plugins are enabled or disabled; disabling `builtin:tool-code-exec` preserves core OS process primitives for `CommandProbeTriggerSource`.
+- **Bubble client-tool disable notice**: when `builtin:channel-openai-compat` is disabled while a bubble is active and its inherited `call_client_tool` becomes unavailable, the model receives the localized `bubble.client_tool_unavailable` message (`packages/i18n/catalogs/{en,zh-CN}/runtime.toml`).
 
 ## External Local Plugin Security Boundary
 
@@ -96,7 +106,7 @@ External plugins must declare `apiVersion: 2` and `trustTier: 'local'`, and cann
 ## Verification Commands
 
 ```bash
-pnpm test packages/plugin-host/test packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/adminRoutesContract.test.ts
+pnpm test packages/plugin-host/test packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts plugins/
 pnpm run build:clean
 pnpm run verify:ci
 pnpm run server:check

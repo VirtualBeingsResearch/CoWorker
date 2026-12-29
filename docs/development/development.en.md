@@ -73,7 +73,7 @@ Install Docker Desktop (or a compatible container runtime) and the VS Code Dev C
 extension, then run **Dev Containers: Reopen in Container** from the repository. The first build:
 
 - installs Node.js 24, pnpm 10.19.0, Python 3.13/uv, and FFmpeg;
-- installs optional Chroma dependencies and Playwright Chromium with Linux system libraries;
+- installs optional Chroma dependencies and Playwright Chromium (for `plugins/tool-browser`) with Linux system libraries;
 - configures no port forwarding by default; to open it from the host browser, forward `8000` (CoWorker API) manually in the VS Code Ports view — VS Code may also auto-forward ports it detects listening in the container.
 
 The source checkout remains bind-mounted from the host. After creation, `pnpm install --frozen-lockfile && pnpm run build` runs automatically, and you can run the `pnpm ...` and test commands from this guide directly. Run **Dev Containers: Rebuild Container** after dependency or lockfile changes to refresh the cached layers.

@@ -49,7 +49,7 @@ prompt 不复制、不 monkey-patch。
 
 ## 主要工具
 
-启动时默认注册：
+启动时默认注册（其中 Web / 浏览器 / 代码工具由默认启用的内置插件托管，可在「插件管理」按需热启停）：
 
 - 文件工具：`read_file`、`write_file`、`list_directory`、`find_files`、`grep_files`
 - Web 工具：`search_web`（DDGS、博查、智谱、智谱套餐、千帆、DeepSeek、LinkAI、AnySearch、Serply、Tavily、SearXNG、Keenable，可在管理端切换）、`fetch_url`（单次调用最多占用主线 1 秒；未返回时转入后台继续，完成后以异步消息回到主线，不重复发起同一请求；泡泡没有可投递的收件箱，两个工具在泡泡里都会等到结果再返回）
@@ -124,13 +124,16 @@ coworker/
 ├── .coworker/palaces/         # 记忆宫殿（领域速记卡）
 ├── examples/                  # API 与 WebSocket 示例
 ├── scripts/                   # TypeScript 维护与发布脚本
-├── pnpm-workspace.yaml        # pnpm workspace 定义：packages/* 与 apps/*
+├── pnpm-workspace.yaml        # pnpm workspace 定义：packages/*、plugins/* 与 apps/*
 ├── packages/
+│   ├── plugin-sdk/            # 零依赖插件 SDK 契约（@coworker/plugin-sdk，API v2）
+│   ├── plugin-host/           # Cordis 4 运行时适配、生命周期、扩展点与事件总线
+│   ├── server-contracts/      # Server 跨包契约（路由、状态、网络候选、诊断令牌）
 │   ├── contracts/             # 共享类型与 Zod schema
 │   ├── i18n/                  # TOML catalog（en / zh-CN）与翻译工具
 │   ├── logging/               # 共享日志工具（@coworker/logging）
 │   ├── memory/                # 短期记忆、文件/Chroma 长期记忆后端、SQLite 与索引
-│   ├── core/                  # Agent 主循环、多 Provider LLM、工具、身份与潜意识
+│   ├── core/                  # Agent 主循环、多 Provider LLM、工具作用域、身份与潜意识
 │   ├── migrate/               # 历史持久化迁移工具
 │   ├── channels/              # 信道共享层（shared/* 状态与访问策略、desktop/*）
 │   ├── conformance/           # TypeScript 一致性测试夹具
