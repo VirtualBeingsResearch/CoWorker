@@ -461,6 +461,11 @@ export function workspaceForSection(section: Section) {
 export function sectionHref(next: Section, location = window.location.href) {
   const url = new URL(location)
   const current = sectionFromLocation(location)
+  // Core sections always live under `/admin`; leaving a plugin route (`/admin/p/<slug>`)
+  // must reset the pathname back to `/admin`.
+  if (url.pathname.startsWith('/admin/p/')) {
+    url.pathname = '/admin'
+  }
   if (next === 'overview') url.searchParams.delete('section')
   else url.searchParams.set('section', next)
   if (next !== 'settings' || current !== 'settings') {

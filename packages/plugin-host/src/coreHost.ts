@@ -1,4 +1,22 @@
-import { Context, FiberState, UpdateSupersededError, type Fiber } from 'cordis'
+import { Context, UpdateSupersededError, type Fiber } from 'cordis'
+
+/**
+ * Plain runtime mirror of Cordis's ambient `const enum FiberState` so
+ * `isolatedModules` builds (Vite/Rolldown/esbuild compiling workspace source)
+ * never emit broken `FiberState.*` references.
+ */
+const FIBER_STATE = {
+  PENDING: 'PENDING',
+  VALIDATING: 'VALIDATING',
+  LOADING: 'LOADING',
+  ACTIVE: 'ACTIVE',
+  UPDATING: 'UPDATING',
+  UNLOADING: 'UNLOADING',
+  FAILED: 'FAILED',
+  DISPOSED: 'DISPOSED',
+} as const
+
+type FiberStateValue = (typeof FIBER_STATE)[keyof typeof FIBER_STATE]
 import {
   PluginHostError,
   validatePluginManifest,
@@ -29,6 +47,12 @@ import { ExtensionPointBus } from './extensionPoints.js'
  * environment-specific errors.
  */
 export type PluginHostTarget = 'node' | 'browser'
+
+/** Emitted whenever a plugin's lifecycle state transitions on the host. */
+export interface PluginGraphChangedEvent {
+  readonly pluginId: string
+  readonly state: PluginLifecycleState
+}
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000
 const DEFAULT_EFFECT_TIMEOUT_MS = 5_000
@@ -167,8 +191,11 @@ function createConsoleLogger(scope: string): PluginLogger {
  * where `setTimeout(0)` provides the equivalent single-tick yield.
  */
 function yieldMacrotask(): Promise<void> {
-  if (typeof setImmediate === 'function') {
-    return new Promise((resolve) => setImmediate(resolve))
+  const schedule = (globalThis as { setImmediate?: (callback: () => void) => unknown }).setImmediate
+  if (typeof schedule === 'function') {
+    return new Promise((resolve) => {
+      schedule(resolve)
+    })
   }
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
@@ -390,6 +417,7 @@ export class CoworkerPluginHost {
   private readonly explicitlyEnabledIds = new Set<string>()
   private readonly persistedEnabledIds = new Set<string>()
   private readonly savedDesiredConfigs = new Map<string, Record<string, unknown>>()
+  private readonly graphChangeListeners = new Set<(event: PluginGraphChangedEvent) => void>()
   private nextInstanceId = 1
   private started = false
   private operationChain: Promise<void> = Promise.resolve()
@@ -497,9 +525,67 @@ export class CoworkerPluginHost {
     this.records.set(id, record)
   }
 
+  /**
+   * Subscribes to lifecycle state transitions across registered plugins
+   * (start, enable, disable, reload, config-recovery restart, shutdown).
+   */
+  onGraphChange(listener: (event: PluginGraphChangedEvent) => void): Dispose {
+    this.graphChangeListeners.add(listener)
+    return () => {
+      this.graphChangeListeners.delete(listener)
+    }
+  }
+
+  private captureStates(): Map<string, PluginLifecycleState> {
+    const out = new Map<string, PluginLifecycleState>()
+    for (const record of this.records.values()) {
+      out.set(record.id, this.deriveState(record))
+    }
+    return out
+  }
+
+  private notifyGraphChanges(
+    before: ReadonlyMap<string, PluginLifecycleState>,
+    forcePluginId?: string,
+  ): void {
+    if (this.graphChangeListeners.size === 0) return
+    const emitted = new Set<string>()
+    for (const record of this.records.values()) {
+      const next = this.deriveState(record)
+      if (before.get(record.id) !== next || record.id === forcePluginId) {
+        emitted.add(record.id)
+        const event: PluginGraphChangedEvent = { pluginId: record.id, state: next }
+        for (const listener of [...this.graphChangeListeners]) {
+          try {
+            listener(event)
+          } catch (error) {
+            this.logger.warn(`Plugin graph-change listener failed for "${record.id}":`, error)
+          }
+        }
+      }
+    }
+    if (forcePluginId && !emitted.has(forcePluginId)) {
+      const record = this.records.get(forcePluginId)
+      if (record) {
+        const event: PluginGraphChangedEvent = {
+          pluginId: forcePluginId,
+          state: this.deriveState(record),
+        }
+        for (const listener of [...this.graphChangeListeners]) {
+          try {
+            listener(event)
+          } catch (error) {
+            this.logger.warn(`Plugin graph-change listener failed for "${forcePluginId}":`, error)
+          }
+        }
+      }
+    }
+  }
+
   async start(): Promise<void> {
     return this.serialized(async () => {
       if (this.started) return
+      const before = this.captureStates()
       this.started = true
 
       this.warnOnPluginIdHardDependencies()
@@ -514,6 +600,7 @@ export class CoworkerPluginHost {
       await this.awaitConvergence()
       this.warnOnCircularDependencies()
       this.warnOnDanglingExtensions()
+      this.notifyGraphChanges(before)
 
       for (const { record } of mounted) {
         if (record.plugin.manifest.critical && this.deriveState(record) === 'failed') {
@@ -529,6 +616,7 @@ export class CoworkerPluginHost {
   async shutdown(): Promise<void> {
     return this.serialized(async () => {
       if (!this.started) return
+      const before = this.captureStates()
       // Native Cordis 4 root fiber disposal exits all dependent consumers strictly before providers.
       const res = await runBounded(this.root.fiber.dispose(), this.effectTimeoutMs)
       if (res.timedOut) {
@@ -542,6 +630,7 @@ export class CoworkerPluginHost {
         record.activeScopes.clear()
       }
       this.started = false
+      this.notifyGraphChanges(before)
     })
   }
 
@@ -589,6 +678,7 @@ export class CoworkerPluginHost {
           record.registrationRejection.reason,
         )
       }
+      const before = this.captureStates()
       record.enabled = true
       this.explicitlyEnabledIds.add(pluginId)
       let changed = this.disabledIds.delete(pluginId)
@@ -607,7 +697,7 @@ export class CoworkerPluginHost {
       record.failureSince = undefined
 
       if (this.started) {
-        if (!record.fiber || record.fiber.isDisposed || record.fiber.state === FiberState.FAILED) {
+        if (!record.fiber || record.fiber.isDisposed || record.fiber.state === FIBER_STATE.FAILED) {
           if (record.fiber) await this.disposeFiberBounded(record)
           const launchConfig = this.launchConfigFor(record)
           const fiber = this.mountFiber(record, launchConfig)
@@ -615,6 +705,7 @@ export class CoworkerPluginHost {
           await this.awaitConvergence()
         }
       }
+      this.notifyGraphChanges(before, pluginId)
       return this.snapshotOf(record)
     })
   }
@@ -644,6 +735,7 @@ export class CoworkerPluginHost {
           `Cannot disable "${pluginId}" because critical plugin(s) depend on it: ${criticalDependents.join(', ')}`,
         )
       }
+      const before = this.captureStates()
       record.enabled = false
       this.explicitlyEnabledIds.delete(pluginId)
       let changed = this.persistedEnabledIds.delete(pluginId)
@@ -659,6 +751,7 @@ export class CoworkerPluginHost {
         await this.awaitConvergence()
       }
       this.extensionPoints.clearRejectionsForPlugin(pluginId)
+      this.notifyGraphChanges(before, pluginId)
       return this.snapshotOf(record)
     })
   }
@@ -682,12 +775,13 @@ export class CoworkerPluginHost {
       if (!record.enabled || !this.started) {
         return this.snapshotOf(record)
       }
+      const before = this.captureStates()
       this.extensionPoints.clearRejectionsForPlugin(pluginId)
       // Recover with the last successfully committed config only when the latest
       // desired config failed to start; otherwise honor the latest valid desiredConfig.
       const launchConfig = this.launchConfigFor(record)
       if (record.fiber && !record.fiber.isDisposed) {
-        if (record.fiber.state === FiberState.FAILED) {
+        if (record.fiber.state === FIBER_STATE.FAILED) {
           await this.disposeFiberBounded(record)
           const fiber = this.mountFiber(record, launchConfig)
           await this.settleStart(record, fiber)
@@ -701,6 +795,7 @@ export class CoworkerPluginHost {
         await this.settleStart(record, fiber)
       }
       await this.awaitConvergence()
+      this.notifyGraphChanges(before, pluginId)
       return this.snapshotOf(record)
     })
   }
@@ -762,7 +857,11 @@ export class CoworkerPluginHost {
 
         // If the Fiber is mounted in PENDING (waiting_deps), remount it with the latest config
         // because Cordis 4 already cached the initial validated config before entering PENDING.
-        if (record.fiber && !record.fiber.isDisposed && record.fiber.state === FiberState.PENDING) {
+        if (
+          record.fiber &&
+          !record.fiber.isDisposed &&
+          record.fiber.state === FIBER_STATE.PENDING
+        ) {
           await record.fiber.dispose()
           this.mountFiber(record, nextConfig)
           return {
@@ -780,7 +879,7 @@ export class CoworkerPluginHost {
         }
         const fiber = this.mountFiber(record, nextConfig)
         const outcome = await this.settleStart(record, fiber)
-        if (outcome.timedOut || outcome.state === FiberState.FAILED) {
+        if (outcome.timedOut || outcome.state === FIBER_STATE.FAILED) {
           record.desiredConfigFailed = true
           return {
             accepted: true,
@@ -871,7 +970,7 @@ export class CoworkerPluginHost {
       }
     }
 
-    if (outcome.timedOut || outcome.state === FiberState.FAILED) {
+    if (outcome.timedOut || outcome.state === FIBER_STATE.FAILED) {
       // Only the newest request may publish desired state: an older request
       // observing a failure must not overwrite a newer request's config.
       if (record.configRevision === revision) {
@@ -1810,7 +1909,7 @@ export class CoworkerPluginHost {
   private async settleStart(
     record: PluginRecord,
     fiber: Fiber,
-  ): Promise<{ timedOut: true } | { timedOut: false; state: FiberState; reason?: unknown }> {
+  ): Promise<{ timedOut: true } | { timedOut: false; state: FiberStateValue; reason?: unknown }> {
     const res = await runBounded(fiber.settle(), this.startupTimeoutMs)
     if (res.timedOut) {
       // Immediately kill execution liveness so late registrations after timeout are rejected!
@@ -1826,10 +1925,10 @@ export class CoworkerPluginHost {
       record.fiber = undefined
       return { timedOut: true }
     }
-    if (res.value.state === FiberState.FAILED) {
+    if (res.value.state === FIBER_STATE.FAILED) {
       record.runtimeFailure = errorMessage(res.value.reason)
       record.failureSince = new Date().toISOString()
-      return { timedOut: false, state: FiberState.FAILED, reason: res.value.reason }
+      return { timedOut: false, state: FIBER_STATE.FAILED, reason: res.value.reason }
     }
     return { timedOut: false, state: res.value.state }
   }
@@ -1892,19 +1991,20 @@ export class CoworkerPluginHost {
       return this.started ? 'stopped' : 'registered'
     }
     switch (record.fiber.state) {
-      case FiberState.PENDING:
+      case FIBER_STATE.PENDING:
         return 'waiting_deps'
-      case FiberState.VALIDATING:
-      case FiberState.LOADING:
+      case FIBER_STATE.VALIDATING:
+      case FIBER_STATE.LOADING:
         return 'starting'
-      case FiberState.ACTIVE:
-      case FiberState.UPDATING:
+      case FIBER_STATE.ACTIVE:
+      case FIBER_STATE.UPDATING:
         return 'active'
-      case FiberState.UNLOADING:
+      case FIBER_STATE.UNLOADING:
         return 'stopping'
-      case FiberState.FAILED:
+      case FIBER_STATE.FAILED:
         return 'failed'
-      case FiberState.DISPOSED:
+      case FIBER_STATE.DISPOSED:
+      default:
         return 'stopped'
     }
   }
@@ -1945,7 +2045,7 @@ export class CoworkerPluginHost {
     const manifest = rawManifest && typeof rawManifest === 'object' ? rawManifest : undefined
     const failureMessage =
       record.registrationRejection?.reason ??
-      (record.fiber?.snapshot.state === FiberState.FAILED
+      (record.fiber?.snapshot.state === FIBER_STATE.FAILED
         ? errorMessage(record.fiber.snapshot.reason)
         : record.runtimeFailure)
     const secretConfigPaths = manifestStringList(manifest?.secretConfigPaths)

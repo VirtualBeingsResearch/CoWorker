@@ -63,6 +63,7 @@ import {
   type WebSearchProviderConfig,
 } from '@coworker/server-contracts'
 import type { ServerPluginDispatchers } from '../../plugins/serverRuntimeDispatchers.js'
+import { type WebReleaseInfo, type WebUiRegistry } from '../../plugins/webUiRegistry.js'
 import {
   AdminConfigError,
   buildEffectiveConfig,
@@ -112,6 +113,8 @@ export interface AdminRouterOptions {
   }
   pluginHost?: CoworkerPluginHost
   pluginDispatchers?: ServerPluginDispatchers
+  webUiRegistry?: WebUiRegistry
+  releaseInfo?: WebReleaseInfo
   onWebSearchChange?: (
     next: WebSearchProviderConfig,
   ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
@@ -224,6 +227,10 @@ export function createAdminContext(options: AdminRouterOptions) {
     pluginSectionBridges: options.pluginSectionBridges,
     onAdminConfigPatched: (event) => {
       pluginHost?.events.emit(ADMIN_CONFIG_PATCHED_EVENT, event)
+      const groups = [
+        ...new Set(event.changedPaths.map((p) => p.split('.')[0] ?? p).filter(Boolean)),
+      ]
+      options.webUiRegistry?.emitConfigPatched(groups)
     },
     pluginSecretDescriptors: pluginHost?.listSecretConfigDescriptors(),
     // Reasons accumulate across patches: a path that still differs from the
@@ -1026,6 +1033,7 @@ export function createAdminContext(options: AdminRouterOptions) {
   }
 
   return {
+    options,
     config,
     runtime,
     tokens,
@@ -1034,6 +1042,7 @@ export function createAdminContext(options: AdminRouterOptions) {
     progressCoordinator,
     pluginHost,
     pluginDispatchers,
+    webUiRegistry: options.webUiRegistry,
     inheritedConfig,
     alarms,
     bubbles,

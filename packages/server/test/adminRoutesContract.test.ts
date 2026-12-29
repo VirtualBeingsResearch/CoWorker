@@ -121,9 +121,11 @@ const ADMIN_ROUTE_ORDER = [
   'GET /migrate/preflight',
   'POST /tokens/primary',
   'GET /plugins',
+  'GET /plugins/ui-manifest',
   'POST /plugins/:id/enable',
   'POST /plugins/:id/disable',
   'POST /plugins/:id/reload',
+  'GET /events',
   'ALL /*',
 ] as const
 

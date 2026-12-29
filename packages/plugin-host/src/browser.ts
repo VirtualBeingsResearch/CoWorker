@@ -7,6 +7,7 @@ export { ExtensionPointBus } from './extensionPoints.js'
 export { PluginEventBus } from './eventBus.js'
 export type {
   CoworkerPluginHostOptions,
+  PluginGraphChangedEvent,
   PluginHostTarget,
   PluginLoadFailureEntry,
   PluginToggleState,

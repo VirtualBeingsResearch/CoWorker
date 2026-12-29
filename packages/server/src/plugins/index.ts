@@ -11,3 +11,15 @@ export {
 } from './serverRuntimeDispatchers.js'
 export { PluginHttpDispatcher, type ReservedRouteOwnerRule } from './dispatchers/httpDispatcher.js'
 export { PluginUpgradeDispatcher } from './dispatchers/upgradeDispatcher.js'
+export {
+  DEFAULT_STANDALONE_CSP,
+  WebUiRegistry,
+  buildReleaseInfoFromEntry,
+  isValidStandaloneSlug,
+  validateWebUiContribution,
+  type AdminSseEvent,
+  type UiManifestPluginEntry,
+  type UiManifestResponse,
+  type WebReleaseInfo,
+  type WebUiRegistryOptions,
+} from './webUiRegistry.js'

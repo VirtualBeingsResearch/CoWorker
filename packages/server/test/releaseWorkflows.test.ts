@@ -33,11 +33,14 @@ const PACKAGE_MANIFESTS = [
   'packages/logging/package.json',
   'packages/memory/package.json',
   'packages/migrate/package.json',
+  'packages/plugin-build/package.json',
   'packages/plugin-host/package.json',
   'packages/plugin-sdk/package.json',
   'packages/server-contracts/package.json',
   'packages/server/package.json',
   'packages/ui/package.json',
+  'packages/web-contracts/package.json',
+  'packages/web-testing/package.json',
 ]
 
 const PLUGIN_MANIFESTS = [

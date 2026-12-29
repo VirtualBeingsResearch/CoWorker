@@ -239,3 +239,20 @@ export function registerUpgradeRoute(ctx: PluginHostContext, route: PluginUpgrad
   const registry = ctx.services.require(UPGRADE_ROUTE_SERVICE)
   return registry.registerUpgrade(route)
 }
+
+export {
+  WEB_CONTRACTS_API_VERSION,
+  WEB_UI_EXTENSION_POINT,
+  resolvePluginWebBundle,
+  type ChannelDisplayMeta,
+  type DeclarativeConfigCard,
+  type DeclarativeConfigUi,
+  type DeclarativeFieldOption,
+  type DeclarativeFieldSchema,
+  type ResolvePluginWebBundleOptions,
+  type StandalonePageDescriptor,
+  type WebClientBundleDescriptor,
+  type WebPrincipalKind,
+  type WebUiContribution,
+  type WebUiSurface,
+} from './webUi.js'

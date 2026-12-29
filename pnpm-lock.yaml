@@ -44,9 +44,18 @@ importers:
 
   apps/web:
     dependencies:
+      '@coworker/plugin-host':
+        specifier: workspace:*
+        version: link:../../packages/plugin-host
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
       '@coworker/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../../packages/web-contracts
       '@microsoft/fetch-event-source':
         specifier: ^2.0.1
         version: 2.0.1
@@ -251,6 +260,18 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/plugin-build:
+    dependencies:
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../web-contracts
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+      postcss:
+        specifier: ^8.5.35
+        version: 8.5.35
+
   packages/plugin-host:
     dependencies:
       '@coworker/logging':
@@ -393,6 +414,38 @@ importers:
       react-dom:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
+
+  packages/web-contracts:
+    dependencies:
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+    devDependencies:
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+
+  packages/web-testing:
+    dependencies:
+      '@coworker/plugin-host':
+        specifier: workspace:*
+        version: link:../plugin-host
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../web-contracts
+    devDependencies:
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
 
   plugins/channel-openai-compat:
     dependencies:

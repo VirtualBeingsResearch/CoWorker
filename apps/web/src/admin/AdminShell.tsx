@@ -12,6 +12,7 @@ import { Button, SearchField } from '@coworker/ui/primitives'
 import {
   Activity,
   BarChart3,
+  Blocks,
   Brain,
   ChevronLeft,
   ChevronRight,
@@ -25,6 +26,9 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react'
+import { ADMIN_COMMAND_EP, ADMIN_NAV_EP, ADMIN_ROUTE_EP } from '@coworker/web-contracts'
+import { useHostSlotEntries, useWebPluginHost } from '../runtime/WebPluginHostContext'
+import { matchPluginRoutePattern, parseAdminPluginPath } from '../shell/pluginPaths'
 import { LanguageSwitch, t, tr } from '../i18n/admin'
 import { ThemeCycleButton } from '../theme/ThemeSwitch'
 import {
@@ -153,6 +157,31 @@ export function AdminShell({
     return () => window.removeEventListener('keydown', shortcut)
   }, [])
   const { isPluginActive } = usePluginRuntime()
+  const webPluginHost = useWebPluginHost()
+  const pluginNavEntries = useHostSlotEntries(ADMIN_NAV_EP)
+  const pluginRouteEntries = useHostSlotEntries(ADMIN_ROUTE_EP)
+  const pluginCommandEntries = useHostSlotEntries(ADMIN_COMMAND_EP)
+  const translatePlugin = useCallback(
+    (namespace: string, key: string) =>
+      webPluginHost ? webPluginHost.provider.translate(namespace, key) : key,
+    [webPluginHost],
+  )
+  const sortedPluginNav = useMemo(
+    () => [...pluginNavEntries].sort((a, b) => a.contribution.order - b.contribution.order),
+    [pluginNavEntries],
+  )
+  const primaryPluginNav = useMemo(
+    () => sortedPluginNav.filter((entry) => entry.contribution.workspace === 'primary'),
+    [sortedPluginNav],
+  )
+  const secondaryPluginNav = useMemo(
+    () => sortedPluginNav.filter((entry) => entry.contribution.workspace === 'secondary'),
+    [sortedPluginNav],
+  )
+  const settingsPluginNav = useMemo(
+    () => sortedPluginNav.filter((entry) => entry.contribution.workspace === 'settings'),
+    [sortedPluginNav],
+  )
   const isNavActive = useCallback(
     (pluginId?: string, pluginIds?: readonly string[]): boolean => {
       if (pluginIds && pluginIds.length > 0) {
@@ -174,7 +203,15 @@ export function AdminShell({
     () => SETTINGS_ITEMS.filter((item) => isNavActive(item.pluginId, item.pluginIds)),
     [isNavActive],
   )
-  const params = new URL(href).searchParams
+  const parsedUrl = new URL(href)
+  const params = parsedUrl.searchParams
+  const currentPathname = parsedUrl.pathname
+  const activePluginPath = parseAdminPluginPath(currentPathname)
+  const matchedPluginRoute = activePluginPath
+    ? pluginRouteEntries.find((entry) =>
+        Boolean(matchPluginRoutePattern(entry.contribution.pathPattern, currentPathname)),
+      )
+    : undefined
   const settingsMode = contentLayout(section, params) === 'settings'
   const normalizedQuery = settingsQuery.trim().toLocaleLowerCase()
   const settingsGroups = SETTINGS_GROUPS.map((group) => {
@@ -206,10 +243,25 @@ export function AdminShell({
                 ? '请求异常退避中'
                 : '等待生命信号',
         )
-  const crumbs = pageCrumbs(section, params)
+  const crumbs = activePluginPath
+    ? [
+        {
+          label: matchedPluginRoute
+            ? translatePlugin(
+                matchedPluginRoute.contribution.namespace,
+                matchedPluginRoute.contribution.titleKey,
+              )
+            : activePluginPath.slug,
+          key: `plugin:${activePluginPath.slug}`,
+        },
+      ]
+    : pageCrumbs(section, params).map((crumb) => ({
+        label: tr(crumb.labelKey),
+        key: crumb.labelKey,
+      }))
   const secondaryLink = (id: Section) => {
     const ItemIcon = PRIMARY.find(([sectionId]) => sectionId === id)?.[2] ?? SECONDARY_ICONS[id]
-    const selected = section === id
+    const selected = !activePluginPath && section === id
     return (
       <a
         className={`workspace-section-link${selected ? ' active' : ''}`}
@@ -220,6 +272,25 @@ export function AdminShell({
       >
         {ItemIcon ? <ItemIcon size={16} /> : null}
         <span>{tr(SECTION_LABEL_KEY[id] || 'web.hub.title')}</span>
+      </a>
+    )
+  }
+  const renderPluginNavLink = (entry: (typeof sortedPluginNav)[number]) => {
+    const nav = entry.contribution
+    const NavIcon = nav.icon ?? Blocks
+    const selected = currentPathname === nav.path || currentPathname.startsWith(`${nav.path}/`)
+    return (
+      <a
+        className={`workspace-section-link${selected ? ' active' : ''}`}
+        href={nav.path}
+        onClick={(event) => followLink(event, onNavigateHref)}
+        aria-current={selected ? 'page' : undefined}
+        data-cw-plugin-nav={`${entry.pluginId}:${nav.id}`}
+        key={`${entry.pluginId}:${nav.id}`}
+      >
+        <NavIcon size={16} />
+        <span>{translatePlugin(nav.namespace, nav.labelKey)}</span>
+        {nav.badge !== undefined ? <em className="nav-count">{nav.badge}</em> : null}
       </a>
     )
   }
@@ -259,6 +330,15 @@ export function AdminShell({
           run: () => {
             setPaletteOpen(false)
             onNavigateHref(entry.href)
+          },
+        })),
+        ...pluginCommandEntries.map((entry) => ({
+          id: `plugin-cmd:${entry.pluginId}:${entry.contribution.id}`,
+          label: translatePlugin(entry.contribution.namespace, entry.contribution.labelKey),
+          hint: entry.pluginId,
+          run: () => {
+            setPaletteOpen(false)
+            void entry.contribution.run()
           },
         })),
       ]
@@ -313,6 +393,12 @@ export function AdminShell({
                   ))}
                 </section>
               ))}
+              {settingsPluginNav.length > 0 && (
+                <section className="settings-sidebar-group">
+                  <h2>{tr('web.hub.plugins')}</h2>
+                  {settingsPluginNav.map(renderPluginNavLink)}
+                </section>
+              )}
               {matchedFields.length > 0 && (
                 <section className="settings-sidebar-group settings-sidebar-matches">
                   <h2>{t('匹配的配置项')}</h2>
@@ -349,22 +435,26 @@ export function AdminShell({
               </button>
             </div>
             <nav className="workspace-nav" aria-label={tr('web.hub.title')}>
-              {visiblePrimary.map(([id, key, Icon]) => (
-                <a
-                  className={`workspace-section-link${section === id ? ' active' : ''}`}
-                  href={sectionHref(id)}
-                  onClick={(event) => onSectionLinkClick(event, id)}
-                  aria-current={section === id ? 'page' : undefined}
-                  key={id}
-                >
-                  <Icon size={16} />
-                  <span>{tr(key)}</span>
-                  {id === 'sprites' && spriteCount ? (
-                    <em className="nav-count">{spriteCount}</em>
-                  ) : null}
-                </a>
-              ))}
-              {visibleSecondary.length > 0 && (
+              {visiblePrimary.map(([id, key, Icon]) => {
+                const selected = !activePluginPath && section === id
+                return (
+                  <a
+                    className={`workspace-section-link${selected ? ' active' : ''}`}
+                    href={sectionHref(id)}
+                    onClick={(event) => onSectionLinkClick(event, id)}
+                    aria-current={selected ? 'page' : undefined}
+                    key={id}
+                  >
+                    <Icon size={16} />
+                    <span>{tr(key)}</span>
+                    {id === 'sprites' && spriteCount ? (
+                      <em className="nav-count">{spriteCount}</em>
+                    ) : null}
+                  </a>
+                )
+              })}
+              {primaryPluginNav.map(renderPluginNavLink)}
+              {(visibleSecondary.length > 0 || secondaryPluginNav.length > 0) && (
                 <details className="identity-nav-group" ref={identityGroupRef}>
                   <summary>
                     <Fingerprint size={16} />
@@ -377,6 +467,7 @@ export function AdminShell({
                     }}
                   >
                     {visibleSecondary.map((id) => secondaryLink(id))}
+                    {secondaryPluginNav.map(renderPluginNavLink)}
                   </div>
                 </details>
               )}
@@ -410,10 +501,10 @@ export function AdminShell({
             <div className="topbar-heading">
               {crumbs.map((crumb, index) =>
                 index === crumbs.length - 1 ? (
-                  <h1 key={crumb.labelKey}>{tr(crumb.labelKey)}</h1>
+                  <h1 key={crumb.key}>{crumb.label}</h1>
                 ) : (
-                  <span className="topbar-crumb" key={crumb.labelKey}>
-                    {tr(crumb.labelKey)}
+                  <span className="topbar-crumb" key={crumb.key}>
+                    {crumb.label}
                     <i aria-hidden="true">/</i>
                   </span>
                 ),

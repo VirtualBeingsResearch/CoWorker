@@ -64,6 +64,12 @@ import {
   type WebSearchProviderConfig,
 } from '@coworker/server-contracts'
 import type { ServerPluginDispatchers } from './plugins/serverRuntimeDispatchers.js'
+import {
+  buildReleaseInfoFromEntry,
+  WebUiRegistry,
+  type WebReleaseInfo,
+} from './plugins/webUiRegistry.js'
+import { adminTokenMatches } from './routes/admin/helpers.js'
 import type { AdminAuditStore } from './auditLog.js'
 import type { PluginSectionBridge } from './adminConfigSnapshot.js'
 import {
@@ -197,6 +203,8 @@ export interface ServerAppOptions {
   bootstrapReconnectProof?: string
   pluginHost?: CoworkerPluginHost
   pluginDispatchers?: ServerPluginDispatchers
+  webUiRegistry?: WebUiRegistry
+  releaseInfo?: WebReleaseInfo
   onWebSearchChange?: (
     next: WebSearchProviderConfig,
   ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
@@ -1733,6 +1741,86 @@ export function createApp(options: ServerAppOptions): Hono {
   app.post('/api/triggers/webhook/:token', handleWebhook)
   app.post('/api/triggers/webhook', handleWebhook)
 
+  const webUiRegistry =
+    options.webUiRegistry ??
+    (options.pluginHost
+      ? new WebUiRegistry({
+          pluginHost: options.pluginHost,
+          ...(options.releaseInfo ? { releaseInfo: options.releaseInfo } : {}),
+        })
+      : undefined)
+  const releaseInfo = options.releaseInfo ?? webUiRegistry?.release ?? buildReleaseInfoFromEntry()
+  const resolvedAdminToken = (options.adminToken ?? process.env['ADMIN__TOKEN'] ?? '').trim()
+
+  app.get('/api/public/plugins/ui-manifest', (c) => {
+    const principal =
+      tokens.isExplicit && tokens.matches(c.req.header('authorization'))
+        ? 'authenticated'
+        : 'anonymous'
+    c.header('Cache-Control', 'no-store')
+    if (!webUiRegistry) {
+      return c.json({
+        webApiVersion: 1,
+        surface: 'public',
+        principal,
+        release: releaseInfo,
+        plugins: [],
+      })
+    }
+    return c.json(webUiRegistry.buildManifest({ surface: 'public', principal }))
+  })
+
+  app.get('/api/plugin-assets/:token/*', (c) => {
+    if (!webUiRegistry) return c.text('Not Found', 404)
+    const token = c.req.param('token') ?? ''
+    if (!token) return c.text('Not Found', 404)
+    // Inspect the raw request URL pathname before framework normalization so
+    // dot-segment traversals (`/../`) are rejected explicitly.
+    let rawPathname: string
+    try {
+      rawPathname = new URL(c.req.raw.url).pathname
+    } catch {
+      return c.text('Not Found', 404)
+    }
+    const prefix = `/api/plugin-assets/${token}/`
+    const prefixIndex = rawPathname.indexOf(prefix)
+    const relPath =
+      prefixIndex >= 0
+        ? rawPathname.slice(prefixIndex + prefix.length)
+        : c.req.path.replace(/^\/api\/plugin-assets\/[^/]+\/?/, '')
+    return webUiRegistry.serveAsset(token, relPath)
+  })
+
+  const handleStandalonePage = (c: Context) => {
+    if (!webUiRegistry) return c.text('Not Found', 404)
+    const slug = c.req.param('slug') ?? ''
+    const auth = c.req.header('authorization')
+    const principal =
+      resolvedAdminToken &&
+      auth?.startsWith('Bearer ') &&
+      adminTokenMatches(auth.slice('Bearer '.length), resolvedAdminToken)
+        ? 'admin'
+        : tokens.isExplicit && tokens.matches(auth)
+          ? 'authenticated'
+          : 'anonymous'
+    let rawPathname: string
+    try {
+      rawPathname = new URL(c.req.raw.url).pathname
+    } catch {
+      return c.text('Not Found', 404)
+    }
+    const basePrefix = `/p/${slug}`
+    const relPath =
+      rawPathname.length > basePrefix.length && rawPathname.startsWith(`${basePrefix}/`)
+        ? rawPathname.slice(basePrefix.length + 1)
+        : ''
+    const response = webUiRegistry.serveStandalonePage(slug, relPath, principal)
+    return response ?? c.text('Not Found', 404)
+  }
+
+  app.get('/p/:slug', handleStandalonePage)
+  app.get('/p/:slug/*', handleStandalonePage)
+
   app.route(
     '/api/admin',
     createAdminRouter({
@@ -1756,6 +1844,8 @@ export function createApp(options: ServerAppOptions): Hono {
       resolvedDirs: options.resolvedDirs,
       pluginHost: options.pluginHost,
       pluginDispatchers: options.pluginDispatchers,
+      webUiRegistry,
+      releaseInfo,
       onWebSearchChange: options.onWebSearchChange,
       webSearchPluginId: options.webSearchPluginId,
       pluginSectionBridges: options.pluginSectionBridges,

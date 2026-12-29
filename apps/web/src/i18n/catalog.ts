@@ -3870,4 +3870,14 @@ export const STATUS_ENGLISH_PHRASES: Record<string, string> = {
   应用到草稿: 'Apply to draft',
   '已应用到草稿，点击底部保存生效': 'Applied to draft — click Save below to take effect',
   匹配的配置项: 'Matching settings',
+  '插件渲染异常：{{id}}': 'Plugin render error: {{id}}',
+  未知渲染错误: 'Unknown render error',
+  重试渲染: 'Retry render',
+  重载插件: 'Reload plugin',
+  插件页面暂不可用: 'Plugin page unavailable',
+  '插件路由 /p/{{slug}} 当前未启用或未加载。':
+    'Plugin route /p/{{slug}} is currently disabled or not loaded.',
+  '服务端已更新，请刷新页面以继续加载最新插件。':
+    'Server updated. Refresh the page to load compatible plugins.',
+  刷新页面: 'Refresh page',
 }

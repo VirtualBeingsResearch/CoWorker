@@ -3,6 +3,12 @@ import { RotateCcw, RotateCw } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { ChatMessageContent } from '@coworker/ui/patterns'
 import { Button, SecretInput } from '@coworker/ui/primitives'
+import {
+  PUBLIC_ROUTE_EP,
+  PUBLIC_STATUS_CARD_EP,
+  PUBLIC_TOPBAR_ACTION_EP,
+  type WebPrincipalKind,
+} from '@coworker/web-contracts'
 
 import { Dialog } from '@coworker/ui/patterns'
 import { ChatDock } from './components/ChatDock'
@@ -21,6 +27,20 @@ import { formatCacheRate, formatCount, formatTokenUnits } from './lib/usageStats
 import { LanguageSwitch, t, tr, useAdminI18n } from './i18n/admin'
 import { ThemeSwitch } from './theme/ThemeSwitch'
 import type { FullStatus, ProfileInfo } from './api/types'
+import { createBrowserPluginHost } from './runtime/browserHost'
+import { WebPluginLoader } from './runtime/pluginLoader'
+import {
+  toWebLanguage,
+  useHostSlotEntries,
+  useWebPluginHostSnapshot,
+  WebPluginHostProvider,
+  type WebPluginHostContextValue,
+} from './runtime/WebPluginHostContext'
+import { createWebProviderController } from './provider/webProvider'
+import { PluginErrorBoundary } from './shell/PluginErrorBoundary'
+import { parsePublicPluginPath } from './shell/pluginPaths'
+import { PluginRouteView } from './shell/PluginRouteView'
+import { ReleaseMismatchBanner } from './shell/ReleaseMismatchBanner'
 import './status/identity-card.css'
 import './status/usage-summary.css'
 
@@ -64,10 +84,100 @@ const STATES: Record<ActivityState, { name: string; desc: string }> = {
   exploring: { name: '探索中', desc: '正在并行展开假设，寻找更好的测试路径。' },
 }
 
+function PublicReleaseBannerSlot() {
+  const snapshot = useWebPluginHostSnapshot()
+  if (!snapshot.releaseMismatch) return null
+  return <ReleaseMismatchBanner mismatch={snapshot.releaseMismatch} />
+}
+
+function PublicTopbarActionsSlot({ principal }: { readonly principal: WebPrincipalKind }) {
+  const entries = useHostSlotEntries(PUBLIC_TOPBAR_ACTION_EP)
+  const visible = entries
+    .filter(
+      (entry) =>
+        !entry.contribution.principals || entry.contribution.principals.includes(principal),
+    )
+    .sort((a, b) => a.contribution.order - b.contribution.order)
+  if (visible.length === 0) return null
+  return (
+    <>
+      {visible.map((entry) => {
+        const Action = entry.contribution.Component
+        return (
+          <PluginErrorBoundary
+            key={`${entry.pluginId}:${entry.contribution.id}`}
+            pluginId={entry.pluginId}
+            compact
+          >
+            <Action pluginId={entry.pluginId} />
+          </PluginErrorBoundary>
+        )
+      })}
+    </>
+  )
+}
+
+function PublicStatusCardsSlot({
+  face,
+  principal,
+}: {
+  readonly face: 'front' | 'back'
+  readonly principal: WebPrincipalKind
+}) {
+  const entries = useHostSlotEntries(PUBLIC_STATUS_CARD_EP)
+  const visible = entries
+    .filter(
+      (entry) =>
+        entry.contribution.face === face &&
+        (!entry.contribution.principals || entry.contribution.principals.includes(principal)),
+    )
+    .sort((a, b) => a.contribution.order - b.contribution.order)
+  if (visible.length === 0) return null
+  return (
+    <div data-cw-public-status-cards={face}>
+      {visible.map((entry) => {
+        const Card = entry.contribution.Component
+        return (
+          <PluginErrorBoundary
+            key={`${entry.pluginId}:${entry.contribution.id}`}
+            pluginId={entry.pluginId}
+          >
+            <Card pluginId={entry.pluginId} />
+          </PluginErrorBoundary>
+        )
+      })}
+    </div>
+  )
+}
+
+function PublicPluginRouteSlot({
+  pathname,
+  slug,
+  subpath,
+}: {
+  readonly pathname: string
+  readonly slug: string
+  readonly subpath: string
+}) {
+  const entries = useHostSlotEntries(PUBLIC_ROUTE_EP)
+  return <PluginRouteView pathname={pathname} slug={slug} subpath={subpath} entries={entries} />
+}
+
 function App() {
   const { language } = useAdminI18n()
   const [page, setPage] = useState<'identity' | 'details'>('identity')
+  const [locationHref, setLocationHref] = useState(() => window.location.href)
   const { token: communicationToken, setToken: setCommunicationToken } = useCommunicationToken()
+  const commTokenRef = useRef(communicationToken)
+  useEffect(() => {
+    commTokenRef.current = communicationToken
+  }, [communicationToken])
+  const languageRef = useRef(language)
+  useEffect(() => {
+    languageRef.current = language
+  }, [language])
+  const [pluginHostValue, setPluginHostValue] = useState<WebPluginHostContextValue | null>(null)
+  const [pluginHostReady, setPluginHostReady] = useState(false)
   // 运行日志：实时订阅后端 /api/logs/stream（InteractionLogger 的唯一 tap）。
   // 身份正面：轮询 /api/status 回填身份与生命体征（age_days 等由后端按当前日期动态计算）。
   const { data, error } = useStatus(communicationToken)
@@ -79,6 +189,75 @@ function App() {
     communicationToken,
     data.communication_token_configured === true,
   )
+  const principal: WebPrincipalKind =
+    data.communication_token_configured === true && data.authenticated === true
+      ? 'authenticated'
+      : 'anonymous'
+  useEffect(() => {
+    const syncLocation = () => setLocationHref(window.location.href)
+    window.addEventListener('popstate', syncLocation)
+    return () => window.removeEventListener('popstate', syncLocation)
+  }, [])
+  useEffect(() => {
+    let active = true
+    const handle = createBrowserPluginHost('public')
+    const provider = createWebProviderController({
+      handle,
+      surface: 'public',
+      initialPrincipal: 'anonymous',
+      initialLanguage: toWebLanguage(languageRef.current),
+      initialHref: window.location.href,
+      navigate: (nextPath, opts) => {
+        const nextUrl = new URL(nextPath, window.location.href)
+        const target = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`
+        if (opts?.replace) window.history.replaceState(window.history.state, '', target)
+        else window.history.pushState(window.history.state, '', target)
+        setLocationHref(nextUrl.href)
+        provider.setLocation(nextUrl.href)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      },
+      getCommunicationToken: () => commTokenRef.current,
+    })
+    const loader = new WebPluginLoader({
+      handle,
+      provider,
+      surface: 'public',
+      getCommunicationToken: () => commTokenRef.current,
+    })
+    handle.host.register(provider.plugin)
+    setPluginHostValue({ handle, provider, loader })
+
+    const onFocus = () => loader.refreshOnFocus()
+    window.addEventListener('focus', onFocus)
+
+    void handle.host.start().then(() => {
+      if (!active) return
+      setPluginHostReady(true)
+      void loader.refresh()
+    })
+
+    return () => {
+      active = false
+      window.removeEventListener('focus', onFocus)
+      loader.dispose()
+      setPluginHostReady(false)
+      setPluginHostValue(null)
+      void handle.host.shutdown()
+    }
+  }, [])
+  useEffect(() => {
+    pluginHostValue?.provider.setLanguage(toWebLanguage(language))
+  }, [pluginHostValue, language])
+  useEffect(() => {
+    pluginHostValue?.provider.setLocation(locationHref)
+  }, [pluginHostValue, locationHref])
+  useEffect(() => {
+    pluginHostValue?.provider.setSession({ surface: 'public', principal, scopes: [] })
+  }, [pluginHostValue, principal])
+  useEffect(() => {
+    if (!pluginHostValue || !pluginHostReady) return
+    void pluginHostValue.loader.refresh()
+  }, [pluginHostValue, pluginHostReady, communicationToken])
   const { state: activity } = useMemo(
     () => activityStateFromEvents(runtimeLogs.events),
     [runtimeLogs.events],
@@ -93,6 +272,8 @@ function App() {
 
   const status = data
   const flipped = page === 'details'
+  const parsedUrl = new URL(locationHref)
+  const publicPluginPath = parsePublicPluginPath(parsedUrl.pathname)
   const name = profile.name || status.identity?.name || t('未命名')
   const activityLabel = error
     ? tr('web.hub.status_unavailable')
@@ -109,11 +290,13 @@ function App() {
   const flipLabel = flipped ? tr('web.hub.status_flip_profile') : tr('web.hub.status_flip_live')
   const toggleFaces = () => setPage((current) => (current === 'identity' ? 'details' : 'identity'))
 
-  return (
+  const pageBody = (
     <>
+      <PublicReleaseBannerSlot />
       <main className="shell">
         <header className="status-topbar">
           <div className="status-topbar-actions">
+            <PublicTopbarActionsSlot principal={principal} />
             <div className="status-preferences">
               <ThemeSwitch
                 labels={{
@@ -145,48 +328,67 @@ function App() {
             </div>
           </div>
         </header>
-        <div className={`id-flip${flipped ? ' flipped' : ''}`}>
-          <header className="id-band">
-            <img className="status-brand-mark" src="/favicon.png" alt="" />
-            <h1 className="name">{name}</h1>
-          </header>
-          <span className="id-divider" aria-hidden="true" />
-          <div className="id-flip-inner">
-            <div className="id-face id-face-front" inert={flipped}>
-              <IdentityPage
-                data={status}
-                profile={profile}
-                error={error}
-                activity={activity}
-                activityLabel={activityLabel}
-                activityBadge={activityBadge}
-                latestAction={latestAction}
-                onShowLogs={toggleFaces}
-              />
+        {publicPluginPath ? (
+          <PublicPluginRouteSlot
+            pathname={parsedUrl.pathname}
+            slug={publicPluginPath.slug}
+            subpath={publicPluginPath.subpath}
+          />
+        ) : (
+          <div className={`id-flip${flipped ? ' flipped' : ''}`}>
+            <header className="id-band">
+              <img className="status-brand-mark" src="/favicon.png" alt="" />
+              <h1 className="name">{name}</h1>
+            </header>
+            <span className="id-divider" aria-hidden="true" />
+            <div className="id-flip-inner">
+              <div className="id-face id-face-front" inert={flipped}>
+                <IdentityPage
+                  data={status}
+                  profile={profile}
+                  error={error}
+                  activity={activity}
+                  activityLabel={activityLabel}
+                  activityBadge={activityBadge}
+                  latestAction={latestAction}
+                  onShowLogs={toggleFaces}
+                />
+                <PublicStatusCardsSlot face="front" principal={principal} />
+              </div>
+              <div className="id-face id-face-back" inert={!flipped}>
+                <BackFace
+                  data={status}
+                  runtimeLogs={runtimeLogs}
+                  activityLabel={activityLabel}
+                  visible={flipped}
+                />
+                <PublicStatusCardsSlot face="back" principal={principal} />
+              </div>
             </div>
-            <div className="id-face id-face-back" inert={!flipped}>
-              <BackFace
-                data={status}
-                runtimeLogs={runtimeLogs}
-                activityLabel={activityLabel}
-                visible={flipped}
-              />
+            <div className="id-flip-switch">
+              <button type="button" className="status-flip-button" onClick={toggleFaces}>
+                {flipped ? (
+                  <RotateCcw size={14} aria-hidden="true" />
+                ) : (
+                  <RotateCw size={14} aria-hidden="true" />
+                )}
+                <span>{flipLabel}</span>
+              </button>
             </div>
           </div>
-          <div className="id-flip-switch">
-            <button type="button" className="status-flip-button" onClick={toggleFaces}>
-              {flipped ? (
-                <RotateCcw size={14} aria-hidden="true" />
-              ) : (
-                <RotateCw size={14} aria-hidden="true" />
-              )}
-              <span>{flipLabel}</span>
-            </button>
-          </div>
-        </div>
+        )}
       </main>
-      <ChatDock counterpartName={profile.name || status.identity?.name || t('搭档')} />
+      <ChatDock
+        counterpartName={profile.name || status.identity?.name || t('搭档')}
+        principal={principal}
+      />
     </>
+  )
+
+  return pluginHostValue ? (
+    <WebPluginHostProvider value={pluginHostValue}>{pageBody}</WebPluginHostProvider>
+  ) : (
+    pageBody
   )
 }
 

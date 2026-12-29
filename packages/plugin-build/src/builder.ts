@@ -1,0 +1,198 @@
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { build, type Metafile } from 'esbuild'
+import {
+  SHARED_IMPORT_MAP_SPECIFIERS,
+  WEB_CONTRACTS_API_VERSION,
+} from '@coworker/web-contracts/shared-modules'
+import { cssModulesPlugin } from './cssModules.js'
+import { writeThirdPartyNoticesFromMetafiles } from './notices.js'
+
+export interface PluginWebBuildOptions {
+  /** Plugin package root directory (defaults to `process.cwd()`). */
+  readonly root?: string
+  /** Browser entry file relative to `root` or absolute (defaults to `src/web/index.tsx`). */
+  readonly entry?: string
+  /** Output directory relative to `root` or absolute (defaults to `dist/web`). */
+  readonly outDir?: string
+  /** Root path used to compute deterministic CSS Module hashes (defaults to `root`). */
+  readonly hashRoot?: string
+  /** Optional override for the shared Import Map externals (defaults to `SHARED_IMPORT_MAP_SPECIFIERS`). */
+  readonly external?: readonly string[]
+  /** Optional override for `webApiVersion` recorded in `manifest.json`. */
+  readonly webApiVersion?: number
+  /** Whether to emit source maps (default `true`). */
+  readonly sourcemap?: boolean
+}
+
+export interface PluginWebManifest {
+  readonly webApiVersion: number
+  readonly entryFile: string
+  readonly cssFiles: readonly string[]
+  readonly contentHash: string
+}
+
+export interface PluginWebBuildResult {
+  readonly outDir: string
+  readonly manifestPath: string
+  readonly noticesPath: string
+  readonly manifest: PluginWebManifest
+  readonly metafile: Metafile
+}
+
+const FORBIDDEN_BUNDLED_PATTERNS: readonly { readonly label: string; readonly pattern: RegExp }[] =
+  [
+    { label: 'react', pattern: /(?:^|\/)node_modules\/react\// },
+    { label: 'react-dom', pattern: /(?:^|\/)node_modules\/react-dom\// },
+    {
+      label: '@coworker/web-contracts',
+      pattern: /(?:^|\/)packages\/web-contracts\/(?:src|dist)\//,
+    },
+    { label: '@coworker/ui/primitives', pattern: /(?:^|\/)packages\/ui\/src\/primitives\// },
+    { label: '@coworker/ui/patterns', pattern: /(?:^|\/)packages\/ui\/src\/patterns\// },
+    { label: '@coworker/ui/icons', pattern: /(?:^|\/)packages\/ui\/src\/icons\// },
+    { label: '@coworker/ui/portal', pattern: /(?:^|\/)packages\/ui\/src\/hooks\/portal\./ },
+    {
+      label: '@coworker/ui/keyboard-composition',
+      pattern: /(?:^|\/)packages\/ui\/src\/hooks\/keyboard-composition\./,
+    },
+    {
+      label: '@coworker/ui/input-modality',
+      pattern: /(?:^|\/)packages\/ui\/src\/hooks\/input-modality\./,
+    },
+    { label: '@coworker/ui/i18n', pattern: /(?:^|\/)packages\/ui\/src\/i18n\./ },
+  ]
+
+/**
+ * Fails the build if any Import Map singleton module leaked into the plugin's
+ * emitted JavaScript bundle (which would cause duplicate React instances or
+ * broken Context/Portal boundaries at runtime).
+ */
+export function assertNoBundledSharedModules(metafile: Metafile): void {
+  const offenders = new Set<string>()
+  for (const [outputFile, output] of Object.entries(metafile.outputs ?? {})) {
+    if (!outputFile.endsWith('.js') && !outputFile.endsWith('.mjs')) continue
+    for (const [inputPath, info] of Object.entries(output.inputs ?? {})) {
+      if (!(Number(info?.bytesInOutput) > 0)) continue
+      const normalized = inputPath.replaceAll('\\', '/')
+      for (const rule of FORBIDDEN_BUNDLED_PATTERNS) {
+        if (rule.pattern.test(normalized)) {
+          offenders.add(`${rule.label} (${normalized})`)
+        }
+      }
+    }
+  }
+  if (offenders.size > 0) {
+    throw new Error(
+      `Plugin web bundle must keep shared Import Map modules external, but bundled: ${[...offenders]
+        .sort()
+        .join(', ')}`,
+    )
+  }
+}
+
+async function listFilesRecursive(dir: string, base = dir): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true })
+  const out: string[] = []
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      out.push(...(await listFilesRecursive(full, base)))
+    } else if (entry.isFile()) {
+      out.push(path.relative(base, full).split(path.sep).join('/'))
+    }
+  }
+  return out.sort()
+}
+
+function defaultEntryFor(root: string, pkgJson: Record<string, unknown>): string {
+  const coworkerField = pkgJson['coworker']
+  if (coworkerField && typeof coworkerField === 'object' && !Array.isArray(coworkerField)) {
+    const webField = (coworkerField as Record<string, unknown>)['web']
+    if (webField && typeof webField === 'object' && !Array.isArray(webField)) {
+      const entry = (webField as Record<string, unknown>)['entry']
+      if (typeof entry === 'string' && entry.trim()) return entry.trim()
+    }
+  }
+  return 'src/web/index.tsx'
+}
+
+export async function buildPluginWeb(
+  options: PluginWebBuildOptions = {},
+): Promise<PluginWebBuildResult> {
+  const root = path.resolve(options.root ?? process.cwd())
+  const pkgPath = path.join(root, 'package.json')
+  const pkgJson = existsSync(pkgPath)
+    ? (JSON.parse(await readFile(pkgPath, 'utf8')) as Record<string, unknown>)
+    : {}
+  const entryRel = options.entry ?? defaultEntryFor(root, pkgJson)
+  const entryPath = path.resolve(root, entryRel)
+  if (!existsSync(entryPath)) {
+    throw new Error(`Plugin web entry not found: ${entryPath}`)
+  }
+  const outDir = path.resolve(root, options.outDir ?? 'dist/web')
+  const hashRoot = path.resolve(options.hashRoot ?? root)
+  const external = [...(options.external ?? SHARED_IMPORT_MAP_SPECIFIERS)]
+  const webApiVersion = options.webApiVersion ?? WEB_CONTRACTS_API_VERSION
+
+  await rm(outDir, { recursive: true, force: true })
+  await mkdir(outDir, { recursive: true })
+
+  const result = await build({
+    absWorkingDir: root,
+    entryPoints: { index: entryPath },
+    outdir: outDir,
+    entryNames: '[name]',
+    chunkNames: 'chunks/[name]-[hash]',
+    assetNames: 'assets/[name]-[hash]',
+    bundle: true,
+    format: 'esm',
+    splitting: true,
+    platform: 'browser',
+    target: ['es2022', 'chrome120'],
+    jsx: 'automatic',
+    sourcemap: options.sourcemap ?? true,
+    metafile: true,
+    legalComments: 'linked',
+    external,
+    plugins: [cssModulesPlugin(hashRoot)],
+  })
+
+  assertNoBundledSharedModules(result.metafile)
+
+  const noticesPath = path.join(outDir, 'THIRD_PARTY_NOTICES.md')
+  await writeThirdPartyNoticesFromMetafiles([result.metafile], root, noticesPath)
+
+  const outputFiles = (await listFilesRecursive(outDir)).filter((rel) => rel !== 'manifest.json')
+  const cssFiles = outputFiles.filter((rel) => rel.endsWith('.css'))
+  const entryFile = 'index.js'
+  if (!outputFiles.includes(entryFile)) {
+    throw new Error(`Plugin web build did not emit expected entry file "${entryFile}" in ${outDir}`)
+  }
+
+  const hasher = createHash('sha256')
+  for (const rel of outputFiles) {
+    hasher.update(rel).update('\0')
+    hasher.update(await readFile(path.join(outDir, rel)))
+    hasher.update('\0')
+  }
+  const manifest: PluginWebManifest = {
+    webApiVersion,
+    entryFile,
+    cssFiles,
+    contentHash: hasher.digest('hex').slice(0, 16),
+  }
+
+  const manifestPath = path.join(outDir, 'manifest.json')
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+
+  return {
+    outDir,
+    manifestPath,
+    noticesPath,
+    manifest,
+    metafile: result.metafile,
+  }
+}

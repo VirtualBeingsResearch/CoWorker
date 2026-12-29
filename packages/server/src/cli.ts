@@ -107,6 +107,7 @@ import {
 } from '@coworker/plugin-channel-weixin'
 import {
   ServerPluginDispatchers,
+  buildReleaseInfoFromEntry,
   createServerProvider,
   resolvePromptInstructions,
 } from './plugins/index.js'
@@ -2379,6 +2380,7 @@ async function main(): Promise<void> {
     attentionControl,
     pluginHost,
     pluginDispatchers,
+    releaseInfo: buildReleaseInfoFromEntry(CLI_ENTRY_PATH),
     auditStore,
     trafficStore,
     interactionLogStore,

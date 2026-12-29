@@ -14,7 +14,15 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    "paths": {
+      "@coworker/plugin-sdk": ["../../packages/plugin-sdk/src/index.ts"],
+      "@coworker/plugin-host/browser": ["../../packages/plugin-host/src/browser.ts"],
+      "@coworker/web-contracts": ["../../packages/web-contracts/src/index.ts"],
+      "@coworker/web-contracts/shared-modules": [
+        "../../packages/web-contracts/src/sharedModules.ts"
+      ]
+    }
   },
   "include": ["src"],
   "references": [{ "path": "./tsconfig.node.json" }]

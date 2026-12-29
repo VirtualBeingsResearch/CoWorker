@@ -40,11 +40,15 @@ export function useNavigationGuard(owner: string, dirty: boolean) {
 const currentLocation = () =>
   `${window.location.pathname}${window.location.search}${window.location.hash}`
 
-export function useAdminNavigation() {
+export function useAdminNavigation(options?: { readonly isExternalDirty?: () => boolean }) {
   const request = useConfirm()
   const [section, setSection] = useState<Section>(sectionFromLocation)
   const [href, setHref] = useState(() => window.location.href)
   const dirtyOwners = useRef(new Set<string>())
+  const isExternalDirtyRef = useRef(options?.isExternalDirty)
+  useEffect(() => {
+    isExternalDirtyRef.current = options?.isExternalDirty
+  }, [options?.isExternalDirty])
   const sectionRef = useRef(section)
   const lastSectionByWorkspace = useRef<Record<Workspace, Section>>({
     ...DEFAULT_SECTION_BY_WORKSPACE,
@@ -57,18 +61,22 @@ export function useAdminNavigation() {
   const skipGuardRef = useRef(false)
   const pendingPopRef = useRef(false)
   const pendingNavigateRef = useRef(false)
+  const hasDirtyState = useCallback(
+    () => dirtyOwners.current.size > 0 || Boolean(isExternalDirtyRef.current?.()),
+    [],
+  )
   const reportNavigationDirty = useCallback((owner: string, dirty: boolean) => {
     if (dirty) dirtyOwners.current.add(owner)
     else dirtyOwners.current.delete(owner)
   }, [])
   const confirmNavigation = useCallback(async () => {
-    if (dirtyOwners.current.size === 0) return true
+    if (!hasDirtyState()) return true
     return request({
       title: t('当前页面有未保存修改，确定离开？'),
       tone: 'primary',
       confirmLabel: t('离开'),
     })
-  }, [request])
+  }, [hasDirtyState, request])
 
   useEffect(() => {
     acceptedIdxRef.current = ensureAdminHistoryIndex()
@@ -89,11 +97,7 @@ export function useAdminNavigation() {
         setSection(next)
         setHref(window.location.href)
       }
-      if (
-        skipGuardRef.current ||
-        dirtyOwners.current.size === 0 ||
-        current === acceptedLocation.current
-      ) {
+      if (skipGuardRef.current || !hasDirtyState() || current === acceptedLocation.current) {
         accept()
         return
       }
@@ -139,14 +143,14 @@ export function useAdminNavigation() {
     }
     window.addEventListener('popstate', syncSection, true)
     return () => window.removeEventListener('popstate', syncSection, true)
-  }, [confirmNavigation])
+  }, [confirmNavigation, hasDirtyState])
   useEffect(() => {
     const warnAboutUnsavedChanges = (event: BeforeUnloadEvent) => {
-      if (dirtyOwners.current.size > 0) event.preventDefault()
+      if (hasDirtyState()) event.preventDefault()
     }
     window.addEventListener('beforeunload', warnAboutUnsavedChanges)
     return () => window.removeEventListener('beforeunload', warnAboutUnsavedChanges)
-  }, [])
+  }, [hasDirtyState])
   const currentWorkspace = workspaceForSection(section)
   useEffect(() => {
     lastSectionByWorkspace.current[currentWorkspace.id] = section
@@ -193,7 +197,7 @@ export function useAdminNavigation() {
   )
   const navigate = useCallback(
     (next: Section) => {
-      if (next === sectionRef.current) return
+      if (next === sectionRef.current && !window.location.pathname.startsWith('/admin/p/')) return
       navigateHref(sectionHref(next))
     },
     [navigateHref],
@@ -201,6 +205,7 @@ export function useAdminNavigation() {
   const openRuntimeLogs = useCallback(
     (startTime = '', endTime = '', eventType = '') => {
       const url = new URL(window.location.href)
+      if (url.pathname.startsWith('/admin/p/')) url.pathname = '/admin'
       url.searchParams.set('section', 'runtime')
       url.searchParams.set('runtime_tab', 'logs')
       if (startTime && endTime) {

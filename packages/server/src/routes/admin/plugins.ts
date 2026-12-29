@@ -1,7 +1,10 @@
 import { tr } from '@coworker/i18n'
 import { PluginHostError } from '@coworker/plugin-sdk'
 import type { Hono } from 'hono'
+import { buildReleaseInfoFromEntry, type AdminSseEvent } from '../../plugins/webUiRegistry.js'
 import type { AdminContext } from './context.js'
+
+const SSE_HEARTBEAT_MS = 25_000
 
 function decodePluginId(raw: string | undefined): string {
   const value = (raw ?? '').trim()
@@ -14,7 +17,9 @@ function decodePluginId(raw: string | undefined): string {
 }
 
 export function registerPluginRoutes(app: Hono, ctx: AdminContext): void {
-  const { config, pluginHost, audit } = ctx
+  const { config, pluginHost, webUiRegistry, audit } = ctx
+  const releaseInfo =
+    ctx.options.releaseInfo ?? webUiRegistry?.release ?? buildReleaseInfoFromEntry()
 
   app.get('/plugins', (c) => {
     if (!pluginHost) {
@@ -29,6 +34,20 @@ export function registerPluginRoutes(app: Hono, ctx: AdminContext): void {
       external_allowed: config.plugins.allowExternal,
       host_enabled: true,
     })
+  })
+
+  app.get('/plugins/ui-manifest', (c) => {
+    if (!webUiRegistry) {
+      return c.json({
+        webApiVersion: 1,
+        surface: 'admin',
+        principal: 'admin',
+        release: releaseInfo,
+        plugins: [],
+      })
+    }
+    c.header('Cache-Control', 'no-store')
+    return c.json(webUiRegistry.buildManifest({ surface: 'admin', principal: 'admin' }))
   })
 
   app.post('/plugins/:id/enable', async (c) => {
@@ -95,5 +114,60 @@ export function registerPluginRoutes(app: Hono, ctx: AdminContext): void {
       const status = error instanceof PluginHostError && error.code === 'unknown_plugin' ? 404 : 400
       return c.json({ detail: tr('api.plugins.action_failed', { error: message }) }, status)
     }
+  })
+
+  app.get('/events', (c) => {
+    const encoder = new TextEncoder()
+    let cleanup: (() => void) | null = null
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let closed = false
+        const writeRaw = (chunk: string) => {
+          if (closed) return
+          try {
+            controller.enqueue(encoder.encode(chunk))
+          } catch {
+            dispose()
+          }
+        }
+        const writeEvent = (event: AdminSseEvent) => {
+          writeRaw(`data: ${JSON.stringify(event)}\n\n`)
+        }
+        const heartbeat = setInterval(() => {
+          writeRaw(': ping\n\n')
+        }, SSE_HEARTBEAT_MS)
+        if (typeof heartbeat.unref === 'function') heartbeat.unref()
+        const unsubscribe = webUiRegistry ? webUiRegistry.subscribeEvents(writeEvent) : () => {}
+        const onAbort = () => dispose()
+        const dispose = () => {
+          if (closed) return
+          closed = true
+          clearInterval(heartbeat)
+          unsubscribe()
+          c.req.raw.signal.removeEventListener('abort', onAbort)
+          try {
+            controller.close()
+          } catch {
+            // Already closed.
+          }
+        }
+        cleanup = dispose
+        c.req.raw.signal.addEventListener('abort', onAbort, { once: true })
+        writeEvent({ type: 'hello', release: webUiRegistry?.release ?? releaseInfo })
+      },
+      cancel() {
+        cleanup?.()
+      },
+    })
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      },
+    })
   })
 }

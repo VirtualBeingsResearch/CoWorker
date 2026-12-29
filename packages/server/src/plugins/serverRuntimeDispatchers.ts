@@ -16,10 +16,12 @@ import {
   SERVER_UPGRADES_SHORTCUT,
   STATUS_FIELDS_EXTENSION_POINT,
   UPGRADE_ROUTE_SERVICE,
+  WEB_UI_EXTENSION_POINT,
   type ServerRuntimeInfo,
 } from '@coworker/server-contracts'
 import { PluginHttpDispatcher, type ReservedRouteOwnerRule } from './dispatchers/httpDispatcher.js'
 import { PluginUpgradeDispatcher } from './dispatchers/upgradeDispatcher.js'
+import { validateWebUiContribution } from './webUiRegistry.js'
 
 export const DEFAULT_PUBLIC_RESERVED_PREFIXES = [
   '/',
@@ -27,6 +29,7 @@ export const DEFAULT_PUBLIC_RESERVED_PREFIXES = [
   '/admin',
   '/favicon.png',
   '/assets',
+  '/p',
   '/health',
   '/status',
   '/profile',
@@ -39,6 +42,8 @@ export const DEFAULT_PUBLIC_RESERVED_PREFIXES = [
   '/logs',
   '/v1',
   '/api/admin',
+  '/api/plugin-assets',
+  '/api/public/plugins',
   '/api/migrate',
   '/api/bootstrap',
   '/api/chat',
@@ -190,6 +195,7 @@ export function createServerProvider(options: ServerProviderOptions): CoworkerPl
         STATUS_FIELDS_EXTENSION_POINT.id,
         NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT.id,
         RUNTIME_DIAGNOSTICS_EXTENSION_POINT.id,
+        WEB_UI_EXTENSION_POINT.id,
       ],
       defaultEnabled: true,
       critical: true,
@@ -225,6 +231,10 @@ export function createServerProvider(options: ServerProviderOptions): CoworkerPl
             item.id.trim().length > 0 &&
             typeof item.resolve === 'function',
           ),
+      })
+      ctx.extensionPoints.define(WEB_UI_EXTENSION_POINT, {
+        requireKey: true,
+        validate: (item) => validateWebUiContribution(item),
       })
 
       ctx.services.provide(SERVER_RUNTIME_INFO_SERVICE, options.serverInfo, {

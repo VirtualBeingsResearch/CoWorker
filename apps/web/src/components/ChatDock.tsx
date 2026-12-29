@@ -40,6 +40,9 @@ import {
   type PendingAttachment,
 } from '@coworker/ui/patterns'
 import { fetchEventSource } from '@microsoft/fetch-event-source'
+import { PUBLIC_CHAT_TOOLBAR_EP, type WebPrincipalKind } from '@coworker/web-contracts'
+import { useHostSlotEntries } from '../runtime/WebPluginHostContext'
+import { PluginErrorBoundary } from '../shell/PluginErrorBoundary'
 import { getChatEventStreamUrl, getChatSprites, postMessage } from '../api/client'
 import type { ChatSpriteSummary } from '../api/types'
 import { useCommunicationToken } from '../hooks/useCommunicationToken'
@@ -549,8 +552,25 @@ function SignalMark() {
   )
 }
 
-export function ChatDock({ counterpartName }: { counterpartName: string }) {
+export function ChatDock({
+  counterpartName,
+  principal = 'anonymous',
+}: {
+  counterpartName: string
+  principal?: WebPrincipalKind
+}) {
   const { guards: guardComposition } = useCompositionGuard()
+  const chatToolEntries = useHostSlotEntries(PUBLIC_CHAT_TOOLBAR_EP)
+  const visibleChatTools = useMemo(
+    () =>
+      chatToolEntries
+        .filter(
+          (entry) =>
+            !entry.contribution.principals || entry.contribution.principals.includes(principal),
+        )
+        .sort((a, b) => a.contribution.order - b.contribution.order),
+    [chatToolEntries, principal],
+  )
   const [initialTarget] = useState(() => parseInitialChatTarget(window.location.search))
   const [profile, setProfile] = useState<ChatProfile>(() => readChatProfile())
   const [participantId, setParticipantId] = useState(() => participantIdFor(profile))
@@ -1954,18 +1974,32 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                     onDropFiles: addPendingFiles,
                   }}
                   tools={
-                    <AttachmentPicker
-                      label={
-                        <>
-                          <Plus size={18} aria-hidden="true" />
-                          <span className="sr-only">{t('添加附件')}</span>
-                        </>
-                      }
-                      count={pendingAttachments.length}
-                      maxCount={MAX_CHAT_ATTACHMENT_COUNT}
-                      disabled={!streamIsReady || isSending || targetUnavailable}
-                      onAdd={addPendingAttachments}
-                    />
+                    <>
+                      <AttachmentPicker
+                        label={
+                          <>
+                            <Plus size={18} aria-hidden="true" />
+                            <span className="sr-only">{t('添加附件')}</span>
+                          </>
+                        }
+                        count={pendingAttachments.length}
+                        maxCount={MAX_CHAT_ATTACHMENT_COUNT}
+                        disabled={!streamIsReady || isSending || targetUnavailable}
+                        onAdd={addPendingAttachments}
+                      />
+                      {visibleChatTools.map((entry) => {
+                        const Tool = entry.contribution.Component
+                        return (
+                          <PluginErrorBoundary
+                            key={`${entry.pluginId}:${entry.contribution.id}`}
+                            pluginId={entry.pluginId}
+                            compact
+                          >
+                            <Tool pluginId={entry.pluginId} />
+                          </PluginErrorBoundary>
+                        )
+                      })}
+                    </>
                   }
                   editor={{
                     editorRef: composerRef,

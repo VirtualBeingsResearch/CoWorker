@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ADMIN_ROUTE_EP } from '@coworker/web-contracts'
 import { readAdminToken, clearAdminToken } from '../lib/adminToken'
 // Load the shared styles, feature styles, and responsive overrides in cascade order.
 import './styles/foundation.css'
@@ -48,6 +49,53 @@ import { RelayAccess } from './AdminRelayPage'
 import { Runtime } from './AdminRuntimePage'
 import { Settings } from './AdminSettingsPage'
 import { NoticeBanner } from '@coworker/ui/patterns'
+import { createBrowserPluginHost } from '../runtime/browserHost'
+import { startAdminEventStream } from '../runtime/eventStream'
+import { WebPluginLoader } from '../runtime/pluginLoader'
+import {
+  toWebLanguage,
+  useHostSlotEntries,
+  useWebPluginHostSnapshot,
+  WebPluginHostProvider,
+  type WebPluginHostContextValue,
+} from '../runtime/WebPluginHostContext'
+import { createWebProviderController } from '../provider/webProvider'
+import { parseAdminPluginPath } from '../shell/pluginPaths'
+import { PluginRouteView } from '../shell/PluginRouteView'
+import { ReleaseMismatchBanner } from '../shell/ReleaseMismatchBanner'
+
+function AdminPluginRouteOutlet({
+  pathname,
+  slug,
+  subpath,
+  onReloadPlugin,
+  onOpenPlugins,
+}: {
+  readonly pathname: string
+  readonly slug: string
+  readonly subpath: string
+  readonly onReloadPlugin: (pluginId: string) => void
+  readonly onOpenPlugins: () => void
+}) {
+  const routes = useHostSlotEntries(ADMIN_ROUTE_EP)
+  return (
+    <PluginRouteView
+      pathname={pathname}
+      slug={slug}
+      subpath={subpath}
+      entries={routes}
+      onReloadPlugin={onReloadPlugin}
+      onOpenPlugins={onOpenPlugins}
+      showAdminFallbackActions
+    />
+  )
+}
+
+function AdminReleaseBannerSlot() {
+  const snapshot = useWebPluginHostSnapshot()
+  if (!snapshot.releaseMismatch) return null
+  return <ReleaseMismatchBanner mismatch={snapshot.releaseMismatch} />
+}
 
 export default function AdminApp() {
   const { language } = useAdminI18n()
@@ -56,10 +104,24 @@ export default function AdminApp() {
   const [bootstrap, setBootstrap] = useState<Json | null>(null)
   const [identity, setIdentity] = useState<AdminIdentity>({ name: '', confirmation_name: '' })
   const [displayName, setDisplayName] = useState('')
-  const navigation = useAdminNavigation()
+  const pluginHostRef = useRef<WebPluginHostContextValue | null>(null)
+  const [pluginHostValue, setPluginHostValue] = useState<WebPluginHostContextValue | null>(null)
+  const isPluginDirty = useCallback(() => Boolean(pluginHostRef.current?.provider.isAnyDirty()), [])
+  const navigation = useAdminNavigation({ isExternalDirty: isPluginDirty })
   const { section, href, onSectionLinkClick, openRuntimeLogs } = navigation
-  const params = new URL(href).searchParams
-  const maintenanceView = section === 'runtime' && params.get('runtime_tab') === 'maintenance'
+  const parsedUrl = new URL(href)
+  const params = parsedUrl.searchParams
+  const pluginPath = parseAdminPluginPath(parsedUrl.pathname)
+  const navigateHrefRef = useRef(navigation.navigateHref)
+  useEffect(() => {
+    navigateHrefRef.current = navigation.navigateHref
+  }, [navigation.navigateHref])
+  const languageRef = useRef(language)
+  useEffect(() => {
+    languageRef.current = language
+  }, [language])
+  const maintenanceView =
+    !pluginPath && section === 'runtime' && params.get('runtime_tab') === 'maintenance'
   const isScopedMaintenance = maintenanceView && (params.has('subject') || params.has('sprite'))
   const [lifeState, setLifeState] = useState<LifeState>('quiet')
   const [spriteCount, setSpriteCount] = useState(0)
@@ -90,6 +152,73 @@ export default function AdminApp() {
       .catch(() => clearAdminToken())
       .finally(() => setSessionChecked(true))
   }, [])
+  useEffect(() => {
+    if (!ready || !bootstrap || bootstrap.required) return
+    let active = true
+    const handle = createBrowserPluginHost('admin')
+    const provider = createWebProviderController({
+      handle,
+      surface: 'admin',
+      initialPrincipal: 'admin',
+      initialLanguage: toWebLanguage(languageRef.current),
+      initialHref: window.location.href,
+      navigate: (nextPath, opts) => {
+        if (opts?.replace) {
+          const nextUrl = new URL(nextPath, window.location.href)
+          window.history.replaceState(
+            window.history.state,
+            '',
+            `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+          )
+          provider.setLocation(nextUrl.href)
+          window.dispatchEvent(new PopStateEvent('popstate'))
+          return
+        }
+        navigateHrefRef.current(nextPath)
+      },
+      publishChrome,
+    })
+    const loader = new WebPluginLoader({
+      handle,
+      provider,
+      surface: 'admin',
+      onConfigPatched: () => {
+        void provider.refreshConfig()
+      },
+    })
+    handle.host.register(provider.plugin)
+    const contextValue: WebPluginHostContextValue = { handle, provider, loader }
+    pluginHostRef.current = contextValue
+    setPluginHostValue(contextValue)
+
+    const onFocus = () => loader.refreshOnFocus()
+    window.addEventListener('focus', onFocus)
+    let stopEvents: (() => void) | null = null
+
+    void handle.host.start().then(() => {
+      if (!active) return
+      void loader.refresh()
+      stopEvents = startAdminEventStream({
+        onEvent: (event) => loader.handleSseEvent(event),
+      })
+    })
+
+    return () => {
+      active = false
+      stopEvents?.()
+      window.removeEventListener('focus', onFocus)
+      loader.dispose()
+      pluginHostRef.current = null
+      setPluginHostValue(null)
+      void handle.host.shutdown()
+    }
+  }, [ready, bootstrap, publishChrome])
+  useEffect(() => {
+    pluginHostValue?.provider.setLanguage(toWebLanguage(language))
+  }, [pluginHostValue, language])
+  useEffect(() => {
+    pluginHostValue?.provider.setLocation(href)
+  }, [pluginHostValue, href])
   useEffect(() => {
     if (!ready) return
     api<Json>('/api/admin/bootstrap')
@@ -199,23 +328,34 @@ export default function AdminApp() {
     })()
   }
 
-  return (
-    <NavigationGuardContext.Provider value={navigation.reportNavigationDirty}>
-      <PluginRuntimeProvider enabled={ready}>
-        <PageChromeProvider publish={publishChrome} navigate={navigation.navigateHref}>
-          <AdminShell
-            name={displayName}
-            language={language}
-            lifeState={lifeState}
-            section={section}
-            href={href}
-            spriteCount={spriteCount}
-            chrome={chrome}
-            onNavigate={navigation.navigate}
-            onNavigateHref={navigation.navigateHref}
-            onSectionLinkClick={onSectionLinkClick}
-            onLogout={logout}
-          >
+  const shellContent = (
+    <PageChromeProvider publish={publishChrome} navigate={navigation.navigateHref}>
+      <AdminReleaseBannerSlot />
+      <AdminShell
+        name={displayName}
+        language={language}
+        lifeState={lifeState}
+        section={section}
+        href={href}
+        spriteCount={spriteCount}
+        chrome={chrome}
+        onNavigate={navigation.navigate}
+        onNavigateHref={navigation.navigateHref}
+        onSectionLinkClick={onSectionLinkClick}
+        onLogout={logout}
+      >
+        {pluginPath ? (
+          <AdminPluginRouteOutlet
+            pathname={parsedUrl.pathname}
+            slug={pluginPath.slug}
+            subpath={pluginPath.subpath}
+            onReloadPlugin={(pluginId) => {
+              void pluginHostValue?.loader.reloadPlugin(pluginId)
+            }}
+            onOpenPlugins={() => navigation.navigate('plugins')}
+          />
+        ) : (
+          <>
             {section === 'overview' && <Overview name={name} onNavigate={onSectionLinkClick} />}
             {section === 'usage' && (
               <UsageAnalyticsPage
@@ -249,8 +389,20 @@ export default function AdminApp() {
             {section === 'relay' && <RelayAccess />}
             {section === 'plugins' && <PluginsPage />}
             {section === 'audit' && <Audit />}
-          </AdminShell>
-        </PageChromeProvider>
+          </>
+        )}
+      </AdminShell>
+    </PageChromeProvider>
+  )
+
+  return (
+    <NavigationGuardContext.Provider value={navigation.reportNavigationDirty}>
+      <PluginRuntimeProvider enabled={ready}>
+        {pluginHostValue ? (
+          <WebPluginHostProvider value={pluginHostValue}>{shellContent}</WebPluginHostProvider>
+        ) : (
+          shellContent
+        )}
       </PluginRuntimeProvider>
     </NavigationGuardContext.Provider>
   )

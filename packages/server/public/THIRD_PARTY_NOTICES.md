@@ -4,6 +4,8 @@ The web application bundles the following packages. Each is under a permissive l
 
 - @microsoft/fetch-event-source@2.0.1 — MIT — 
 - @tiptap/core@3.35.2 — MIT — https://github.com/ueberdosis/tiptap
+- cordis@4.0.0-rc.16 — MIT — git+https://github.com/cordiverse/cordis.git
+- cosmokit@1.8.1 — MIT — git+https://github.com/shigma/cosmokit.git
 - katex@0.19.1 — MIT — https://github.com/KaTeX/KaTeX.git
 - lucide-react@1.95.0 — ISC — https://github.com/lucide-icons/lucide.git
 - marked@18.4.4 — MIT — git+https://github.com/markedjs/marked.git
