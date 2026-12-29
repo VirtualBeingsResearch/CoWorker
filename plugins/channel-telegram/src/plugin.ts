@@ -1,0 +1,83 @@
+import { CHANNEL_SERVICE } from '@coworker/channels'
+import { coworkerVersion } from '@coworker/core'
+import {
+  PLUGIN_API_VERSION,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
+import { TELEGRAM_PLUGIN_CONFIG_DEFAULTS, type TelegramPluginRuntimeConfig } from './config.js'
+import { TelegramChannelManager, type TelegramBotEntry } from './telegram/telegramManager.js'
+
+export { TELEGRAM_PLUGIN_CONFIG_DEFAULTS, telegramConfigFromSection } from './config.js'
+export type { TelegramPluginRuntimeConfig } from './config.js'
+
+export const TELEGRAM_PLUGIN_ID = 'builtin:channel-telegram'
+
+const telegramConfigSchema: PluginConfigSchema<TelegramPluginRuntimeConfig> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) {
+      return { ok: true, value: { ...TELEGRAM_PLUGIN_CONFIG_DEFAULTS } }
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'telegram plugin configuration must be an object' }
+    }
+    const rec = raw as Record<string, unknown>
+    const bots = rec['bots'] ?? TELEGRAM_PLUGIN_CONFIG_DEFAULTS.bots
+    if (typeof bots !== 'object' || bots === null || Array.isArray(bots)) {
+      return { ok: false, reason: 'bots must be an object keyed by bot instance id' }
+    }
+    return { ok: true, value: { bots: bots as Record<string, TelegramBotEntry> } }
+  },
+}
+
+export interface TelegramPluginOptions {
+  readonly dataDir: string
+  /** Directory for channel state files; `<dataDir>/memory` unless set. */
+  readonly stateDir: string
+  readonly workspaceRoot: string
+  /** Overrides the manifest version; defaults to the workspace version. */
+  readonly version?: string
+}
+
+/**
+ * Telegram channel plugin. Registration into the channel registry is
+ * caller-bound: stopping this plugin revokes the adapter and stops its bots.
+ */
+export function createTelegramChannelPlugin(
+  options: TelegramPluginOptions,
+): CoworkerPlugin<TelegramPluginRuntimeConfig> {
+  return {
+    manifest: {
+      id: TELEGRAM_PLUGIN_ID,
+      version: options.version ?? coworkerVersion(),
+      apiVersion: PLUGIN_API_VERSION,
+      trustTier: 'builtin',
+      displayName: 'Telegram Channel',
+      description: 'Telegram bot long-poll channel adapter with multi-bot hot reload',
+      requires: [CHANNEL_SERVICE.id],
+      secretConfigPaths: ['bots.*.bot_token'],
+      defaultEnabled: true,
+    },
+    configSchema: telegramConfigSchema,
+    async apply(ctx) {
+      const channels = ctx.services.require(CHANNEL_SERVICE)
+      const live = ctx.config.get()
+      const manager = new TelegramChannelManager({
+        dataDir: options.dataDir,
+        stateDir: options.stateDir,
+        workspaceRoot: options.workspaceRoot,
+        bots: live.bots,
+      })
+
+      // The channels provider wraps registration in a caller-bound effect, so
+      // the adapter is revoked (and its bots stopped) with this context.
+      await channels.register(manager)
+      // The host awaits update handlers, so a PATCH only reports the config as
+      // applied once the bots actually reloaded (and reports reconfigure
+      // failures as apply_failed instead of swallowing them).
+      ctx.config.onUpdate(async (next) => {
+        await manager.reconfigure(next.bots)
+      })
+    },
+  }
+}

@@ -124,8 +124,22 @@ jobs:
             packages/logging/package.json \
             packages/memory/package.json \
             packages/migrate/package.json \
+            packages/plugin-host/package.json \
+            packages/plugin-sdk/package.json \
+            packages/server-contracts/package.json \
             packages/server/package.json \
             packages/ui/package.json \
+            plugins/channel-openai-compat/package.json \
+            plugins/channel-telegram/package.json \
+            plugins/channel-wecom/package.json \
+            plugins/channel-weixin/package.json \
+            plugins/im/package.json \
+            plugins/net-relay/package.json \
+            plugins/net-tailscale/package.json \
+            plugins/net-tunnel/package.json \
+            plugins/tool-browser/package.json \
+            plugins/tool-code-exec/package.json \
+            plugins/tool-web-search/package.json \
             pyproject.toml \
             uv.lock \
             CHANGELOG.md

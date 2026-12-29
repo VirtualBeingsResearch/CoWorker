@@ -9,9 +9,7 @@ import {
   Brain,
   BubbleMiniLoop,
   BubbleStore,
-  CodeJobRunner,
   createBubbleTools,
-  createCodeTools,
   createMainCommunicateAdapter,
   createSpriteTools,
   createSystemTools,
@@ -33,6 +31,7 @@ import {
   type LLMCompleteRequest,
   type SpriteHandle,
 } from '../src/index.js'
+import { CodeJobRunner, createCodeTools } from '../../../plugins/tool-code-exec/src/index.js'
 import type { CommunicateDispatchRequest } from '../src/tools/communicateTools.js'
 import type { Tool } from '../src/tools/registry.js'
 

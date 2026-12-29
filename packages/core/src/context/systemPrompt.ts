@@ -167,7 +167,7 @@ export interface SystemPromptBuilderOptions {
   identity: Identity
   skills?: MarkdownAssetLoader | null
   palaces?: MarkdownAssetLoader | null
-  channelInstructions?: string[]
+  channelInstructions?: string[] | (() => string[])
   thinkingPath?: string
   gitCommit?: string | null
   /** How the running build relates to the workspace sources (`describeRunningBuild`). */
@@ -187,7 +187,7 @@ export class SystemPromptBuilder {
   private readonly identity: Identity
   private readonly skills: MarkdownAssetLoader | null
   private readonly palaces: MarkdownAssetLoader | null
-  private readonly channelInstructions: string[]
+  private readonly channelInstructionsSource: string[] | (() => string[])
   private readonly thinkingPath: string
   private readonly gitCommit: string | null
   // Not `build`: that name is the method below.
@@ -198,12 +198,13 @@ export class SystemPromptBuilder {
   private channelProgressEnabled: boolean
   private cachedPrompt: string | null = null
   private cachedSections: Record<string, string> | null = null
+  private cachedChannelInstructionsKey: string | null = null
 
   constructor(options: SystemPromptBuilderOptions) {
     this.identity = options.identity
     this.skills = options.skills ?? null
     this.palaces = options.palaces ?? null
-    this.channelInstructions = options.channelInstructions ?? []
+    this.channelInstructionsSource = options.channelInstructions ?? []
     this.thinkingPath = options.thinkingPath ?? path.join('data', 'thinking.md')
     this.gitCommit = options.gitCommit ?? null
     this.runningBuild = options.build ?? null
@@ -222,6 +223,7 @@ export class SystemPromptBuilder {
     this.channelProgressEnabled = enabled
     this.cachedPrompt = null
     this.cachedSections = null
+    this.cachedChannelInstructionsKey = null
   }
 
   get activeTemplate(): string {
@@ -236,6 +238,13 @@ export class SystemPromptBuilder {
     this.identity.load({ silent: true, ensureDir: false })
     this.cachedPrompt = null
     this.cachedSections = null
+    this.cachedChannelInstructionsKey = null
+  }
+
+  private resolveChannelInstructions(): string[] {
+    return typeof this.channelInstructionsSource === 'function'
+      ? this.channelInstructionsSource()
+      : this.channelInstructionsSource
   }
 
   thinkingTokens(): number {
@@ -250,8 +259,15 @@ export class SystemPromptBuilder {
   }
 
   build(): string {
-    if (this.cachedPrompt !== null) return this.cachedPrompt
     return withLocale(this.locale, () => {
+      const channelInstructions = this.resolveChannelInstructions()
+      const channelInstructionsKey = channelInstructions.join('\0')
+      if (
+        this.cachedPrompt !== null &&
+        this.cachedChannelInstructionsKey === channelInstructionsKey
+      ) {
+        return this.cachedPrompt
+      }
       const envLines = [
         '[ENVIRONMENT]',
         tr('prompt.environment.os', { value: `${os.type()} ${os.release()}` }),
@@ -303,8 +319,8 @@ export class SystemPromptBuilder {
         : ''
 
       let channelsBlock = ''
-      if (this.channelInstructions.length > 0) {
-        channelsBlock = `[CHANNELS]\n${tr('prompt.channels_intro')}\n\n${this.channelInstructions.join('\n\n')}`
+      if (channelInstructions.length > 0) {
+        channelsBlock = `[CHANNELS]\n${tr('prompt.channels_intro')}\n\n${channelInstructions.join('\n\n')}`
         if (this.channelProgressEnabled) {
           channelsBlock = `${channelsBlock}\n\n${tr('prompt.channel.progress')}`
         }
@@ -334,6 +350,7 @@ export class SystemPromptBuilder {
         PALACES: palacesText ? `[PALACES]\n${tr('prompt.palaces_intro')}\n\n${palacesText}` : '',
       }
 
+      this.cachedChannelInstructionsKey = channelInstructionsKey
       this.cachedSections = sections
       this.cachedPrompt = renderSystemPromptTemplate(
         this.template,

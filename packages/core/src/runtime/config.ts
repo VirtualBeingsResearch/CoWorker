@@ -196,6 +196,13 @@ export interface RuntimeConfig {
     maxUploadMb: number
     uploadTimeoutSeconds: number
   }
+  plugins: {
+    allowExternal: boolean
+    disabled: string[]
+    enabled: string[]
+    external: string[]
+    config: Record<string, Record<string, unknown>>
+  }
 }
 
 function parseJsonRecord(raw: string | undefined): Record<string, string> {
@@ -746,6 +753,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       maxDownloadMb: parseOptionalInt(env['WEIXIN__MAX_DOWNLOAD_MB'], 200, 1, 10000),
       maxUploadMb: parseOptionalInt(env['WEIXIN__MAX_UPLOAD_MB'], 200, 1, 10000),
       uploadTimeoutSeconds: parseOptionalInt(env['WEIXIN__UPLOAD_TIMEOUT_SECONDS'], 300, 1, 3600),
+    },
+    plugins: {
+      allowExternal: parseOptionalBool(
+        env['COWORKER_ALLOW_EXTERNAL_PLUGINS'] ?? env['PLUGINS__ALLOW_EXTERNAL'],
+        false,
+      ),
+      disabled: parseStringList(env['PLUGINS__DISABLED']),
+      enabled: parseStringList(env['PLUGINS__ENABLED']),
+      external: parseStringList(env['PLUGINS__EXTERNAL']),
+      config: {},
     },
   }
 }

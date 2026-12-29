@@ -207,11 +207,12 @@ export function bumpVersion(version: string, root: string = ROOT, deps: BumpDeps
   if (existsSync(path.join(root, 'package.json'))) {
     updatePackageJson(path.join(root, 'package.json'), version)
   }
-  const packagesDir = path.join(root, 'packages')
-  if (existsSync(packagesDir)) {
-    for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
+  for (const group of ['packages', 'plugins']) {
+    const groupDir = path.join(root, group)
+    if (!existsSync(groupDir)) continue
+    for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue
-      const pkgJson = path.join(packagesDir, entry.name, 'package.json')
+      const pkgJson = path.join(groupDir, entry.name, 'package.json')
       if (existsSync(pkgJson)) {
         updatePackageJson(pkgJson, version)
       }

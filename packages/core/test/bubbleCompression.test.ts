@@ -8,9 +8,7 @@ import {
   Brain,
   BubbleMiniLoop,
   BubbleStore,
-  CodeJobRunner,
   createBubbleTools,
-  createCodeTools,
   createFileTools,
   createSystemTools,
   createTaskTools,
@@ -27,6 +25,7 @@ import {
   type LLMCompleteRequest,
   type Tool,
 } from '../src/index.js'
+import { CodeJobRunner, createCodeTools } from '../../../plugins/tool-code-exec/src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 

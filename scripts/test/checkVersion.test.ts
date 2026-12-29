@@ -72,6 +72,19 @@ describe('scripts/check_version.ts workspace manifests', () => {
     expect(result.errors).toContain('apps/web/package.json: expected 1.2.3, got 1.2.4')
   })
 
+  it('checks plugins/<slug>/package.json manifests under their group label', () => {
+    const root = makeTree('1.2.3')
+    const pluginManifest = path.join(root, 'plugins', 'tool-browser', 'package.json')
+    mkdirSync(path.dirname(pluginManifest), { recursive: true })
+    writeFileSync(pluginManifest, '{"version":"1.2.3"}\n', 'utf8')
+    expect(checkVersions({ root, env: {} })).toEqual({ ok: true, version: '1.2.3', errors: [] })
+
+    writeFileSync(pluginManifest, '{"version":"1.2.4"}\n', 'utf8')
+    const result = checkVersions({ root, env: {} })
+    expect(result.ok).toBe(false)
+    expect(result.errors).toContain('plugins/tool-browser/package.json: expected 1.2.3, got 1.2.4')
+  })
+
   it('ignores a leftover legacy web/package.json', () => {
     const root = makeTree('1.2.3')
     mkdirSync(path.join(root, 'web'), { recursive: true })

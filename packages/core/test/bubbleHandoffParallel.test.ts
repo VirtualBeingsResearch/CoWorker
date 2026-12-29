@@ -12,10 +12,8 @@ import {
   BubbleStore,
   buildMergeMessage,
   bubbleToDict,
-  CodeJobRunner,
   completedBubbleSummaries,
   createBubbleTools,
-  createCodeTools,
   createSystemTools,
   createTaskTools,
   Identity,
@@ -34,6 +32,7 @@ import {
   type LLMCompleteRequest,
   type Tool,
 } from '../src/index.js'
+import { CodeJobRunner, createCodeTools } from '../../../plugins/tool-code-exec/src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 

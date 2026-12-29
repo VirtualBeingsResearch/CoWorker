@@ -5,8 +5,10 @@ import { build } from 'esbuild'
 import { expect, it } from 'vitest'
 
 const repo = fileURLToPath(new URL('../../../..', import.meta.url))
-const requireCore = createRequire(new URL('../../../core/package.json', import.meta.url))
-const { chromium } = requireCore('playwright')
+const requireBrowserPlugin = createRequire(
+  new URL('../../../../plugins/tool-browser/package.json', import.meta.url),
+)
+const { chromium } = requireBrowserPlugin('playwright')
 const chromiumReady = existsSync(chromium.executablePath())
 const chromiumRequired =
   process.env['COWORKER_BROWSER_TEST_REQUIRED'] === '1' ||

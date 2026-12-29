@@ -49,7 +49,7 @@ prompt 不复制、不 monkey-patch。
 
 ## 主要工具
 
-启动时默认注册：
+启动时默认注册（其中 Web / 浏览器 / 代码工具由默认启用的内置插件托管，可在「插件管理」按需热启停）：
 
 - 文件工具：`read_file`、`write_file`、`list_directory`、`find_files`、`grep_files`
 - Web 工具：`search_web`（DDGS、博查、智谱、智谱套餐、千帆、DeepSeek、LinkAI、AnySearch、Serply、Tavily、SearXNG、Keenable，可在管理端切换）、`fetch_url`（单次调用最多占用主线 1 秒；未返回时转入后台继续，完成后以异步消息回到主线，不重复发起同一请求；泡泡没有可投递的收件箱，两个工具在泡泡里都会等到结果再返回）
@@ -79,18 +79,18 @@ prompt 不复制、不 monkey-patch。
 `TriggerEngine`；一条记录由固化的触发条件（`trigger`）、治理策略（`policy`）和运行态
 （`state`）组成，通过同一套策略门控与唤醒链路投递到对应运行时的 inbox。
 
-| `trigger.kind` | 触发条件 |
-|---|---|
-| `time` | 绝对时间；可选 `repeat_seconds` 固定间隔 |
-| `cron` | Cron 表达式 + 可选 IANA 时区 |
-| `message` | 入站消息的参与者、会话、来源或文本/正则匹配 |
-| `no_reply` | 截止时间前未收到指定参与者回复；期间收到回复自动撤防 |
-| `idle` | 全局或指定参与者的静默时长 |
-| `lifecycle` | `startup`、任务状态、泡泡终态或代码作业完成 |
-| `file` | 工作区路径的创建、修改、删除；可选内容匹配 |
-| `webhook` | 带一次性 Token 的外部 HTTP 回调 |
-| `http_poll` | 定时 HTTP 探测，支持 `GET`/`HEAD`/`POST`、请求头、响应提取与 `diff`/`match` 判定 |
-| `command_probe` | 受控子进程命令探针，按退出码或标准输出判定 |
+| `trigger.kind`  | 触发条件                                                                         |
+| --------------- | -------------------------------------------------------------------------------- |
+| `time`          | 绝对时间；可选 `repeat_seconds` 固定间隔                                         |
+| `cron`          | Cron 表达式 + 可选 IANA 时区                                                     |
+| `message`       | 入站消息的参与者、会话、来源或文本/正则匹配                                      |
+| `no_reply`      | 截止时间前未收到指定参与者回复；期间收到回复自动撤防                             |
+| `idle`          | 全局或指定参与者的静默时长                                                       |
+| `lifecycle`     | `startup`、任务状态、泡泡终态或代码作业完成                                      |
+| `file`          | 工作区路径的创建、修改、删除；可选内容匹配                                       |
+| `webhook`       | 带一次性 Token 的外部 HTTP 回调                                                  |
+| `http_poll`     | 定时 HTTP 探测，支持 `GET`/`HEAD`/`POST`、请求头、响应提取与 `diff`/`match` 判定 |
+| `command_probe` | 受控子进程命令探针，按退出码或标准输出判定                                       |
 
 所有来源共用同一组策略字段：`max_fires`、`expires_at` 与 `on_expire`、`cooldown_seconds`、
 `debounce_ms`，以及可选的 `active_window`（`start`/`end`/`timezone`/`days`/`outside_policy`）。
@@ -124,17 +124,30 @@ coworker/
 ├── .coworker/palaces/         # 记忆宫殿（领域速记卡）
 ├── examples/                  # API 与 WebSocket 示例
 ├── scripts/                   # TypeScript 维护与发布脚本
-├── pnpm-workspace.yaml        # pnpm workspace 定义：packages/* 与 apps/*
+├── pnpm-workspace.yaml        # pnpm workspace 定义：packages/*、plugins/* 与 apps/*
 ├── packages/
+│   ├── plugin-sdk/            # 零依赖、运行时无关的插件 SDK 契约（@coworker/plugin-sdk，API v2）
+│   ├── plugin-host/           # Cordis 4 同构运行时适配（./node 与 ./browser）、生命周期、扩展点与事件总线
+│   ├── server-contracts/      # Server 跨包契约（路由、宿主环境路径、状态、网络候选、诊断令牌）
 │   ├── contracts/             # 共享类型与 Zod schema
 │   ├── i18n/                  # TOML catalog（en / zh-CN）与翻译工具
 │   ├── logging/               # 共享日志工具（@coworker/logging）
 │   ├── memory/                # 短期记忆、文件/Chroma 长期记忆后端、SQLite 与索引
-│   ├── core/                  # Agent 主循环、多 Provider LLM、工具、身份与潜意识
+│   ├── core/                  # Agent 主循环、多 Provider LLM、工具作用域、身份与潜意识
 │   ├── migrate/               # 历史持久化迁移工具
-│   ├── channels/              # Telegram / WeCom / Weixin / OpenAI / Desktop Stream 信道
+│   ├── channels/              # 信道共享层（shared/* 状态与访问策略、desktop/*）
 │   ├── conformance/           # TypeScript 一致性测试夹具
 │   └── server/                # Hono HTTP/WS API、管理后端路由、SPA 静态产物与 CLI
+├── plugins/                   # 业务插件（builtin:*，四层插件架构第四层）
+│   ├── channel-weixin/        # 微信 Claw 信道插件
+│   ├── channel-telegram/      # Telegram 信道插件
+│   ├── channel-wecom/         # 企业微信信道插件
+│   ├── channel-openai-compat/ # OpenAI 兼容 /v1 端点与 call_client_tool
+│   ├── im/                    # IM 协议、房间与 Attention 桥接
+│   ├── net-relay/             # 出站 E2EE Relay 客户端
+│   ├── net-tunnel/            # Cloudflare Tunnel 监管
+│   ├── net-tailscale/         # Tailscale 端点发现
+│   └── tool-*/                # 浏览器、代码执行与联网搜索工具插件
 ├── apps/
 │   ├── web/                   # Web 管理端源码，pnpm workspace 项目 @coworker/web（构建至 packages/server/public/）
 │   └── coworker-relay/        # Relay（Go）
@@ -252,6 +265,7 @@ Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
 **自动回忆**：每次收到用户消息，系统会用消息文本语义检索长期记忆，将相关度高于阈值的结果以 `[自动回忆]` 消息注入上下文；对于可搜索后端，还会额外做一次 1 跳的 active-only 关系查询，把紧凑的实体关系块追加在同一条 `[自动回忆]` 的尾部（因此不会改变上下文前缀，前缀缓存保持不变）。`file` 后端没有搜索接口（`supportsSearch=false`），因此跳过自动回忆，改由模型在需要时调用 `query_memory(query=...)` 获取可读长期记忆与实体卡片目录及文件格式说明，再用文件工具检查。已回忆或已通过 `manage_memory(action="write")` 写入的记忆 ID 存储在 `Message.recalled_memory_ids` 中，随快照持久化，同一会话（包括重启后）不会重复注入。
 
 **数据迁移**：首次升级到 mem0 版本前，旧 ChromaDB 数据格式与 mem0 不兼容，需清空旧数据：
+
 ```bash
 rm -rf data/memory/
 # 或在 .env 中修改 MEMORY__DB_PATH=data/memory_v2
@@ -284,13 +298,15 @@ rm data/memory/alarms.json  # 同时清除触发器状态（可选）
 ---
 name: product-bug
 when_to_attach: 用户反馈示例产品的缺陷/异常，需要核实并走问题提交流程创建 bug 单
-critical_skills: [bug-create]             # 派生泡泡时强加载完整 body
-related_skills: [issue-tracker, product-config]  # 卡片里列名，泡泡按需 get_skill
-memory_tags: [product, bug]                # 按标签召回相关长期记忆
+critical_skills: [bug-create] # 派生泡泡时强加载完整 body
+related_skills: [issue-tracker, product-config] # 卡片里列名，泡泡按需 get_skill
+memory_tags: [product, bug] # 按标签召回相关长期记忆
 ---
 
 # 领域速记卡（薄，≤ ~800 token）
+
 # 只放 orientation：领域心智模型、易错点、指针、何时反问。
+
 # 操作步骤进 skill，具体事实进 mem0——卡片只让模型知道在干什么、该去哪拿其余的。
 ```
 

@@ -13,18 +13,22 @@ const SETTINGS_PANELS: Record<string, SettingsPanelRegistration> = {
   web_search: {
     label: '联网搜索',
     component: WebSearchSettingsPanel,
+    pluginId: 'builtin:tool-web-search',
   },
   weixin: {
     label: '微信 Claw',
     component: WeixinSettingsPanel,
+    pluginId: 'builtin:channel-weixin',
   },
   telegram: {
     label: 'Telegram',
     component: TelegramSettingsPanel,
+    pluginId: 'builtin:channel-telegram',
   },
   wecom: {
     label: '企业微信',
     component: WeComSettingsPanel,
+    pluginId: 'builtin:channel-wecom',
   },
 }
 

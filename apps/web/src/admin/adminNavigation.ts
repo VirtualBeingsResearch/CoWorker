@@ -1,6 +1,7 @@
 import {
   Activity,
   BarChart3,
+  Blocks,
   Bot,
   Brain,
   CloudUpload,
@@ -34,6 +35,7 @@ export type Section =
   | 'attention'
   | 'content'
   | 'relay'
+  | 'plugins'
   | 'audit'
 export type Workspace = 'overview' | 'operations' | 'configuration' | 'relationships' | 'advanced'
 export const NAV: Array<{
@@ -42,6 +44,10 @@ export const NAV: Array<{
   description: string
   workspace: Workspace
   icon: typeof Activity
+  /** Optional owning server plugin ID; hidden when that plugin is inactive. */
+  pluginId?: string
+  /** Optional list of owning plugin IDs; stays visible while ANY one is active. */
+  pluginIds?: readonly string[]
 }> = [
   {
     id: 'overview',
@@ -119,6 +125,7 @@ export const NAV: Array<{
     description: '节点、托管房间、中继队列与注意力策略',
     workspace: 'relationships',
     icon: Network,
+    pluginId: 'builtin:im',
   },
   {
     id: 'content',
@@ -133,6 +140,14 @@ export const NAV: Array<{
     description: '安全连接自托管 Relay 或 Cloudflare Tunnel',
     workspace: 'advanced',
     icon: CloudUpload,
+    pluginIds: ['builtin:net-relay', 'builtin:net-tunnel'],
+  },
+  {
+    id: 'plugins',
+    label: '插件管理',
+    description: '管理外围插件状态、依赖链与运行时启停',
+    workspace: 'advanced',
+    icon: Blocks,
   },
 ]
 export const WORKSPACES: Array<{
@@ -181,7 +196,7 @@ export const WORKSPACES: Array<{
     mobileLabel: '高级',
     description: '能力与远程接入',
     icon: Sparkles,
-    sections: ['content', 'relay'],
+    sections: ['content', 'relay', 'plugins'],
   },
 ]
 export const DEFAULT_SECTION_BY_WORKSPACE: Record<Workspace, Section> = {
@@ -209,6 +224,10 @@ export type SettingsNavItem = {
   channelGroup?: string[]
   /** The group participates in the topbar breadcrumb. */
   breadcrumbGroup?: boolean
+  /** Optional owning server plugin ID; hidden when that plugin is inactive. */
+  pluginId?: string
+  /** Optional list of owning plugin IDs; stays visible while ANY one is active. */
+  pluginIds?: readonly string[]
 }
 
 export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[] }> = [
@@ -266,6 +285,7 @@ export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[]
         icon: Search,
         labelKey: 'web.hub.web_search',
         groupLabelKey: 'web.hub.core_runtime',
+        pluginId: 'builtin:tool-web-search',
       },
     ],
   },
@@ -288,6 +308,20 @@ export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[]
         icon: CloudUpload,
         labelKey: 'web.hub.remote_access',
         groupLabelKey: 'web.hub.connections',
+        breadcrumbGroup: true,
+        pluginIds: ['builtin:net-relay', 'builtin:net-tunnel'],
+      },
+    ],
+  },
+  {
+    labelKey: 'web.hub.plugin_extensions',
+    items: [
+      {
+        id: 'plugins',
+        section: 'plugins',
+        icon: Blocks,
+        labelKey: 'web.hub.plugins',
+        groupLabelKey: 'web.hub.plugin_extensions',
         breadcrumbGroup: true,
       },
     ],
@@ -334,6 +368,7 @@ export function isSettingsSection(section: Section, params: URLSearchParams) {
     section === 'settings' ||
     section === 'audit' ||
     section === 'relay' ||
+    section === 'plugins' ||
     (section === 'runtime' && params.get('runtime_tab') === 'maintenance')
   )
 }
@@ -377,6 +412,16 @@ export function pageCrumbs(
   return [{ labelKey: SECTION_LABEL_KEY[section] || 'web.hub.title', muted: false }]
 }
 
+export function sectionPluginId(section: Section): string | undefined {
+  return NAV.find((item) => item.id === section)?.pluginId
+}
+
+export function sectionPluginIds(section: Section): readonly string[] | undefined {
+  const item = NAV.find((entry) => entry.id === section)
+  if (item?.pluginIds && item.pluginIds.length > 0) return item.pluginIds
+  return item?.pluginId ? [item.pluginId] : undefined
+}
+
 export const SECTION_LABEL_KEY: Partial<Record<Section, string>> = {
   overview: 'web.hub.overview',
   usage: 'web.hub.analytics',
@@ -390,6 +435,7 @@ export const SECTION_LABEL_KEY: Partial<Record<Section, string>> = {
   models: 'web.hub.model_orchestration',
   settings: 'web.hub.settings',
   relay: 'web.hub.remote_access',
+  plugins: 'web.hub.plugins',
   audit: 'web.hub.diagnostics',
 }
 

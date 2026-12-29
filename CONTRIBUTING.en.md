@@ -70,7 +70,7 @@ You can also run individual checks directly:
 ```bash
 # TypeScript runtime & scripts
 pnpm run version:check
-pnpm run build:clean   # removes packages/*/dist, packages/*/tsconfig.tsbuildinfo, and root *.tsbuildinfo (--dry-run lists them)
+pnpm run build:clean   # removes packages/* and plugins/* dist, tsconfig.tsbuildinfo, and root *.tsbuildinfo (--dry-run lists them)
 pnpm run build
 pnpm run typecheck
 pnpm run lint

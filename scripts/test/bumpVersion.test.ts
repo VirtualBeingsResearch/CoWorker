@@ -148,6 +148,12 @@ describe('scripts/bump_version.ts', () => {
       '{"name":"@coworker/core","version":"0.4.9"}\n',
       'utf8',
     )
+    mkdirSync(path.join(dir, 'plugins', 'tool-browser'), { recursive: true })
+    writeFileSync(
+      path.join(dir, 'plugins', 'tool-browser', 'package.json'),
+      '{"name":"@coworker/plugin-tool-browser","version":"0.4.9"}\n',
+      'utf8',
+    )
     writeFileSync(
       path.join(dir, 'pyproject.toml'),
       '[project]\nname = "coworker"\nversion = "0.4.9"\n',
@@ -162,6 +168,9 @@ describe('scripts/bump_version.ts', () => {
     expect(readFileSync(path.join(dir, 'VERSION'), 'utf8')).toBe('0.5.0\n')
     expect(
       JSON.parse(readFileSync(path.join(dir, 'packages/core/package.json'), 'utf8')).version,
+    ).toBe('0.5.0')
+    expect(
+      JSON.parse(readFileSync(path.join(dir, 'plugins/tool-browser/package.json'), 'utf8')).version,
     ).toBe('0.5.0')
     expect(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8')).toContain('## 0.5.0 - Unreleased')
     expect(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8')).toContain(

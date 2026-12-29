@@ -48,8 +48,14 @@ function loadModule(name, manifest, required, missingMessage) {
 export function loadWebBrowserDeps({ needEsbuild = false } = {}) {
   const required = browserTestsRequired()
 
-  const playwright = loadModule('playwright', 'packages/core/package.json', required, (error) =>
-    chromiumMissingMessage(`Playwright could not be loaded from packages/core (${error.message})`),
+  const playwright = loadModule(
+    'playwright',
+    'plugins/tool-browser/package.json',
+    required,
+    (error) =>
+      chromiumMissingMessage(
+        `Playwright could not be loaded from plugins/tool-browser (${error.message})`,
+      ),
   )
   if (!playwright) return null
 

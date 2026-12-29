@@ -10,12 +10,10 @@ import {
   Brain,
   BubbleStore,
   bubbleToDict,
-  CodeJobRunner,
   completedBubbleSummaries,
   cleanupBubbleWorkspace,
   cleanupOrphanedBubbleWorkspaces,
   createBubbleTools,
-  createCodeTools,
   createFileTools,
   createSystemTools,
   createTaskTools,
@@ -32,6 +30,12 @@ import {
   type Bubble,
   type LLMCompleteRequest,
 } from '../src/index.js'
+import {
+  CodeJobRunner,
+  createCodeExecScopeFactory,
+  createCodeTools,
+} from '../../../plugins/tool-code-exec/src/index.js'
+import { ToolScopeRegistry } from '../src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 
@@ -190,6 +194,7 @@ function harness(
       inbox,
       logsDir,
       workspaceRoot,
+      toolScopes: codeJobToolScopes(),
     }),
   )
   return { registry, store, inbox, builder, shortTerm, workspaceRoot, logsDir, dataDir }
@@ -197,6 +202,13 @@ function harness(
 
 function spawn(harnessed: Harness, args: Record<string, unknown>): Promise<string> {
   return harnessed.registry.get('bubble_spawn')!.execute(args, {}) as Promise<string>
+}
+
+/** A tool-scope registry carrying the code-execution plugin's scope factory. */
+function codeJobToolScopes(): ToolScopeRegistry {
+  const toolScopes = new ToolScopeRegistry()
+  toolScopes.registerFactory(createCodeExecScopeFactory())
+  return toolScopes
 }
 
 function findByGoal(harnessed: Harness, goal: string): Bubble {

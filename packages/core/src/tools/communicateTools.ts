@@ -1,6 +1,9 @@
 import { tr } from '@coworker/i18n'
+import { getLogger } from '@coworker/logging'
 import { bubbleParticipantId, parseBubbleParticipantId } from '../sprite/spriteMessaging.js'
 import type { Tool } from './registry.js'
+
+const log = getLogger('core.communicate')
 
 export interface CommunicateDispatchRequest {
   participant_id: string
@@ -12,6 +15,8 @@ export interface CommunicateDispatchRequest {
   actor?: string
   /** Optional display name paired with `actor` for traffic logs. */
   actor_name?: string
+  /** Internal caller workspace root (main or per-sprite) for attachment sandboxing. */
+  workspace_root?: string
 }
 
 export interface ConnectionSummary {
@@ -27,6 +32,70 @@ export interface ConnectionSummary {
 export interface CommunicateDispatcher {
   send(request: CommunicateDispatchRequest): Promise<string>
   listConnections(): ConnectionSummary[] | Promise<ConnectionSummary[]>
+}
+
+export interface CommunicateDestinationRoute {
+  readonly id: string
+  /** Higher priority runs earlier (e.g. IM = 100, platform = 90). */
+  readonly priority?: number
+  matches(participantId: string): boolean
+  send(actor: string, request: CommunicateDispatchRequest): Promise<string>
+  listConnections(actor: string): Promise<ConnectionSummary[]> | ConnectionSummary[]
+}
+
+/**
+ * Pluggable destination router for `communicate` and `list_connections`.
+ * Plugins (such as IM and the future collaboration platform) register address
+ * matchers here instead of hard-wiring branches into server bootstrap.
+ */
+export class CompositeCommunicateRouter {
+  /** Original route kept by reference so class-instance routes keep their prototype methods. */
+  private readonly routes: Array<{ route: CommunicateDestinationRoute; order: number }> = []
+  private nextOrder = 1
+
+  registerDestination(route: CommunicateDestinationRoute): () => void {
+    if (this.routes.some((existing) => existing.route.id === route.id)) {
+      throw new Error(`Communicate destination "${route.id}" is already registered`)
+    }
+    const entry = { route, order: this.nextOrder++ }
+    this.routes.push(entry)
+    this.routes.sort(
+      (a, b) => (b.route.priority ?? 0) - (a.route.priority ?? 0) || a.order - b.order,
+    )
+
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      const idx = this.routes.findIndex((item) => item.order === entry.order)
+      if (idx >= 0) this.routes.splice(idx, 1)
+    }
+  }
+
+  match(participantId: string): CommunicateDestinationRoute | undefined {
+    const trimmed = participantId.trim()
+    return this.routes.find((entry) => entry.route.matches(trimmed))?.route
+  }
+
+  async send(actor: string, request: CommunicateDispatchRequest): Promise<string | null> {
+    const matched = this.match(request.participant_id)
+    if (!matched) return null
+    return await matched.send(actor, request)
+  }
+
+  async listConnections(actor: string): Promise<ConnectionSummary[]> {
+    const out: ConnectionSummary[] = []
+    // One failing destination must not hide the others' connections.
+    for (const { route } of [...this.routes]) {
+      try {
+        const items = await route.listConnections(actor)
+        out.push(...items)
+      } catch (error) {
+        log.warn(`Communicate destination "${route.id}" listConnections failed:`, error)
+      }
+    }
+    return out
+  }
 }
 
 /**

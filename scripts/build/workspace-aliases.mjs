@@ -2,8 +2,9 @@
  * Workspace source aliases derived from each package's `exports` field.
  *
  * Tests exercise workspace source directly so a stale `dist/` can never hide a
- * regression. Reading the alias list from `packages/*\/package.json` keeps those
- * aliases in step with every published entry point.
+ * regression. Reading the alias list from `packages/*\/package.json` and
+ * `plugins/*\/package.json` keeps those aliases in step with every published
+ * entry point.
  *
  * Matching is exact (`^…$`): Vite's plain string aliases match a prefix, so a
  * `@coworker/ui/theme` alias would also rewrite `@coworker/ui/theme/base.css`
@@ -70,19 +71,27 @@ function specifierFor(packageName, subpath) {
   return subpath === '.' ? packageName : `${packageName}/${subpath.replace(/^\.\//, '')}`
 }
 
+/** Workspace roots that may hold npm packages with `exports` fields. */
+const WORKSPACE_PACKAGE_ROOTS = ['packages', 'plugins']
+
 function workspacePackages(root) {
-  const packagesDir = path.join(root, 'packages')
-  if (!existsSync(packagesDir)) return []
-  return readdirSync(packagesDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => path.join(packagesDir, entry.name))
-    .filter((directory) => existsSync(path.join(directory, 'package.json')))
-    .map((directory) => {
-      const manifest = JSON.parse(readFileSync(path.join(directory, 'package.json'), 'utf8'))
-      return { directory, manifest }
-    })
-    .filter(({ manifest }) => typeof manifest?.name === 'string' && manifest.exports != null)
-    .sort((a, b) => a.directory.localeCompare(b.directory))
+  const packages = []
+  for (const group of WORKSPACE_PACKAGE_ROOTS) {
+    const groupDir = path.join(root, group)
+    if (!existsSync(groupDir)) continue
+    packages.push(
+      ...readdirSync(groupDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => path.join(groupDir, entry.name))
+        .filter((directory) => existsSync(path.join(directory, 'package.json')))
+        .map((directory) => {
+          const manifest = JSON.parse(readFileSync(path.join(directory, 'package.json'), 'utf8'))
+          return { directory, manifest }
+        })
+        .filter(({ manifest }) => typeof manifest?.name === 'string' && manifest.exports != null),
+    )
+  }
+  return packages.sort((a, b) => a.directory.localeCompare(b.directory))
 }
 
 /**

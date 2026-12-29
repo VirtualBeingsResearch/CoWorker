@@ -20,7 +20,6 @@ import { Identity } from '../context/identity.js'
 import type { IncomingAttachment } from '../context/incomingContent.js'
 import { InteractionLogger } from '../context/interactionLog.js'
 import { getLogger } from '../logger.js'
-import type { ImToolService } from '../im/tools.js'
 import {
   DEFAULT_MAX_ACTIVE_SPRITES,
   assertValidSpriteId,
@@ -72,21 +71,20 @@ import {
   type SpriteWebChatReply,
 } from './spriteMessaging.js'
 import { createPersonaTools, type PersonStore } from '../context/persona.js'
-import { createBrowserTools, type BrowserSessionStore } from '../tools/browserTools.js'
 import { createAlarmTools, AlarmStore } from '../tools/alarmTools.js'
 import { createBubbleTools } from '../tools/bubbleTools.js'
 import { createFileTools } from '../tools/builtin.js'
+import type { CompositeCommunicateRouter } from '../tools/communicateTools.js'
 import { createCommunicateTools } from '../tools/communicateTools.js'
 import type { CommunicateDispatchRequest } from '../tools/communicateTools.js'
-import { CodeJobRunner, createCodeTools } from '../tools/codeTools.js'
 import { createMemoryTools } from '../tools/memoryTools.js'
-import type { Tool } from '../tools/registry.js'
+import type { Tool, ToolScopeHandle, ToolScopeRegistry } from '../tools/registry.js'
 import { ToolRegistry } from '../tools/registry.js'
 import { createSystemTools } from '../tools/systemTools.js'
 import { createVisionTools } from '../tools/visionTools.js'
-import { createWebTools, type WebSearchProviderConfig } from '../tools/webTools.js'
 import { createTaskTools, TaskStore } from '../runtime/taskStore.js'
 import { UsageStatsStore } from '../runtime/usageStats.js'
+import { CodeJobEventHub } from '../triggers/codeJobEvents.js'
 import type { WebhookTriggerSource } from '../triggers/webhookSource.js'
 
 const log = getLogger('core.spriteManager')
@@ -138,7 +136,6 @@ export interface SpriteManagerOptions {
   /** Display name of the main line used in the partnership prompt. */
   hostName?: string
   locale?: SupportedLocale
-  browserSessions?: BrowserSessionStore | null
   skills?: MarkdownAssetLoader | null
   palaces?: MarkdownAssetLoader | null
   /** Absolute skills directory used by the subconscious skill-anomaly probe. */
@@ -164,18 +161,20 @@ export interface SpriteManagerOptions {
   imageMaxDimension?: number
   /** Shared persona store; its tool is installed only when personas are enabled. */
   persons?: PersonStore | null
-  /** Live web-search configuration shared with the main line's tools. */
-  webSearchConfig?: WebSearchProviderConfig | (() => WebSearchProviderConfig)
-  /** Fetch implementation used by sprite web tools; defaults to `globalThis.fetch`. */
-  fetchImpl?: typeof fetch
   interactionLogRotationBytes?: number
+  /**
+   * Shared tool-scope registry the sprite's tools attach through. Web, code,
+   * and browser tools arrive from business plugins via scoped factories, and
+   * closing the sprite's scope tears them down with the sprite.
+   */
+  toolScopes?: ToolScopeRegistry | null
   /** Extra sprite tools; host-level power tools are still filtered out. */
   toolFactory?: SpriteToolFactory | null
   /** Main inbox and external channel bus used by each sprite's `communicate` tool. */
   messaging?: SpriteMessagingHost | null
   /** Each sprite's own attention controller, resolved when it communicates. */
   getAttentionControl?: () => AttentionControl | null
-  getIm?: () => ImToolService | null
+  getDestinationRouter?: () => CompositeCommunicateRouter | null
   /** Registers a newly loaded/created sprite runtime with attention delivery. */
   onRuntimeRegistered?: (handle: SpriteHandle) => void
   /** Releases attention delivery when a sprite is archived or the host stops. */
@@ -295,6 +294,8 @@ interface SpriteEntry {
   directory: string
   workspacePath: string
   runtime: AgentRuntime
+  /** Tool scope binding the sprite's plugin-provided tools hang on. */
+  toolScope: ToolScopeHandle | null
   brain: Brain
   memory: ScopedMemoryEngine
   bubbles: BubbleManager
@@ -1033,7 +1034,7 @@ export class SpriteManager {
       workspacePath,
       skills: this.options.skills,
       palaces: this.options.palaces,
-      channelInstructions: this.options.channelInstructions?.() ?? [],
+      channelInstructions: this.options.channelInstructions,
       locale: this.options.locale,
       gitCommit: this.options.gitCommit,
       build: this.options.build,
@@ -1308,19 +1309,9 @@ export class SpriteManager {
       await entry.runtime.stopLoop()
     } finally {
       entry.runtime.bubbles?.cancelAll()
-      entry.runtime.codeRunner?.killAll()
-      if (this.options.browserSessions) {
-        try {
-          const closed = await this.options.browserSessions.closeByOwner(
-            spriteParticipantId(entry.manifest.id),
-          )
-          if (closed > 0) {
-            log.info(`Sprite ${entry.manifest.id} closed ${closed} browser session(s)`)
-          }
-        } catch (err) {
-          log.warn(`Sprite ${entry.manifest.id} browser cleanup failed:`, err)
-        }
-      }
+      // Releasing the sprite's tool scope stops its code jobs and closes the
+      // browser sessions it opened, exactly once, via the plugin bindings.
+      await entry.toolScope?.dispose()
       entry.runtime.syncModelState()
       entry.subconscious?.saveState()
       entry.runtime.close()
@@ -1400,7 +1391,7 @@ export class SpriteManager {
         workspaceRoot: context.workspaceRoot,
         getManifest: () => this.getManifest(manifest.id),
         getAttentionControl: this.options.getAttentionControl,
-        getIm: this.options.getIm,
+        getDestinationRouter: this.options.getDestinationRouter,
         // A bubble may open a conversation across runtimes, so a reply reaches
         // it wherever it lives: this sprite's own bubbles get their message
         // pinned as an owner instruction, everyone else's arrive as a peer
@@ -1480,28 +1471,12 @@ export class SpriteManager {
       ...createFileTools(context.workspaceRoot, {
         allowOutsideWorkspace: true,
       }),
-      ...(runtime.codeRunner
-        ? createCodeTools(runtime.codeRunner, context.workspaceRoot, {
-            inbox: runtime.inboxWatcher,
-          })
-        : []),
-      ...createWebTools(
-        this.options.webSearchConfig ?? {},
-        this.options.fetchImpl ?? globalThis.fetch,
-        { inbox: runtime.inboxWatcher },
-      ),
       ...createVisionTools({
         brain: context.brain,
         inbox: runtime.inboxWatcher,
         workspaceRoot: context.workspaceRoot,
         imageMaxDimension: this.options.imageMaxDimension,
       }),
-      ...(this.options.browserSessions
-        ? createBrowserTools(this.options.browserSessions, {
-            imageMaxDimension: this.options.imageMaxDimension,
-            defaultOwner: spriteParticipantId(manifest.id),
-          })
-        : []),
       ...createBubbleTools({
         store: context.bubbles.store,
         shortTerm: runtime.shortTerm,
@@ -1516,7 +1491,7 @@ export class SpriteManager {
         workspaceRoot: context.workspaceRoot,
         defaultThinking: () => manifest.thinking_effort !== null,
         usageStats: runtime.usageStats,
-        browserSessions: this.options.browserSessions ?? null,
+        toolScopes: this.options.toolScopes ?? null,
         imageMaxDimension: this.options.imageMaxDimension,
         codeHardTimeoutMs: this.options.codeHardTimeoutMs,
         // A sprite's bubbles report to the sprite, not to the main line.
@@ -1547,12 +1522,6 @@ export class SpriteManager {
       logsDir: spriteLogs,
       workspaceRoot: workspacePath,
     })
-    // A sprite's lifecycle triggers observe jobs started by this runner. Its
-    // bubbles create their own scoped runners, as they do on the main line.
-    const codeRunner = new CodeJobRunner({
-      hardTimeoutMs: this.options.codeHardTimeoutMs,
-      pythonCwd: workspacePath,
-    })
     const interactionLog = new InteractionLogger(
       path.join(spriteLogsDir(this.dataDir, id), 'interactions.jsonl'),
       this.options.interactionLogRotationBytes,
@@ -1575,6 +1544,9 @@ export class SpriteManager {
         [...SPRITE_FORBIDDEN_TOOLS].map((name) => [name, tr('sprite.tool_forbidden', { name })]),
       ),
     )
+    // The sprite's lifecycle triggers observe only the jobs its tool scope
+    // publishes; bubbles create their own scopes, as they do on the main line.
+    const codeJobs = new CodeJobEventHub()
     const runtime = new AgentRuntime({
       brain,
       memory,
@@ -1607,7 +1579,7 @@ export class SpriteManager {
       interactionLog,
       workspaceRoot: workspacePath,
       allowOutsideWorkspace: true,
-      codeRunner,
+      codeJobs,
       dataDir: this.dataDir,
       logsDirs: [spriteLogs],
       // Pure event/alarm-driven: no idle tick unless the manifest opts in.
@@ -1615,94 +1587,119 @@ export class SpriteManager {
       passiveMode: true,
       paused: false,
     })
+    // Web, code, and browser tools arrive from business plugins through the
+    // shared scope registry and die with this scope when the sprite unloads.
+    const toolScope =
+      this.options.toolScopes?.openScope(
+        {
+          kind: 'sprite',
+          scopeId: spriteParticipantId(manifest.id),
+          workspaceRoot: workspacePath,
+          dataDir: this.dataDir,
+          inbox: runtime.inboxWatcher,
+          imageMaxDimension: this.options.imageMaxDimension,
+          codeHardTimeoutMs: this.options.codeHardTimeoutMs,
+          pythonCwd: workspacePath,
+          codeJobDone: (snapshot) => codeJobs.publish(snapshot),
+        },
+        registry,
+      ) ?? null
 
-    const context: SpriteToolContext = {
-      manifest,
-      directory,
-      runtime,
-      brain,
-      memory,
-      alarms,
-      tasks,
-      bubbles,
-      skills: this.options.skills ?? null,
-      palaces: this.options.palaces ?? null,
-      workspaceRoot: workspacePath,
-    }
-    const tools = new Map<string, Tool>()
-    for (const tool of this.defaultTools(context)) {
-      tools.set(tool.definition.name, tool)
-    }
-    if (this.options.toolFactory) {
-      for (const tool of this.options.toolFactory(context)) {
+    try {
+      const context: SpriteToolContext = {
+        manifest,
+        directory,
+        runtime,
+        brain,
+        memory,
+        alarms,
+        tasks,
+        bubbles,
+        skills: this.options.skills ?? null,
+        palaces: this.options.palaces ?? null,
+        workspaceRoot: workspacePath,
+      }
+      const tools = new Map<string, Tool>()
+      for (const tool of this.defaultTools(context)) {
         tools.set(tool.definition.name, tool)
       }
-    }
-    for (const tool of tools.values()) {
-      if (SPRITE_FORBIDDEN_TOOLS.has(tool.definition.name)) continue
-      if (registry.get(tool.definition.name)) continue
-      registry.register(tool)
-    }
-
-    const subconscious = new SubconsciousScheduler({
-      bubbleStore: bubbles.store,
-      brain,
-      toolRegistry: registry,
-      promptBuilder,
-      inbox: runtime.inboxWatcher,
-      logsDir: spriteLogsDir(this.dataDir, id),
-      interactionLog,
-      statePath: path.join(spriteLogsDir(this.dataDir, id), 'subconscious_state.json'),
-      taskStore: tasks,
-      palaces: this.options.palaces ?? null,
-      memory,
-      modeLoader: this.modeLoaderFor(manifest),
-      skillsDir: this.options.skillsDir ?? null,
-      thinking: true,
-      summarizeBeforeCompress: true,
-      workspaceRoot: workspacePath,
-      usageStats,
-      browserSessions: this.options.browserSessions ?? null,
-      imageMaxDimension: this.options.imageMaxDimension,
-      codeHardTimeoutMs: this.options.codeHardTimeoutMs,
-      shortTermOptions: {
-        maxTokens: this.options.shortTermMaxTokens,
-        compressRatio: this.options.compressRatio,
-        treeEnabled: this.options.treeEnabled,
-        treeSpineCapFraction: this.options.treeSpineCapFraction,
-        treeMergeReachDepth: this.options.treeMergeReachDepth,
-        summaryBudgetRetries: this.options.summaryBudgetRetries,
-        summaryBudgetTolerance: this.options.summaryBudgetTolerance,
-      },
-    })
-    runtime.setSubconscious(subconscious)
-
-    if (seed.seedContext && seed.seedContext.length > 0) {
-      for (const message of seed.seedContext) {
-        runtime.shortTerm.append({
-          ...message,
-          timestamp: message.timestamp ?? new Date().toISOString(),
-        })
+      if (this.options.toolFactory) {
+        for (const tool of this.options.toolFactory(context)) {
+          tools.set(tool.definition.name, tool)
+        }
       }
-    }
-    // Write the initial (or restored) short-term snapshot and model state so
-    // the layout is complete before the first event arrives.
-    runtime.syncModelState()
+      for (const tool of tools.values()) {
+        if (SPRITE_FORBIDDEN_TOOLS.has(tool.definition.name)) continue
+        if (registry.get(tool.definition.name)) continue
+        registry.register(tool)
+      }
 
-    return {
-      manifest,
-      directory,
-      workspacePath,
-      runtime,
-      brain,
-      memory,
-      bubbles,
-      alarms,
-      tasks,
-      interactionLog,
-      usageStats,
-      promptBuilder,
-      subconscious,
+      const subconscious = new SubconsciousScheduler({
+        bubbleStore: bubbles.store,
+        brain,
+        toolRegistry: registry,
+        promptBuilder,
+        inbox: runtime.inboxWatcher,
+        logsDir: spriteLogsDir(this.dataDir, id),
+        interactionLog,
+        statePath: path.join(spriteLogsDir(this.dataDir, id), 'subconscious_state.json'),
+        taskStore: tasks,
+        palaces: this.options.palaces ?? null,
+        memory,
+        modeLoader: this.modeLoaderFor(manifest),
+        skillsDir: this.options.skillsDir ?? null,
+        thinking: true,
+        summarizeBeforeCompress: true,
+        workspaceRoot: workspacePath,
+        usageStats,
+        toolScopes: this.options.toolScopes ?? null,
+        imageMaxDimension: this.options.imageMaxDimension,
+        codeHardTimeoutMs: this.options.codeHardTimeoutMs,
+        shortTermOptions: {
+          maxTokens: this.options.shortTermMaxTokens,
+          compressRatio: this.options.compressRatio,
+          treeEnabled: this.options.treeEnabled,
+          treeSpineCapFraction: this.options.treeSpineCapFraction,
+          treeMergeReachDepth: this.options.treeMergeReachDepth,
+          summaryBudgetRetries: this.options.summaryBudgetRetries,
+          summaryBudgetTolerance: this.options.summaryBudgetTolerance,
+        },
+      })
+      runtime.setSubconscious(subconscious)
+
+      if (seed.seedContext && seed.seedContext.length > 0) {
+        for (const message of seed.seedContext) {
+          runtime.shortTerm.append({
+            ...message,
+            timestamp: message.timestamp ?? new Date().toISOString(),
+          })
+        }
+      }
+      // Write the initial (or restored) short-term snapshot and model state so
+      // the layout is complete before the first event arrives.
+      runtime.syncModelState()
+
+      return {
+        manifest,
+        directory,
+        workspacePath,
+        runtime,
+        toolScope,
+        brain,
+        memory,
+        bubbles,
+        alarms,
+        tasks,
+        interactionLog,
+        usageStats,
+        promptBuilder,
+        subconscious,
+      }
+    } catch (err) {
+      void toolScope?.dispose().catch((disposeErr) => {
+        log.warn(`Sprite ${manifest.id} tool scope rollback failed:`, disposeErr)
+      })
+      throw err
     }
   }
 }

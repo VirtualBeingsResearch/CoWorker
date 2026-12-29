@@ -7,6 +7,7 @@ import { formatDateTime } from '../lib/dateTime'
 import { NoticeBanner, CopyButton, CopyableField, useConfirm } from '@coworker/ui/patterns'
 import { noticeTone } from './noticeTone'
 import {
+  Button,
   SecretInput,
   SegmentedControl,
   SegmentedTabPanel,
@@ -14,6 +15,28 @@ import {
   DisclosureRow,
 } from '@coworker/ui/primitives'
 import { readAdminToken } from '../lib/adminToken'
+import { sectionHref } from './adminNavigation'
+import { useHubNavigate } from './pageChrome'
+import { NET_RELAY_PLUGIN_ID, NET_TUNNEL_PLUGIN_ID, usePluginRuntime } from './pluginRuntime'
+
+/** Degraded view shown while the owning plugin is disabled in the plugin host. */
+function RelayPluginDisabledPanel({ displayName }: { displayName: string }) {
+  const navigate = useHubNavigate()
+  return (
+    <Panel title={displayName} note={t('在“插件管理”页启用后即可回到这里配置。')}>
+      <NoticeBanner tone="neutral">
+        {t('{{name}}插件当前已停用，相关端点已下线；启用插件后此页面会自动恢复。', {
+          name: displayName,
+        })}
+      </NoticeBanner>
+      <div className="row-actions">
+        <Button size="sm" variant="primary" onClick={() => navigate(sectionHref('plugins'))}>
+          {t('前往插件管理')}
+        </Button>
+      </div>
+    </Panel>
+  )
+}
 
 function RelayPanels() {
   const request = useConfirm()
@@ -527,8 +550,31 @@ function RelayPanels() {
 }
 
 export function RelayAccess() {
-  const [tab, setTab] = useState<'relay' | 'tunnel'>('relay')
+  const [selectedTab, setSelectedTab] = useState<'relay' | 'tunnel' | null>(null)
   const tabsId = useId()
+  const { isPluginActive, managed: pluginsManaged, loaded: pluginsLoaded } = usePluginRuntime()
+  const relayEnabled = isPluginActive(NET_RELAY_PLUGIN_ID)
+  const tunnelEnabled = isPluginActive(NET_TUNNEL_PLUGIN_ID)
+  const tab: 'relay' | 'tunnel' =
+    selectedTab ?? (pluginsLoaded && !relayEnabled && tunnelEnabled ? 'tunnel' : 'relay')
+  const relayView = !pluginsManaged ? (
+    <RelayPanels />
+  ) : !pluginsLoaded ? (
+    <Loading error="" />
+  ) : relayEnabled ? (
+    <RelayPanels />
+  ) : (
+    <RelayPluginDisabledPanel displayName={t('自托管中继（Relay）')} />
+  )
+  const tunnelView = !pluginsManaged ? (
+    <TunnelAccess />
+  ) : !pluginsLoaded ? (
+    <Loading error="" />
+  ) : tunnelEnabled ? (
+    <TunnelAccess />
+  ) : (
+    <RelayPluginDisabledPanel displayName={t('公网访问（Cloudflare Tunnel）')} />
+  )
   return (
     <div className="page-stack relay-access">
       <SegmentedTabs
@@ -536,7 +582,7 @@ export function RelayAccess() {
         className="remote-access-tabs"
         label={t('远程访问方式')}
         value={tab}
-        onChange={setTab}
+        onChange={setSelectedTab}
         activation="manual"
         options={[
           { value: 'relay', label: t('自托管中继（Relay）') },
@@ -550,10 +596,10 @@ export function RelayAccess() {
         className="page-stack"
         focusable
       >
-        <RelayPanels />
+        {relayView}
       </SegmentedTabPanel>
       <SegmentedTabPanel tabsId={tabsId} value="tunnel" active={tab === 'tunnel'} focusable>
-        <TunnelAccess />
+        {tunnelView}
       </SegmentedTabPanel>
     </div>
   )

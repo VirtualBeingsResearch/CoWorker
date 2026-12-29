@@ -1,0 +1,229 @@
+import WebSocket from 'ws'
+import {
+  coworkerVersion,
+  tr,
+  type CommunicationTokenRegistry,
+  type RuntimeConfig,
+} from '@coworker/core'
+import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import {
+  ADMIN_HTTP_SERVICE,
+  RELAY_STATUS_SERVICE,
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+  type RelayStatusService,
+} from '@coworker/server-contracts'
+import { RelayClient, type RelayWebSocketLike } from './relay/client.js'
+
+export { RelayClient, type RelayClientOptions } from './relay/client.js'
+export { relayRouteAllowed, resolveRelayRequestUrl } from './relay/policy.js'
+export * from './relay/protocol.js'
+export * from './relay/crypto.js'
+
+export const NET_RELAY_PLUGIN_ID = 'builtin:net-relay'
+
+/** Direct handle on the live relay client for embedders and tests. */
+export const RELAY_CLIENT_SERVICE = defineServiceToken<RelayClient>('builtin:net-relay.client')
+
+export interface NetRelayPluginOptions {
+  /** The live runtime config; the relay client reads `config.relay` and `config.api`. */
+  readonly config: RuntimeConfig
+  /** Rotating the relay identity token promotes it to the primary communication token. */
+  readonly tokens: CommunicationTokenRegistry
+  /**
+   * Dispatches relay-forwarded HTTP requests into the local app. Handed to the
+   * client on every activation so hot re-enable keeps forwarding working.
+   */
+  readonly dispatchRequest?: (request: Request) => Promise<Response>
+  /** Test/assembly override for the client instance. */
+  readonly createRelayClient?: (deps: { config: RuntimeConfig }) => RelayClient
+  /** Overrides the manifest version; defaults to the workspace version. */
+  readonly version?: string
+}
+
+function asRelayStatus(client: RelayClient): RelayStatusService {
+  return {
+    snapshot: () => {
+      const snap = client.snapshot(false)
+      return {
+        enabled: Boolean(snap['enabled']),
+        status: String(snap['status'] ?? 'disabled'),
+        relay_url: String(snap['relay_url'] ?? ''),
+        public_base_url: String(snap['public_base_url'] ?? ''),
+        connected: snap['status'] === 'connected',
+      }
+    },
+  }
+}
+
+/**
+ * Outbound E2EE relay client plugin. Owns the relay WebSocket session and the
+ * `/api/admin/relay*` management routes; stopping the plugin stops the active
+ * session (preserving persisted enrollment credentials) and withdraws its
+ * routes and status service atomically.
+ */
+export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPlugin {
+  return {
+    manifest: {
+      id: NET_RELAY_PLUGIN_ID,
+      version: options.version ?? coworkerVersion(),
+      apiVersion: PLUGIN_API_VERSION,
+      trustTier: 'builtin',
+      displayName: 'Relay Client',
+      description: 'Outbound end-to-end encrypted relay session with admin management routes',
+      requires: [ADMIN_HTTP_SERVICE.id],
+      providesServices: [RELAY_STATUS_SERVICE.id, RELAY_CLIENT_SERVICE.id],
+      defaultEnabled: true,
+    },
+    async apply(ctx) {
+      const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
+      const relayClient =
+        options.createRelayClient?.({ config: options.config }) ??
+        new RelayClient({
+          config: options.config,
+          onCommunicationTokenUpdated: (token) => {
+            options.tokens.setPrimary(token, true)
+          },
+          createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
+        })
+      ctx.effect(() => () => relayClient.stop(), 'net-relay:client')
+      // Wire forwarding on every activation (initial boot, re-enable, reload) so
+      // a freshly created client never runs without its dispatch target.
+      if (options.dispatchRequest) {
+        relayClient.setDispatchRequest(options.dispatchRequest)
+      }
+
+      const register = (route: Parameters<typeof adminHttp.registerRoute>[0]) => {
+        ctx.effect(() => adminHttp.registerRoute(route), `net-relay:${route.method}:${route.path}`)
+      }
+      const json = (body: unknown, status = 200): Response =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        })
+      const readBody = async (request: Request): Promise<unknown> => {
+        try {
+          return await request.json()
+        } catch {
+          return null
+        }
+      }
+
+      register({
+        method: 'GET',
+        path: '/relay',
+        handler: () => json(relayClient.snapshot()),
+      })
+      register({
+        method: 'GET',
+        path: '/relay/token',
+        handler: ({ audit }) => {
+          audit?.('relay.token.read', 'relay')
+          const snap = relayClient.snapshot(true)
+          return new Response(
+            JSON.stringify({ communication_token: snap['communication_token'] ?? '' }),
+            {
+              status: 200,
+              headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+            },
+          )
+        },
+      })
+      register({
+        method: 'POST',
+        path: '/relay/connect',
+        handler: async ({ request, audit }) => {
+          const body = (await readBody(request)) as {
+            relay_url?: string
+            pairing_code?: string
+          } | null
+          const relayUrl = String(body?.relay_url ?? '').trim()
+          const pairingCode = String(body?.pairing_code ?? '').trim()
+          if (!relayUrl || !pairingCode) {
+            return json({ detail: 'relay_url and pairing_code are required' }, 422)
+          }
+          try {
+            const result = await relayClient.enroll(relayUrl, pairingCode)
+            audit?.('relay.connect', String(result['instance_id'] ?? 'relay'))
+            return json(result)
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            audit?.('relay.connect', 'relay', 'failed', msg)
+            return json({ detail: tr('api.relay.connect_failed', { error: msg }) }, 502)
+          }
+        },
+      })
+      register({
+        method: 'POST',
+        path: '/relay/test',
+        handler: async ({ audit }) => {
+          try {
+            const result = await relayClient.test()
+            audit?.('relay.test', 'relay')
+            return json(result)
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            return json({ detail: tr('api.relay.test_failed', { error: msg }) }, 502)
+          }
+        },
+      })
+      register({
+        method: 'POST',
+        path: '/relay/reconnect',
+        handler: async ({ audit }) => {
+          await relayClient.reconnect()
+          audit?.('relay.reconnect', 'relay')
+          return json({ accepted: true, ...relayClient.snapshot() }, 202)
+        },
+      })
+      register({
+        method: 'POST',
+        path: '/relay/rotate-token',
+        handler: async ({ audit }) => {
+          try {
+            const result = await relayClient.rotateToken()
+            audit?.('relay.token.rotate', String(result['instance_id'] ?? 'relay'))
+            return json(result)
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            audit?.('relay.token.rotate', 'relay', 'failed', msg)
+            return json({ detail: tr('api.relay.token_rotation_failed', { error: msg }) }, 502)
+          }
+        },
+      })
+      register({
+        method: 'DELETE',
+        path: '/relay',
+        handler: async ({ audit }) => {
+          const prevId = String(relayClient.snapshot()['instance_id'] ?? '')
+          await relayClient.disconnect()
+          audit?.('relay.disconnect', prevId || 'relay')
+          return new Response(null, { status: 204 })
+        },
+      })
+
+      ctx.services.provide(RELAY_STATUS_SERVICE, asRelayStatus(relayClient))
+      ctx.services.provide(RELAY_CLIENT_SERVICE, relayClient)
+
+      // Surface the relay session on /api/debug/tasks.
+      ctx.extensionPoints.contribute(
+        RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+        {
+          id: 'relay-e2ee-client',
+          category: 'relay',
+          resolve: () => relayClient.snapshot(false),
+        },
+        { key: NET_RELAY_PLUGIN_ID, priority: 0 },
+      )
+
+      // Start the session on every activation; `start()` no-ops when relay is
+      // disabled by config and `startFromConfig`-style gating happens inside.
+      void ctx
+        .task(() => relayClient.start(), 'net-relay:start')
+        .catch((error: unknown) => {
+          ctx.logger.warn(
+            `Relay client start failed: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        })
+    },
+  }
+}

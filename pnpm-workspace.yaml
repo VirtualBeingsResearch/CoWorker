@@ -1,5 +1,6 @@
 packages:
   - 'packages/*'
+  - 'plugins/*'
   - 'apps/*'
 
 # docker-compose.yaml bind-mounts this checkout into a Linux image, so an

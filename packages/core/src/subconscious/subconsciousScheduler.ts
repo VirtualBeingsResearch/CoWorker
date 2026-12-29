@@ -18,7 +18,7 @@ import { getLogger } from '../logger.js'
 import { SubconsciousModeLoader, type SubconsciousMode } from './subconsciousMode.js'
 import type { SystemPromptBuilder } from '../context/systemPrompt.js'
 import type { TaskStore } from '../runtime/taskStore.js'
-import type { BrowserSessionStore } from '../tools/browserTools.js'
+import type { ToolScopeRegistry } from '../tools/registry.js'
 import type { ToolRegistry } from '../tools/registry.js'
 import type { UsageStatsStore } from '../runtime/usageStats.js'
 
@@ -160,8 +160,8 @@ export interface SubconsciousSchedulerOptions {
   maxCycles?: number
   workspaceRoot?: string
   usageStats?: UsageStatsStore | null
-  /** Browser sessions a mode bubble closes for itself when it ends. */
-  browserSessions?: BrowserSessionStore | null
+  /** Tool-scope registry a mode bubble's scope binds through. */
+  toolScopes?: ToolScopeRegistry | null
   /** Longest image edge for the `visual_analyze` a mode bubble rebuilds on its brain. */
   imageMaxDimension?: number
   /** Hard timeout of the mode bubbles' code jobs, as for the bubbles `bubble_spawn` starts. */
@@ -191,7 +191,7 @@ export class SubconsciousScheduler {
   private readonly skillsDir: string | null
   private readonly workspaceRoot?: string
   private readonly usageStats: UsageStatsStore | null
-  private readonly browserSessions: BrowserSessionStore | null
+  private readonly toolScopes: ToolScopeRegistry | null
   private readonly imageMaxDimension?: number
   private readonly codeHardTimeoutMs: number | undefined
   private readonly shortTermOptions: BubbleShortTermOptions
@@ -239,7 +239,7 @@ export class SubconsciousScheduler {
     this.skillsDir = options.skillsDir ?? null
     this.workspaceRoot = options.workspaceRoot
     this.usageStats = options.usageStats ?? null
-    this.browserSessions = options.browserSessions ?? null
+    this.toolScopes = options.toolScopes ?? null
     this.imageMaxDimension = options.imageMaxDimension
     this.codeHardTimeoutMs = options.codeHardTimeoutMs
     this.shortTermOptions = options.shortTermOptions ?? {}
@@ -517,7 +517,7 @@ export class SubconsciousScheduler {
       memory: this.memory,
       workspaceRoot: this.workspaceRoot,
       usageStats: this.usageStats,
-      browserSessions: this.browserSessions,
+      toolScopes: this.toolScopes,
       imageMaxDimension: this.imageMaxDimension,
       codeHardTimeoutMs: this.codeHardTimeoutMs,
       shortTermOptions: this.shortTermOptions,

@@ -70,6 +70,13 @@ export const ENGLISH_PHRASES: Record<string, string> = {
     'The built-in Relay Client reconnects automatically; you can also review the error or reconnect manually.',
   '准备 Relay 地址和 10 分钟内有效的一次性配对码即可开始。':
     'Prepare the Relay URL and a one-time pairing code valid for 10 minutes to get started.',
+  '在“插件管理”页启用后即可回到这里配置。':
+    'Enable the plugin on the Plugin Management page and come back here to configure it.',
+  '{{name}}插件当前已停用，相关端点已下线；启用插件后此页面会自动恢复。':
+    'The {{name}} plugin is currently disabled and its endpoints are offline; this page recovers automatically once the plugin is enabled.',
+  '请先显式设置 API__COMMUNICATION_TOKEN。': 'Set API__COMMUNICATION_TOKEN explicitly first.',
+  '兼容接口插件（OpenAI-Compatible API）已停用：/v1 接口与 call_client_tool 均不可用，可在“插件管理”页重新启用。':
+    'The OpenAI-compatible API plugin is disabled: the /v1 endpoint and call_client_tool are unavailable. Re-enable it on the Plugin Management page.',
   '桌面端可以使用下方地址连接这台 Coworker。':
     'Desktop can use the configuration below to connect to this Coworker.',
   '内置 Relay Client 会自动重连，本地访问不受影响。':
@@ -3148,6 +3155,87 @@ export const ENGLISH_PHRASES: Record<string, string> = {
     'This pairing code looks incomplete or invalid; check that the full text was pasted.',
   反向流离线: 'Reverse stream offline',
   反向长连在线: 'Reverse stream online',
+  插件管理: 'Plugins',
+  '管理外围插件状态、依赖链与运行时启停':
+    'Manage outer plugin status, dependency chains, and live enable/disable',
+  '管理 CoWorker 进程内外围插件的启停、重载与依赖级联状态':
+    'Manage CoWorker in-process plugin enablement, reloads, and cascading dependencies',
+  等待依赖: 'Waiting for dependencies',
+  停止中: 'Stopping',
+  异常降级: 'Degraded',
+  已注册: 'Registered',
+  '运行中 {{active}} / {{total}}': 'Active {{active}} / {{total}}',
+  '已停用插件 {{id}}，并级联停用：{{deps}}':
+    'Disabled plugin {{id}} and cascaded stop to: {{deps}}',
+  '已停用插件 {{id}}': 'Disabled plugin {{id}}',
+  '已启用插件 {{id}}': 'Enabled plugin {{id}}',
+  '已重载插件 {{id}}': 'Reloaded plugin {{id}}',
+  运行时插件列表: 'Runtime Plugins',
+  '停用内置或本地插件会立即回收其注册的路由、工具、信道与定时器，并持久化到本地管理员配置。':
+    'Disabling a built-in or local plugin immediately reclaims its routes, tools, channels, and timers, and persists the choice to admin config.',
+  插件宿主未启用: 'Plugin host is not enabled',
+  '当前服务实例未挂载插件运行时。': 'No plugin runtime is attached to this server instance.',
+  暂无已注册插件: 'No plugins registered',
+  '当前进程中尚未注册任何外围插件。': 'No outer plugins are registered in this process.',
+  内置插件: 'Built-in',
+  本地扩展: 'Local',
+  '停用将级联 {{count}} 个插件': 'Disabling cascades to {{count}} plugin(s)',
+  '搜索插件名称、ID 或描述': 'Search plugins by name, ID, or description',
+  状态筛选: 'Status filter',
+  消息信道: 'Messaging channels',
+  网络接入: 'Network access',
+  消息与协作: 'Messaging & collaboration',
+  领域工具: 'Domain tools',
+  其他扩展: 'Other extensions',
+  依赖: 'Requires',
+  提供服务: 'Provides',
+  没有匹配的插件: 'No plugins match',
+  '外部白名单已开启，仅加载显式列出的条目。':
+    'External whitelist is on; only explicitly listed entries load.',
+  '外部白名单加载未开启。': 'External whitelist loading is off.',
+  '开启方式（需同时满足）': 'How to enable (both required)',
+  '设置环境变量 COWORKER_ALLOW_EXTERNAL_PLUGINS=1（或配置 PLUGINS__ALLOW_EXTERNAL=true）。':
+    'Set the environment variable COWORKER_ALLOW_EXTERNAL_PLUGINS=1 (or configure PLUGINS__ALLOW_EXTERNAL=true).',
+  '在 PLUGINS__EXTERNAL 或 admin_config.json 的 plugins.external 中显式列出本地绝对路径或已安装包名（不支持自动扫描目录或通配符）。':
+    'List local absolute paths or installed package names explicitly in PLUGINS__EXTERNAL or plugins.external of admin_config.json (directory scanning and wildcards are not supported).',
+  已加载的外部插件: 'Loaded external plugins',
+  '调整搜索词或状态筛选后重试。': 'Adjust the search term or status filter and try again.',
+  '隶属 {{parent}}': 'Mounted under {{parent}}',
+  '依赖：{{deps}}': 'Requires: {{deps}}',
+  '提供服务：{{services}}': 'Provides: {{services}}',
+  '最近异常（{{time}}）：{{message}}': 'Last error ({{time}}): {{message}}',
+  运行失败: 'Failed',
+  已拒载: 'Rejected',
+  核心能力: 'Core',
+  核心能力提供者: 'Core Capability Providers',
+  '提供 Core、Channels、I18n 与 Server 等运行时基础服务，随宿主自动装配且不可停用。':
+    'Provides foundational Core, Channels, I18n, and Server runtime services; mounted automatically and protected from disabling.',
+  核心受保护: 'Protected',
+  不可启用: 'Cannot enable',
+  '作用域：{{scopes}}': 'Scopes: {{scopes}}',
+  '卸载超时（残留任务：{{tasks}}）': 'Cleanup timed out (residual tasks: {{tasks}})',
+  卸载超时: 'Cleanup timed out',
+  重载: 'Reload',
+  外部本地插件安全边界: 'External Local Plugin Security Boundary',
+  '外部本地插件与 CoWorker 运行在同一 Node.js 进程中，拥有本机进程同等信任级别，默认关闭。':
+    'External local plugins run inside the same Node.js process with host-level trust and are disabled by default.',
+  外部白名单加载状态: 'External whitelist loading',
+  '需同时配置环境变量 COWORKER_ALLOW_EXTERNAL_PLUGINS=1 与显式白名单 plugins.external（不支持自动扫描目录或通配符）。':
+    'Requires both COWORKER_ALLOW_EXTERNAL_PLUGINS=1 and explicit plugins.external entries (directory auto-scanning and wildcards are rejected).',
+  已允许白名单加载: 'Whitelist enabled',
+  '已关闭（仅内置插件）': 'Disabled (built-in only)',
+  '确认停用插件 {{name}}？': 'Disable plugin {{name}}?',
+  确认停用: 'Disable plugin',
+  '停用 {{id}} 将同时级联停用以下下游或嵌套插件：':
+    'Disabling {{id}} will also cascade-stop these downstream or nested plugins:',
+  'IM 插件未启用或暂不可用': 'IM plugin is disabled or unavailable',
+  'builtin:im 插件当前未启用，可前往设置中的插件管理重新启用。':
+    'The builtin:im plugin is currently disabled. Re-enable it under Settings → Plugins.',
+  '该面板所属插件 {{id}} 当前未启用，相关信道与管理接口已停用。':
+    'Plugin {{id}} is currently disabled, so its channel and management endpoints are unavailable.',
+  '无法访问本机 IM 节点接口（{{error}}）。如果已停用 builtin:im 插件，可前往设置中的插件管理重新启用。':
+    'Unable to reach the local IM node API ({{error}}). If builtin:im was disabled, re-enable it under Settings → Plugins.',
+  前往插件管理: 'Open Plugins',
 }
 
 /*

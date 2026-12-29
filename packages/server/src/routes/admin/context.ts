@@ -7,10 +7,6 @@ import type {
   ChannelProgressCoordinator,
   ChannelRegistry,
   ChannelTrafficStore,
-  OpenAIChannel,
-  TelegramChannelManager,
-  WeComChannelManager,
-  WeixinChannelManager,
 } from '@coworker/channels'
 import {
   type AgentRuntime,
@@ -30,18 +26,14 @@ import {
   InteractionLogStore,
   isValidSpriteId,
   LifecycleTriggerSource,
-  loadAdminOverrides,
   loadMarkdownAsset,
   loadTriggerRuntimeConfig,
   MessageTriggerSource,
   type ModelPriceSpec,
   NoReplyTriggerSource,
   readIdentityField,
-  type RelayClient,
-  renderQrPng,
   resolveSpriteWorkspace,
   type RuntimeConfig,
-  saveAdminOverrides,
   ShortTermMemory,
   SpriteError,
   type SpriteManager,
@@ -62,14 +54,20 @@ import {
   TimeTriggerSource,
   tr,
   TriggerEngine,
-  type TunnelManager,
   WebhookTriggerSource,
-  type WebSearchProviderConfig,
 } from '@coworker/core'
+import type { CoworkerPluginHost } from '@coworker/plugin-host'
+import type { ConfigApplyResult } from '@coworker/plugin-sdk'
+import {
+  ADMIN_CONFIG_PATCHED_EVENT,
+  type WebSearchProviderConfig,
+} from '@coworker/server-contracts'
+import type { ServerPluginDispatchers } from '../../plugins/serverRuntimeDispatchers.js'
 import {
   AdminConfigError,
   buildEffectiveConfig,
   type AdminConfigHotHooks,
+  type PluginSectionBridge,
 } from '../../adminConfigSnapshot.js'
 import { AdminAuditStore } from '../../auditLog.js'
 import { locateBackupFile, memoryDbDirOf, resolveBackupSearchDirs } from '../../backupHelpers.js'
@@ -94,10 +92,6 @@ export interface AdminRouterOptions {
   streamHub: StreamHub
   channels?: ChannelRegistry
   progressCoordinator?: ChannelProgressCoordinator
-  openaiChannel?: OpenAIChannel
-  telegramManager?: TelegramChannelManager
-  wecomManager?: WeComChannelManager
-  weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
@@ -116,10 +110,15 @@ export interface AdminRouterOptions {
     subconsciousDir?: string
     logsDir?: string
   }
-  relayClient?: RelayClient
-  tunnelManager?: TunnelManager
-  getTunnelUrl?: () => string
-  onWebSearchChange?: (next: WebSearchProviderConfig) => void
+  pluginHost?: CoworkerPluginHost
+  pluginDispatchers?: ServerPluginDispatchers
+  onWebSearchChange?: (
+    next: WebSearchProviderConfig,
+  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
+  /** Plugin id owning the web-search config; enables result reporting. */
+  webSearchPluginId?: string
+  /** Legacy section -> plugin config bridges applied on hot patches. */
+  pluginSectionBridges?: readonly PluginSectionBridge[]
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
 
@@ -167,12 +166,8 @@ export function createAdminContext(options: AdminRouterOptions) {
     streamHub,
     channels,
     progressCoordinator,
-    openaiChannel,
-    telegramManager,
-    wecomManager,
-    weixinManager,
-    relayClient,
-    tunnelManager,
+    pluginHost,
+    pluginDispatchers,
   } = options
   const inheritedConfig = structuredClone(options.inheritedConfig ?? config)
   const alarms = options.alarms ?? runtime.alarms ?? new AlarmStore(':memory:')
@@ -221,13 +216,16 @@ export function createAdminContext(options: AdminRouterOptions) {
     channels,
     bubbles,
     progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
-    telegramManager,
-    wecomManager,
-    onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
-    onWeixinConfigChange: (next) => weixinManager?.reconfigure(next),
     onWebSearchChange: options.onWebSearchChange,
+    webSearchPluginId: options.webSearchPluginId,
     onBubbleThinkingChange: options.onBubbleThinkingChange,
-    onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
+    onPluginConfigChange: (pluginId, next) =>
+      pluginHost?.has(pluginId) ? pluginHost.updateConfig(pluginId, next) : undefined,
+    pluginSectionBridges: options.pluginSectionBridges,
+    onAdminConfigPatched: (event) => {
+      pluginHost?.events.emit(ADMIN_CONFIG_PATCHED_EVENT, event)
+    },
+    pluginSecretDescriptors: pluginHost?.listSecretConfigDescriptors(),
     // Reasons accumulate across patches: a path that still differs from the
     // running process keeps requiring a restart until the process restarts,
     // even when a later patch only touches hot-reloadable values.
@@ -834,7 +832,7 @@ export function createAdminContext(options: AdminRouterOptions) {
           {
             tasks: subject.tasks ?? undefined,
             bubbles: subject.bubbles?.store,
-            codeJobs: subject.runtime?.codeRunner ?? undefined,
+            codeJobs: subject.runtime?.codeJobs ?? undefined,
           },
           engine,
         ),
@@ -1027,77 +1025,6 @@ export function createAdminContext(options: AdminRouterOptions) {
     return ''
   }
 
-  const tunnelPrerequisites = () => ({
-    communication_token: tokens.isExplicit,
-    setup_complete: !runtime.state.setup_mode,
-  })
-
-  const checkTunnelPrerequisites = (): string | null => {
-    const pre = tunnelPrerequisites()
-    if (!pre.setup_complete) {
-      return tr('api.tunnel.setup_incomplete')
-    }
-    if (!pre.communication_token) {
-      return tr('api.tunnel.communication_token_required')
-    }
-    return null
-  }
-
-  const persistTunnelSettings = (opts: {
-    mode: 'off' | 'quick' | 'named'
-    token?: string
-    public_url?: string
-    allowed_emails?: string[]
-  }) => {
-    const overrides = loadAdminOverrides(config.admin.configFile)
-    const current =
-      overrides['tunnel'] &&
-      typeof overrides['tunnel'] === 'object' &&
-      !Array.isArray(overrides['tunnel'])
-        ? ({ ...(overrides['tunnel'] as Record<string, unknown>) } as Record<string, unknown>)
-        : {}
-    const emails = (opts.allowed_emails ?? []).map((s) => String(s).trim()).filter(Boolean)
-    current['mode'] = opts.mode
-    current['quick_allowed_emails'] = emails
-    if (opts.mode === 'named') {
-      current['public_url'] = (opts.public_url ?? '').trim().replace(/\/+$/, '')
-      if (opts.token?.trim()) {
-        current['token'] = opts.token.trim()
-      }
-    } else {
-      current['public_url'] = ''
-      delete current['token']
-    }
-    overrides['tunnel'] = current
-    saveAdminOverrides(config.admin.configFile, overrides)
-    config.tunnel.mode = opts.mode
-    config.tunnel.publicUrl = String(current['public_url'] ?? '')
-    config.tunnel.quickAllowedEmails = emails
-    if (opts.mode === 'named' && opts.token?.trim()) {
-      config.tunnel.token = opts.token.trim()
-    } else if (opts.mode !== 'named') {
-      config.tunnel.token = ''
-    }
-  }
-
-  const serveQr = async (c: { json: (data: unknown, status: 404) => Response }) => {
-    const url = (tunnelManager?.url || options.getTunnelUrl?.() || '').trim()
-    if (!url) {
-      return c.json({ detail: 'Tunnel URL is not active' }, 404)
-    }
-    const png = await renderQrPng(url)
-    return new Response(new Uint8Array(png), {
-      status: 200,
-      headers: {
-        'content-type': 'image/png',
-        'content-length': String(png.length),
-        'cache-control': 'no-store',
-      },
-    })
-  }
-
-  const getTunnelUrl = options.getTunnelUrl
-
   return {
     config,
     runtime,
@@ -1105,12 +1032,8 @@ export function createAdminContext(options: AdminRouterOptions) {
     streamHub,
     channels,
     progressCoordinator,
-    openaiChannel,
-    telegramManager,
-    wecomManager,
-    weixinManager,
-    relayClient,
-    tunnelManager,
+    pluginHost,
+    pluginDispatchers,
     inheritedConfig,
     alarms,
     bubbles,
@@ -1170,12 +1093,7 @@ export function createAdminContext(options: AdminRouterOptions) {
     spriteConversationRequest,
     spriteConversationErrorStatus,
     extractSubFilePath,
-    tunnelPrerequisites,
-    checkTunnelPrerequisites,
-    persistTunnelSettings,
-    serveQr,
     log,
-    getTunnelUrl,
   }
 }
 

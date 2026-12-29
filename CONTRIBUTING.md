@@ -67,7 +67,7 @@ pnpm run verify:ci
 ```bash
 # TypeScript 运行时与维护脚本
 pnpm run version:check
-pnpm run build:clean   # 清理 packages/*/dist、packages/*/tsconfig.tsbuildinfo 与根 *.tsbuildinfo（支持 --dry-run）
+pnpm run build:clean   # 清理 packages/* 与 plugins/* 的 dist、tsconfig.tsbuildinfo 与根 *.tsbuildinfo（支持 --dry-run）
 pnpm run build
 pnpm run typecheck
 pnpm run lint

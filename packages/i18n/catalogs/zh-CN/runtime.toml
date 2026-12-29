@@ -435,6 +435,7 @@ intercept_bubble_spawn = "泡泡暂不能再派生子泡泡。请在当前线程
 intercept_bubble_wait = "泡泡不负责编排兄弟泡泡；请完成自身目标，由主线等待结果。"
 intercept_bubble_control = "泡泡不能调整其他泡泡的预算；只有主线可以实时调整运行中泡泡的时间与轮次。"
 intercept_client_tool = "该泡泡未绑定通信对象，不能调用客户端工具。如需客户端能力，可用 communicate(participant_id='main', message=...) 请求所属运行时处理。"
+client_tool_unavailable = "call_client_tool 当前不可用：客户端工具通道已停用，或该泡泡已失去其客户端工具绑定。请在不调用客户端功能的情况下完成本轮，并说明该限制。"
 intercept_sprite = "泡泡不管理精灵：不能创建、升格、修改、归档、唤醒或授权精灵。只有主线或人类照看者可以这么做；需要时用 communicate 告知主线。"
 sent_parent = "消息已发送给父泡泡 {{id}}。"
 depth_limit_spawn = "当前泡泡已达到最大嵌套深度 {{max}}，不能再派生子泡泡。请在本线程完成目标，并把结论回传给父泡泡。"

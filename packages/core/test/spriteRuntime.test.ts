@@ -13,7 +13,6 @@ import {
 } from '@coworker/memory'
 import {
   Brain,
-  BrowserSessionStore,
   Identity,
   InboxWatcher,
   MockLLMProvider,
@@ -21,16 +20,23 @@ import {
   SpriteManager,
   SpriteSystemPromptBuilder,
   ToolRegistry,
-  createBrowserTools,
   createMemoryTools,
   spriteDirectory,
   spriteIdentityDir,
   spriteThinkingPath,
-  type BrowserDriver,
-  type BrowserPage,
   type LLMCompleteRequest,
   type SpriteManagerOptions,
+  ToolScopeRegistry,
 } from '../src/index.js'
+import {
+  BrowserSessionStore,
+  createBrowserScopeFactory,
+  createBrowserTools,
+  type BrowserDriver,
+  type BrowserPage,
+} from '../../../plugins/tool-browser/src/index.js'
+import { createCodeExecScopeFactory } from '../../../plugins/tool-code-exec/src/index.js'
+import { createWebSearchScopeFactory } from '../../../plugins/tool-web-search/src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 
@@ -452,15 +458,19 @@ describe('sprite runtime host', () => {
     const browserSessions = createTestBrowserStore(dataDir)
     cleanups.push(() => browserSessions.stop())
     const persons = new PersonStore(path.join(dataDir, 'persons.json'))
+    // Web, code, and browser tools arrive through the sprite's tool scope.
+    const toolScopes = new ToolScopeRegistry()
+    toolScopes.registerFactory(createCodeExecScopeFactory())
+    toolScopes.registerFactory(createWebSearchScopeFactory())
+    toolScopes.registerFactory(createBrowserScopeFactory(browserSessions).factory)
     const manager = createManager({
       dataDir,
       memory,
       brain,
       startLoops: false,
       managerOptions: {
-        browserSessions,
         persons,
-        webSearchConfig: { strategy: 'fixed', provider: 'tavily', tavilyApiKey: 'test-key' },
+        toolScopes,
         messaging: {
           mainInbox: new InboxWatcher(),
           external: { send: async () => 'sent', supportsMessageExtra: () => false },
@@ -558,7 +568,13 @@ describe('sprite runtime host', () => {
       memory,
       brain,
       startLoops: false,
-      managerOptions: { browserSessions },
+      managerOptions: {
+        toolScopes: (() => {
+          const toolScopes = new ToolScopeRegistry()
+          toolScopes.registerFactory(createBrowserScopeFactory(browserSessions).factory)
+          return toolScopes
+        })(),
+      },
     })
     const first = manager.create({ name: 'First Browser' })
     const second = manager.create({ name: 'Second Browser' })
@@ -702,5 +718,46 @@ describe('sprite runtime host', () => {
     expect(
       typeof missingSpriteScope === 'string' ? missingSpriteScope : missingSpriteScope.content,
     ).toContain('sprite:<id>')
+  })
+
+  it('rolls back the opened sprite tool scope if sprite assembly fails mid-load', async () => {
+    const dataDir = tempDir()
+    const memory = await createMemory(dataDir)
+    const brain = createBrain([])
+    const toolScopes = new ToolScopeRegistry()
+    const disposedScopes: string[] = []
+    toolScopes.registerFactory((scope) => ({
+      tools: [],
+      dispose: () => {
+        disposedScopes.push(`${scope.kind}:${scope.scopeId}`)
+      },
+    }))
+
+    let failOnce = true
+    const manager = createManager({
+      dataDir,
+      memory,
+      brain,
+      startLoops: false,
+      managerOptions: {
+        toolScopes,
+        toolFactory: () => {
+          if (failOnce) {
+            failOnce = false
+            throw new Error('injected toolFactory failure')
+          }
+          return []
+        },
+      },
+    })
+
+    expect(() => manager.create({ name: 'Flaky Sprite' })).toThrow(/injected toolFactory failure/)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(disposedScopes).toHaveLength(1)
+
+    // Because the failed load released its tool scope, loading the persisted sprite succeeds cleanly.
+    const restored = manager.loadAll()
+    expect(restored).toHaveLength(1)
+    expect(restored[0]?.name).toBe('Flaky Sprite')
   })
 })

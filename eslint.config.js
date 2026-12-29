@@ -84,6 +84,14 @@ export default tseslint.config(
     },
   },
   {
+    // The isomorphic plugin-host core falls back to a console adapter because
+    // @coworker/logging is Node-only; entry points inject real loggers.
+    files: ['packages/plugin-host/src/coreHost.ts'],
+    rules: {
+      'no-console': 'off',
+    },
+  },
+  {
     // Tests and scripts may reference the built CLI and repository layout.
     files: [
       '**/test/**/*.ts',

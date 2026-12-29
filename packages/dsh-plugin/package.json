@@ -49,6 +49,8 @@
   "devDependencies": {
     "@coworker/core": "workspace:*",
     "@coworker/im-runtime": "workspace:*",
+    "@coworker/plugin-im": "workspace:*",
+    "@coworker/plugin-net-relay": "workspace:*",
     "@coworker/ui": "workspace:*",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

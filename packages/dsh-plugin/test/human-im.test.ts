@@ -27,9 +27,8 @@ import {
   MailboxStore,
   ShortTermMemory,
 } from '../../core/src/index.js'
-import { ImAttentionBridge } from '../../core/src/im/attentionBridge.js'
-import { createImRuntime, type ImRuntime } from '../../core/src/im/runtime.js'
-import { ImToolService } from '../../core/src/im/tools.js'
+import { ImAttentionBridge, ImToolService } from '@coworker/plugin-im'
+import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
 import { HumanImRuntime, type HumanCredentials } from '../src/host/im/runtime.js'
 import { MAX_FRAME_BYTES } from '../src/host/im/transport.js'
 

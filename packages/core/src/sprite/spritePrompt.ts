@@ -116,7 +116,7 @@ export interface SpriteSystemPromptBuilderOptions {
   skills?: MarkdownAssetLoader | null
   palaces?: MarkdownAssetLoader | null
   /** The channels' stable instructions, the same the main line's prompt carries. */
-  channelInstructions?: string[]
+  channelInstructions?: string[] | (() => string[])
   locale?: SupportedLocale
   gitCommit?: string | null
   build?: RunningBuildDescription | null
@@ -134,6 +134,7 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
   private spriteCachedPrompt: string | null = null
   private spriteCachedSections: Record<string, string> | null = null
   private spriteCachedTemplate: string | null = null
+  private spriteCachedChannelInstructionsKey: string | null = null
 
   constructor(options: SpriteSystemPromptBuilderOptions) {
     super({
@@ -168,6 +169,7 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
     this.spriteCachedPrompt = null
     this.spriteCachedSections = null
     this.spriteCachedTemplate = null
+    this.spriteCachedChannelInstructionsKey = null
   }
 
   /** Replaces the manifest source and drops the cached prompt, e.g. after an authorization change. */
@@ -196,9 +198,19 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
   }
 
   override build(): string {
-    if (this.spriteCachedPrompt !== null) return this.spriteCachedPrompt
     const locale = this.spriteOptions.locale ?? currentLocale()
     return withLocale(locale, () => {
+      const channelInstructions =
+        typeof this.spriteOptions.channelInstructions === 'function'
+          ? this.spriteOptions.channelInstructions()
+          : (this.spriteOptions.channelInstructions ?? [])
+      const channelInstructionsKey = channelInstructions.join('\0')
+      if (
+        this.spriteCachedPrompt !== null &&
+        this.spriteCachedChannelInstructionsKey === channelInstructionsKey
+      ) {
+        return this.spriteCachedPrompt
+      }
       const template = this.resolveTemplate()
       // A custom layout that leaves no room for the overlay still keeps it:
       // the main line wrote it for this sprite, so it moves into the identity.
@@ -208,6 +220,7 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
       this.spriteCachedTemplate = template
       this.spriteCachedSections = sections
       this.spriteCachedPrompt = prompt
+      this.spriteCachedChannelInstructionsKey = channelInstructionsKey
       return prompt
     })
   }

@@ -15,10 +15,17 @@ const dependencySections = [
 type Manifest = Partial<Record<(typeof dependencySections)[number], Record<string, string>>>
 
 function manifestFiles(): string[] {
-  const packages = readdirSync(path.join(root, 'packages'), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => `packages/${entry.name}/package.json`)
-    .filter((file) => existsSync(path.join(root, file)))
+  const packages: string[] = []
+  for (const group of ['packages', 'plugins']) {
+    const groupDir = path.join(root, group)
+    if (!existsSync(groupDir)) continue
+    packages.push(
+      ...readdirSync(groupDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => `${group}/${entry.name}/package.json`)
+        .filter((file) => existsSync(path.join(root, file))),
+    )
+  }
   return ['package.json', 'apps/web/package.json', ...packages]
 }
 

@@ -2,7 +2,6 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { Hono, type Context } from 'hono'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { cors } from 'hono/cors'
 import {
   MessagePayloadSchema,
@@ -18,10 +17,6 @@ import {
   type ChannelProgressCoordinator,
   type ChannelRegistry,
   type ChannelTrafficStore,
-  type OpenAIChannel,
-  type TelegramChannelManager,
-  type WeComChannelManager,
-  type WeixinChannelManager,
 } from '@coworker/channels'
 import type {
   AgentRuntime,
@@ -31,7 +26,6 @@ import type {
   AttentionRuleInput,
   CommunicationTokenRegistry,
   MailboxStore,
-  ImRuntime,
 } from '@coworker/core'
 import {
   isAttentionMode,
@@ -48,7 +42,6 @@ import {
   parseInternalAddress,
   readIdentityField,
   readIdentitySnapshot,
-  type RelayClient,
   getPublicUnreadSummaries,
   RuntimeEventCollector,
   type RuntimeConfig,
@@ -56,25 +49,33 @@ import {
   spriteParticipantId,
   type SubconsciousScheduler,
   type TriggerRuntimeConfig,
-  type TunnelManager,
   type WebhookTriggerSource,
-  type WebSearchProviderConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
+import type { ConfigApplyResult } from '@coworker/plugin-sdk'
 import { runMigrationPreflight } from '@coworker/migrate'
+import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
-import { ackImFrames, receiveImFrame, streamImFrames } from './imRoutes.js'
-import { detectTailscaleHttpsCandidates } from './tailscale.js'
+import {
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+  STATUS_FIELDS_EXTENSION_POINT,
+  type StatusVisibility,
+  type WebSearchProviderConfig,
+} from '@coworker/server-contracts'
+import type { ServerPluginDispatchers } from './plugins/serverRuntimeDispatchers.js'
 import type { AdminAuditStore } from './auditLog.js'
+import type { PluginSectionBridge } from './adminConfigSnapshot.js'
 import {
   listAllBackupEntries,
   memoryDbDirOf,
   resolveBackupSearchDirs,
   restoreEmergencyBackup,
 } from './backupHelpers.js'
-import { createOpenAICompatRouter } from './openaiCompat.js'
-import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
+import {
+  buildRuntimeDiagnostics,
+  mergeRuntimeDiagnosticContributions,
+} from './runtimeDiagnostics.js'
 import { mountStaticSpa } from './staticSpa.js'
 import {
   formatSseData,
@@ -95,6 +96,25 @@ const PROFILE_README_MAX_CHARS = 200
 const LOG_HISTORY_LIMIT_RANGE = { fallback: 40, min: 0, max: 200 }
 const LOG_HISTORY_DAYS_RANGE = { fallback: 1, min: 1, max: 30 }
 const LOG_HISTORY_LINES_RANGE = { fallback: 2000, min: 0, max: 20_000 }
+
+/** Keys the `/status` route owns itself; plugin contributions may never shadow them. */
+const RESERVED_STATUS_KEYS = new Set<string>([
+  'status',
+  'node_id',
+  'is_running',
+  'is_sleeping',
+  'provider',
+  'model',
+  'cycle_count',
+  'setup_mode',
+  'error_state',
+  'communication_token_configured',
+  'authenticated',
+  'identity',
+  'providers',
+  'model_config',
+  'usage_stats',
+])
 
 /** Read the model-authored profile readme and decide whether it is due for a refresh. */
 function readProfileReadme(readmePath: string): { readme: string | null; needsUpdate: boolean } {
@@ -150,10 +170,6 @@ export interface ServerAppOptions {
   desktopDispatcher?: DesktopDispatcher
   channels?: ChannelRegistry
   progressCoordinator?: ChannelProgressCoordinator
-  openaiChannel?: OpenAIChannel
-  telegramManager?: TelegramChannelManager
-  wecomManager?: WeComChannelManager
-  weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
@@ -178,15 +194,16 @@ export interface ServerAppOptions {
     subconsciousDir?: string
     logsDir?: string
   }
-  relayClient?: RelayClient
-  tunnelManager?: TunnelManager
-  getTunnelUrl?: () => string
-  getImPublicEndpoint?: () => string | null
-  setImPublicEndpoint?: (endpoint: string | null) => void
-  detectEndpointCandidates?: typeof detectTailscaleHttpsCandidates
   bootstrapReconnectProof?: string
-  im?: ImRuntime
-  onWebSearchChange?: (next: WebSearchProviderConfig) => void
+  pluginHost?: CoworkerPluginHost
+  pluginDispatchers?: ServerPluginDispatchers
+  onWebSearchChange?: (
+    next: WebSearchProviderConfig,
+  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
+  /** Plugin id owning the web-search config; enables result reporting. */
+  webSearchPluginId?: string
+  /** Legacy section -> plugin config bridges applied on hot patches. */
+  pluginSectionBridges?: readonly PluginSectionBridge[]
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
 
@@ -238,11 +255,16 @@ async function readWebhookBody(
   }
 }
 
-function setupRequestAllowed(method: string, pathname: string): boolean {
+function setupRequestAllowed(
+  method: string,
+  pathname: string,
+  allowLegacyImRoutes = true,
+): boolean {
   if (
-    (method === 'POST' && pathname === '/a2a') ||
-    (method === 'GET' && pathname === '/a2a/stream') ||
-    (method === 'POST' && pathname === '/a2a/ack')
+    allowLegacyImRoutes &&
+    ((method === 'POST' && pathname === '/a2a') ||
+      (method === 'GET' && pathname === '/a2a/stream') ||
+      (method === 'POST' && pathname === '/a2a/ack'))
   ) {
     return true
   }
@@ -314,11 +336,19 @@ export function createApp(options: ServerAppOptions): Hono {
   // Until the first model connection is configured, every route outside the setup
   // allow-list redirects to the console (Python `set_setup_required` is unconditional).
   app.use('*', async (c, next) => {
-    if (!runtime.state.setup_mode || setupRequestAllowed(c.req.method, c.req.path)) {
+    if (
+      !runtime.state.setup_mode ||
+      setupRequestAllowed(c.req.method, c.req.path, !options.pluginHost) ||
+      Boolean(options.pluginDispatchers?.publicHttp.isAllowedBeforeSetup(c.req.method, c.req.path))
+    ) {
       await next()
       return
     }
-    if (c.req.path.startsWith('/v1')) {
+    const isV1Path = c.req.path === '/v1' || c.req.path.startsWith('/v1/')
+    const openaiCompatDisabled =
+      Boolean(options.pluginHost?.has('builtin:channel-openai-compat')) &&
+      options.pluginHost?.getStatus('builtin:channel-openai-compat')?.state !== 'active'
+    if (isV1Path && !openaiCompatDisabled) {
       if (c.req.method === 'OPTIONS') {
         await next()
         return
@@ -417,18 +447,64 @@ export function createApp(options: ServerAppOptions): Hono {
   app.get('/status', (c) => {
     const s = runtime.state
     const lifecycle = s.is_sleeping ? 'sleeping' : s.is_running ? 'running' : 'idle'
+    // Extension-point-driven status fields. Every builtin-trusted contributor
+    // may publish fields per visibility branch; core-owned keys are reserved
+    // and claims on them are ignored, so a plugin can never override the
+    // lifecycle/safety fields below. Duplicate keys resolve first-wins.
+    const statusFieldEntries = options.pluginHost
+      ? options.pluginHost.extensionPoints.listEntries(STATUS_FIELDS_EXTENSION_POINT)
+      : []
+    const isBuiltinContributor = (pluginId: string): boolean =>
+      options.pluginHost?.getStatus(pluginId)?.trustTier === 'builtin'
+    const resolveImNodeId = (visibility: StatusVisibility): unknown => {
+      // `node_id` retains its public semantics exclusively for the IM owner
+      // (`builtin:im`) and is omitted when IM is disabled; other plugins cannot
+      // claim or shadow `node_id` because it is in `RESERVED_STATUS_KEYS`.
+      for (const entry of statusFieldEntries) {
+        if (entry.pluginId !== 'builtin:im') continue
+        const contribution = entry.contribution
+        if (contribution.key !== 'node_id' || !contribution.visibility.includes(visibility)) {
+          continue
+        }
+        if (!isBuiltinContributor(entry.pluginId)) continue
+        try {
+          return contribution.resolve()
+        } catch {
+          return undefined
+        }
+      }
+      return undefined
+    }
+    const extensionStatusFields = (visibility: StatusVisibility): Record<string, unknown> => {
+      const out: Record<string, unknown> = {}
+      for (const entry of statusFieldEntries) {
+        const contribution = entry.contribution
+        if (!contribution.visibility.includes(visibility)) continue
+        if (!isBuiltinContributor(entry.pluginId)) continue
+        if (RESERVED_STATUS_KEYS.has(contribution.key)) continue
+        if (contribution.key in out) continue
+        try {
+          out[contribution.key] = contribution.resolve()
+        } catch {
+          // A failing contribution stays absent rather than failing /status.
+        }
+      }
+      return out
+    }
+    const nodeId = (visibility: StatusVisibility) => resolveImNodeId(visibility)
 
     if (tokens.isExplicit) {
       const authenticated = tokens.matches(c.req.header('authorization'))
       if (!authenticated) {
         return c.json({
           status: lifecycle,
-          node_id: options.im?.publicIdentity.node_id,
+          node_id: nodeId('public_unauthenticated'),
           is_running: s.is_running,
           is_sleeping: s.is_sleeping,
           setup_mode: s.setup_mode,
           communication_token_configured: true,
           authenticated: false,
+          ...extensionStatusFields('public_unauthenticated'),
         })
       }
       const displayName =
@@ -440,7 +516,7 @@ export function createApp(options: ServerAppOptions): Hono {
         provider: s.current_provider,
         model: s.current_model,
         cycle_count: s.cycle_count,
-        node_id: options.im?.publicIdentity.node_id,
+        node_id: nodeId('public_authenticated'),
         setup_mode: s.setup_mode,
         error_state: s.error_state ?? null,
         communication_token_configured: true,
@@ -449,6 +525,7 @@ export function createApp(options: ServerAppOptions): Hono {
         providers: runtime.brain.listProviders(),
         model_config: modelConfigPayload(),
         ...(usageSnap ? { usage_stats: usageSnap } : {}),
+        ...extensionStatusFields('public_authenticated'),
       })
     }
 
@@ -461,13 +538,14 @@ export function createApp(options: ServerAppOptions): Hono {
       provider: s.current_provider,
       model: s.current_model,
       cycle_count: s.cycle_count,
-      node_id: options.im?.publicIdentity.node_id,
+      node_id: nodeId('no_token'),
       setup_mode: s.setup_mode,
       error_state: s.error_state ?? null,
       ...(displayName ? { identity: { name: displayName } } : {}),
       providers: runtime.brain.listProviders(),
       model_config: modelConfigPayload(),
       ...(usageSnap ? { usage_stats: usageSnap } : {}),
+      ...extensionStatusFields('no_token'),
     })
   })
 
@@ -1289,17 +1367,17 @@ export function createApp(options: ServerAppOptions): Hono {
   })
 
   app.get('/api/debug/tasks', (c) => {
-    return c.json(
-      buildRuntimeDiagnostics({
-        runtime,
-        channels: options.channels,
-        progressCoordinator: options.progressCoordinator ?? options.channels?.progress ?? undefined,
-        bubbles: options.bubbles,
-        relayClient: options.relayClient,
-        tunnelManager: options.tunnelManager,
-        currentRequestName: 'api-debug-tasks',
-      }),
+    const result = buildRuntimeDiagnostics({
+      runtime,
+      channels: options.channels,
+      progressCoordinator: options.progressCoordinator ?? options.channels?.progress ?? undefined,
+      bubbles: options.bubbles,
+      currentRequestName: 'api-debug-tasks',
+    })
+    const entries = options.pluginHost?.extensionPoints.listEntries(
+      RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
     )
+    return c.json(mergeRuntimeDiagnosticContributions(result, entries ?? []))
   })
 
   function tokensMatchConstantTime(supplied: string, expected: string): boolean {
@@ -1515,640 +1593,6 @@ export function createApp(options: ServerAppOptions): Hono {
     }
   })
 
-  const adminImAuth = (c: Context): Response | null => {
-    const adminToken = options.adminToken ?? config.admin.token
-    if (!adminToken.trim()) return c.json({ detail: tr('api.auth.admin_token_unconfigured') }, 503)
-    const authorization = c.req.header('authorization')
-    if (!authorization?.startsWith('Bearer '))
-      return c.json({ detail: tr('api.auth.admin_token_missing') }, 401)
-    if (!tokensMatchConstantTime(authorization.slice('Bearer '.length), adminToken)) {
-      return c.json({ detail: tr('api.auth.admin_token_invalid') }, 403)
-    }
-    return null
-  }
-  const imUnavailable = (c: Context) =>
-    c.json({ error: { code: 'im_unavailable', message: tr('api.im.unavailable') } }, 503)
-  const imError = (c: Context, error: unknown) => {
-    const status =
-      typeof error === 'object' && error !== null && 'status' in error
-        ? Number((error as { status: unknown }).status)
-        : 400
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code: unknown }).code)
-        : 'invalid_request'
-    const codeStatus: Record<string, number> = {
-      not_room_member: 403,
-      unknown_target_actor: 404,
-      room_not_found: 404,
-      invite_not_found: 404,
-      invalid_quota: 422,
-      room_upload_limit_exceeded: 422,
-      im_pair_invite_invalid: 400,
-      im_pair_invite_limit: 429,
-      im_pair_invite_expired: 410,
-      im_pair_invite_rejected: 401,
-      im_pair_request_not_found: 404,
-      im_pair_request_expired: 410,
-      im_peer_disabled: 409,
-      im_pair_queue_full: 429,
-    }
-    const codeMessageKey: Record<string, string> = {
-      im_pair_invite_invalid: 'api.im.pair_invite_invalid',
-      im_pair_invite_limit: 'api.im.pair_invite_limit',
-      im_pair_invite_expired: 'api.im.pair_invite_expired',
-      im_pair_invite_rejected: 'api.im.pair_invite_rejected',
-      im_pair_request_not_found: 'api.im.pair_request_not_found',
-      im_pair_request_expired: 'api.im.pair_request_expired',
-      im_peer_disabled: 'api.im.pair_peer_disabled',
-      im_pair_queue_full: 'api.im.pair_queue_full',
-    }
-    const lowerCode = code.toLowerCase()
-    const mappedStatus = codeStatus[lowerCode] ?? status
-    const responseStatus = mappedStatus >= 400 && mappedStatus <= 599 ? mappedStatus : 400
-    const specificKey = codeMessageKey[lowerCode]
-    const message = specificKey
-      ? tr(specificKey)
-      : responseStatus === 403
-        ? tr('api.im.forbidden')
-        : responseStatus >= 500
-          ? tr('api.im.internal_error')
-          : tr('api.im.invalid_request')
-    return c.json({ error: { code, message } }, responseStatus as ContentfulStatusCode)
-  }
-  const imBody = async (c: Context) => jsonObjectBody(c)
-
-  const validImEndpoint = (value: string): boolean => {
-    try {
-      const url = new URL(value)
-      if (url.username || url.password || url.hash) return false
-      return (
-        url.protocol === 'https:' ||
-        (url.protocol === 'http:' &&
-          ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname.toLowerCase()))
-      )
-    } catch {
-      return false
-    }
-  }
-  const validImSettingsPatch = (body: Record<string, unknown>): boolean => {
-    const boolKeys = ['allow_auto_join_rooms', 'allow_relay', 'relay_locked']
-    if (boolKeys.some((key) => body[key] !== undefined && typeof body[key] !== 'boolean'))
-      return false
-    if (
-      body['max_auto_hops'] !== undefined &&
-      (!Number.isInteger(body['max_auto_hops']) ||
-        Number(body['max_auto_hops']) < 0 ||
-        Number(body['max_auto_hops']) > 1000)
-    )
-      return false
-    if (
-      body['wait_timeout_ms'] !== undefined &&
-      (typeof body['wait_timeout_ms'] !== 'number' ||
-        !Number.isFinite(body['wait_timeout_ms']) ||
-        Number(body['wait_timeout_ms']) < 0 ||
-        Number(body['wait_timeout_ms']) > 60_000)
-    )
-      return false
-    const sprites = body['exposed_sprites']
-    if (
-      sprites !== undefined &&
-      sprites !== 'all' &&
-      sprites !== 'none' &&
-      (!Array.isArray(sprites) || sprites.some((item) => typeof item !== 'string' || !item.trim()))
-    )
-      return false
-    const capabilities = body['capabilities']
-    if (capabilities !== undefined) {
-      if (!capabilities || typeof capabilities !== 'object' || Array.isArray(capabilities))
-        return false
-      const record = capabilities as Record<string, unknown>
-      if (Object.keys(record).some((key) => !['participant', 'relay', 'host'].includes(key)))
-        return false
-      if (Object.values(record).some((value) => typeof value !== 'boolean')) return false
-    }
-    return true
-  }
-
-  app.get('/api/admin/im/node', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    return c.json({
-      identity: options.im.publicIdentity,
-      name: options.im.name,
-      settings: options.im.settings(),
-      card: await options.im.card(),
-    })
-  })
-  app.get('/api/admin/im/pairing', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    try {
-      return c.json({ pairing_code: await options.im.pairingCode(), card: await options.im.card() })
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  const imDiagnoseContext = () => {
-    const relaySnap = options.relayClient?.snapshot(false)
-    const relayConnected = relaySnap?.['status'] === 'connected'
-    const relayUrl =
-      typeof relaySnap?.['public_base_url'] === 'string' && relaySnap['public_base_url']
-        ? relaySnap['public_base_url']
-        : null
-    const tunnelUrl = options.getTunnelUrl?.() || options.tunnelManager?.url || null
-    return { tunnelUrl, relayConnected, relayUrl }
-  }
-  app.post('/api/admin/im/inspect', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    const body = await imBody(c)
-    if (!body || typeof body['pairing_code'] !== 'string') {
-      return c.json(
-        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-        400,
-      )
-    }
-    return c.json(await options.im.inspectPairingCode(body['pairing_code']))
-  })
-  app.get('/api/admin/im/diagnose', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    return c.json(await options.im.diagnose(imDiagnoseContext()))
-  })
-  const normalizeImA2aEndpoint = (raw: string | null | undefined): string | null => {
-    const trimmed = raw?.trim()
-    if (!trimmed || !trimmed.toLowerCase().startsWith('https://')) return null
-    try {
-      const parsed = new URL(trimmed)
-      if (parsed.username || parsed.password) return null
-      const base = parsed.pathname.replace(/\/+$/u, '')
-      parsed.pathname = base.endsWith('/a2a') ? base : `${base}/a2a`
-      return parsed.href
-    } catch {
-      return null
-    }
-  }
-  const inferTunnelMode = (tunnelUrl: string | null): 'named' | 'quick' | null => {
-    if (!tunnelUrl) return null
-    const snapMode = options.tunnelManager?.snapshot()?.['mode']
-    if (snapMode === 'quick' || snapMode === 'named') return snapMode
-    try {
-      return new URL(tunnelUrl).hostname.toLowerCase().endsWith('.trycloudflare.com')
-        ? 'quick'
-        : 'named'
-    } catch {
-      return 'named'
-    }
-  }
-  const buildImNetworkView = async () => {
-    const ctx = imDiagnoseContext()
-    const diagnosis = await options.im!.diagnose(ctx)
-    const manualEndpoint = options.getImPublicEndpoint?.() ?? null
-    const autoTunnelEndpoint = normalizeImA2aEndpoint(ctx.tunnelUrl)
-    const effectiveEndpoint = manualEndpoint ?? autoTunnelEndpoint ?? null
-    const endpointSource: 'manual' | 'tunnel' | 'none' = manualEndpoint
-      ? 'manual'
-      : autoTunnelEndpoint
-        ? 'tunnel'
-        : 'none'
-    const detect = options.detectEndpointCandidates ?? detectTailscaleHttpsCandidates
-    const tailscaleCandidates = (await detect()).filter((c) => c.url !== effectiveEndpoint)
-    const candidates = [
-      ...(autoTunnelEndpoint && manualEndpoint && manualEndpoint !== autoTunnelEndpoint
-        ? [
-            {
-              kind: 'tunnel' as const,
-              label: 'Cloudflare Tunnel',
-              url: autoTunnelEndpoint,
-            },
-          ]
-        : []),
-      ...tailscaleCandidates,
-    ]
-    return {
-      public_endpoint: manualEndpoint,
-      effective_endpoint: effectiveEndpoint,
-      endpoint_source: endpointSource,
-      endpoints: diagnosis.node.endpoints,
-      scope: diagnosis.node.scope,
-      reachability: diagnosis.node.reachability,
-      tunnel_url: ctx.tunnelUrl,
-      tunnel_mode: inferTunnelMode(ctx.tunnelUrl),
-      relay_connected: ctx.relayConnected,
-      relay_url: ctx.relayUrl,
-      candidates,
-    }
-  }
-  app.get('/api/admin/im/network', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    return c.json(await buildImNetworkView())
-  })
-  app.patch('/api/admin/im/network', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    const body = await imBody(c)
-    if (!body || !('public_endpoint' in body)) {
-      return c.json(
-        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-        400,
-      )
-    }
-    const raw = body['public_endpoint']
-    let normalized: string | null = null
-    if (raw !== null && raw !== '') {
-      if (typeof raw !== 'string') {
-        return c.json(
-          { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-          400,
-        )
-      }
-      const trimmed = raw.trim()
-      if (!validImEndpoint(trimmed) || !trimmed.toLowerCase().startsWith('https://')) {
-        return c.json(
-          { error: { code: 'invalid_endpoint', message: tr('api.im.invalid_request') } },
-          400,
-        )
-      }
-      const parsed = new URL(trimmed)
-      const base = parsed.pathname.replace(/\/+$/u, '')
-      parsed.pathname = base.endsWith('/a2a') ? base : `${base}/a2a`
-      normalized = parsed.href
-    }
-    options.setImPublicEndpoint?.(normalized)
-    return c.json({
-      ...(await buildImNetworkView()),
-      pairing_code: await options.im.pairingCode(),
-      card: await options.im.card(),
-    })
-  })
-  app.patch('/api/admin/im/settings', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    const body = await imBody(c)
-    if (!body)
-      return c.json(
-        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-        400,
-      )
-    const allowed = new Set([
-      'capabilities',
-      'exposed_sprites',
-      'allow_auto_join_rooms',
-      'allow_relay',
-      'relay_locked',
-      'max_auto_hops',
-      'wait_timeout_ms',
-    ])
-    if (Object.keys(body).some((key) => !allowed.has(key)) || !validImSettingsPatch(body))
-      return c.json(
-        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-        400,
-      )
-    try {
-      return c.json(await options.im.configure(body as Parameters<ImRuntime['configure']>[0]))
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  const redactPeerRelayToken = (peer: unknown): unknown => {
-    if (!peer || typeof peer !== 'object' || Array.isArray(peer)) return peer
-    const record = { ...(peer as Record<string, unknown>) }
-    const hadToken = typeof record['relay_token'] === 'string' && Boolean(record['relay_token'])
-    delete record['relay_token']
-    record['relay_token_configured'] =
-      typeof record['relay_token_configured'] === 'boolean'
-        ? record['relay_token_configured']
-        : hadToken
-    return record
-  }
-  app.get('/api/admin/im/peers', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    return c.json({ peers: (await options.im.peers.list()).map(redactPeerRelayToken) })
-  })
-  app.post('/api/admin/im/peers', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    const body = await imBody(c)
-    if (
-      !body ||
-      typeof body['pairing_code'] !== 'string' ||
-      (body['note'] !== undefined && typeof body['note'] !== 'string')
-    )
-      return c.json(
-        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-        400,
-      )
-    try {
-      const result = await options.im.addPairingCode(body['pairing_code'], {
-        ...(typeof body['note'] === 'string' ? { note: body['note'] } : {}),
-      })
-      return c.json(
-        { peer: redactPeerRelayToken(result.peer), pair_status: result.pair_status },
-        201,
-      )
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  app.post('/api/admin/im/peers/:node_id/resend-pairing', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    try {
-      const result = await options.im.resendPairingRequest(c.req.param('node_id') ?? '')
-      return c.json({ peer: redactPeerRelayToken(result.peer), pair_status: result.pair_status })
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  app.get('/api/admin/im/pair-invites', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    return c.json({ invites: await options.im.listPairInvites() })
-  })
-  app.post('/api/admin/im/pair-invites', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    const body = (await imBody(c)) ?? {}
-    const allowed = new Set(['label', 'ttl_ms', 'max_uses', 'mode'])
-    if (
-      Object.keys(body).some((key) => !allowed.has(key)) ||
-      (body['label'] !== undefined && typeof body['label'] !== 'string') ||
-      (body['ttl_ms'] !== undefined && typeof body['ttl_ms'] !== 'number') ||
-      (body['max_uses'] !== undefined && typeof body['max_uses'] !== 'number') ||
-      (body['mode'] !== undefined && body['mode'] !== 'confirm' && body['mode'] !== 'auto_accept')
-    ) {
-      return c.json(
-        { error: { code: 'invalid_request', message: tr('api.im.pair_invite_invalid') } },
-        400,
-      )
-    }
-    try {
-      const created = await options.im.createPairInvite({
-        ...(typeof body['label'] === 'string' ? { label: body['label'] } : {}),
-        ...(typeof body['ttl_ms'] === 'number' ? { ttl_ms: body['ttl_ms'] } : {}),
-        ...(typeof body['max_uses'] === 'number' ? { max_uses: body['max_uses'] } : {}),
-        ...(body['mode'] === 'confirm' || body['mode'] === 'auto_accept'
-          ? { mode: body['mode'] }
-          : {}),
-      })
-      return c.json(created, 201)
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  app.delete('/api/admin/im/pair-invites/:token_id', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    const revoked = await options.im.revokePairInvite(c.req.param('token_id') ?? '')
-    if (!revoked) {
-      return c.json({ error: { code: 'not_found', message: tr('api.im.invalid_request') } }, 404)
-    }
-    return c.json({ revoked: true })
-  })
-  app.get('/api/admin/im/pair-requests', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    return c.json({ requests: await options.im.listPairRequests() })
-  })
-  app.post('/api/admin/im/pair-requests/:request_id/respond', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    const body = await imBody(c)
-    if (
-      !body ||
-      (body['decision'] !== 'accept' && body['decision'] !== 'decline') ||
-      (body['re_enable'] !== undefined && typeof body['re_enable'] !== 'boolean') ||
-      (body['keep_loopback_endpoint'] !== undefined &&
-        typeof body['keep_loopback_endpoint'] !== 'boolean')
-    ) {
-      return c.json(
-        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-        400,
-      )
-    }
-    const requestId = c.req.param('request_id') ?? ''
-    try {
-      if (body['decision'] === 'decline') {
-        const request = await options.im.declinePairRequest(requestId)
-        return c.json({ request })
-      }
-      const approved = await options.im.approvePairRequest(requestId, {
-        ...(body['re_enable'] === true ? { reEnable: true } : {}),
-        ...(body['keep_loopback_endpoint'] === true ? { keepLoopbackEndpoint: true } : {}),
-      })
-      return c.json({
-        request: approved.request,
-        peer: redactPeerRelayToken(approved.peer),
-      })
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  app.patch('/api/admin/im/peers/:node_id', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    const body = await imBody(c)
-    if (!body)
-      return c.json(
-        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-        400,
-      )
-    const patch: Record<string, unknown> = {}
-    for (const key of ['enabled', 'allow_relay']) {
-      if (body[key] !== undefined) {
-        if (typeof body[key] !== 'boolean')
-          return c.json(
-            { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-            400,
-          )
-        patch[key] = body[key]
-      }
-    }
-    for (const key of ['endpoint', 'via_node_id', 'relay_url']) {
-      if (body[key] !== undefined) {
-        if (typeof body[key] !== 'string' || !(body[key] as string).trim())
-          return c.json(
-            { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-            400,
-          )
-        if (
-          (key === 'endpoint' || key === 'relay_url') &&
-          !validImEndpoint((body[key] as string).trim())
-        )
-          return c.json(
-            { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-            400,
-          )
-        patch[key] = (body[key] as string).trim()
-      }
-    }
-    if (body['relay_token'] !== undefined) {
-      if (
-        body['relay_token'] !== null &&
-        (typeof body['relay_token'] !== 'string' || !body['relay_token'].trim())
-      )
-        return c.json(
-          { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-          400,
-        )
-      patch['relay_token'] =
-        body['relay_token'] === null ? null : (body['relay_token'] as string).trim()
-    }
-    try {
-      const peer = await options.im.peers.update(
-        c.req.param('node_id') ?? '',
-        patch as Parameters<ImRuntime['peers']['update']>[1],
-      )
-      return c.json(redactPeerRelayToken(peer))
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  app.delete('/api/admin/im/peers/:node_id', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    try {
-      // Unbind settles the room graph (memberships, owned rooms, remote views)
-      // before the peer is removed, and reports what it cleaned up.
-      const result = await options.im.removePeer(c.req.param('node_id') ?? '')
-      return c.json({ deleted: true, ...result })
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  app.get('/api/admin/im/rooms', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    const rooms = await options.im.rooms.listHosted()
-    return c.json({
-      rooms: rooms.map((room) => ({
-        ...room,
-        attachment_bytes: options.im!.attachments.usageBytes(room.room_id),
-      })),
-    })
-  })
-  app.get('/api/admin/im/rooms/:room_id/audit', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    const actor = c.req.query('actor')
-    if (!actor)
-      return c.json(
-        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-        400,
-      )
-    try {
-      return c.json(await options.im.rooms.audit(c.req.param('room_id') ?? '', actor))
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  app.patch('/api/admin/im/rooms/:room_id/quota', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    const body = await imBody(c)
-    const bytes = body?.['quota_bytes']
-    if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0)
-      return c.json(
-        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
-        400,
-      )
-    try {
-      return c.json(await options.im.rooms.setQuota(c.req.param('room_id') ?? '', bytes))
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  app.post('/api/admin/im/rooms/:room_id/retire', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    try {
-      return c.json({ eviction_at: await options.im.rooms.retire(c.req.param('room_id') ?? '') })
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  app.post('/api/admin/im/rooms/:room_id/purge', (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    return c.json({
-      removed_chunks: options.im.attachments.purgeExpired(c.req.param('room_id') ?? ''),
-    })
-  })
-  app.get('/api/admin/im/relay', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    return c.json({
-      health: await options.im.health(),
-      attachment_bytes: options.im.attachments.usageBytes(),
-    })
-  })
-  app.post('/api/admin/im/relay/flush', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    try {
-      await options.im.flush()
-      return c.json({ flushed: true })
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  app.post('/api/admin/im/relay/drop-expired-chat', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    try {
-      await options.im.dropExpiredChat()
-      return c.json({ dropped: true })
-    } catch (error) {
-      return imError(c, error)
-    }
-  })
-  app.get('/api/admin/im/attention/:actor', (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    const actor = c.req.param('actor') ?? ''
-    if (!isValidAttentionOwner(actor) || !attentionOwnerExists(actor))
-      return c.json({ error: { code: 'not_found', message: tr('api.im.invalid_request') } }, 404)
-    if (!options.im || !options.attentionControl) return imUnavailable(c)
-    return c.json({
-      policy: options.attentionControl.inspectOwner(actor),
-      rooms: options.im.rooms.list(actor),
-    })
-  })
-  app.get('/api/admin/im/attention/:actor/invites', async (c) => {
-    const denied = adminImAuth(c)
-    if (denied) return denied
-    if (!options.im) return imUnavailable(c)
-    return c.json({ invites: await options.im.rooms.listInvites(c.req.param('actor') ?? '') })
-  })
-
   app.post('/api/admin/attention/:owner_id/rollback', async (c) => {
     const auth = requireAdminAuth(c.req.header('authorization'))
     if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
@@ -2289,18 +1733,6 @@ export function createApp(options: ServerAppOptions): Hono {
   app.post('/api/triggers/webhook/:token', handleWebhook)
   app.post('/api/triggers/webhook', handleWebhook)
 
-  app.post('/a2a', (c) => receiveImFrame(c, options.im))
-  app.get('/a2a/stream', (c) => streamImFrames(c, options.im))
-  app.post('/a2a/ack', (c) => ackImFrames(c, options.im))
-
-  app.route(
-    '/v1',
-    createOpenAICompatRouter({
-      runtime,
-      tokens,
-      openaiChannel: options.openaiChannel,
-    }),
-  )
   app.route(
     '/api/admin',
     createAdminRouter({
@@ -2311,10 +1743,6 @@ export function createApp(options: ServerAppOptions): Hono {
       streamHub,
       channels: options.channels,
       progressCoordinator: options.progressCoordinator,
-      openaiChannel: options.openaiChannel,
-      telegramManager: options.telegramManager,
-      wecomManager: options.wecomManager,
-      weixinManager: options.weixinManager,
       alarms: options.alarms,
       bubbles: options.bubbles,
       subconscious: options.subconscious,
@@ -2326,14 +1754,39 @@ export function createApp(options: ServerAppOptions): Hono {
       workspaceRoot: options.workspaceRoot,
       adminToken: options.adminToken,
       resolvedDirs: options.resolvedDirs,
-      relayClient: options.relayClient,
-      tunnelManager: options.tunnelManager,
-      getTunnelUrl: options.getTunnelUrl,
+      pluginHost: options.pluginHost,
+      pluginDispatchers: options.pluginDispatchers,
       onWebSearchChange: options.onWebSearchChange,
+      webSearchPluginId: options.webSearchPluginId,
+      pluginSectionBridges: options.pluginSectionBridges,
       onBubbleThinkingChange: options.onBubbleThinkingChange,
     }),
   )
   mountStaticSpa(app, options.webDistDir)
+  if (options.pluginDispatchers) {
+    const publicHttp = options.pluginDispatchers.publicHttp
+    app.all('*', async (c, next) => {
+      if (publicHttp.size === 0) {
+        await next()
+        return
+      }
+      const bindings = c.env as
+        | {
+            incoming?: { socket?: { remoteAddress?: string } }
+            server?: { incoming?: { socket?: { remoteAddress?: string } } }
+          }
+        | undefined
+      const remoteAddress =
+        bindings?.incoming?.socket?.remoteAddress ??
+        bindings?.server?.incoming?.socket?.remoteAddress
+      const response = await publicHttp.dispatch(c.req.raw, {
+        pathname: c.req.path,
+        ...(remoteAddress ? { remoteAddress } : {}),
+      })
+      if (response) return response
+      await next()
+    })
+  }
 
   return app
 }

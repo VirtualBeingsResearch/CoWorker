@@ -26,6 +26,7 @@ export interface UploadBatchStart {
 export class UploadTracker {
   private readonly tasks = new Set<Promise<void>>()
   private controller = new AbortController()
+  private cancelPromise: Promise<void> | null = null
 
   get signal(): AbortSignal {
     return this.controller.signal
@@ -60,14 +61,24 @@ export class UploadTracker {
     }
   }
 
-  async cancel(): Promise<void> {
-    this.controller.abort(new Error('channel upload tracker cancelled'))
-    const pending = [...this.tasks]
-    this.tasks.clear()
-    if (pending.length > 0) {
-      await Promise.allSettled(pending)
-    }
-    this.controller = new AbortController()
+  cancel(): Promise<void> {
+    if (this.cancelPromise) return this.cancelPromise
+    const run = (async () => {
+      this.controller.abort(new Error('channel upload tracker cancelled'))
+      const pending = [...this.tasks]
+      this.tasks.clear()
+      if (pending.length > 0) {
+        await Promise.allSettled(pending)
+      }
+      this.controller = new AbortController()
+    })()
+    this.cancelPromise = run.finally(() => {
+      if (this.cancelPromise === run || this.cancelPromise === wrapped) {
+        this.cancelPromise = null
+      }
+    })
+    const wrapped = this.cancelPromise
+    return wrapped
   }
 }
 

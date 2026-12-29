@@ -64,6 +64,11 @@ export interface ChannelStatusSnapshot {
   details?: Record<string, unknown>
 }
 
+export interface ChannelManagementProvider {
+  managementSnapshot(): unknown
+  executeManagementCommand(command: string, body: Record<string, unknown>): Promise<unknown>
+}
+
 export type InboundHandler = (message: InboundChannelMessage) => Promise<void> | void
 
 /**

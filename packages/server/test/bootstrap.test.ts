@@ -207,7 +207,6 @@ describe('bootstrap startup intent', () => {
           tokens: booted.tokens,
           streamHub: booted.streamHub,
           channels: booted.channels,
-          openaiChannel: booted.openaiChannel,
           bootstrapReconnectProof: booted.startupIntent?.reconnectProof ?? '',
           adminToken: 'adm-bootstrap',
         })

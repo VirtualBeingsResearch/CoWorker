@@ -22,4 +22,6 @@ export type SettingsPanelProps = {
 export type SettingsPanelRegistration = {
   label: string
   component: ComponentType<SettingsPanelProps>
+  /** Optional owning server plugin ID; hidden when that plugin is inactive. */
+  pluginId?: string
 }

@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import { CommandPalette } from '@coworker/ui/patterns'
 import { Button, SearchField } from '@coworker/ui/primitives'
 import {
@@ -24,14 +32,17 @@ import {
   contentLayout,
   pageCrumbs,
   sectionHref,
+  sectionPluginIds,
   SETTINGS_GROUPS,
   SETTINGS_ITEMS,
   settingsItemHref,
   SECTION_LABEL_KEY,
   type Section,
 } from './adminNavigation'
+import { settingsPanelRegistration } from './settings/registry'
 import { searchSettingsFields, SETTINGS_FIELD_INDEX } from './settings/settingsSearchIndex'
 import type { HubChrome } from './pageChrome'
+import { usePluginRuntime } from './pluginRuntime'
 
 export type LifeState = 'live' | 'resting' | 'paused' | 'degraded' | 'quiet'
 
@@ -141,18 +152,47 @@ export function AdminShell({
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
   }, [])
+  const { isPluginActive } = usePluginRuntime()
+  const isNavActive = useCallback(
+    (pluginId?: string, pluginIds?: readonly string[]): boolean => {
+      if (pluginIds && pluginIds.length > 0) {
+        return pluginIds.some((id) => isPluginActive(id))
+      }
+      return isPluginActive(pluginId)
+    },
+    [isPluginActive],
+  )
+  const visiblePrimary = useMemo(
+    () => PRIMARY.filter(([id]) => isNavActive(undefined, sectionPluginIds(id))),
+    [isNavActive],
+  )
+  const visibleSecondary = useMemo(
+    () => SECONDARY.filter((id) => isNavActive(undefined, sectionPluginIds(id))),
+    [isNavActive],
+  )
+  const visibleSettingsItems = useMemo(
+    () => SETTINGS_ITEMS.filter((item) => isNavActive(item.pluginId, item.pluginIds)),
+    [isNavActive],
+  )
   const params = new URL(href).searchParams
   const settingsMode = contentLayout(section, params) === 'settings'
   const normalizedQuery = settingsQuery.trim().toLocaleLowerCase()
-  const settingsGroups = SETTINGS_GROUPS.map((group) => ({
-    labelKey: group.labelKey,
-    items: tr(group.labelKey).toLocaleLowerCase().includes(normalizedQuery)
-      ? group.items
-      : group.items.filter((item) =>
-          tr(item.labelKey).toLocaleLowerCase().includes(normalizedQuery),
-        ),
-  })).filter((group) => group.items.length > 0)
-  const matchedFields = normalizedQuery ? searchSettingsFields(normalizedQuery, t, 8) : []
+  const settingsGroups = SETTINGS_GROUPS.map((group) => {
+    const activeItems = group.items.filter((item) => isNavActive(item.pluginId, item.pluginIds))
+    return {
+      labelKey: group.labelKey,
+      items: tr(group.labelKey).toLocaleLowerCase().includes(normalizedQuery)
+        ? activeItems
+        : activeItems.filter((item) =>
+            tr(item.labelKey).toLocaleLowerCase().includes(normalizedQuery),
+          ),
+    }
+  }).filter((group) => group.items.length > 0)
+  const matchedFields = normalizedQuery
+    ? searchSettingsFields(normalizedQuery, t, 8).filter((entry) =>
+        isPluginActive(settingsPanelRegistration(entry.group)?.pluginId),
+      )
+    : []
   const activeItem = activeSettingsItem(section, params)
   const lifeLabel =
     lifeState === 'resting'
@@ -188,8 +228,9 @@ export function AdminShell({
   const layout = contentLayout(section, params)
   const paletteCommands = paletteOpen
     ? [
-        ...PRIMARY.map(([id]) => id as Section)
-          .concat(SECONDARY)
+        ...visiblePrimary
+          .map(([id]) => id as Section)
+          .concat(visibleSecondary)
           .map((id) => ({
             id,
             label: tr(SECTION_LABEL_KEY[id] || 'web.hub.title'),
@@ -198,7 +239,7 @@ export function AdminShell({
               onNavigate(id)
             },
           })),
-        ...SETTINGS_ITEMS.map((item) => ({
+        ...visibleSettingsItems.map((item) => ({
           id: `setting-${item.id}`,
           label: tr(item.labelKey),
           hint: tr(item.groupLabelKey),
@@ -209,6 +250,7 @@ export function AdminShell({
         })),
         ...SETTINGS_FIELD_INDEX.filter(
           (entry) =>
+            isPluginActive(settingsPanelRegistration(entry.group)?.pluginId) &&
             t(entry.label).toLocaleLowerCase() !== tr(entry.groupLabelKey).toLocaleLowerCase(),
         ).map((entry) => ({
           id: entry.id,
@@ -307,7 +349,7 @@ export function AdminShell({
               </button>
             </div>
             <nav className="workspace-nav" aria-label={tr('web.hub.title')}>
-              {PRIMARY.map(([id, key, Icon]) => (
+              {visiblePrimary.map(([id, key, Icon]) => (
                 <a
                   className={`workspace-section-link${section === id ? ' active' : ''}`}
                   href={sectionHref(id)}
@@ -322,22 +364,22 @@ export function AdminShell({
                   ) : null}
                 </a>
               ))}
-              <details className="identity-nav-group" ref={identityGroupRef}>
-                <summary>
-                  <Fingerprint size={16} />
-                  <span>{tr('web.hub.identity_group')}</span>
-                  <ChevronRight className="identity-chevron" size={14} />
-                </summary>
-                <div
-                  onClick={() => {
-                    if (identityGroupRef.current) identityGroupRef.current.open = false
-                  }}
-                >
-                  {secondaryLink('identity')}
-                  {secondaryLink('content')}
-                  {secondaryLink('people')}
-                </div>
-              </details>
+              {visibleSecondary.length > 0 && (
+                <details className="identity-nav-group" ref={identityGroupRef}>
+                  <summary>
+                    <Fingerprint size={16} />
+                    <span>{tr('web.hub.identity_group')}</span>
+                    <ChevronRight className="identity-chevron" size={14} />
+                  </summary>
+                  <div
+                    onClick={() => {
+                      if (identityGroupRef.current) identityGroupRef.current.open = false
+                    }}
+                  >
+                    {visibleSecondary.map((id) => secondaryLink(id))}
+                  </div>
+                </details>
+              )}
             </nav>
             <div className="sidebar-foot">
               <a

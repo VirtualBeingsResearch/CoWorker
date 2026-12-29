@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  isSettingsSection,
   modelPricingHref,
+  pageCrumbs,
   sectionFromLocation,
   sectionHref,
   workspaceForSection,
@@ -38,5 +40,16 @@ test('links directly to model pricing without carrying a settings source filter'
   assert.equal(
     modelPricingHref(`${admin}?section=usage&source=old`),
     '/admin?section=settings&group=llm#model-pricing',
+  )
+})
+
+test('routes plugins under the advanced workspace and Settings navigation layout', () => {
+  const params = new URLSearchParams('section=plugins')
+  assert.equal(sectionFromLocation(`${admin}?section=plugins`), 'plugins')
+  assert.equal(workspaceForSection('plugins').id, 'advanced')
+  assert.equal(isSettingsSection('plugins', params), true)
+  assert.deepEqual(
+    pageCrumbs('plugins', params).map((c) => c.labelKey),
+    ['web.hub.settings_root', 'web.hub.plugin_extensions', 'web.hub.plugins'],
   )
 })

@@ -1,9 +1,59 @@
 import { describe, expect, it, vi } from 'vitest'
-import { relayRouteAllowed } from '@coworker/core'
-import { mountApp, createHarness } from './helpers/runtimeHarness.js'
-import type { ServerAppOptions } from '../src/app.js'
+import { relayRouteAllowed } from '@coworker/plugin-net-relay'
+import type { ImRuntime } from '@coworker/im-runtime'
+import {
+  ackImFramesRequest,
+  receiveImFrameRequest,
+  registerImAdminRoutes,
+  streamImFramesRequest,
+  type ImAdminRoutesDeps,
+} from '@coworker/plugin-im'
+import { ServerPluginDispatchers } from '../src/plugins/index.js'
+import { mountApp, createHarness, type Harness } from './helpers/runtimeHarness.js'
 
 const ADMIN = { authorization: 'Bearer adm-tok' }
+
+/**
+ * Test assembly: mounts the IM protocol and admin routes exactly the way
+ * `builtin:im` does in production, against a stub runtime. (Pluginization
+ * rule: test doubles go through the assembly layer; `createApp` itself has no
+ * IM fallback.)
+ */
+function mountImApi(
+  harness: Harness,
+  im: ImRuntime,
+  deps: Partial<ImAdminRoutesDeps> = {},
+): ReturnType<typeof mountApp> {
+  const dispatchers = new ServerPluginDispatchers()
+  dispatchers.publicHttp.register('builtin:im', {
+    method: 'POST',
+    path: '/a2a',
+    allowBeforeSetup: true,
+    handler: ({ request, remoteAddress }) =>
+      receiveImFrameRequest(request, im, remoteAddress ? { remoteAddress } : undefined),
+  })
+  dispatchers.publicHttp.register('builtin:im', {
+    method: 'GET',
+    path: '/a2a/stream',
+    allowBeforeSetup: true,
+    handler: ({ request }) => streamImFramesRequest(request, im),
+  })
+  dispatchers.publicHttp.register('builtin:im', {
+    method: 'POST',
+    path: '/a2a/ack',
+    allowBeforeSetup: true,
+    handler: ({ request }) => ackImFramesRequest(request, im),
+  })
+  registerImAdminRoutes(
+    { registerRoute: (route) => dispatchers.adminHttp.register('builtin:im', route) },
+    {
+      getIm: () => im,
+      resolveEndpointCandidates: async () => [],
+      ...deps,
+    },
+  )
+  return mountApp(harness, { pluginDispatchers: dispatchers })
+}
 
 describe('authenticated IM server API', () => {
   it('passes raw bytes and peer-bound headers to durable ingress', async () => {
@@ -13,8 +63,8 @@ describe('authenticated IM server API', () => {
       expect(headers.get('x-im-node-id')).toBe('peer-node')
       return { status: 'delivered' as const }
     })
-    const im = { receive } as unknown as NonNullable<ServerAppOptions['im']>
-    const app = mountApp(harness, { im })
+    const im = { receive } as unknown as ImRuntime
+    const app = mountImApi(harness, im)
     try {
       const response = await app.request('/a2a', {
         method: 'POST',
@@ -37,8 +87,8 @@ describe('authenticated IM server API', () => {
   it('enforces the IM body cap before calling runtime', async () => {
     const harness = await createHarness({ adminToken: 'adm-tok' })
     const receive = vi.fn()
-    const im = { receive } as unknown as NonNullable<ServerAppOptions['im']>
-    const app = mountApp(harness, { im })
+    const im = { receive } as unknown as ImRuntime
+    const app = mountImApi(harness, im)
     try {
       const response = await app.request('/a2a', {
         method: 'POST',
@@ -60,8 +110,8 @@ describe('authenticated IM server API', () => {
           code: 'IM_SIGNATURE_INVALID',
         })
       }),
-    } as unknown as NonNullable<ServerAppOptions['im']>
-    const app = mountApp(harness, { im })
+    } as unknown as ImRuntime
+    const app = mountImApi(harness, im)
     try {
       const response = await app.request('/a2a', {
         method: 'POST',
@@ -91,8 +141,8 @@ describe('authenticated IM server API', () => {
           code: 'peer_forbidden',
         })
       }),
-    } as unknown as NonNullable<ServerAppOptions['im']>
-    const app = mountApp(harness, { im })
+    } as unknown as ImRuntime
+    const app = mountImApi(harness, im)
     try {
       const response = await app.request('/a2a', {
         method: 'POST',
@@ -120,8 +170,8 @@ describe('authenticated IM server API', () => {
       deletedHostedOwnerRooms: 0,
       leftRemoteRooms: 2,
     }))
-    const im = { removePeer } as unknown as NonNullable<ServerAppOptions['im']>
-    const app = mountApp(harness, { im })
+    const im = { removePeer } as unknown as ImRuntime
+    const app = mountImApi(harness, im)
     try {
       const removed = await app.request('/api/admin/im/peers/im_peer0000001', {
         method: 'DELETE',
@@ -149,8 +199,8 @@ describe('authenticated IM server API', () => {
       relay_token_configured: patch['relay_token'] !== null,
       ...(typeof patch['relay_token'] === 'string' ? { relay_token: patch['relay_token'] } : {}),
     }))
-    const im = { peers: { update } } as unknown as NonNullable<ServerAppOptions['im']>
-    const app = mountApp(harness, { im })
+    const im = { peers: { update } } as unknown as ImRuntime
+    const app = mountImApi(harness, im)
     try {
       const configured = await app.request('/api/admin/im/peers/peer-node', {
         method: 'PATCH',
@@ -189,8 +239,8 @@ describe('authenticated IM server API', () => {
       settings: () => ({ allow_relay: false }),
       card: async () => ({ name: 'Local' }),
       peers: { list: () => [{ node_id: 'peer-node', relay_token: 'secret-outbound-token' }] },
-    } as unknown as NonNullable<ServerAppOptions['im']>
-    const app = mountApp(harness, { im })
+    } as unknown as ImRuntime
+    const app = mountImApi(harness, im)
     try {
       expect((await app.request('/api/admin/im/node')).status).toBe(401)
       const node = await app.request('/api/admin/im/node', { headers: ADMIN })
@@ -219,8 +269,8 @@ describe('authenticated IM server API', () => {
     const im = {
       canAcceptPairingRequestHeader,
       receive,
-    } as unknown as NonNullable<ServerAppOptions['im']>
-    const app = mountApp(harness, { im })
+    } as unknown as ImRuntime
+    const app = mountImApi(harness, im)
     try {
       const denied = await app.request('/a2a', {
         method: 'POST',
@@ -292,8 +342,8 @@ describe('authenticated IM server API', () => {
         peer: { node_id: 'im_bbbbbbbbbbbb', pairing_state: 'pending_outbound' },
         pair_status: 'pending',
       })),
-    } as unknown as NonNullable<ServerAppOptions['im']>
-    const app = mountApp(harness, { im })
+    } as unknown as ImRuntime
+    const app = mountImApi(harness, im)
     try {
       expect((await app.request('/api/admin/im/pair-invites')).status).toBe(401)
       expect((await app.request('/api/admin/im/pair-requests')).status).toBe(401)
@@ -385,14 +435,13 @@ describe('authenticated IM server API', () => {
         name: 'Aster',
         url: publicEndpoint ?? 'http://127.0.0.1:8000',
       })),
-    } as unknown as NonNullable<ServerAppOptions['im']>
-    const app = mountApp(harness, {
-      im,
+    } as unknown as ImRuntime
+    const app = mountImApi(harness, im, {
       getImPublicEndpoint: () => publicEndpoint,
       setImPublicEndpoint: (next) => {
         publicEndpoint = next
       },
-      detectEndpointCandidates: async () => [
+      resolveEndpointCandidates: async () => [
         {
           kind: 'tailscale',
           label: 'Tailscale (box.tail.ts.net)',
@@ -511,15 +560,26 @@ describe('authenticated IM server API', () => {
         name: 'TunnelNode',
         url: resolvedPublic() ?? 'http://127.0.0.1:8000',
       })),
-    } as unknown as NonNullable<ServerAppOptions['im']>
-    const app = mountApp(harness, {
-      im,
-      getTunnelUrl: () => tunnelUrl,
+    } as unknown as ImRuntime
+    const app = mountImApi(harness, im, {
       getImPublicEndpoint: () => publicEndpoint,
       setImPublicEndpoint: (next) => {
         publicEndpoint = next
       },
-      detectEndpointCandidates: async () => [],
+      // The tunnel is plugin-owned now: the network view reads its URL from
+      // the injected read-only status service.
+      getTunnelStatus: () => ({
+        snapshot: () => ({
+          mode: tunnelUrl.includes('trycloudflare.com') ? 'quick' : 'named',
+          configured: true,
+          phase: 'running',
+          url: tunnelUrl,
+          public_url: null,
+          token_configured: true,
+          protocol: 'auto',
+        }),
+      }),
+      resolveEndpointCandidates: async () => [],
     })
     try {
       const autoNet = await app.request('/api/admin/im/network', { headers: ADMIN })

@@ -4,7 +4,7 @@ import { createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createImRuntime, type ImRuntime } from '../../core/src/im/runtime.js'
+import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
 import { HumanImRuntime, type HumanCredentials } from '../src/host/im/runtime.js'
 
 const credentialKey = 'coworker/human-identity'

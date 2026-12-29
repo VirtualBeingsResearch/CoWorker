@@ -77,6 +77,7 @@ const WEB_SEARCH_BACKENDS = [
 test('registers the dedicated web search settings panel', () => {
   assert.match(registry, /web_search:\s*\{/)
   assert.match(registry, /component:\s*WebSearchSettingsPanel/)
+  assert.match(registry, /web_search:\s*\{[\s\S]*pluginId:\s*'builtin:tool-web-search'/)
 })
 
 test('renders every web search field inside the structured panel', () => {

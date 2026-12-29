@@ -287,6 +287,8 @@ export class RotatingFileSink {
   private nextRotateAttempt = 0
   /** Whether `onExit` is registered; `process.on('exit')` does not drop repeats. */
   private exitHooked = false
+  /** Set once `dispose()` detaches this sink so queued or late errors stay silent. */
+  private disposed = false
   /**
    * The batch handed to the write in progress. Once the process is leaving
    * nothing waits for that write, and only the file's size tells whether it
@@ -348,10 +350,18 @@ export class RotatingFileSink {
   }
 
   write(line: string): void {
+    if (this.disposed) return
     this.buffer.push(line)
     // Lines still buffered when the process exits are written from the exit hook.
     this.hookExit()
     if (!this.pending) this.start()
+  }
+
+  /** Stops future buffered writes and detaches the process exit hook. */
+  dispose(): void {
+    this.disposed = true
+    this.buffer = []
+    this.unhookExit()
   }
 
   private hookExit(): void {
@@ -407,6 +417,7 @@ export class RotatingFileSink {
           this.recovered()
         } catch (err) {
           this.inFlight = null
+          if (this.disposed) return
           this.failed(err)
           return
         }
@@ -691,6 +702,11 @@ export class Logger {
   flushSync(): void {
     this.file?.flushSync()
   }
+
+  /** Stops future buffered file writes and detaches process exit hooks. */
+  dispose(): void {
+    this.file?.dispose()
+  }
 }
 
 let root: Logger | null = null
@@ -702,6 +718,7 @@ function currentRoot(): Logger {
 
 /** Installs the process-wide logger and returns it. Call once at startup. */
 export function configureLogging(options: LoggerOptions = {}): Logger {
+  root?.dispose()
   root = new Logger(options)
   return root
 }
@@ -731,5 +748,6 @@ export function flushLoggingSync(): void {
 
 /** Drops the process-wide logger; for tests. */
 export function resetLogging(): void {
+  root?.dispose()
   root = null
 }

@@ -59,19 +59,28 @@ const MODULE_EXTENSIONS = new Set([
 ])
 const RUNTIME_CONDITIONS = ['import', 'node', 'default', 'require']
 
+const WORKSPACE_PACKAGE_ROOTS = ['packages', 'plugins']
+
 function workspacePackages(root: string): WorkspacePackage[] {
-  const packagesDir = path.join(root, 'packages')
-  return readdirSync(packagesDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .flatMap((entry) => {
-      const directory = path.join(packagesDir, entry.name)
-      const manifestPath = path.join(directory, 'package.json')
-      if (!existsSync(manifestPath)) return []
-      const manifest = readJson<PackageManifest>(manifestPath)
-      if (typeof manifest.name !== 'string' || manifest.exports == null) return []
-      return [{ directory, name: manifest.name, exports: manifest.exports }]
-    })
+  const result: WorkspacePackage[] = []
+  for (const group of WORKSPACE_PACKAGE_ROOTS) {
+    const groupDir = path.join(root, group)
+    if (!existsSync(groupDir)) continue
+    result.push(
+      ...readdirSync(groupDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .flatMap((entry) => {
+          const directory = path.join(groupDir, entry.name)
+          const manifestPath = path.join(directory, 'package.json')
+          if (!existsSync(manifestPath)) return []
+          const manifest = readJson<PackageManifest>(manifestPath)
+          if (typeof manifest.name !== 'string' || manifest.exports == null) return []
+          return [{ directory, name: manifest.name, exports: manifest.exports }]
+        }),
+    )
+  }
+  return result
 }
 
 function exportPairs(exportsField: unknown): [string, unknown][] {
@@ -96,7 +105,7 @@ function runtimeTargetOf(value: unknown): string | undefined {
   return undefined
 }
 
-/** Independent traversal of `packages/*\/package.json` exports; the loader under test must match it. */
+/** Independent traversal of `packages/*\/package.json` and `plugins/*\/package.json` exports; the loader under test must match it. */
 function moduleExports(root: string): ModuleExport[] {
   const entries: ModuleExport[] = []
   for (const pkg of workspacePackages(root)) {
@@ -248,9 +257,7 @@ describe('workspace aliases derived from package exports', () => {
     expect(replacementOf(aliases, '@virtualbeings/dsh-plugin-coworker-im/client')).toBe(
       path.join(repoRoot, 'packages/dsh-plugin/src/client/index.tsx'),
     )
-    expect(replacementOf(aliases, '@coworker/core/relay/crypto')).toBe(
-      path.join(repoRoot, 'packages/core/src/relay/crypto.ts'),
-    )
+    expect(replacementOf(aliases, '@coworker/core/relay/crypto')).toBeUndefined()
     expect(replacementOf(aliases, '@coworker/im-runtime/relay/protocol')).toBe(
       path.join(repoRoot, 'packages/im-runtime/src/relay/protocol.ts'),
     )
@@ -402,7 +409,21 @@ describe('tsconfig paths stay in step with package exports', () => {
       '@coworker/logging',
       '@coworker/memory',
       '@coworker/migrate',
+      '@coworker/plugin-channel-openai-compat',
+      '@coworker/plugin-channel-telegram',
+      '@coworker/plugin-channel-wecom',
+      '@coworker/plugin-channel-weixin',
+      '@coworker/plugin-host',
+      '@coworker/plugin-im',
+      '@coworker/plugin-net-relay',
+      '@coworker/plugin-net-tailscale',
+      '@coworker/plugin-net-tunnel',
+      '@coworker/plugin-sdk',
+      '@coworker/plugin-tool-browser',
+      '@coworker/plugin-tool-code-exec',
+      '@coworker/plugin-tool-web-search',
       '@coworker/server',
+      '@coworker/server-contracts',
       '@virtualbeings/im-proto',
     ])
     const expected = new Map<string, string>()
@@ -416,8 +437,6 @@ describe('tsconfig paths stay in step with package exports', () => {
       expect(expected.has(packageName), `${packageName} root export`).toBe(true)
     }
     for (const specifier of [
-      '@coworker/core/relay/crypto',
-      '@coworker/core/relay/protocol',
       '@coworker/logging',
       '@coworker/im-runtime',
       '@coworker/im-runtime/relay/crypto',

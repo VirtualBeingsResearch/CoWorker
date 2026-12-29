@@ -44,7 +44,7 @@ pnpm run server:check
 uv sync --extra chroma
 ```
 
-`pnpm run verify` 顺序执行 `version:check`、`build`、`typecheck`、`lint`、`format:check`、`test` 与 `conformance`，在第一个失败处停止。`pnpm run verify:ci` 在此基础上追加 `web:test` 与 `web:build-freshness` 两个步骤（共 9 步）；`web:build-freshness` 先记录 `packages/server/public/` 的内容哈希，再运行 `pnpm run web:build` 并比较前后目录树，若产物发生变化（说明提交的构建产物过期）则失败并提示审阅、提交更新后的产物。`pnpm run build:clean` 只清理 `packages/*/dist`、`packages/*/tsconfig.tsbuildinfo` 与根目录 `*.tsbuildinfo`（`--dry-run` 只列出目标），不会触碰 `packages/server/public/`、`data/` 或 `outbox/`。`pnpm run server:check` 通过 tsx 校验源码启动环境；`node packages/server/dist/cli.js --check` 校验已构建的 `dist`，两者验证对象不同。
+`pnpm run verify` 顺序执行 `version:check`、`build`、`typecheck`、`lint`、`format:check`、`test` 与 `conformance`，在第一个失败处停止。`pnpm run verify:ci` 在此基础上追加 `web:test` 与 `web:build-freshness` 两个步骤（共 9 步）；`web:build-freshness` 先记录 `packages/server/public/` 的内容哈希，再运行 `pnpm run web:build` 并比较前后目录树，若产物发生变化（说明提交的构建产物过期）则失败并提示审阅、提交更新后的产物。`pnpm run build:clean` 清理 `packages/*` 与 `plugins/*` 的 `dist`、`tsconfig.tsbuildinfo` 以及根目录 `*.tsbuildinfo`（`--dry-run` 只列出目标），不会触碰 `packages/server/public/`、`data/` 或 `outbox/`。`pnpm run server:check` 通过 tsx 校验源码启动环境；`node packages/server/dist/cli.js --check` 校验已构建的 `dist`，两者验证对象不同。
 
 测试默认设置 `COWORKER_IGNORE_DOTENV=1`，因此不会读取仓库根目录的 `.env`。
 要验证进程会加载 dotenv 时，在该测试里去掉这个变量。
@@ -76,7 +76,7 @@ Silicon 则使用原生 `linux/arm64`，不需要强制模拟 x86。
 扩展，然后在仓库目录执行 **Dev Containers: Reopen in Container**。首次构建会：
 
 - 安装 Python 3.13/uv、Node.js 24、pnpm 10.19.0 和 FFmpeg；
-- 预装可选 Chroma 依赖以及 `@coworker/core` 所需的 Playwright Chromium 和 Linux 系统库；
+- 预装可选 Chroma 依赖以及 `plugins/tool-browser` 所需的 Playwright Chromium 和 Linux 系统库；
 - Dev Container 默认不配置端口转发；需要从宿主机浏览器访问时，在 VS Code 的 Ports 视图手动转发 `8000`（CoWorker API），VS Code 检测到容器内监听端口时也可能自动转发。
 
 源码仍由宿主机目录挂载，容器创建完成后会执行 `pnpm install --frozen-lockfile && pnpm run build`，

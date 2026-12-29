@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@coworker/contracts": "workspace:*",
+    "@coworker/plugin-sdk": "workspace:*",
     "smol-toml": "^1.9.1"
   }
 }

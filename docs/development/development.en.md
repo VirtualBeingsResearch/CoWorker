@@ -43,7 +43,7 @@ pnpm run server:check
 uv sync --extra chroma
 ```
 
-`pnpm run verify` runs `version:check`, `build`, `typecheck`, `lint`, `format:check`, `test`, and `conformance` in order and stops at the first failure. `pnpm run verify:ci` appends `web:test` and `web:build-freshness` (9 steps in total); `web:build-freshness` hashes `packages/server/public/`, runs `pnpm run web:build`, and compares the resulting directory tree — if the output changed (the committed bundle was stale), the step fails and asks you to review and commit the refreshed bundle. `pnpm run build:clean` removes only `packages/*/dist`, `packages/*/tsconfig.tsbuildinfo`, and root `*.tsbuildinfo` files (`--dry-run` lists the targets) and never touches `packages/server/public/`, `data/`, or `outbox/`. `pnpm run server:check` validates the source startup environment through tsx; `node packages/server/dist/cli.js --check` validates the built `dist`, so the two validate different things.
+`pnpm run verify` runs `version:check`, `build`, `typecheck`, `lint`, `format:check`, `test`, and `conformance` in order and stops at the first failure. `pnpm run verify:ci` appends `web:test` and `web:build-freshness` (9 steps in total); `web:build-freshness` hashes `packages/server/public/`, runs `pnpm run web:build`, and compares the resulting directory tree — if the output changed (the committed bundle was stale), the step fails and asks you to review and commit the refreshed bundle. `pnpm run build:clean` removes the `dist` and `tsconfig.tsbuildinfo` outputs of `packages/*` and `plugins/*` plus root `*.tsbuildinfo` files (`--dry-run` lists the targets) and never touches `packages/server/public/`, `data/`, or `outbox/`. `pnpm run server:check` validates the source startup environment through tsx; `node packages/server/dist/cli.js --check` validates the built `dist`, so the two validate different things.
 
 Tests set `COWORKER_IGNORE_DOTENV=1` so they do not read a `.env` file in the
 repository root. Clear that variable in a test that needs to exercise dotenv
@@ -73,7 +73,7 @@ Install Docker Desktop (or a compatible container runtime) and the VS Code Dev C
 extension, then run **Dev Containers: Reopen in Container** from the repository. The first build:
 
 - installs Node.js 24, pnpm 10.19.0, Python 3.13/uv, and FFmpeg;
-- installs optional Chroma dependencies and Playwright Chromium with Linux system libraries;
+- installs optional Chroma dependencies and Playwright Chromium (for `plugins/tool-browser`) with Linux system libraries;
 - configures no port forwarding by default; to open it from the host browser, forward `8000` (CoWorker API) manually in the VS Code Ports view — VS Code may also auto-forward ports it detects listening in the container.
 
 The source checkout remains bind-mounted from the host. After creation, `pnpm install --frozen-lockfile && pnpm run build` runs automatically, and you can run the `pnpm ...` and test commands from this guide directly. Run **Dev Containers: Rebuild Container** after dependency or lockfile changes to refresh the cached layers.
