@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +19,7 @@ import {
 } from '@coworker/core'
 import { CoworkerPluginHost } from '@coworker/plugin-host'
 import { createRuntimeFromConfig } from '../src/cli.js'
+import { createServerProvider, ServerPluginDispatchers } from '../src/plugins/index.js'
 
 const ADMIN_TOKEN = 'tool-plugin-test-token'
 
@@ -342,5 +343,84 @@ describe('builtin tool plugins (browser / code-exec / web-search)', () => {
     )
 
     await mainScope.dispose()
+  })
+
+  it('resolves browser screenshot storage from NODE_HOST_ENV_SERVICE when no explicit dataDir option is passed', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-browser-hostenv-'))
+    cleanups.push(() =>
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
+    )
+
+    let capturedScreenshotPath: string | undefined
+    const page: BrowserPage = {
+      url: 'https://hostenv.example',
+      goto: async () => undefined,
+      title: async () => 'HostEnv',
+      screenshot: async (opts) => {
+        capturedScreenshotPath = opts?.path
+        return Buffer.from('fake-png-bytes')
+      },
+      locator: () => {
+        throw new Error('unused')
+      },
+      evaluate: (async () => undefined) as unknown as BrowserPage['evaluate'],
+      innerText: async () => '',
+      content: async () => '',
+    }
+    const driver: BrowserDriver = {
+      async launch() {
+        return {
+          async newContext() {
+            return { pages: [page], newPage: async () => page, close: async () => undefined }
+          },
+          async close() {
+            return undefined
+          },
+        }
+      },
+    }
+
+    const toolScopes = new ToolScopeRegistry()
+    const mainRegistry = new ToolRegistry()
+    const mainScope = toolScopes.openScope(
+      { kind: 'main', scopeId: 'main', workspaceRoot: tmp },
+      mainRegistry,
+    )
+    cleanups.push(() => mainScope.dispose())
+
+    const host = new CoworkerPluginHost()
+    cleanups.push(() => host.shutdown())
+    host.register(createCoreProvider({ toolRegistry: mainRegistry, toolScopes }))
+    host.register(
+      createServerProvider({
+        dispatchers: new ServerPluginDispatchers(),
+        dataDir: tmp,
+        workspaceRoot: tmp,
+        serverInfo: {
+          identityName: () => 'HostEnvTest',
+          listActiveSpriteIds: () => [],
+          publicEndpoints: () => [],
+        },
+      }),
+    )
+    host.register(createToolBrowserPlugin({ driver }))
+    await host.start()
+
+    const opened = await mainRegistry.invoke('o1', 'browser_open', {
+      url: 'https://hostenv.example',
+    })
+    expect(opened.is_error).toBe(false)
+    const sessionId = /session_id=([0-9a-f]+)/.exec(opened.content)?.[1]
+    expect(sessionId).toBeTruthy()
+
+    const shot = await mainRegistry.invoke('s1', 'browser_screenshot', {
+      session_id: sessionId!,
+    })
+    expect(shot.is_error).toBe(false)
+    const expectedDir = path.join(tmp, 'browser_screenshots')
+    const expectedFile = path.resolve(expectedDir, `${sessionId}_1.png`)
+    expect(existsSync(expectedDir)).toBe(true)
+    expect(capturedScreenshotPath).toBe(expectedFile)
+    expect(shot.content).toContain(expectedFile)
   })
 })

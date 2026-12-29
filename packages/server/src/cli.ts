@@ -1666,6 +1666,9 @@ export async function createRuntimeFromConfig(
   })
   pluginHostRef = pluginHost
 
+  // Register all Layer 3 critical providers before any Layer 4 business plugin
+  // so soft dependencies (such as NODE_HOST_ENV_SERVICE in optionalRequires)
+  // are already mounted before business plugins initialize.
   pluginHost.register(
     createCoreProvider({
       toolRegistry: runtime.tools,
@@ -1683,11 +1686,6 @@ export async function createRuntimeFromConfig(
       },
     }),
   )
-  // Heavy, high-privilege tools live in their own plugin packages: disabling
-  // one removes its tools from every domain and stops its backing resources.
-  pluginHost.register(createToolBrowserPlugin())
-  pluginHost.register(createToolCodeExecPlugin())
-  pluginHost.register(createToolWebSearchPlugin())
   pluginHost.register(createChannelProvider({ registry: channels }))
   pluginHost.register(createI18nProvider())
   pluginHost.register(
@@ -1707,6 +1705,11 @@ export async function createRuntimeFromConfig(
       },
     }),
   )
+  // Heavy, high-privilege tools live in their own plugin packages: disabling
+  // one removes its tools from every domain and stops its backing resources.
+  pluginHost.register(createToolBrowserPlugin())
+  pluginHost.register(createToolCodeExecPlugin())
+  pluginHost.register(createToolWebSearchPlugin())
 
   pluginHost.register(
     createImPlugin({

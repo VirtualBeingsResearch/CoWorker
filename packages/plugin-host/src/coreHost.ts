@@ -11,6 +11,7 @@ import {
   type PluginHostContext,
   type PluginLifecycleState,
   type PluginLogger,
+  type PluginManifest,
   type PluginScopeHandle,
   type PluginServiceProvideOptions,
   type PluginStatusSnapshot,
@@ -83,6 +84,12 @@ function shortcutKey(prop: string): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function manifestStringList(value: unknown): readonly string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : []
 }
 
 /**
@@ -387,7 +394,7 @@ export class CoworkerPluginHost {
   private started = false
   private operationChain: Promise<void> = Promise.resolve()
 
-  constructor(options: CoworkerPluginHostOptions) {
+  constructor(options: CoworkerPluginHostOptions = {}) {
     this.target = options.target
     this.logger = options.logger ?? createConsoleLogger('plugin.host')
     this.onDisabledChange = options.onDisabledChange
@@ -436,15 +443,17 @@ export class CoworkerPluginHost {
     }
 
     const rawPlugin = plugin as unknown as CoworkerPlugin
+    const manifest =
+      rawPlugin.manifest && typeof rawPlugin.manifest === 'object' ? rawPlugin.manifest : undefined
     const desired = this.initialConfigs[id] ?? rawPlugin.initialConfig ?? {}
-    const defaultEnabled = rawPlugin.manifest.defaultEnabled !== false
+    const defaultEnabled = manifest?.defaultEnabled !== false
     const enabled = this.disabledIds.has(id)
       ? false
       : this.explicitlyEnabledIds.has(id)
         ? true
         : defaultEnabled
 
-    const targetIssue = targetMismatchReason(this.target, rawPlugin.manifest.target)
+    const targetIssue = targetMismatchReason(this.target, manifest?.target)
     const registrationRejection: RegistrationRejection | undefined =
       manifestIssues.length > 0
         ? {
@@ -943,10 +952,12 @@ export class CoworkerPluginHost {
           queue.push(childId)
         }
       }
-      const provided = new Set<string>(current.plugin.manifest.providesServices ?? [])
+      const provided = new Set<string>(
+        manifestStringList(current.plugin.manifest?.providesServices),
+      )
       for (const candidate of this.records.values()) {
         if (candidate.id === pluginId || affected.has(candidate.id)) continue
-        const reqs = candidate.plugin.manifest.requires ?? []
+        const reqs = manifestStringList(candidate.plugin.manifest?.requires)
         if (reqs.some((req) => provided.has(req))) {
           affected.add(candidate.id)
           queue.push(candidate.id)
@@ -959,7 +970,7 @@ export class CoworkerPluginHost {
   listSecretConfigDescriptors(): Array<{ pluginId: string; relPath: string }> {
     const out: Array<{ pluginId: string; relPath: string }> = []
     for (const record of this.records.values()) {
-      for (const relPath of record.plugin.manifest.secretConfigPaths ?? []) {
+      for (const relPath of manifestStringList(record.plugin.manifest?.secretConfigPaths)) {
         out.push({ pluginId: record.id, relPath })
       }
     }
@@ -998,13 +1009,13 @@ export class CoworkerPluginHost {
   diagnoseDependencyDeclarations(): Array<{ pluginId: string; invalidRequires: string[] }> {
     const providedServices = new Set<string>()
     for (const record of this.records.values()) {
-      for (const svc of record.plugin.manifest.providesServices ?? []) {
+      for (const svc of manifestStringList(record.plugin.manifest?.providesServices)) {
         providedServices.add(svc)
       }
     }
     const issues: Array<{ pluginId: string; invalidRequires: string[] }> = []
     for (const record of this.records.values()) {
-      const bad = (record.plugin.manifest.requires ?? []).filter(
+      const bad = manifestStringList(record.plugin.manifest?.requires).filter(
         (req) => this.records.has(req) && !providedServices.has(req),
       )
       if (bad.length > 0) {
@@ -1930,33 +1941,41 @@ export class CoworkerPluginHost {
   }
 
   private snapshotOf(record: PluginRecord): PluginStatusSnapshot {
-    const manifest = record.plugin.manifest
+    const rawManifest = record.plugin.manifest as Partial<PluginManifest> | undefined
+    const manifest = rawManifest && typeof rawManifest === 'object' ? rawManifest : undefined
     const failureMessage =
       record.registrationRejection?.reason ??
       (record.fiber?.snapshot.state === FiberState.FAILED
         ? errorMessage(record.fiber.snapshot.reason)
         : record.runtimeFailure)
+    const secretConfigPaths = manifestStringList(manifest?.secretConfigPaths)
     return {
       id: record.id,
-      version: manifest.version,
-      trustTier: manifest.trustTier,
-      displayName: manifest.displayName,
-      ...(manifest.description ? { description: manifest.description } : {}),
+      version:
+        typeof manifest?.version === 'string' && manifest.version ? manifest.version : '0.0.0',
+      trustTier: manifest?.trustTier === 'builtin' ? 'builtin' : 'local',
+      displayName:
+        typeof manifest?.displayName === 'string' && manifest.displayName
+          ? manifest.displayName
+          : record.id,
+      ...(typeof manifest?.description === 'string' && manifest.description
+        ? { description: manifest.description }
+        : {}),
       state: this.deriveState(record),
       enabled: record.enabled,
-      critical: Boolean(manifest.critical),
+      critical: Boolean(manifest?.critical),
       parentId: record.parentId,
       children: [...record.children].sort(),
       activeScopes: [...record.activeScopes.keys()].sort(),
-      requires: [...(manifest.requires ?? [])],
-      optionalRequires: [...(manifest.optionalRequires ?? [])],
+      requires: [...manifestStringList(manifest?.requires)],
+      optionalRequires: [...manifestStringList(manifest?.optionalRequires)],
       cascadeDependents: this.previewDisable(record.id),
-      providesServices: [...(manifest.providesServices ?? [])],
-      definesExtensionPoints: [...(manifest.definesExtensionPoints ?? [])],
+      providesServices: [...manifestStringList(manifest?.providesServices)],
+      definesExtensionPoints: [...manifestStringList(manifest?.definesExtensionPoints)],
       configRevision: record.configRevision,
-      desiredConfig: redactConfigObject(record.desiredConfig, manifest.secretConfigPaths),
+      desiredConfig: redactConfigObject(record.desiredConfig, secretConfigPaths),
       ...(record.committedConfig
-        ? { appliedConfig: redactConfigObject(record.committedConfig, manifest.secretConfigPaths) }
+        ? { appliedConfig: redactConfigObject(record.committedConfig, secretConfigPaths) }
         : {}),
       residualTasks: record.lastTeardown?.residualTasks ?? [],
       cleanupTimedOut: record.lastTeardown?.timedOut ?? false,

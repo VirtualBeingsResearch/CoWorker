@@ -15,14 +15,17 @@ import {
   ADMIN_CONFIG_PATCHED_EVENT,
   ADMIN_HTTP_SERVICE,
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
+  NODE_HOST_ENV_SERVICE,
   PUBLIC_HTTP_SERVICE,
   RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
   STATUS_FIELDS_EXTENSION_POINT,
   type AdminConfigPatchedEvent,
+  type NodeHostEnvironment,
 } from '@coworker/server-contracts'
 import {
   ServerPluginDispatchers,
   createServerProvider,
+  resolvePluginDataDir,
   resolvePromptInstructions,
 } from '../src/plugins/index.js'
 import { createHarness, mountApp } from './helpers/runtimeHarness.js'
@@ -858,6 +861,11 @@ describe('plugin admin API and dynamic HTTP routing', () => {
     const dispatchers = new ServerPluginDispatchers()
     const host = new CoworkerPluginHost({})
     const patchedEvents: AdminConfigPatchedEvent[] = []
+    const observedHostEnvs = new Map<
+      string,
+      { viaToken: NodeHostEnvironment; viaShortcut: NodeHostEnvironment | undefined }
+    >()
+    const testWorkspaceRoot = `${harness.tmp}-workspace`
 
     host.register(createCoreProvider({ toolRegistry: harness.runtime.tools }))
     host.register(createChannelProvider({ registry: harness.channels }))
@@ -866,7 +874,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
       createServerProvider({
         dispatchers,
         dataDir: harness.tmp,
-        workspaceRoot: harness.tmp,
+        workspaceRoot: testWorkspaceRoot,
         serverInfo: {
           identityName: () => 'ShortcutHost',
           listActiveSpriteIds: () => [],
@@ -884,6 +892,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         trustTier: 'builtin',
         displayName: 'Shortcut Consumer',
         requires: [
+          NODE_HOST_ENV_SERVICE.id,
           PUBLIC_HTTP_SERVICE.id,
           ADMIN_HTTP_SERVICE.id,
           TOOL_SERVICE.id,
@@ -892,6 +901,10 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         ],
       },
       apply(ctx) {
+        observedHostEnvs.set(ctx.pluginId, {
+          viaToken: ctx.services.require(NODE_HOST_ENV_SERVICE),
+          viaShortcut: ctx.hostEnv,
+        })
         ctx.events.on(ADMIN_CONFIG_PATCHED_EVENT, (ev) => {
           patchedEvents.push(ev)
         })
@@ -924,16 +937,46 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         })
       },
     })
+    host.register({
+      manifest: {
+        id: 'local:env-peer',
+        version: '0.6.1',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'local',
+        displayName: 'Env Peer',
+        requires: [NODE_HOST_ENV_SERVICE.id],
+      },
+      apply(ctx) {
+        observedHostEnvs.set(ctx.pluginId, {
+          viaToken: ctx.services.require(NODE_HOST_ENV_SERVICE),
+          viaShortcut: ctx.hostEnv,
+        })
+      },
+    })
 
     await host.start()
     const app = mountApp(harness, { pluginHost: host, pluginDispatchers: dispatchers })
 
     try {
-      // 1. Server extension points are defined by createServerProvider.
+      // 1. Server extension points are defined by createServerProvider, and
+      // NODE_HOST_ENV_SERVICE binds a per-caller sanitized pluginDataDir.
       const definedIds = host.extensionPoints.snapshot().defined.map((d) => d.tokenId)
       expect(definedIds).toContain(STATUS_FIELDS_EXTENSION_POINT.id)
       expect(definedIds).toContain(NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT.id)
       expect(definedIds).toContain(RUNTIME_DIAGNOSTICS_EXTENSION_POINT.id)
+
+      const shortcutEnv = observedHostEnvs.get('builtin:shortcut-consumer')
+      const peerEnv = observedHostEnvs.get('local:env-peer')
+      expect(shortcutEnv?.viaToken).toEqual({
+        dataDir: harness.tmp,
+        pluginDataDir: resolvePluginDataDir(harness.tmp, 'builtin:shortcut-consumer'),
+        workspaceRoot: testWorkspaceRoot,
+      })
+      expect(shortcutEnv?.viaShortcut).toEqual(shortcutEnv?.viaToken)
+      expect(peerEnv?.viaToken.pluginDataDir).toBe(
+        resolvePluginDataDir(harness.tmp, 'local:env-peer'),
+      )
+      expect(peerEnv?.viaToken.pluginDataDir).not.toBe(shortcutEnv?.viaToken.pluginDataDir)
 
       // 2. Shortcuts work identically to explicit tokens and auto-revoke on disable.
       expect(await (await app.request('/shortcut/ping')).text()).toBe('ShortcutHost:Hi')

@@ -38,7 +38,7 @@ function createNodeDefaultLogger(): PluginLogger {
  * still override via `options.logger`) and a host `target` of `'node'`.
  */
 export class CoworkerPluginHost extends IsomorphicPluginHost {
-  constructor(options: CoworkerPluginHostOptions) {
+  constructor(options: CoworkerPluginHostOptions = {}) {
     super({
       ...options,
       target: options.target ?? 'node',

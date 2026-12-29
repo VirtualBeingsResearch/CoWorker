@@ -20,7 +20,7 @@ export type {
  * free of every `node:*` import.
  */
 export class CoworkerPluginHost extends IsomorphicPluginHost {
-  constructor(options: CoworkerPluginHostOptions) {
+  constructor(options: CoworkerPluginHostOptions = {}) {
     super({ ...options, target: options.target ?? 'browser' })
   }
 }

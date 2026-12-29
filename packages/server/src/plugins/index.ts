@@ -4,6 +4,7 @@ export {
   SERVER_PROVIDER_PLUGIN_ID,
   ServerPluginDispatchers,
   createServerProvider,
+  resolvePluginDataDir,
   resolvePromptInstructions,
   type ServerPluginDispatchersOptions,
   type ServerProviderOptions,

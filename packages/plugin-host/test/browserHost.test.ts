@@ -2,7 +2,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { describe, expect, it } from 'vitest'
-import { PLUGIN_API_VERSION, type CoworkerPlugin, type PluginLogger } from '@coworker/plugin-sdk'
+import {
+  PLUGIN_API_VERSION,
+  PluginHostError,
+  type CoworkerPlugin,
+  type PluginLogger,
+} from '@coworker/plugin-sdk'
 import { CoworkerPluginHost as BrowserPluginHost } from '../src/browser.js'
 import { CoworkerPluginHost as NodePluginHost } from '../src/node.js'
 
@@ -112,5 +117,62 @@ describe('@coworker/plugin-host/browser isomorphic bundle', () => {
     expect(parentStatus?.state).toBe('failed')
     expect(parentStatus?.error?.message).toContain('Incompatible sub-plugin target')
     await nodeHost.shutdown()
+  })
+
+  it('supports zero-argument construction, blocks lifecycle mutations on target-rejected plugins, throws for critical target mismatches, and handles malformed manifests without TypeError', async () => {
+    const defaultBrowserHost = new BrowserPluginHost()
+    const defaultNodeHost = new NodePluginHost()
+    await defaultBrowserHost.start()
+    await defaultNodeHost.start()
+    await defaultBrowserHost.shutdown()
+    await defaultNodeHost.shutdown()
+
+    const host = new BrowserPluginHost({ logger: silentLogger() })
+    host.register(makePlugin('local:node-only', 'node'))
+
+    // Critical plugins with an incompatible target fail fast at register() time.
+    let criticalErr: unknown
+    try {
+      host.register({
+        manifest: {
+          id: 'builtin:critical-node-only',
+          version: '1.0.0',
+          apiVersion: PLUGIN_API_VERSION,
+          trustTier: 'builtin',
+          target: 'node',
+          displayName: 'Critical Node Plugin',
+          critical: true,
+        },
+        apply: () => undefined,
+      })
+    } catch (error) {
+      criticalErr = error
+    }
+    expect(criticalErr).toBeInstanceOf(PluginHostError)
+    expect((criticalErr as PluginHostError).code).toBe('target_mismatch')
+
+    // Missing/non-object manifests record rejected status without throwing TypeError.
+    host.register({ manifest: undefined as unknown as CoworkerPlugin['manifest'], apply: () => {} })
+    await host.start()
+
+    for (const op of [
+      () => host.enable('local:node-only'),
+      () => host.reload('local:node-only'),
+      () => host.updateConfig('local:node-only', { flag: true }),
+    ]) {
+      let err: unknown
+      try {
+        await op()
+      } catch (error) {
+        err = error
+      }
+      expect(err).toBeInstanceOf(PluginHostError)
+      expect((err as PluginHostError).code).toBe('target_mismatch')
+    }
+
+    const malformed = host.listStatuses().find((s) => s.id.startsWith('invalid:'))
+    expect(malformed?.state).toBe('rejected')
+    expect(malformed?.error?.message).toContain('Plugin manifest must be an object')
+    await host.shutdown()
   })
 })
