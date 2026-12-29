@@ -2,7 +2,12 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PROMPT_INSTRUCTIONS_EXTENSION_POINT, loadConfig } from '@coworker/core'
+import {
+  PROMPT_INSTRUCTIONS_EXTENSION_POINT,
+  flushLogging,
+  loadConfig,
+  resetLogging,
+} from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
@@ -25,9 +30,12 @@ const AUTH = { authorization: `Bearer ${ADMIN_TOKEN}` }
 const cleanups: Array<() => Promise<void> | void> = []
 
 afterEach(async () => {
+  await flushLogging()
   while (cleanups.length > 0) {
     await cleanups.pop()!()
   }
+  await flushLogging()
+  resetLogging()
 })
 
 describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {

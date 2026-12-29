@@ -7,9 +7,11 @@ import {
   AgentRuntime,
   Brain,
   CommunicationTokenRegistry,
+  flushLogging,
   LLMRequestError,
   loadConfig,
   MockLLMProvider,
+  resetLogging,
   tr,
 } from '@coworker/core'
 import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
@@ -31,7 +33,10 @@ describe('Runtime error_state API exposure and outbound error notices', () => {
   const cleanups: Array<() => Promise<void> | void> = []
 
   afterEach(async () => {
+    await flushLogging()
     while (cleanups.length > 0) await cleanups.pop()?.()
+    await flushLogging()
+    resetLogging()
     while (dirs.length > 0) {
       const dir = dirs.pop()
       if (dir) rmSync(dir, { recursive: true, force: true })

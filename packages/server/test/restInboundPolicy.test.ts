@@ -27,6 +27,7 @@ function postMessage(
 describe('REST /messages inbound policy namespace and relay authentication', () => {
   const cleanups: Array<() => Promise<void>> = []
   afterEach(async () => {
+    await flushLogging()
     resetLogging()
     while (cleanups.length > 0) await cleanups.pop()?.()
   })

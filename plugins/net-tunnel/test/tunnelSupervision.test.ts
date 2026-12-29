@@ -75,9 +75,7 @@ describe('TunnelManager supervision', () => {
     )
 
     await mgr.connect({ mode: 'quick', allowedEmails: ['ops@example.com'] })
-    await new Promise((r) => setTimeout(r, 40))
-
-    expect(mgr.phase).toBe('running')
+    await expect.poll(() => mgr.phase).toBe('running')
     expect(mgr.url).toBe('https://bright-otter-1234.trycloudflare.com')
     expect(spawned[0]?.args).toContain('http://127.0.0.1:8123')
     expect(spawned[0]?.args).toContain('ops@example.com')
@@ -129,8 +127,7 @@ describe('TunnelManager supervision', () => {
     cleanups.push(() => mgr.stop())
 
     await mgr.startFromConfig()
-    await new Promise((r) => setTimeout(r, 30))
-    expect(mgr.phase).toBe('failed')
+    await expect.poll(() => mgr.phase).toBe('failed')
     await mgr.stop()
     await flushLogging()
 

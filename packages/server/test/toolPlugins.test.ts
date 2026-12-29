@@ -12,7 +12,9 @@ import { TOOL_CODE_EXEC_PLUGIN_ID } from '@coworker/plugin-tool-code-exec'
 import { TOOL_WEB_SEARCH_PLUGIN_ID } from '@coworker/plugin-tool-web-search'
 import {
   createCoreProvider,
+  flushLogging,
   loadConfig,
+  resetLogging,
   runCommandProbe,
   ToolRegistry,
   ToolScopeRegistry,
@@ -26,9 +28,12 @@ const ADMIN_TOKEN = 'tool-plugin-test-token'
 const cleanups: Array<() => Promise<void> | void> = []
 
 afterEach(async () => {
+  await flushLogging()
   while (cleanups.length > 0) {
     await cleanups.pop()?.()
   }
+  await flushLogging()
+  resetLogging()
 })
 
 describe('builtin tool plugins (browser / code-exec / web-search)', () => {

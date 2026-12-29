@@ -596,12 +596,10 @@ describe('Telegram inbound media and malformed updates through the channel', () 
     await channel.start(async (msg) => {
       received.push(msg.content)
     }, ac.signal)
-    await new Promise((r) => setTimeout(r, 60))
-
-    expect(received).toEqual([`${header('channel')}post`])
     // Both malformed updates were skipped over: the offset moved past each of
     // them instead of fetching them again.
-    expect(offsets).toEqual([0, 2, 3, 4])
+    await expect.poll(() => offsets).toEqual([0, 2, 3, 4])
+    expect(received).toEqual([`${header('channel')}post`])
     const warnings = telegramWarnings(lines)
     expect(
       warnings.filter((w) =>
@@ -651,9 +649,7 @@ describe('Telegram inbound media and malformed updates through the channel', () 
     })
     const ac = new AbortController()
     await channel.start(async () => {}, ac.signal)
-    await new Promise((r) => setTimeout(r, 60))
-
-    expect(offsets.length).toBeGreaterThan(0)
+    await expect.poll(() => offsets.length).toBeGreaterThan(0)
     expect(offsets[0]).toBe(0)
     ac.abort()
     await channel.stop()

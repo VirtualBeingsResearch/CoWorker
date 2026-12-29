@@ -48,6 +48,7 @@ describe('logger', () => {
   const dirs: string[] = []
 
   afterEach(async () => {
+    await flushLogging()
     resetLogging()
     vi.restoreAllMocks()
     vi.unstubAllEnvs()

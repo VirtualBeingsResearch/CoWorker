@@ -29,6 +29,7 @@ import {
   configureLogging,
   createCommunicateTools,
   createLLMProvider,
+  flushLogging,
   Identity,
   InteractionLogger,
   InteractionLogStore,
@@ -63,9 +64,12 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
   const cleanups: Array<() => Promise<void>> = []
 
   afterEach(async () => {
+    await flushLogging()
     while (cleanups.length > 0) {
       await cleanups.pop()?.()
     }
+    await flushLogging()
+    resetLogging()
   })
 
   async function bootTestServer() {
@@ -1592,7 +1596,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       body: JSON.stringify({ mode: 'quick' }),
     })
     expect(connectRes.status).toBe(200)
-    await new Promise((r) => setTimeout(r, 40))
+    await expect.poll(() => tunnelManager.url).toBe('https://swift-cloud-9999.trycloudflare.com')
 
     const qrRes = await app.request('/api/admin/tunnel/qr.png', { headers: authHeaders })
     expect(qrRes.status).toBe(200)

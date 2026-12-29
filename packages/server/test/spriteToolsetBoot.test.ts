@@ -2,7 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { loadConfig, SPRITE_FORBIDDEN_TOOLS, type ToolRegistry } from '@coworker/core'
+import {
+  flushLogging,
+  loadConfig,
+  resetLogging,
+  SPRITE_FORBIDDEN_TOOLS,
+  type ToolRegistry,
+} from '@coworker/core'
 import { createRuntimeFromConfig } from '../src/index.js'
 
 function definedToolNames(tools: ToolRegistry): Set<string> {
@@ -59,6 +65,8 @@ describe('sprite toolset at startup', () => {
       try {
         if (booted) await booted.close()
       } finally {
+        await flushLogging()
+        resetLogging()
         rmSync(tmp, { recursive: true, force: true })
       }
     }

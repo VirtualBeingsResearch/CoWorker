@@ -187,10 +187,12 @@ describe('RelayClient end-to-end session', () => {
     expect(enrolled['enabled']).toBe(true)
     expect(enrolled['instance_id']).toBe(instanceId)
 
-    await new Promise((r) => setTimeout(r, 40))
-    const snap = client.snapshot()
-    expect(snap['status']).toBe('connected')
-    expect(snap['auth_key_synced']).toBe(true)
+    await expect
+      .poll(() => client.snapshot())
+      .toMatchObject({
+        status: 'connected',
+        auth_key_synced: true,
+      })
 
     const testRes = await client.test()
     expect(testRes['ok']).toBe(true)
@@ -248,7 +250,9 @@ describe('RelayClient end-to-end session', () => {
     cleanups.push(() => client.stop())
 
     await client.start()
-    await new Promise((r) => setTimeout(r, 30))
+    await expect
+      .poll(() => lines.filter((line) => line.includes('[core.relay.client]')).length)
+      .toBe(1)
     await client.stop()
 
     expect(lines.filter((line) => line.includes('[core.relay.client]'))).toEqual([
