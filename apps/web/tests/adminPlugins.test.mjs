@@ -20,8 +20,8 @@ test('Admin Plugins page copy and IM disabled fallback have English catalog cove
   const navSource = await read('../src/admin/adminNavigation.ts')
   assert.equal(sectionPluginId('attention'), 'builtin:im')
   assert.match(registrySource, /weixin:\s*\{[\s\S]*pluginId:\s*'builtin:channel-weixin'/)
-  assert.match(registrySource, /web_search:\s*\{[\s\S]*pluginId:\s*'builtin:tool-web-search'/)
-  assert.match(navSource, /group:\s*'web_search'[\s\S]*pluginId:\s*'builtin:tool-web-search'/)
+  assert.doesNotMatch(registrySource, /web_search:/)
+  assert.doesNotMatch(navSource, /group:\s*'web_search'/)
   for (const phrase of [
     '插件管理',
     '管理外围插件状态、依赖链与运行时启停',
@@ -603,7 +603,7 @@ test(
       await page.getByText(/builtin:channel-wecom/).waitFor()
 
       await page.goto('http://hub-plugins.test/admin?section=settings&group=web_search')
-      await page.getByText(/builtin:tool-web-search/).waitFor()
+      await page.getByText(/该设置面板所属插件当前未启用或暂不可用/).waitFor()
 
       // 3. Re-enable builtin:im -> 协作网络 returns immediately in sidebar.
       await page.getByRole('button', { name: '前往插件管理' }).click()

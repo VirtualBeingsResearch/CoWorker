@@ -21,7 +21,6 @@ const GROUP_LABEL_KEY: Record<string, string> = {
   i18n: 'web.hub.runtime_language',
   memory: 'web.hub.memory_system',
   agent: 'web.hub.agent_loop',
-  web_search: 'web.hub.web_search',
   api: 'web.hub.api',
 }
 
@@ -38,11 +37,6 @@ const EXTRA_INDEX_GROUPS: Array<{ group: string; cardTitle: string; fields: stri
       'fallback_recovery_seconds',
       'vision_thinking_effort',
     ],
-  },
-  {
-    group: 'web_search',
-    cardTitle: '搜索策略',
-    fields: ['strategy', 'provider', 'timeout_seconds'],
   },
 ]
 

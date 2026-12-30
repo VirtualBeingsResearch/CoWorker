@@ -24,7 +24,6 @@ import {
 } from '@coworker/ui/primitives'
 import { Dialog } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
-import { SearchBackendOrderEditor } from './settings/searchBackends'
 import { t, tr, useAdminI18n, AdminLanguageSwitch } from '../i18n/admin'
 import {
   type BootstrapAdminTarget,
@@ -45,7 +44,6 @@ const BOOTSTRAP_CONFIG_GROUP_ORDER = [
   'llm',
   'memory',
   'agent',
-  'web_search',
   'i18n',
   'api',
   'relay',
@@ -59,7 +57,6 @@ const BOOTSTRAP_CONFIG_GROUP_LABELS: Record<string, string> = {
   llm: '模型与 Provider',
   memory: '记忆系统',
   agent: 'Agent 循环',
-  web_search: '联网搜索',
   i18n: '运行语言',
   api: 'API 服务',
   relay: '远程访问',
@@ -73,7 +70,6 @@ const BOOTSTRAP_CONFIG_GROUP_NOTES: Record<string, string> = {
   llm: '首个 Provider 连接由上方统一生成；这里可以继续设置输出预算、摘要、视觉与降级链。',
   memory: '短期上下文、压缩树、自动召回、记忆抽取与人物记忆。',
   agent: '目录、轮询、批处理、Bubble、潜意识和主动运行的全部循环参数。',
-  web_search: '拖动调整自动顺序，并填写各搜索后端的密钥。',
   i18n: '控制系统 Prompt、工具说明和运行时通知所使用的语言。',
   api: '公开访问地址、内部监听地址、端口、跨域来源与桌面通信凭据。',
   relay: '自托管 Relay 的连接、实例身份与认证参数。',
@@ -99,7 +95,7 @@ function bootstrapFieldVisible(group: string, key: string) {
   return !(group === 'llm' && /_(api_key|base_url)$/.test(key))
 }
 
-const BOOTSTRAP_CONFIG_HIDDEN_GROUPS = new Set(['desktop_updates'])
+const BOOTSTRAP_CONFIG_HIDDEN_GROUPS = new Set(['desktop_updates', 'web_search'])
 
 function bootstrapConfigurationGroups(configuration: Json) {
   const visible = Object.keys(configuration).filter(
@@ -157,10 +153,8 @@ function BootstrapConfigurationEditor({
   const [group, setGroup] = useState(initialGroup)
   const panelRef = useRef<HTMLElement>(null)
   const groups = bootstrapConfigurationGroups(value)
-  const fields = Object.entries(value[group] || {}).filter(
-    ([key]) =>
-      bootstrapFieldVisible(group, key) &&
-      !(group === 'web_search' && (key === 'provider_order' || key === 'disabled_providers')),
+  const fields = Object.entries(value[group] || {}).filter(([key]) =>
+    bootstrapFieldVisible(group, key),
   )
   const groupHasInvalidJson = [...invalidJsonDrafts.keys()].some((path) =>
     path.startsWith(`${group}.`),
@@ -237,12 +231,6 @@ function BootstrapConfigurationEditor({
               </small>
             </span>
           </div>
-        )}
-        {group === 'web_search' && (
-          <SearchBackendOrderEditor
-            value={value.web_search || {}}
-            onChange={(key, next) => change('web_search', key, next)}
-          />
         )}
         {CustomSettingsPanel ? (
           <CustomSettingsPanel

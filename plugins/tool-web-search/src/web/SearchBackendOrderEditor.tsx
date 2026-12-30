@@ -1,91 +1,75 @@
 import { ChevronDown, ChevronUp, GripVertical } from 'lucide-react'
 import { useRef, useState } from 'react'
+import { Button, Switch } from '@coworker/ui/primitives'
+import { SEARCH_BACKEND_BY_ID, searchBackendOrder } from './searchConfig.js'
+import styles from './webSearch.module.css'
 
-import { t } from '../../i18n/admin'
-import type { Json } from './types'
-
-/**
- * Canonical backend order used by the admin surfaces. The order also matches
- * the server's default priority list, so the UI never invents a backend that
- * the configuration layer cannot persist.
- */
-export const SEARCH_BACKENDS: { id: string; label: string }[] = [
-  { id: 'bocha', label: 'Bocha 博查' },
-  { id: 'qianfan', label: 'Qianfan 千帆' },
-  { id: 'zhipu', label: 'Zhipu 智谱' },
-  { id: 'zhipu_prime', label: 'Zhipu 套餐搜索' },
-  { id: 'deepseek', label: 'DeepSeek' },
-  { id: 'linkai', label: 'LinkAI' },
-  { id: 'anysearch', label: 'AnySearch' },
-  { id: 'serply', label: 'Serply' },
-  { id: 'tavily', label: 'Tavily' },
-  { id: 'searxng', label: 'SearXNG' },
-  { id: 'keenable', label: 'Keenable' },
-  { id: 'ddgs', label: 'DDGS' },
-]
-
-export function searchBackendOrder(value: unknown): string[] {
-  const known = SEARCH_BACKENDS.map((backend) => backend.id)
-  const raw = Array.isArray(value) ? value.map(String) : []
-  const ordered = raw.filter((name, index) => known.includes(name) && raw.indexOf(name) === index)
-  return [...ordered, ...known.filter((name) => !ordered.includes(name))]
+export interface SearchBackendOrderEditorProps {
+  readonly value: Readonly<Record<string, unknown>>
+  readonly onChange: (key: string, next: unknown) => void
+  readonly t: (key: string, values?: Readonly<Record<string, string | number>>) => string
+  readonly heading?: boolean
 }
 
 export function SearchBackendOrderEditor({
   value,
   onChange,
+  t,
   heading = true,
-}: {
-  value: Json
-  onChange: (key: string, next: unknown) => void
-  heading?: boolean
-}) {
+}: SearchBackendOrderEditorProps) {
   const order = searchBackendOrder(value.provider_order)
   const disabled = new Set(
     Array.isArray(value.disabled_providers) ? value.disabled_providers.map(String) : [],
   )
-  const labels = Object.fromEntries(SEARCH_BACKENDS.map((backend) => [backend.id, backend.label]))
   const dragIndex = useRef<number | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
   const [overIndex, setOverIndex] = useState<number | null>(null)
+
   const reorder = (from: number, to: number) => {
     if (from === to || from < 0 || to < 0 || to >= order.length) return
     const next = order.slice()
     const [item] = next.splice(from, 1)
+    if (item === undefined) return
     next.splice(to, 0, item)
     onChange('provider_order', next)
   }
+
   const toggle = (name: string, enabled: boolean) => {
     onChange(
       'disabled_providers',
       order.filter((item) => (item === name ? !enabled : disabled.has(item))),
     )
   }
+
   const finishDrag = () => {
     dragIndex.current = null
     setDragging(null)
     setOverIndex(null)
   }
+
   return (
-    <div className="field search-backend-order">
-      {heading && <span>{t('自动顺序与启用')}</span>}
-      <div className="search-backend-list" role="list">
+    <div className={styles.orderEditor}>
+      {heading && (
+        <span className={styles.orderEditorHeading}>{t('section.order.editor_heading')}</span>
+      )}
+      <div className={styles.orderList} role="list">
         {order.map((name, index) => {
-          const label = t(labels[name] || name)
-          const className = [
-            'search-backend-row',
-            disabled.has(name) ? 'disabled' : '',
-            dragging === name ? 'dragging' : '',
-            overIndex === index && dragging && dragging !== name ? 'drop-target' : '',
+          const backend = SEARCH_BACKEND_BY_ID.get(name)
+          const label = backend ? t(backend.labelKey) : name
+          const rowClass = [
+            styles.orderRow,
+            disabled.has(name) ? styles.orderRowDisabled : '',
+            dragging === name ? styles.orderRowDragging : '',
+            overIndex === index && dragging && dragging !== name ? styles.orderRowDropTarget : '',
           ]
             .filter(Boolean)
             .join(' ')
           return (
             <div
-              className={className}
+              className={rowClass}
               key={name}
               role="listitem"
-              title={t('拖动调整 {{name}}', { name: label })}
+              title={t('section.order.drag_title', { name: label })}
               draggable
               onDragStart={(event) => {
                 const target = event.target as HTMLElement
@@ -96,8 +80,9 @@ export function SearchBackendOrderEditor({
                 dragIndex.current = index
                 event.dataTransfer.effectAllowed = 'move'
                 event.dataTransfer.setData('text/plain', name)
-                if (event.currentTarget instanceof HTMLElement)
+                if (event.currentTarget instanceof HTMLElement) {
                   event.dataTransfer.setDragImage(event.currentTarget, 28, 20)
+                }
                 setDragging(name)
               }}
               onDragEnd={finishDrag}
@@ -113,43 +98,44 @@ export function SearchBackendOrderEditor({
                 finishDrag()
               }}
             >
-              <span className="search-backend-grip" aria-hidden="true">
+              <span className={styles.orderGrip} aria-hidden="true">
                 <GripVertical size={16} />
               </span>
-              <label className="switch">
-                <input
-                  type="checkbox"
+              <div className={styles.orderSwitchWrap}>
+                <Switch
                   checked={!disabled.has(name)}
                   onChange={(event) => toggle(name, event.target.checked)}
-                />
-                <i />
-                <span>{label}</span>
-              </label>
-              <div className="search-backend-move">
-                <button
+                >
+                  {label}
+                </Switch>
+              </div>
+              <div className={styles.orderMove}>
+                <Button
                   type="button"
-                  className="ghost mini"
+                  variant="ghost"
+                  size="sm"
                   disabled={index === 0}
-                  aria-label={t('上移 {{name}}', { name: label })}
+                  aria-label={t('section.order.move_up', { name: label })}
                   onClick={() => reorder(index, index - 1)}
                 >
                   <ChevronUp size={14} />
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="ghost mini"
+                  variant="ghost"
+                  size="sm"
                   disabled={index === order.length - 1}
-                  aria-label={t('下移 {{name}}', { name: label })}
+                  aria-label={t('section.order.move_down', { name: label })}
                   onClick={() => reorder(index, index + 1)}
                 >
                   <ChevronDown size={14} />
-                </button>
+                </Button>
               </div>
             </div>
           )
         })}
       </div>
-      <small>{t('拖动一行即可调整顺序。靠前的已启用且已配置后端会先被自动模式使用。')}</small>
+      <small className={styles.orderEditorHint}>{t('section.order.editor_hint')}</small>
     </div>
   )
 }

@@ -74,14 +74,22 @@ const GROUP_LABELS: Record<string, string> = {
   i18n: 'web.hub.runtime_language',
   memory: 'web.hub.memory_system',
   agent: 'web.hub.agent_loop',
-  web_search: 'web.hub.web_search',
   api: 'web.hub.api',
   wecom: 'web.hub.wecom',
   admin: 'web.hub.access_tokens',
   channel_access: 'web.hub.channels',
 }
 
-/** The channel provider groups reachable through the 消息信道 page tabs. */
+const CORE_SETTINGS_GROUPS = new Set([
+  'llm',
+  'i18n',
+  'memory',
+  'agent',
+  'api',
+  'admin',
+  'channel_access',
+])
+
 const CHANNEL_GROUPS = ['channel_access', 'wecom', 'weixin', 'telegram', 'api']
 
 /** Local drawer draft for one managed provider connection. The API key only
@@ -460,8 +468,6 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const renderField = (key: string, value: unknown, options: { row?: boolean } = {}) => {
     const path = `${group}.${key}`
     if (HIDDEN_CONFIG.has(path) || key === 'config_file' || path.endsWith('runtime_config_file'))
-      return null
-    if (group === 'web_search' && (key === 'provider_order' || key === 'disabled_providers'))
       return null
     if (
       group === 'llm' &&
@@ -1167,7 +1173,9 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   }
 
   const knownConfigGroup = Boolean(
-    data.config && Object.prototype.hasOwnProperty.call(data.config, group),
+    CORE_SETTINGS_GROUPS.has(group) &&
+    data.config &&
+    Object.prototype.hasOwnProperty.call(data.config, group),
   )
   const declarativePending =
     !CustomSettingsPanel && !knownConfigGroup && pluginsManaged && !webHostSnapshot.loaded

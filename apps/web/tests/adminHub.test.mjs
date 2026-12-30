@@ -585,7 +585,6 @@ test(
         '/admin?section=settings&group=i18n',
         '/admin?section=settings&group=memory',
         '/admin?section=settings&group=agent',
-        '/admin?section=settings&group=web_search',
         '/admin?section=settings&group=channel_access',
         '/admin?section=settings&group=wecom',
         '/admin?section=settings&group=weixin',
@@ -842,7 +841,7 @@ test(
       // Pages with a bespoke settings panel (web search, channels, access tokens)
       // share the same floating save bar as the card pages, outside the panel.
       await page.setViewportSize({ width: 1440, height: 960 })
-      for (const group of ['web_search', 'channel_access', 'admin']) {
+      for (const group of ['channel_access', 'admin']) {
         await page.goto(`http://all-pages.test/admin?section=settings&group=${group}`)
         await page.locator('.settings-save-bar').waitFor()
         const bar = await page.locator('.settings-save-bar').evaluate((node) => ({

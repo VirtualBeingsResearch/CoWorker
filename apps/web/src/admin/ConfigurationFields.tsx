@@ -698,16 +698,12 @@ export function ConfigurationField({
       ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
       : usesAdminToken
         ? t('当前使用管理员令牌；可设置独立令牌以隔离权限')
-        : path.startsWith('web_search.')
-          ? t(presentation.hint || '当前未配置')
-          : t('当前未配置；请设置以保护 REST 消息、状态与 Desktop 通信')
+        : t('当前未配置；请设置以保护 REST 消息、状态与 Desktop 通信')
     const placeholder = status.configured
       ? t('••••••••{{last4}}（留空保留）', { last4: status.last4 || '' })
       : usesAdminToken
         ? t('留空继续使用管理员令牌')
-        : path.startsWith('web_search.')
-          ? t('输入 API Key')
-          : t('输入新值（建议设置）')
+        : t('输入新值（建议设置）')
     return (
       <Field id={fieldId} className="settings-row-wide" label={label} hot={hot} hint={hint}>
         <div className="secret-field-row">
