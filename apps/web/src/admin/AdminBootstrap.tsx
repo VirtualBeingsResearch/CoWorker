@@ -1,5 +1,8 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
-import { useState, useRef, useEffect, useCallback, type FormEvent } from 'react'
+import { useState, useRef, useEffect, useCallback, useMemo, type FormEvent } from 'react'
+import { ADMIN_BOOTSTRAP_STEP_EP } from '@coworker/web-contracts'
+import { useHostSlotEntries, useWebPluginHost } from '../runtime/WebPluginHostContext'
+import { PluginErrorBoundary } from '../shell/PluginErrorBoundary'
 import {
   ChevronRight,
   RotateCcw,
@@ -48,9 +51,6 @@ const BOOTSTRAP_CONFIG_GROUP_ORDER = [
   'api',
   'relay',
   'channel_access',
-  'wecom',
-  'weixin',
-  'telegram',
 ]
 
 const BOOTSTRAP_CONFIG_GROUP_LABELS: Record<string, string> = {
@@ -61,9 +61,6 @@ const BOOTSTRAP_CONFIG_GROUP_LABELS: Record<string, string> = {
   api: 'API 服务',
   relay: '远程访问',
   channel_access: '信道访问',
-  wecom: '企业微信',
-  weixin: '微信 Claw',
-  telegram: 'Telegram',
 }
 
 const BOOTSTRAP_CONFIG_GROUP_NOTES: Record<string, string> = {
@@ -74,9 +71,6 @@ const BOOTSTRAP_CONFIG_GROUP_NOTES: Record<string, string> = {
   api: '公开访问地址、内部监听地址、端口、跨域来源与桌面通信凭据。',
   relay: '自托管 Relay 的连接、实例身份与认证参数。',
   channel_access: '所有信道的入站和出站 participant 匹配规则。',
-  wecom: '每个实例独立保存 Bot ID、Secret 与 WebSocket 地址，可同时连接多个企业微信 Bot。',
-  weixin: '个人微信 ClawBot 的全局启用状态；账号配对需初始化后完成。',
-  telegram: '每个实例独立保存 Token、长轮询 offset 与已知 chat；同一 chat 可通过多个实例接入。',
 }
 
 const BOOTSTRAP_CONFIG_EXCLUSIONS = new Set([
@@ -95,7 +89,13 @@ function bootstrapFieldVisible(group: string, key: string) {
   return !(group === 'llm' && /_(api_key|base_url)$/.test(key))
 }
 
-const BOOTSTRAP_CONFIG_HIDDEN_GROUPS = new Set(['desktop_updates', 'web_search'])
+const BOOTSTRAP_CONFIG_HIDDEN_GROUPS = new Set([
+  'desktop_updates',
+  'web_search',
+  'wecom',
+  'weixin',
+  'telegram',
+])
 
 function bootstrapConfigurationGroups(configuration: Json) {
   const visible = Object.keys(configuration).filter(
@@ -151,6 +151,23 @@ function BootstrapConfigurationEditor({
   initialGroup?: string
 }) {
   const [group, setGroup] = useState(initialGroup)
+  const { language } = useAdminI18n()
+  const webHost = useWebPluginHost()
+  const rawSteps = useHostSlotEntries(ADMIN_BOOTSTRAP_STEP_EP)
+  const bootstrapSteps = useMemo(
+    () => [...rawSteps].sort((a, b) => a.contribution.order - b.contribution.order),
+    [rawSteps],
+  )
+  const translatePlugin = useCallback(
+    (namespace: string, key: string) =>
+      webHost
+        ? webHost.provider.translate(namespace, key, undefined, language === 'zh' ? 'zh-CN' : 'en')
+        : key,
+    [webHost, language],
+  )
+  const activePluginStep = bootstrapSteps.find(
+    (entry) => `plugin:${entry.contribution.id}` === group,
+  )
   const panelRef = useRef<HTMLElement>(null)
   const groups = bootstrapConfigurationGroups(value)
   const fields = Object.entries(value[group] || {}).filter(([key]) =>
@@ -171,9 +188,8 @@ function BootstrapConfigurationEditor({
       ),
     )
   }
-  const CustomSettingsPanel = ['channel_access', 'telegram', 'wecom'].includes(group)
-    ? settingsPanelRegistration(group)?.component
-    : undefined
+  const CustomSettingsPanel =
+    group === 'channel_access' ? settingsPanelRegistration(group)?.component : undefined
   useEffect(() => {
     panelRef.current?.scrollTo({ top: 0, behavior: 'auto' })
   }, [group])
@@ -202,73 +218,119 @@ function BootstrapConfigurationEditor({
             </button>
           )
         })}
+        {bootstrapSteps.map((entry) => {
+          const stepKey = `plugin:${entry.contribution.id}`
+          return (
+            <button
+              type="button"
+              className={group === stepKey ? 'active' : ''}
+              onClick={() => setGroup(stepKey)}
+              data-cw-bootstrap-nav={entry.contribution.id}
+              key={stepKey}
+            >
+              <span>
+                {translatePlugin(entry.contribution.namespace, entry.contribution.titleKey)}
+              </span>
+              <ChevronRight size={13} />
+            </button>
+          )
+        })}
       </nav>
       <section className="bootstrap-config-panel" ref={panelRef}>
-        <header>
-          <div>
-            <b>{t(BOOTSTRAP_CONFIG_GROUP_LABELS[group] || group)}</b>
-            <small>{t(BOOTSTRAP_CONFIG_GROUP_NOTES[group] || '')}</small>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            type="button"
-            className="ghost mini"
-            disabled={!groupDirty}
-            onClick={reset}
-          >
-            <RotateCcw size={13} />
-            {t('恢复推荐值')}
-          </Button>
-        </header>
-        {group === 'llm' && (
-          <div className="bootstrap-config-managed">
-            <ShieldCheck size={15} />
-            <span>
-              <b>{t('首个连接由基础设置管理')}</b>
-              <small>
-                {t('Provider、启动模型、API Key 和 Base URL 会以页面上方填写的连接为准。')}
-              </small>
-            </span>
-          </div>
-        )}
-        {CustomSettingsPanel ? (
-          <CustomSettingsPanel
-            value={value[group] || {}}
-            change={(key, next) => change(group, key, next)}
-            apply={async () => true}
-            dirty={groupDirty}
-            saving={false}
-            request={api}
-            secretInputs={secretInputs}
-            setSecretInputs={setSecretInputs}
-            secretStatus={secretStatus}
-          />
+        {activePluginStep ? (
+          <>
+            <header>
+              <div>
+                <b>
+                  {translatePlugin(
+                    activePluginStep.contribution.namespace,
+                    activePluginStep.contribution.titleKey,
+                  )}
+                </b>
+                <small>
+                  {translatePlugin(
+                    activePluginStep.contribution.namespace,
+                    activePluginStep.contribution.summaryKey,
+                  )}
+                </small>
+              </div>
+            </header>
+            <PluginErrorBoundary
+              key={activePluginStep.contribution.id}
+              pluginId={activePluginStep.pluginId}
+            >
+              <activePluginStep.contribution.Component pluginId={activePluginStep.pluginId} />
+            </PluginErrorBoundary>
+          </>
         ) : (
-          <div className="bootstrap-config-grid">
-            {fields.map(([key, fieldValue]) => {
-              const path = `${group}.${key}`
-              return (
-                <ConfigurationField
-                  key={path}
-                  path={path}
-                  value={fieldValue}
-                  change={(next) => change(group, key, next)}
-                  secretInputs={secretInputs}
-                  setSecretInputs={setSecretInputs}
-                  secretStatus={secretStatus}
-                  invalidJsonText={invalidJsonDrafts.get(path)}
-                  setInvalidJsonText={setInvalidJsonText}
-                  passiveMode={Boolean(value.agent?.passive_mode)}
-                />
-              )
-            })}
-          </div>
-        )}
-        {groupHasInvalidJson && (
-          <p className="field-error" role="alert">
-            {t('请先修正这个配置组中的 JSON 格式。')}
-          </p>
+          <>
+            <header>
+              <div>
+                <b>{t(BOOTSTRAP_CONFIG_GROUP_LABELS[group] || group)}</b>
+                <small>{t(BOOTSTRAP_CONFIG_GROUP_NOTES[group] || '')}</small>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                type="button"
+                className="ghost mini"
+                disabled={!groupDirty}
+                onClick={reset}
+              >
+                <RotateCcw size={13} />
+                {t('恢复推荐值')}
+              </Button>
+            </header>
+            {group === 'llm' && (
+              <div className="bootstrap-config-managed">
+                <ShieldCheck size={15} />
+                <span>
+                  <b>{t('首个连接由基础设置管理')}</b>
+                  <small>
+                    {t('Provider、启动模型、API Key 和 Base URL 会以页面上方填写的连接为准。')}
+                  </small>
+                </span>
+              </div>
+            )}
+            {CustomSettingsPanel ? (
+              <CustomSettingsPanel
+                value={value[group] || {}}
+                change={(key, next) => change(group, key, next)}
+                apply={async () => true}
+                dirty={groupDirty}
+                saving={false}
+                request={api}
+                secretInputs={secretInputs}
+                setSecretInputs={setSecretInputs}
+                secretStatus={secretStatus}
+              />
+            ) : (
+              <div className="bootstrap-config-grid">
+                {fields.map(([key, fieldValue]) => {
+                  const path = `${group}.${key}`
+                  return (
+                    <ConfigurationField
+                      key={path}
+                      path={path}
+                      value={fieldValue}
+                      change={(next) => change(group, key, next)}
+                      secretInputs={secretInputs}
+                      setSecretInputs={setSecretInputs}
+                      secretStatus={secretStatus}
+                      invalidJsonText={invalidJsonDrafts.get(path)}
+                      setInvalidJsonText={setInvalidJsonText}
+                      passiveMode={Boolean(value.agent?.passive_mode)}
+                    />
+                  )
+                })}
+              </div>
+            )}
+            {groupHasInvalidJson && (
+              <p className="field-error" role="alert">
+                {t('请先修正这个配置组中的 JSON 格式。')}
+              </p>
+            )}
+          </>
         )}
       </section>
     </div>

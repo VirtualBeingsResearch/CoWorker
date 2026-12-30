@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react'
 import {
   TriangleAlert,
   Database,
@@ -10,7 +10,11 @@ import {
   Plus,
   Save,
 } from 'lucide-react'
-import { ADMIN_SETTINGS_PANEL_EP, WEB_CONFIG_PATCHED_EVENT } from '@coworker/web-contracts'
+import {
+  ADMIN_CHANNEL_ITEM_EP,
+  ADMIN_SETTINGS_PANEL_EP,
+  WEB_CONFIG_PATCHED_EVENT,
+} from '@coworker/web-contracts'
 import {
   useHostSlotEntries,
   useWebPluginHost,
@@ -47,12 +51,7 @@ import {
 import { t, tr, useAdminI18n } from '../i18n/admin'
 import { sectionHref } from './adminNavigation'
 import { HubTabs, useHubNavigate, usePageChrome } from './pageChrome'
-import {
-  usePluginRuntime,
-  WEIXIN_PLUGIN_ID,
-  CHANNEL_WECOM_PLUGIN_ID,
-  CHANNEL_TELEGRAM_PLUGIN_ID,
-} from './pluginRuntime'
+import { usePluginRuntime } from './pluginRuntime'
 import { useLoad, api, Loading, Panel, Field } from './primitives'
 import {
   ConfigurationField,
@@ -75,7 +74,6 @@ const GROUP_LABELS: Record<string, string> = {
   memory: 'web.hub.memory_system',
   agent: 'web.hub.agent_loop',
   api: 'web.hub.api',
-  wecom: 'web.hub.wecom',
   admin: 'web.hub.access_tokens',
   channel_access: 'web.hub.channels',
 }
@@ -90,7 +88,7 @@ const CORE_SETTINGS_GROUPS = new Set([
   'channel_access',
 ])
 
-const CHANNEL_GROUPS = ['channel_access', 'wecom', 'weixin', 'telegram', 'api']
+const CHANNEL_GROUPS = ['channel_access', 'api']
 
 /** Local drawer draft for one managed provider connection. The API key only
     lands in `secretInputs` once the drawer applies. */
@@ -103,21 +101,10 @@ type ManagedProviderDraft = {
   model_capabilities: Json[]
 }
 
-const CHANNEL_TABS: Array<{ group: string; label: string }> = [
-  { group: 'channel_access', label: '信道访问规则' },
-  { group: 'wecom', label: 'web.hub.wecom' },
-  { group: 'weixin', label: '微信 Claw' },
-  { group: 'telegram', label: 'web.hub.telegram' },
-  { group: 'api', label: 'REST 与 WebSocket' },
-]
-
-/** Short card captions for the channel pages; the config provenance moves to the card footer. */
+/** Short card captions for the core channel access page. */
 const CHANNEL_NOTES: Record<string, string> = {
   channel_access:
     '规则匹配完整 canonical participant_id；拒绝列表优先，允许列表为空时不限制。这里只控制通信地址，不识别真实人员，也不定义谁能唤醒 Agent。',
-  wecom: '每个实例独立保存 Bot ID、Secret 与长连接地址，建立一条独立的 WebSocket 连接。',
-  weixin: '一个 ClawBot 实例绑定一个微信账号，并对应一个独立 participant。',
-  telegram: '每个实例独立保存 Token、长轮询 offset 与已知 chat；同一 chat 可通过多个实例接入。',
 }
 
 const HIDDEN_CONFIG = new Set([
@@ -150,12 +137,6 @@ function channelTabHref(targetGroup: string) {
   return `${url.pathname}${url.search}`
 }
 
-function botsOf(group: Json | undefined): Json[] {
-  const bots = group?.bots
-  if (!bots || typeof bots !== 'object' || Array.isArray(bots)) return []
-  return Object.values(bots as Record<string, Json>)
-}
-
 function accessRuleCount(value: Json | undefined, channel: string) {
   const rules = value?.[channel]
   if (!rules || typeof rules !== 'object') return 0
@@ -165,26 +146,20 @@ function accessRuleCount(value: Json | undefined, channel: string) {
   )
 }
 
-/** The channel transports as compact status cards above the channel card. */
+/** The core transport status card plus dynamic plugin-contributed channel cards. */
 function ChannelStatusRow({
   draft,
-  showWeixin,
-  wecomPluginActive,
-  telegramPluginActive,
+  channelEntries,
 }: {
   draft: Json
-  showWeixin: boolean
-  wecomPluginActive: boolean
-  telegramPluginActive: boolean
+  channelEntries: readonly {
+    pluginId: string
+    contribution: { channelId: string; SummaryCard?: ComponentType<{ pluginId: string }> }
+  }[]
 }) {
   const localRules =
     accessRuleCount(draft.channel_access, 'stream') +
     accessRuleCount(draft.channel_access, 'desktop')
-  const wecomBots = botsOf(draft.wecom)
-  const wecomActive = wecomBots.filter((bot) => bot.enabled !== false).length
-  const telegramBots = botsOf(draft.telegram)
-  const telegramActive = telegramBots.filter((bot) => bot.enabled !== false).length
-  const weixinEnabled = draft.weixin?.enabled === true
   return (
     <div className="channel-status-row">
       <article className="channel-status-card">
@@ -196,47 +171,15 @@ function ChannelStatusRow({
         </header>
         <small>{localRules ? t('{{count}} 条规则', { count: localRules }) : t('未限制')}</small>
       </article>
-      {wecomPluginActive && (
-        <article className="channel-status-card">
-          <header>
-            <b>{tr('web.hub.wecom')}</b>
-            <Tag shape="pill" tone={wecomActive ? 'accent' : 'neutral'} dot>
-              {t(wecomActive ? '运行中' : '未启用')}
-            </Tag>
-          </header>
-          <small>
-            {wecomBots.length
-              ? t('{{count}} 个 Bot 实例', { count: wecomBots.length })
-              : t('尚未配置 Bot')}
-          </small>
-        </article>
-      )}
-      {showWeixin && (
-        <article className="channel-status-card">
-          <header>
-            <b>{t('微信 Claw')}</b>
-            <Tag shape="pill" tone={weixinEnabled ? 'warning' : 'neutral'} dot>
-              {t(weixinEnabled ? '待扫码' : '未启用')}
-            </Tag>
-          </header>
-          <small>{weixinEnabled ? t('扫码连接微信') : t('微信 Claw 已停用')}</small>
-        </article>
-      )}
-      {telegramPluginActive && (
-        <article className="channel-status-card">
-          <header>
-            <b>{tr('web.hub.telegram')} Bot</b>
-            <Tag shape="pill" tone={telegramActive ? 'accent' : 'neutral'} dot>
-              {t(telegramActive ? '运行中' : '未启用')}
-            </Tag>
-          </header>
-          <small>
-            {telegramBots.length
-              ? t('{{count}} 个 Bot 实例', { count: telegramBots.length })
-              : t('尚未配置 Bot')}
-          </small>
-        </article>
-      )}
+      {channelEntries.map((entry) => {
+        const SummaryCard = entry.contribution.SummaryCard
+        if (!SummaryCard) return null
+        return (
+          <PluginErrorBoundary key={entry.contribution.channelId} pluginId={entry.pluginId}>
+            <SummaryCard pluginId={entry.pluginId} />
+          </PluginErrorBoundary>
+        )
+      })}
     </div>
   )
 }
@@ -295,12 +238,25 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const requestConfirm = useConfirm()
   const notify = useToast()
   const { isPluginActive, managed: pluginsManaged, loaded: pluginsLoaded } = usePluginRuntime()
+  const webHost = useWebPluginHost()
   const webHostSnapshot = useWebPluginHostSnapshot()
   const slotSettingsPanels = useHostSlotEntries(ADMIN_SETTINGS_PANEL_EP)
+  const slotChannelEntries = useHostSlotEntries(ADMIN_CHANNEL_ITEM_EP)
+  const sortedChannelEntries = useMemo(
+    () => [...slotChannelEntries].sort((a, b) => a.contribution.order - b.contribution.order),
+    [slotChannelEntries],
+  )
+  const translatePlugin = useCallback(
+    (namespace: string, key: string) =>
+      webHost
+        ? webHost.provider.translate(namespace, key, undefined, language === 'zh' ? 'zh-CN' : 'en')
+        : key,
+    [webHost, language],
+  )
   const slotSettingsEntry = slotSettingsPanels.find((entry) => entry.contribution.group === group)
-  const weixinPluginActive = isPluginActive(WEIXIN_PLUGIN_ID)
-  const wecomPluginActive = isPluginActive(CHANNEL_WECOM_PLUGIN_ID)
-  const telegramPluginActive = isPluginActive(CHANNEL_TELEGRAM_PLUGIN_ID)
+  const activeChannelEntry = sortedChannelEntries.find(
+    (entry) => entry.contribution.channelId === group,
+  )
   const panelRegistration = settingsPanelRegistration(group)
   const panelPluginId = panelRegistration?.pluginId
   const panelPluginPending = Boolean(panelPluginId && pluginsManaged && !pluginsLoaded)
@@ -324,11 +280,15 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const [providerEditor, setProviderEditor] = useState<number | 'new' | null>(null)
   const [providerDraft, setProviderDraft] = useState<ManagedProviderDraft | null>(null)
   const [providerError, setProviderError] = useState('')
-  const channelWorkspace = CHANNEL_GROUPS.includes(group)
-  const wecomCount = botsOf(draft.wecom).length
-  const visibleChannelTabs = CHANNEL_TABS.filter((tab) =>
-    isPluginActive(settingsPanelRegistration(tab.group)?.pluginId),
-  )
+  const channelWorkspace = CHANNEL_GROUPS.includes(group) || Boolean(activeChannelEntry)
+  const channelTabItems = [
+    { id: 'channel_access', label: t('信道访问规则') },
+    ...sortedChannelEntries.map((entry) => ({
+      id: entry.contribution.channelId,
+      label: translatePlugin(entry.contribution.namespace, entry.contribution.tabLabelKey),
+    })),
+    { id: 'api', label: t('REST 与 WebSocket') },
+  ]
   // The channel routes share one sidebar entry, so the page owns their tabs.
   const channelTabs = (
     <HubTabs
@@ -337,20 +297,13 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       onChange={(next) => {
         if (next !== group) navigate(channelTabHref(next))
       }}
-      items={visibleChannelTabs.map((tab) => ({
-        id: tab.group,
-        label: tab.label.startsWith('web.hub.') ? tr(tab.label) : t(tab.label),
-        ...(tab.group === 'wecom' && wecomCount ? { count: wecomCount } : {}),
-      }))}
+      items={channelTabItems}
     />
   )
   usePageChrome(channelWorkspace ? { tabs: channelTabs } : null, [
     channelWorkspace,
     group,
-    wecomCount,
-    weixinPluginActive,
-    wecomPluginActive,
-    telegramPluginActive,
+    sortedChannelEntries,
     language,
   ])
   useEffect(() => {
@@ -425,13 +378,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         children: (
           <>
             <Save size={15} />
-            {t(
-              saving
-                ? '正在保存…'
-                : ['wecom', 'weixin', 'telegram', 'channel_access'].includes(group)
-                  ? '保存并立即应用'
-                  : '保存覆盖',
-            )}
+            {t(saving ? '正在保存…' : group === 'channel_access' ? '保存并立即应用' : '保存覆盖')}
           </>
         ),
       }}
@@ -946,6 +893,16 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     )
   }
 
+  if (activeChannelEntry) {
+    const ChannelPanel = activeChannelEntry.contribution.Panel
+    const ownerPluginId = activeChannelEntry.contribution.namespace || activeChannelEntry.pluginId
+    return (
+      <PluginErrorBoundary key={activeChannelEntry.contribution.channelId} pluginId={ownerPluginId}>
+        <ChannelPanel pluginId={ownerPluginId} />
+      </PluginErrorBoundary>
+    )
+  }
+
   if (panelPluginPending) {
     return <Loading error="" />
   }
@@ -978,12 +935,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         className={channelWorkspace ? 'settings-page-wide settings-layout-channels' : ''}
       >
         {group === 'channel_access' && (
-          <ChannelStatusRow
-            draft={draft}
-            showWeixin={weixinPluginActive}
-            wecomPluginActive={wecomPluginActive}
-            telegramPluginActive={telegramPluginActive}
-          />
+          <ChannelStatusRow draft={draft} channelEntries={sortedChannelEntries} />
         )}
         {data.pending_restart && (
           <NoticeBanner tone="warning" role="status">

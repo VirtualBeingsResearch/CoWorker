@@ -86,9 +86,4 @@ export const CONFIG_LABELS: Record<string, string> = {
   'memory.mem0_embedder_model': '记忆向量模型（mem0）',
   'memory.persona_enabled': '启用人物记忆',
   'memory.persona_store_path': '人物记忆文件',
-  'wecom.enabled': '启用企业微信',
-  'wecom.bot_id': '企业微信 Bot ID',
-  'wecom.secret': '企业微信 Secret',
-  'wecom.ws_url': '企业微信 WebSocket 地址',
-  'weixin.enabled': '启用微信 Claw',
 }

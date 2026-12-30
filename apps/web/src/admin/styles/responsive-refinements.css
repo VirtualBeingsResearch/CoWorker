@@ -158,11 +158,6 @@
 /* A group with a single setting should not leave an empty second column. */
 .config-fields > .field:nth-child(2):last-child { grid-column: 1 / -1; width: min(100%, 560px); }
 
-@media (max-width: 560px) {
-  /* Numeric channel limits are easier to scan at full width on phones. */
-  .weixin-limits input { max-width: none; }
-}
-
 /* Two rule columns stop working once the settings rail, channel directory,
    and access detail share a tablet-width canvas. Stack them earlier. */
 @media (max-width: 1280px) {

@@ -5,6 +5,7 @@ import {
   type CoworkerPlugin,
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
+import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { TELEGRAM_PLUGIN_CONFIG_DEFAULTS, type TelegramPluginRuntimeConfig } from './config.js'
 import { TelegramChannelManager, type TelegramBotEntry } from './telegram/telegramManager.js'
 
@@ -78,6 +79,27 @@ export function createTelegramChannelPlugin(
       ctx.config.onUpdate(async (next) => {
         await manager.reconfigure(next.bots)
       })
+      const clientBundle = resolvePluginWebBundle(import.meta.url, {
+        devEntry: 'plugins/channel-telegram/src/web/index.tsx',
+      })
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'channel',
+          surface: 'admin',
+          clientBundle,
+          channelMeta: {
+            channelId: 'telegram',
+            labelKey: 'channel.label',
+            iconName: 'Send',
+          },
+          locales: {
+            'zh-CN': { 'channel.label': 'Telegram' },
+            en: { 'channel.label': 'Telegram' },
+          },
+        },
+        { key: 'channel' },
+      )
     },
   }
 }

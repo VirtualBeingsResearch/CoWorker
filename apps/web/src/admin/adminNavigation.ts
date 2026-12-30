@@ -286,7 +286,7 @@ export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[]
         id: 'channels',
         section: 'settings',
         group: 'channel_access',
-        channelGroup: ['channel_access', 'wecom', 'weixin', 'telegram', 'api'],
+        channelGroup: ['channel_access', 'api'],
         icon: MessagesSquare,
         labelKey: 'web.hub.channels',
         groupLabelKey: 'web.hub.connections',
@@ -366,13 +366,15 @@ export function isSettingsSection(section: Section, params: URLSearchParams) {
 export function activeSettingsItem(
   section: Section,
   params: URLSearchParams,
+  extraChannelGroups: readonly string[] = [],
 ): SettingsNavItem | null {
   const group = params.get('group') || 'llm'
   return (
     SETTINGS_ITEMS.find((item) => {
       if (item.section !== section) return false
       if (item.runtimeTab) return params.get('runtime_tab') === item.runtimeTab
-      if (item.channelGroup) return item.channelGroup.includes(group)
+      if (item.channelGroup)
+        return item.channelGroup.includes(group) || extraChannelGroups.includes(group)
       if (item.group) return item.group === group
       return true
     }) || null
@@ -383,8 +385,9 @@ export function activeSettingsItem(
 export function pageCrumbs(
   section: Section,
   params: URLSearchParams,
+  extraChannelGroups: readonly string[] = [],
 ): Array<{ labelKey: string; muted: boolean }> {
-  const item = activeSettingsItem(section, params)
+  const item = activeSettingsItem(section, params, extraChannelGroups)
   if (item) {
     const crumbs: Array<{ labelKey: string; muted: boolean }> = [
       { labelKey: 'web.hub.settings_root', muted: true },

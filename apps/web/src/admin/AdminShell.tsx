@@ -27,6 +27,7 @@ import {
   Users,
 } from 'lucide-react'
 import {
+  ADMIN_CHANNEL_ITEM_EP,
   ADMIN_COMMAND_EP,
   ADMIN_NAV_EP,
   ADMIN_ROUTE_EP,
@@ -182,7 +183,12 @@ export function AdminShell({
   const pluginNavEntries = useHostSlotEntries(ADMIN_NAV_EP)
   const pluginRouteEntries = useHostSlotEntries(ADMIN_ROUTE_EP)
   const pluginSettingsEntries = useHostSlotEntries(ADMIN_SETTINGS_PANEL_EP)
+  const pluginChannelEntries = useHostSlotEntries(ADMIN_CHANNEL_ITEM_EP)
   const pluginCommandEntries = useHostSlotEntries(ADMIN_COMMAND_EP)
+  const dynamicChannelGroups = useMemo(
+    () => pluginChannelEntries.map((entry) => entry.contribution.channelId),
+    [pluginChannelEntries],
+  )
   const translatePlugin = useCallback(
     (namespace: string, key: string) =>
       webPluginHost
@@ -337,7 +343,7 @@ export function AdminShell({
         ...dynamicMatchedFields,
       ].slice(0, 12)
     : []
-  const activeItem = activeSettingsItem(section, params)
+  const activeItem = activeSettingsItem(section, params, dynamicChannelGroups)
   const lifeLabel =
     lifeState === 'resting'
       ? tr('web.hub.idle')
@@ -381,7 +387,7 @@ export function AdminShell({
             key: `plugin-setting:${activeSettingsPlugin.pluginId}:${activeSettingsPlugin.contribution.key}`,
           },
         ]
-      : pageCrumbs(section, params).map((crumb) => ({
+      : pageCrumbs(section, params, dynamicChannelGroups).map((crumb) => ({
           label: tr(crumb.labelKey),
           key: crumb.labelKey,
         }))

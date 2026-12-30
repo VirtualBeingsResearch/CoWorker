@@ -11,7 +11,7 @@ export function defaultTelegramDisplayName(instanceId: string): string {
 }
 
 function randomCharacter(characters: string, random: () => number): string {
-  return characters[Math.floor(random() * characters.length)]
+  return characters[Math.floor(random() * characters.length)] ?? 'a'
 }
 
 function randomCandidate(random: () => number): string {
@@ -26,13 +26,13 @@ function randomCandidate(random: () => number): string {
 function candidateAt(index: number): string {
   let remainder = index
   const suffix = Array.from({ length: GENERATED_ID_LENGTH - 1 }, () => {
-    const character = REMAINING_CHARACTERS[remainder % REMAINING_CHARACTERS.length]
+    const character = REMAINING_CHARACTERS[remainder % REMAINING_CHARACTERS.length] ?? 'a'
     remainder = Math.floor(remainder / REMAINING_CHARACTERS.length)
     return character
   })
     .reverse()
     .join('')
-  return `${FIRST_CHARACTERS[remainder]}${suffix}`
+  return `${FIRST_CHARACTERS[remainder] ?? 'a'}${suffix}`
 }
 
 export function generateTelegramInstanceId(

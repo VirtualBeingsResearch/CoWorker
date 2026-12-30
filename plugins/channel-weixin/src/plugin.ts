@@ -5,6 +5,7 @@ import {
   type CoworkerPlugin,
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
+import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { WEIXIN_PLUGIN_CONFIG_DEFAULTS, type WeixinPluginRuntimeConfig } from './config.js'
 import { WeixinChannelManager } from './weixin/weixinManager.js'
 
@@ -99,6 +100,27 @@ export function createWeixinPlugin(
       ctx.config.onUpdate((next) => {
         manager.reconfigure(next)
       })
+      const clientBundle = resolvePluginWebBundle(import.meta.url, {
+        devEntry: 'plugins/channel-weixin/src/web/index.tsx',
+      })
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'channel',
+          surface: 'admin',
+          clientBundle,
+          channelMeta: {
+            channelId: 'weixin',
+            labelKey: 'channel.label',
+            iconName: 'MessagesSquare',
+          },
+          locales: {
+            'zh-CN': { 'channel.label': '微信 Claw' },
+            en: { 'channel.label': 'Weixin Claw' },
+          },
+        },
+        { key: 'channel' },
+      )
     },
   }
 }

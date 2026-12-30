@@ -1,28 +1,10 @@
 import { ChannelAccessSettingsPanel } from './panels/ChannelAccessSettingsPanel'
-import { TelegramSettingsPanel } from './panels/TelegramSettingsPanel'
-import { WeComSettingsPanel } from './panels/WeComSettingsPanel'
-import { WeixinSettingsPanel } from './panels/WeixinSettingsPanel'
 import type { SettingsPanelRegistration } from './types'
 
 const SETTINGS_PANELS: Record<string, SettingsPanelRegistration> = {
   channel_access: {
     label: '信道访问',
     component: ChannelAccessSettingsPanel,
-  },
-  weixin: {
-    label: '微信 Claw',
-    component: WeixinSettingsPanel,
-    pluginId: 'builtin:channel-weixin',
-  },
-  telegram: {
-    label: 'Telegram',
-    component: TelegramSettingsPanel,
-    pluginId: 'builtin:channel-telegram',
-  },
-  wecom: {
-    label: '企业微信',
-    component: WeComSettingsPanel,
-    pluginId: 'builtin:channel-wecom',
   },
 }
 

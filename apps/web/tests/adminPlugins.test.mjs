@@ -19,7 +19,9 @@ test('Admin Plugins page copy and IM disabled fallback have English catalog cove
   const registrySource = await read('../src/admin/settings/registry.ts')
   const navSource = await read('../src/admin/adminNavigation.ts')
   assert.equal(sectionPluginId('attention'), 'builtin:im')
-  assert.match(registrySource, /weixin:\s*\{[\s\S]*pluginId:\s*'builtin:channel-weixin'/)
+  assert.doesNotMatch(registrySource, /weixin:/)
+  assert.doesNotMatch(registrySource, /telegram:/)
+  assert.doesNotMatch(registrySource, /wecom:/)
   assert.doesNotMatch(registrySource, /web_search:/)
   assert.doesNotMatch(navSource, /group:\s*'web_search'/)
   for (const phrase of [
@@ -516,8 +518,7 @@ test(
       await sidebar.getByText('协作网络', { exact: true }).waitFor()
 
       await page.goto('http://hub-plugins.test/admin?section=settings&group=channel_access')
-      await page.getByRole('tab', { name: '微信 Claw' }).waitFor()
-      await page.locator('.channel-status-card').filter({ hasText: '微信 Claw' }).waitFor()
+      await page.getByRole('tab', { name: '信道访问规则' }).waitFor()
 
       // 2. Disable both plugins from ?section=plugins and verify live UI updates without reload.
       // Cards are grouped by category, so target each card instead of relying on list order.
@@ -593,14 +594,14 @@ test(
       assert.equal(requestedPaths.includes('/api/admin/im/node'), false)
 
       await page.goto('http://hub-plugins.test/admin?section=settings&group=weixin')
-      await page.getByText(/builtin:channel-weixin/).waitFor()
+      await page.getByText(/该设置面板所属插件当前未启用或暂不可用/).waitFor()
       assert.equal(requestedPaths.includes('/api/admin/channels/weixin/management'), false)
 
       await page.goto('http://hub-plugins.test/admin?section=settings&group=telegram')
-      await page.getByText(/builtin:channel-telegram/).waitFor()
+      await page.getByText(/该设置面板所属插件当前未启用或暂不可用/).waitFor()
 
       await page.goto('http://hub-plugins.test/admin?section=settings&group=wecom')
-      await page.getByText(/builtin:channel-wecom/).waitFor()
+      await page.getByText(/该设置面板所属插件当前未启用或暂不可用/).waitFor()
 
       await page.goto('http://hub-plugins.test/admin?section=settings&group=web_search')
       await page.getByText(/该设置面板所属插件当前未启用或暂不可用/).waitFor()

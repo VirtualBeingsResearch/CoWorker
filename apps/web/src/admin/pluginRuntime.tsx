@@ -10,10 +10,6 @@ import {
 import { api } from './primitives'
 
 export const IM_PLUGIN_ID = 'builtin:im'
-export const WEIXIN_PLUGIN_ID = 'builtin:channel-weixin'
-export const CHANNEL_TELEGRAM_PLUGIN_ID = 'builtin:channel-telegram'
-export const CHANNEL_WECOM_PLUGIN_ID = 'builtin:channel-wecom'
-export const OPENAI_COMPAT_PLUGIN_ID = 'builtin:channel-openai-compat'
 export const NET_RELAY_PLUGIN_ID = 'builtin:net-relay'
 export const NET_TUNNEL_PLUGIN_ID = 'builtin:net-tunnel'
 

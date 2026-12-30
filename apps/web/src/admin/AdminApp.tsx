@@ -152,8 +152,9 @@ export default function AdminApp() {
       .catch(() => clearAdminToken())
       .finally(() => setSessionChecked(true))
   }, [])
+  const bootstrapLoaded = Boolean(bootstrap)
   useEffect(() => {
-    if (!ready || !bootstrap || bootstrap.required) return
+    if (!ready || !bootstrapLoaded) return
     let active = true
     const handle = createBrowserPluginHost('admin')
     const provider = createWebProviderController({
@@ -212,7 +213,7 @@ export default function AdminApp() {
       setPluginHostValue(null)
       void handle.host.shutdown()
     }
-  }, [ready, bootstrap, publishChrome])
+  }, [ready, bootstrapLoaded, publishChrome])
   useEffect(() => {
     pluginHostValue?.provider.setLanguage(toWebLanguage(language))
   }, [pluginHostValue, language])
@@ -308,8 +309,8 @@ export default function AdminApp() {
       />
     )
   if (!bootstrap) return <AdminLoading message={t('正在读取初始化状态…')} />
-  if (bootstrap.required)
-    return (
+  if (bootstrap.required) {
+    const firstRun = (
       <FirstRun
         data={bootstrap}
         onComplete={() => {
@@ -318,6 +319,12 @@ export default function AdminApp() {
         }}
       />
     )
+    return pluginHostValue ? (
+      <WebPluginHostProvider value={pluginHostValue}>{firstRun}</WebPluginHostProvider>
+    ) : (
+      firstRun
+    )
+  }
 
   function logout() {
     void (async () => {

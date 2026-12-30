@@ -5,6 +5,7 @@ import {
   type CoworkerPlugin,
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
+import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { WECOM_PLUGIN_CONFIG_DEFAULTS, type WeComPluginRuntimeConfig } from './config.js'
 import { WeComChannelManager, type WeComBotEntry } from './wecom/wecomManager.js'
 import { createWebSocketAdapter } from './wsAdapter.js'
@@ -80,6 +81,27 @@ export function createWeComChannelPlugin(
       ctx.config.onUpdate(async (next) => {
         await manager.reconfigure(next.bots)
       })
+      const clientBundle = resolvePluginWebBundle(import.meta.url, {
+        devEntry: 'plugins/channel-wecom/src/web/index.tsx',
+      })
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'channel',
+          surface: 'admin',
+          clientBundle,
+          channelMeta: {
+            channelId: 'wecom',
+            labelKey: 'channel.label',
+            iconName: 'Building2',
+          },
+          locales: {
+            'zh-CN': { 'channel.label': '企业微信' },
+            en: { 'channel.label': 'WeCom' },
+          },
+        },
+        { key: 'channel' },
+      )
     },
   }
 }
