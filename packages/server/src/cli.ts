@@ -1086,6 +1086,37 @@ export async function createRuntimeFromConfig(
   }
 
   const destinationRouter = new CompositeCommunicateRouter()
+  // Destination routes bypass `channels.dispatch`, so the channel access
+  // policy must be re-attached here: same `channel_access` rules keyed by the
+  // route's channel name, and the same denial traffic record on rejection.
+  destinationRouter.setPolicyGate((route, request) => {
+    const participant = request.participant_id.trim()
+    const channel = route.channel ?? route.id
+    if (accessPolicy.allows(channel, 'outbound', participant)) return
+    const actor = typeof request.actor === 'string' ? request.actor.trim() : ''
+    const actorName = typeof request.actor_name === 'string' ? request.actor_name.trim() : ''
+    trafficStore.record({
+      direction: 'outbound',
+      channel,
+      participant_id: participant,
+      status: 'denied',
+      source: 'agent',
+      reason: 'policy',
+      ...(actor ? { actor, ...(actorName ? { actor_name: actorName } : {}) } : {}),
+    })
+    log.info(
+      tr('channel.access.outbound_denied', {
+        channel,
+        participant,
+      }),
+    )
+    throw new Error(
+      tr('tool_result.communicate.channel_access_denied', {
+        channel,
+        participant,
+      }),
+    )
+  })
 
   // Folded Desktop prompts and actor snapshots live in the configured registry
   // directory (`AGENT__DESKTOP_REGISTRY_DIR` / `agent.desktop_registry_dir`).
@@ -1182,6 +1213,10 @@ export async function createRuntimeFromConfig(
     getBubbles: () => bubbles.store,
     getAttentionControl: () => attentionControl,
     getDestinationRouter: () => destinationRouter,
+    // Routed replies used to leave the pending-reply tracking behind, so any
+    // later cycle failure notified a conversation that had already been
+    // answered. Clear it here, mirroring the fallback's bookkeeping above.
+    onDelivered: (participantId) => runtime.markParticipantReplied(participantId),
     getMainDisplayName: () => identity.name,
     recordTraffic: (entry) =>
       trafficStore.record({

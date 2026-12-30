@@ -120,6 +120,9 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
 
       communicate.registerDestination({
         id: IM_PLUGIN_ID,
+        // Matches the traffic audit's channel name so `[channel_access.im]`
+        // rules govern IM route sends like any other channel.
+        channel: 'im',
         priority: 100,
         matches: (participantId) => imTools.isDestination(participantId),
         send: (actor, request) =>

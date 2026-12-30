@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { getLogger } from '@coworker/logging'
 import { tr } from '@coworker/i18n'
 import type { AgentRuntime } from '../agent.js'
 import type { AttentionControl } from '../attention/control.js'
@@ -12,6 +13,8 @@ import type {
   CompositeCommunicateRouter,
   ConnectionSummary,
 } from '../tools/communicateTools.js'
+
+const log = getLogger('core.sprite.messaging')
 
 /** Canonical participant id of the main line inside internal messaging. */
 export const MAIN_PARTICIPANT_ID = 'main'
@@ -512,6 +515,13 @@ export function createMainCommunicateAdapter(options: {
   getMainDisplayName?: () => string
   /** Optional metadata-only traffic recorder for in-process deliveries. */
   recordTraffic?: (entry: SpriteTrafficRecord) => void
+  /**
+   * Host bookkeeping for a successful destination-route delivery (e.g. clearing
+   * the pending-reply tracking so later cycle failures stop notifying that
+   * participant). Only fires for routed external addresses — internal
+   * deliveries and the fallback (which keeps its own bookkeeping) are excluded.
+   */
+  onDelivered?: (participantId: string) => void
 }): CommunicateDispatcher {
   return {
     async send(request) {
@@ -571,6 +581,12 @@ export function createMainCommunicateAdapter(options: {
         workspace_root: request.workspace_root ?? options.workspaceRoot ?? '',
       })
       if (routed !== null && routed !== undefined) {
+        // Bookkeeping must never break the delivery it follows.
+        try {
+          options.onDelivered?.(request.participant_id.trim())
+        } catch (error) {
+          log.warn(`communicate onDelivered hook failed for ${request.participant_id}:`, error)
+        }
         return routed
       }
       return options.fallback.send(request)

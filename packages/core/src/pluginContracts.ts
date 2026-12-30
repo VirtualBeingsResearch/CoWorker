@@ -40,6 +40,8 @@ export interface ToolService {
 export interface CommunicateDestinationProvider {
   readonly id: string
   readonly priority?: number
+  /** Channel name used for `channel_access` policy checks; defaults to `id`. */
+  readonly channel?: string
   matches(participantId: string): boolean
   send(actor: string, request: CommunicateDispatchRequest): Promise<string>
   listConnections(actor: string): Promise<ConnectionSummary[]> | ConnectionSummary[]

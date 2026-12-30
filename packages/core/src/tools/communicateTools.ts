@@ -38,10 +38,22 @@ export interface CommunicateDestinationRoute {
   readonly id: string
   /** Higher priority runs earlier (e.g. IM = 100, platform = 90). */
   readonly priority?: number
+  /** Channel name used for `channel_access` policy checks; defaults to `id`. */
+  readonly channel?: string
   matches(participantId: string): boolean
   send(actor: string, request: CommunicateDispatchRequest): Promise<string>
   listConnections(actor: string): Promise<ConnectionSummary[]> | ConnectionSummary[]
 }
+
+/**
+ * Host-injected gate run before a destination route delivers. Throwing denies
+ * the send. Route addresses otherwise bypass `channels.dispatch`, where the
+ * channel access policy is enforced, so the host re-attaches that check here.
+ */
+export type CommunicatePolicyGate = (
+  route: CommunicateDestinationRoute,
+  request: CommunicateDispatchRequest,
+) => Promise<void> | void
 
 /**
  * Pluggable destination router for `communicate` and `list_connections`.
@@ -51,7 +63,13 @@ export interface CommunicateDestinationRoute {
 export class CompositeCommunicateRouter {
   /** Original route kept by reference so class-instance routes keep their prototype methods. */
   private readonly routes: Array<{ route: CommunicateDestinationRoute; order: number }> = []
+  private policyGate: CommunicatePolicyGate | null = null
   private nextOrder = 1
+
+  /** Attaches the host's channel access policy for route addresses. */
+  setPolicyGate(gate: CommunicatePolicyGate | null): void {
+    this.policyGate = gate
+  }
 
   registerDestination(route: CommunicateDestinationRoute): () => void {
     if (this.routes.some((existing) => existing.route.id === route.id)) {
@@ -80,6 +98,9 @@ export class CompositeCommunicateRouter {
   async send(actor: string, request: CommunicateDispatchRequest): Promise<string | null> {
     const matched = this.match(request.participant_id)
     if (!matched) return null
+    if (this.policyGate) {
+      await this.policyGate(matched, request)
+    }
     return await matched.send(actor, request)
   }
 
