@@ -6,6 +6,8 @@ import { TagInput } from '@coworker/ui/patterns'
 import { useEffect, useMemo, useState } from 'react'
 
 import { useAdminI18n } from '../../../i18n/admin'
+import { useChannelDisplayName } from '../../../runtime/channelMeta'
+import { useChannelStatuses } from '../../../runtime/channelStatus'
 import { LineNumberTextarea } from '../../LineNumberTextarea'
 import type { Json, SettingsPanelProps } from '../types'
 
@@ -53,7 +55,8 @@ const RULE_FIELD_META: Record<RuleField, RuleFieldMeta> = {
   },
 }
 
-const BUILTIN_CHANNELS = ['stream', 'desktop', 'wecom', 'weixin', 'telegram']
+/** Fallback list for the moment before the first live snapshot lands. */
+const FALLBACK_CHANNELS = ['stream', 'desktop']
 const EMPTY_RULES: Record<RuleField, string[]> = {
   inbound_allow: [],
   inbound_deny: [],
@@ -183,12 +186,30 @@ function RuleCard({
   )
 }
 
+/** One directory row's localized name plus an "unregistered" hint. */
+function ChannelRowName({ channel }: { readonly channel: string }) {
+  const { t } = useAdminI18n()
+  const displayName = useChannelDisplayName(channel)
+  const statuses = useChannelStatuses()
+  const live = statuses.some((status) => status.id === channel)
+  return (
+    <>
+      <b>{displayName ?? channel}</b>
+      {!live && <small>{t('plugins.disabled_2')}</small>}
+    </>
+  )
+}
+
 export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps) {
   const { t } = useAdminI18n()
   const { guards: guardComposition } = useCompositionGuard()
+  const statuses = useChannelStatuses()
   const channelNames = useMemo(
-    () => [...new Set([...BUILTIN_CHANNELS, ...Object.keys(value)])],
-    [value],
+    () =>
+      [...statuses.map((status) => status.id), ...Object.keys(value), ...FALLBACK_CHANNELS].filter(
+        (channel, index, all) => all.indexOf(channel) === index,
+      ),
+    [statuses, value],
   )
   const [selected, setSelected] = useState(channelNames[0] || 'stream')
   const [newChannel, setNewChannel] = useState('')
@@ -224,7 +245,7 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
                 onClick={() => setSelected(channel)}
                 key={channel}
               >
-                <b>{channel}</b>
+                <ChannelRowName channel={channel} />
                 <small>
                   {count ? t('settings.count_rules', { count }) : t('settings.unrestricted')}
                 </small>

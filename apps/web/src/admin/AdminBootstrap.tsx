@@ -90,18 +90,26 @@ function bootstrapFieldVisible(group: string, key: string) {
   return !(group === 'llm' && /_(api_key|base_url)$/.test(key))
 }
 
-const BOOTSTRAP_CONFIG_HIDDEN_GROUPS = new Set([
+/**
+ * UI-only groups the first-run editor never renders. Everything the server
+ * manages itself arrives in the bootstrap response as `managed_config_groups`
+ * (assembled from the legacy config bridges + the bootstrap-managed paths);
+ * this set only adds the purely presentational one.
+ */
+const BOOTSTRAP_CONFIG_UI_HIDDEN_GROUPS = new Set(['web_search'])
+
+const BOOTSTRAP_MANAGED_GROUPS_FALLBACK = [
+  'admin',
+  'api',
   'desktop_updates',
-  'web_search',
+  'llm',
+  'telegram',
   'wecom',
   'weixin',
-  'telegram',
-])
+]
 
-function bootstrapConfigurationGroups(configuration: Json) {
-  const visible = Object.keys(configuration).filter(
-    (group) => !BOOTSTRAP_CONFIG_HIDDEN_GROUPS.has(group),
-  )
+function bootstrapConfigurationGroups(configuration: Json, managedGroups: ReadonlySet<string>) {
+  const visible = Object.keys(configuration).filter((group) => !managedGroups.has(group))
   const known = BOOTSTRAP_CONFIG_GROUP_ORDER.filter((group) => configuration[group] !== undefined)
   const extensions = visible.filter(
     (group) => group !== 'admin' && !BOOTSTRAP_CONFIG_GROUP_ORDER.includes(group),
@@ -109,9 +117,21 @@ function bootstrapConfigurationGroups(configuration: Json) {
   return [...known, ...extensions]
 }
 
-function bootstrapConfigurationChanges(baseline: Json, draft: Json) {
+/** The managed-group set for one bootstrap payload (server-driven, UI-only additions merged). */
+function managedConfigGroupsOf(data: Json): ReadonlySet<string> {
+  const fromServer = Array.isArray(data.managed_config_groups)
+    ? (data.managed_config_groups as unknown[]).map((g) => String(g))
+    : BOOTSTRAP_MANAGED_GROUPS_FALLBACK
+  return new Set([...fromServer, ...BOOTSTRAP_CONFIG_UI_HIDDEN_GROUPS])
+}
+
+function bootstrapConfigurationChanges(
+  baseline: Json,
+  draft: Json,
+  managedGroups: ReadonlySet<string>,
+) {
   const changes: Json = {}
-  for (const group of bootstrapConfigurationGroups(draft)) {
+  for (const group of bootstrapConfigurationGroups(draft, managedGroups)) {
     if (group === 'channel_access') {
       if (JSON.stringify(baseline[group] || {}) !== JSON.stringify(draft[group] || {}))
         changes[group] = structuredClone(draft[group] || {})
@@ -139,6 +159,7 @@ function BootstrapConfigurationEditor({
   invalidJsonDrafts,
   setInvalidJsonText,
   initialGroup = 'llm',
+  managedGroups,
 }: {
   baseline: Json
   value: Json
@@ -150,6 +171,7 @@ function BootstrapConfigurationEditor({
   invalidJsonDrafts: ReadonlyMap<string, string>
   setInvalidJsonText: (path: string, text: string | undefined) => void
   initialGroup?: string
+  managedGroups: ReadonlySet<string>
 }) {
   const [group, setGroup] = useState(initialGroup)
   const { language, t } = useAdminI18n()
@@ -170,7 +192,7 @@ function BootstrapConfigurationEditor({
     (entry) => `plugin:${entry.contribution.id}` === group,
   )
   const panelRef = useRef<HTMLElement>(null)
-  const groups = bootstrapConfigurationGroups(value)
+  const groups = bootstrapConfigurationGroups(value, managedGroups)
   const fields = Object.entries(value[group] || {}).filter(([key]) =>
     bootstrapFieldVisible(group, key),
   )
@@ -343,6 +365,7 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
   const { language, t, tr } = useAdminI18n()
   const catalogs = data.providers || []
   const configurationDefaults = data.defaults?.configuration || {}
+  const managedConfigGroups = managedConfigGroupsOf(data)
   const [detectedTimezone] = useState(() => detectBrowserTimezone())
   const [configurationBaseline] = useState<Json>(() => structuredClone(configurationDefaults))
   const initialType = catalogs.some((item: Json) => item.type === 'deepseek')
@@ -494,7 +517,11 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
           coworker_name: normalizedName,
           reconnect_proof: reconnectProof,
           model_capabilities: customModel ? customModelCapabilities : null,
-          configuration: bootstrapConfigurationChanges(configurationDefaults, configuration),
+          configuration: bootstrapConfigurationChanges(
+            configurationDefaults,
+            configuration,
+            managedConfigGroups,
+          ),
           secrets: Object.fromEntries(
             Object.entries(configurationSecrets).filter(([, value]) => value !== ''),
           ),
@@ -1022,6 +1049,7 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                     secretStatus={data.defaults?.secret_status || {}}
                     invalidJsonDrafts={invalidJsonDrafts}
                     setInvalidJsonText={setInvalidJsonText}
+                    managedGroups={managedConfigGroups}
                   />
                 </Dialog>
               )}

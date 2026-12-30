@@ -15,14 +15,12 @@ const log = getLogger('core.bubbleHandoff')
 
 export const BUBBLE_MESSAGE_METADATA_KEY = 'bubble'
 /**
- * Legacy default matcher table for runtimes without live channel metadata (the
- * stream channel's own local-actor rule stays even with metadata, because it is
- * a sub-address shape the descriptor flag cannot express).
+ * The stream channel's own local-actor rule: a sub-address shape a descriptor
+ * boolean cannot express, so it stays here even with live channel metadata.
+ * Which channels are transparent by default is declared on their descriptors
+ * (`defaultHandoffTransparency`) and resolved through `ChannelMetadataQuery`.
  */
 export const DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES = [
-  'wecom:*',
-  'weixin:*',
-  'tg:*',
   'coworker-desktop:*:local:*',
 ] as const
 export const DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS = ['websocket', 'sse'] as const

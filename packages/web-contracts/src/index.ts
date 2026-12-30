@@ -3,6 +3,8 @@ export {
   WEB_CONTRACTS_API_VERSION,
   type AdminSseEvent,
   type ChannelDisplayMeta,
+  type ChannelHealthReportView,
+  type ChannelStatusView,
   type DeclarativeConfigCard,
   type DeclarativeConfigUi,
   type DeclarativeFieldOption,
@@ -41,6 +43,7 @@ export {
   WEB_SESSION_SERVICE,
   WEB_SLOTS_SERVICE,
   WEB_STYLE_SERVICE,
+  WEB_CHANNEL_STATUS_CHANGED_EVENT,
   WEB_RUNTIME_STATUS_EVENT,
   type AdminBootstrapStepContribution,
   type AdminChannelItemContribution,
@@ -70,6 +73,7 @@ export {
   type WebNavigateOptions,
   type WebObservable,
   type WebRouterService,
+  type WebChannelHealthPayload,
   type WebRuntimeEventPayload,
   type WebSessionService,
   type WebSessionSnapshot,
@@ -78,6 +82,8 @@ export {
   type WebTranslationValues,
 } from './tokens.js'
 export {
+  formatChannelMetrics,
+  useChannelHealth,
   usePluginI18n,
   useSlotItem,
   useSlotList,

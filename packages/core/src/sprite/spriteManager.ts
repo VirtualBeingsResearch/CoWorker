@@ -1252,7 +1252,9 @@ export class SpriteManager {
         if (await host.setProgressHandler(participant, thinking)) return
       }
       if (phase === 'end') await host.setProgressHandler?.(participant, null)
-      const matcher = this.options.handoffMatcher ?? new BubbleHandoffMatcher()
+      const matcher =
+        this.options.handoffMatcher ??
+        new BubbleHandoffMatcher({ channelMeta: this.options.channelMeta })
       if (!matcher.matches(participant)) return
       const request: CommunicateDispatchRequest = {
         participant_id: participant,

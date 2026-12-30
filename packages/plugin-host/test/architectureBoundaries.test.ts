@@ -514,6 +514,79 @@ describe('Four-layer plugin architecture boundary guards', () => {
     }
   })
 
+  it('keeps @coworker/channel-contracts pinned to the public contract packages only', () => {
+    const manifest = readJson<Record<string, Record<string, string>>>(
+      path.join(REPO_ROOT, 'packages/channel-contracts/package.json'),
+    )
+    const deps = { ...(manifest.dependencies ?? {}) }
+    expect(
+      Object.keys(deps).sort(),
+      'channel-contracts may only depend on @coworker/contracts + @coworker/plugin-sdk',
+    ).toEqual(['@coworker/contracts', '@coworker/plugin-sdk'])
+    expect(deps['@coworker/contracts']).toBe('workspace:*')
+    expect(deps['@coworker/plugin-sdk']).toBe('workspace:*')
+    for (const source of collectSourceFiles(
+      path.join(REPO_ROOT, 'packages/channel-contracts/src'),
+      ['.ts'],
+    )) {
+      const rel = path.relative(REPO_ROOT, source).replaceAll('\\', '/')
+      for (const spec of extractSpecifiers(fs.readFileSync(source, 'utf8'))) {
+        if (!spec.startsWith('@coworker/')) continue
+        expect(
+          spec === '@coworker/contracts' ||
+            spec === '@coworker/plugin-sdk' ||
+            spec.startsWith('@coworker/contracts/') ||
+            spec.startsWith('@coworker/plugin-sdk/'),
+          `${rel} must not import ${spec} (contracts package only reaches its two pinned deps)`,
+        ).toBe(true)
+      }
+    }
+  })
+
+  it('keeps builtin channel implementations free of base internals', () => {
+    const forbidden = ['@coworker/core', '@coworker/channels']
+    for (const plugin of ['channel-telegram', 'channel-wecom', 'channel-weixin']) {
+      const srcDir = path.join(PLUGINS_DIR, plugin, 'src')
+      for (const source of collectSourceFiles(srcDir, ['.ts', '.tsx'])) {
+        if (source.replaceAll('\\', '/').includes(`${path.sep}web${path.sep}`)) continue
+        const rel = path.relative(REPO_ROOT, source).replaceAll('\\', '/')
+        for (const spec of extractSpecifiers(fs.readFileSync(source, 'utf8'))) {
+          expect(
+            forbidden.includes(spec),
+            `${rel} must not import ${spec} (channels reach the base only through @coworker/channel-contracts)`,
+          ).toBe(false)
+        }
+      }
+    }
+  })
+
+  it('keeps channel names out of the base packages', () => {
+    // The base must learn channels from descriptors: no source-level mentions
+    // of concrete channel names outside comments. The only exception is the
+    // v1 progress-file migration, which upgrades legacy Telegram placeholders
+    // written before descriptors existed.
+    const allowed = new Set(['packages/channels/src/shared/progress.ts'])
+    const channelName = /\b(?:telegram|wecom|weixin)\b/i
+    const baseDirs = [
+      'packages/plugin-sdk/src',
+      'packages/plugin-host/src',
+      'packages/channel-contracts/src',
+      'packages/channels/src',
+      'packages/core/src',
+    ]
+    for (const dir of baseDirs) {
+      for (const source of collectSourceFiles(path.join(REPO_ROOT, dir), ['.ts'])) {
+        const rel = path.relative(REPO_ROOT, source).replaceAll('\\', '/')
+        if (allowed.has(rel)) continue
+        const codeOnly = stripComments(fs.readFileSync(source, 'utf8'))
+        expect(
+          channelName.test(codeOnly),
+          `${rel} hard-codes a channel name; resolve channels through descriptors instead`,
+        ).toBe(false)
+      }
+    }
+  })
+
   it('isolates plugins/*/src/web from host/backend packages, enforces CSS Modules, and aligns locale keys', () => {
     if (!fs.existsSync(PLUGINS_DIR)) return
     const pluginDirs = fs

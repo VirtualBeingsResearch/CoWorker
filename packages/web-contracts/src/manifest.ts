@@ -108,6 +108,29 @@ export interface UiManifestResponse {
   readonly plugins: readonly UiManifestPluginEntry[]
 }
 
+/** One live channel health report, structurally mirroring the server payload. */
+export interface ChannelHealthReportView {
+  readonly state: 'healthy' | 'degraded' | 'error' | 'stopped'
+  readonly summary?: string
+  readonly error?: string
+  readonly metrics?: Readonly<Record<string, number | string | boolean>>
+}
+
+/** One registered channel's runtime status as `GET /api/admin/channels` returns it. */
+export interface ChannelStatusView {
+  readonly id: string
+  readonly name: string
+  readonly pluginId: string | null
+  readonly displayName: string | { readonly 'zh-CN': string; readonly en: string }
+  readonly running: boolean
+  readonly health: ChannelHealthReportView['state']
+  readonly summary?: string
+  readonly error?: string
+  readonly metrics?: Readonly<Record<string, number | string | boolean>>
+  readonly details?: Record<string, unknown>
+  readonly updatedAt: string
+}
+
 export type AdminSseEvent =
   | {
       readonly type: 'hello'
@@ -121,4 +144,9 @@ export type AdminSseEvent =
   | {
       readonly type: 'config.patched'
       readonly groups: readonly string[]
+    }
+  | {
+      readonly type: 'channel.status_changed'
+      readonly channelId: string
+      readonly health: ChannelHealthReportView
     }

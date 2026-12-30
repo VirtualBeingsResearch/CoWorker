@@ -85,6 +85,7 @@ export const weixinDescriptor: ChannelDescriptor = {
   prefixes: ['weixin:'],
   requiresKnownParticipant: true,
   controlParticipants: ['weixin:control'],
+  defaultHandoffTransparency: true,
 }
 
 function json(body: unknown, status = 200): Response {

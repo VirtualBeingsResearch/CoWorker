@@ -53,6 +53,7 @@ export const wecomDescriptor: ChannelDescriptor = {
   displayName: { 'zh-CN': '企业微信', en: 'WeCom' },
   prefixes: ['wecom:'],
   requiresKnownParticipant: true,
+  defaultHandoffTransparency: true,
 }
 
 /**

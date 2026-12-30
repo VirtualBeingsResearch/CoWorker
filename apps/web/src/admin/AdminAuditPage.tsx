@@ -4,7 +4,7 @@ import { Search, Activity, RefreshCw } from 'lucide-react'
 import { Tag, type SelectEntry, Select, Button, SearchField } from '@coworker/ui/primitives'
 import type { Json } from './settings/types'
 import { type TranslateFn, useAdminI18n } from '../i18n/admin'
-import { useChannelMetaMap } from '../runtime/channelMeta'
+import { useChannelDisplayNameMap } from '../runtime/channelMeta'
 import { Panel, Loading, Empty, useLoad, api } from './primitives'
 import { HubTabs, usePageChrome } from './pageChrome'
 import { useDateTime } from '../lib/DateTimeContext'
@@ -22,16 +22,16 @@ const TRAFFIC_STATUSES: Record<string, string> = {
   duplicate: 'audit.duplicate_ignored',
 }
 
+/**
+ * Non-channel system sources only: live channels resolve through
+ * `useChannelDisplayName` (descriptor displayName / channelMeta label), so no
+ * channel names are hard-coded here.
+ */
 const TRAFFIC_SOURCES: Record<string, string> = {
   access_policy: 'audit.access_policy',
   agent: 'Agent',
-  desktop: 'Desktop',
-  coworker_desktop: 'common.desktop',
   rest: 'REST',
   websocket: 'WebSocket',
-  wecom: 'WeCom',
-  weixin: 'common.weixin_claw',
-  telegram: 'Telegram',
   im: 'IM',
   main: 'common.primary',
   sprite: 'common.sprite',
@@ -111,19 +111,17 @@ const TRAFFIC_COLUMNS = [
 function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string }) {
   const { formatDateTime, formatTime, formatDate } = useDateTime()
   const { t } = useAdminI18n()
-  const channelMetaMap = useChannelMetaMap()
+  const displayNameMap = useChannelDisplayNameMap()
   const [query, setQuery] = useState('')
   const resolveChannelLabel = (id: unknown) => {
     const raw = String(id || '').trim()
     if (!raw) return '—'
-    return channelMetaMap.get(raw)?.label ?? raw
+    return displayNameMap.get(raw) ?? raw
   }
   const resolveSourceLabel = (id: unknown) => {
     const raw = String(id || '').trim()
     if (!raw) return t('common.unknown')
-    const meta = channelMetaMap.get(raw)
-    if (meta) return meta.label
-    return t(TRAFFIC_SOURCES[raw] || raw)
+    return displayNameMap.get(raw) ?? t(TRAFFIC_SOURCES[raw] || raw)
   }
   const [direction, setDirection] = useState('')
   const [status, setStatus] = useState('')

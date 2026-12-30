@@ -49,7 +49,8 @@ _(注：全部 11 个内置业务插件均已迁入顶层 `plugins/<slug>` 独�
 
 1. **Tier 1 · 声明式配置与展示元数据（零前端代码）**
    - Node 侧向 `server:web.ui` 贡献 `declarativeConfig` 与/或 `channelMeta`、`locales`；宿主用 `@coworker/ui/patterns` 的 `SchemaForm` 自动渲染设置侧栏、表单卡片、字段搜索、`hotReload` 标记、`SettingsOverrideStrip` 环境变量覆盖提示、`secret` 脱敏输入与 `visibleWhen` 条件显隐。
-   - **新外部插件强制使用 `binding: { mode: 'plugin_config', pluginId }`**（持久化至 `plugins.config.<pluginId>`）；`legacy_group` 仅用于既有内置插件兼容顶层历史配置段。
+   - **新外部插件强制使用 `binding: { mode: 'plugin_config', pluginId }`**（持久化至 `plugins.config.<pluginId>`；字段级 `clear_overrides` 与 `SettingsOverrideStrip` 覆盖提示同样适用）；`legacy_group` 仅用于既有内置插件兼容顶层历史配置段。
+   - **消息信道插件零前端代码接入工作台**：声明式配置带 `settingsGroup: 'channels'`（可选 `channelMeta.channelId`）时，Tier 1 表单自动挂入管理端「消息信道」Tab，并由宿主 `DefaultChannelSummaryCard` 展示 `GET /api/admin/channels` + SSE `channel.status_changed` 的真实运行状态（healthy/degraded/error/stopped + summary/metrics）；Tier 2 插件向 `web:admin.channels.item` 注册时省略 `SummaryCard` 同样自动回退到该默认卡。
 2. **Tier 2 · 嵌入式动态 ESM（共享 Import Map 单例）**
    - 由 `@coworker/plugin-build`（CLI：`coworker-plugin-build`）将 `src/web/index.tsx` 打包到 `dist/web/`（`index.js`、`chunks/*`、去重后的 `index.css`、`manifest.json`、`THIRD_PARTY_NOTICES.md`），Node 侧通过 `resolvePluginWebBundle(import.meta.url)` 声明。
    - 宿主通过 W3C Import Map（唯一真源：`packages/web-contracts/src/sharedModules.ts`）仅共享极小单例集合：
@@ -76,7 +77,8 @@ _(注：全部 11 个内置业务插件均已迁入顶层 `plugins/<slug>` 独�
 
 - **Capability Path 资产托管**：`GET /api/plugin-assets/:token/*` 为每个 `(pluginId, surface, rev)` 签发 192-bit 内存高熵随机令牌；插件停用/重载/退出 `active` 时立即吊销并返回 `404`；路径解析同时通过 `path.resolve` 与 `realpathSync` 校验，严格限制 MIME 白名单并禁止返回 `.html`。
 - **预取 + 原子切换**：浏览器拉取 `ui-manifest` 后对新增或 `rev` 变化的插件先预取 `import(entryUrl)` 与 CSS，失败时保留旧版本运行并在插件管理页展示 `前端加载失败` 与重试按钮；成功后才卸载旧 Fiber 并启动新版本。
-- **实时同步与 Release 守卫**：管理端通过 `@microsoft/fetch-event-source` 连接 Bearer 鉴权的 `GET /api/admin/events`（推送 `hello`、`plugin.graph_changed`、`config.patched`）；浏览器首次加载记录 `initialRelease`，一旦检测到服务端 `release` 变更即弹出刷新横幅并拒绝混跑新旧版本 ESM 模块。
+- **实时同步与 Release 守卫**：管理端通过 `@microsoft/fetch-event-source` 连接 Bearer 鉴权的 `GET /api/admin/events`（推送 `hello`、`plugin.graph_changed`、`config.patched`、节流后的 `channel.status_changed`）；浏览器首次加载记录 `initialRelease`，一旦检测到服务端 `release` 变更即弹出刷新横幅并拒绝混跑新旧版本 ESM 模块。
+- **信道插件真实状态**：`webEvents.onChannelStatusChanged()` + `webApi.request('/api/admin/channels')`（或契约内置的 `useChannelHealth()` hook）驱动信道概览卡展示真实健康态与指标；审计/记忆/气泡聊天的信道显示名统一经 `useChannelDisplayNameMap()`（descriptor `displayName` → `channelMeta` 标签）解析，基座与前端均不硬编码渠道名。
 - **渲染故障隔离**：宿主对插件路由、设置面板、信道卡与公开面卡片统一包裹 `<PluginErrorBoundary>`，单插件崩溃不影响宿主侧边栏与其他页面。
 
 ### 开发、构建与测试外部全栈插件
@@ -148,8 +150,8 @@ pnpm run test
 v1 插件清单与 v2 不兼容，宿主会在 `apply()` 执行前拒载 `apiVersion !== 2` 的插件（`state: 'rejected'`）。迁移要点：
 
 1. **升级 `manifest.apiVersion: 2`**，并将 `requires` / `optionalRequires` 全部改写为**服务能力令牌 ID**（如 `core:tools`、`server:http`、`channels:registry`、`server:tunnel_status`），不再引用插件 ID；
-2. **移除旧 `ctx.core` / `ctx.core.attention`、SDK 路径字段与内置业务适配器**（`ctx.dataDir`、`ctx.workspaceRoot`、`PluginCoreServices`、`PluginToolAdapter`、`PluginChannelAdapter`、`PluginCommunicateAdapter`、`PluginI18nAdapter`），改为从各自领域契约包导入令牌（`TOOL_SERVICE`、`CHANNEL_SERVICE`、`COMMUNICATE_SERVICE`、`ATTENTION_SERVICE`、`PUBLIC_HTTP_SERVICE`、`ADMIN_HTTP_SERVICE`、`NODE_HOST_ENV_SERVICE`、`I18N_SERVICE`）并通过 `ctx.services.require/optional/inject` 或可选快捷属性（如 `ctx.hostEnv`）访问；
-3. **移除旧 IM 服务令牌**（`IM_TOOLS_SERVICE`、`IM_BRIDGE_SERVICE`），IM 对外统一通过 `builtin:im.runtime`（`IM_RUNTIME_SERVICE`）、`COMMUNICATE_SERVICE` 目的地注册与 `ATTENTION_SERVICE.onRead` 绑定；
+2. **移除旧 `ctx.core` / `ctx.core.attention`、SDK 路径字段与内置业务适配器**（`ctx.dataDir`、`ctx.workspaceRoot`、`PluginCoreServices`、`PluginToolAdapter`、`PluginChannelAdapter`、`PluginCommunicateAdapter`、`PluginI18nAdapter`），改为从各自领域契约包导入令牌（`TOOL_SERVICE`、`CHANNEL_SERVICE`、`ATTENTION_SERVICE`、`PUBLIC_HTTP_SERVICE`、`ADMIN_HTTP_SERVICE`、`NODE_HOST_ENV_SERVICE`、`I18N_SERVICE`）并通过 `ctx.services.require/optional/inject` 或可选快捷属性（如 `ctx.hostEnv`）访问；
+3. **移除旧 IM 服务令牌**（`IM_TOOLS_SERVICE`、`IM_BRIDGE_SERVICE`）；IM 对外统一通过 `builtin:im.runtime`（`IM_RUNTIME_SERVICE`）、`CHANNEL_SERVICE` 统一派发总线（`ChannelRegistry.dispatch`）与 `ATTENTION_SERVICE.onRead` 绑定；
 4. **副作用与注册归属调用方**：通过 `provideBound` 或 `ctx.effect(() => dispose, label)` 登记，使路由、工具、信道与监听随调用插件停用自动按 LIFO 撤销；
 5. **配置与扩展点**：将配置校验以 `configSchema` 挂在 `CoworkerPlugin` 对象上并配合 `ctx.config.get()/onUpdate`（`manifest.secretConfigPaths` 支持 `bots.*.field` 通配脱敏）；旧 `prompt.instructions` 扩展点已重命名为 `core:prompt.instructions` 且强制携带稳定 `key`；
 6. **测试装配隔离**：需要替身的测试在测试装配层（`CoworkerPluginHost` / `ServerPluginDispatchers` 选项）注入，不在生产路由或业务插件中保留 fallback。

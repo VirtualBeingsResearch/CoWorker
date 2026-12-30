@@ -23,7 +23,10 @@ export function registerConfigAndChannelsRoutes(app: Hono, ctx: AdminContext): v
   } = ctx
 
   app.get('/channels', (c) => {
-    return c.json({ channels: channels?.listStatus() ?? [] })
+    // Contract-shape snapshots (id/health/summary/metrics) so the channel
+    // workbench shows real runtime state; `name`/`details` stay for the
+    // legacy clients that still key rows by adapter name.
+    return c.json({ channels: channels?.listStatuses() ?? [] })
   })
 
   app.get('/config', (c) => {

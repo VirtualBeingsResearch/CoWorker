@@ -7,6 +7,7 @@ import {
   DangerZone,
   PageHeader,
   SchemaForm,
+  ChannelStatusCard,
   SettingsCard,
   SettingsOverrideStrip,
   SettingsPage,
@@ -169,6 +170,27 @@ export function SettingsSectionDemo() {
         >
           <Input defaultValue={text('示例模型', 'example-model')} />
         </SectionCard>
+      </Demo>
+      <Demo
+        title={['ChannelStatusCard', 'ChannelStatusCard']}
+        caption={[
+          '消息信道工作台的真实运行状态卡：显示名 + 健康态 + 摘要与指标。',
+          'The channel workbench live-status card: display name, health pill, summary and metrics.',
+        ]}
+        flow="col"
+      >
+        <ChannelStatusCard
+          title={text('Telegram', 'Telegram')}
+          health="healthy"
+          healthLabel={text('运行正常', 'Healthy')}
+          detail={text('实例 2 个 · 队列 0', '2 instances · queue 0')}
+        />
+        <ChannelStatusCard
+          title={text('微信 Claw', 'Weixin Claw')}
+          health="degraded"
+          healthLabel={text('降级运行', 'Degraded')}
+          summary={text('第 1 次重连中', 'Reconnecting (attempt 1)')}
+        />
       </Demo>
       <Demo
         title={['声明式设置页与 SchemaForm', 'Declarative settings shell and SchemaForm']}

@@ -30,6 +30,7 @@ import { Button } from '@coworker/ui/primitives'
 import { NoticeBanner } from '@coworker/ui/patterns'
 import { createBrowserPluginHost } from '../runtime/browserHost'
 import { startAdminEventStream } from '../runtime/eventStream'
+import { notifyChannelStatusEvent, startChannelStatusSync } from '../runtime/channelStatus'
 import { WebPluginLoader } from '../runtime/pluginLoader'
 import {
   toWebLanguage,
@@ -295,18 +296,23 @@ export default function AdminApp() {
     const onFocus = () => loader.refreshOnFocus()
     window.addEventListener('focus', onFocus)
     let stopEvents: (() => void) | null = null
+    const stopChannelStatus = startChannelStatusSync()
 
     void handle.host.start().then(() => {
       if (!active) return
       void loader.refresh()
       stopEvents = startAdminEventStream({
-        onEvent: (event) => loader.handleSseEvent(event),
+        onEvent: (event) => {
+          loader.handleSseEvent(event)
+          notifyChannelStatusEvent(event)
+        },
       })
     })
 
     return () => {
       active = false
       stopEvents?.()
+      stopChannelStatus()
       window.removeEventListener('focus', onFocus)
       loader.dispose()
       pluginHostRef.current = null

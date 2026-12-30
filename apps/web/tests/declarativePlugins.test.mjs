@@ -155,11 +155,13 @@ test(
         .click()
       await page.locator('[data-cw-schema-field="code_hard_timeout"]').waitFor()
 
-      // 3. Clear search, navigate to OpenAI-compatible declarative panel, save valid hot update, verify override strip.
+      // 3. Clear search, navigate to the OpenAI-compatible declarative panel via
+      //    the channel workbench tab (Tier 1 `settingsGroup: 'channels'` mounts
+      //    into the message-channel workspace, not the settings sidebar), save a
+      //    valid hot update, and verify the override strip.
       await searchBox.fill('')
-      await page
-        .locator('[data-cw-plugin-setting="builtin:channel-openai-compat:openai-compat"]')
-        .click()
+      await page.goto(`${baseUrl}/admin?section=settings&group=channel_access`)
+      await page.getByRole('tab', { name: 'OpenAI 兼容接口' }).click()
       await page.locator('[data-cw-declarative-settings="builtin:channel-openai-compat"]').waitFor()
       const timeoutRow = page.locator('[data-cw-schema-field="compat_timeout_seconds"]')
       await timeoutRow.waitFor()
@@ -242,17 +244,15 @@ test(
         await page.getByText(`已停用插件 ${id}`).waitFor()
       }
 
+      // The Tier 1 channel no longer has a settings-sidebar entry at all: its
+      // workbench tab disappears with the plugin.
+      await page.goto(`${baseUrl}/admin?section=settings&group=channel_access`)
+      assert.equal(await page.getByRole('tab', { name: 'OpenAI 兼容接口' }).count(), 0)
       await page.goto(`${baseUrl}/admin?section=settings&group=i18n`)
       await page.locator('[data-cw-plugin-setting="builtin:tool-browser:tool-browser"]').waitFor()
       assert.equal(
         await page
           .locator('[data-cw-plugin-setting="builtin:tool-code-exec:tool-code-exec"]')
-          .count(),
-        0,
-      )
-      assert.equal(
-        await page
-          .locator('[data-cw-plugin-setting="builtin:channel-openai-compat:openai-compat"]')
           .count(),
         0,
       )

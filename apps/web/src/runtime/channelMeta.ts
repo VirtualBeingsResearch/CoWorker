@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import type { WebLanguage } from '@coworker/web-contracts'
 import { useAdminI18n } from '../i18n/admin'
 import { toWebLanguage, useWebPluginHost, useWebPluginHostSnapshot } from './WebPluginHostContext'
+import { channelStatusDisplayName, useChannelStatuses } from './channelStatus'
 
 export interface ResolvedChannelMeta {
   readonly pluginId: string
@@ -40,4 +41,37 @@ export function useChannelMetaMap(): ReadonlyMap<string, ResolvedChannelMeta> {
     }
     return map
   }, [snapshot.manifestPlugins, webHost, webLang])
+}
+
+/**
+ * Localized display names for every known channel: the live status snapshot's
+ * descriptor-driven `displayName` wins (real channels, including external
+ * ones), the ui-manifest `channelMeta` label is the fallback. One map so list
+ * renderers resolve names without per-row hook calls.
+ */
+export function useChannelDisplayNameMap(): ReadonlyMap<string, string> {
+  const channelMetaMap = useChannelMetaMap()
+  const statuses = useChannelStatuses()
+  const { language } = useAdminI18n()
+  return useMemo(() => {
+    const map = new Map<string, string>()
+    for (const status of statuses) {
+      const name = channelStatusDisplayName(status, language === 'zh' ? 'zh' : 'en')
+      if (name) map.set(status.id, name)
+    }
+    for (const [id, meta] of channelMetaMap) {
+      if (!map.has(id)) map.set(id, meta.label)
+    }
+    return map
+  }, [channelMetaMap, statuses, language])
+}
+
+/**
+ * The localized display name of one channel, or `null` when nothing is known
+ * about the id.
+ */
+export function useChannelDisplayName(channelId: string | null | undefined): string | null {
+  const map = useChannelDisplayNameMap()
+  if (!channelId) return null
+  return map.get(channelId) ?? null
 }

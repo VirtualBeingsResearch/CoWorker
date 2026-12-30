@@ -135,10 +135,22 @@ export interface WebStyleService {
   mountStylesheet(styleId: string, href: string): Dispose
 }
 
+export interface WebChannelHealthPayload {
+  readonly state: 'healthy' | 'degraded' | 'error' | 'stopped'
+  readonly summary?: string
+  readonly error?: string
+  readonly metrics?: Readonly<Record<string, number | string | boolean>>
+}
+
 export type WebRuntimeEventPayload =
   | { readonly type: 'plugin.graph_changed'; readonly pluginId: string; readonly state: string }
   | { readonly type: 'config.patched'; readonly groups: readonly string[] }
   | { readonly type: 'runtime.status'; readonly state: string; readonly release?: WebReleaseInfo }
+  | {
+      readonly type: 'channel.status_changed'
+      readonly channelId: string
+      readonly health: WebChannelHealthPayload
+    }
 
 export interface WebEventsService {
   onGraphChanged(
@@ -147,6 +159,13 @@ export interface WebEventsService {
   onConfigPatched(listener: (payload: { readonly groups: readonly string[] }) => void): Dispose
   onRuntimeStatus(
     listener: (payload: { readonly state: string; readonly release?: WebReleaseInfo }) => void,
+  ): Dispose
+  /** Live channel health updates from the server's throttled SSE broadcast. */
+  onChannelStatusChanged(
+    listener: (payload: {
+      readonly channelId: string
+      readonly health: WebChannelHealthPayload
+    }) => void,
   ): Dispose
 }
 
@@ -172,6 +191,10 @@ export const WEB_RUNTIME_STATUS_EVENT = defineEventToken<{
   readonly state: string
   readonly release?: WebReleaseInfo
 }>('web:events.runtime_status')
+export const WEB_CHANNEL_STATUS_CHANGED_EVENT = defineEventToken<{
+  readonly channelId: string
+  readonly health: WebChannelHealthPayload
+}>('web:events.channel_status_changed')
 
 declare module '@coworker/plugin-sdk' {
   interface BusinessContextExtensions {

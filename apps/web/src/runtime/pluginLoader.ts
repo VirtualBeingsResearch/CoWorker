@@ -5,7 +5,9 @@ import {
   type Dispose,
 } from '@coworker/plugin-sdk'
 import {
+  ADMIN_CHANNEL_ITEM_EP,
   ADMIN_SETTINGS_PANEL_EP,
+  WEB_CHANNEL_STATUS_CHANGED_EVENT,
   WEB_CONFIG_PATCHED_EVENT,
   WEB_CONTRACTS_API_VERSION,
   WEB_I18N_SERVICE,
@@ -24,6 +26,7 @@ import {
   buildDeclarativeSearchTerms,
   DeclarativeSettingsRenderer,
 } from '../shell/DeclarativeSettingsRenderer'
+import { DefaultChannelSummaryCard } from '../shell/DefaultChannelSummaryCard'
 import type { BrowserPluginHostHandle, WebPluginRuntimeRecord } from './browserHost'
 import { clearPluginStyles, mountPluginStylesheet, prefetchStylesheet } from './styleRegistry'
 
@@ -125,6 +128,13 @@ export class WebPluginLoader {
     if (event.type === 'config.patched') {
       this.handle.host.events.emit(WEB_CONFIG_PATCHED_EVENT, { groups: event.groups })
       this.onConfigPatched?.(event.groups)
+      return
+    }
+    if (event.type === 'channel.status_changed') {
+      this.handle.host.events.emit(WEB_CHANNEL_STATUS_CHANGED_EVENT, {
+        channelId: event.channelId,
+        health: event.health,
+      })
     }
   }
 
@@ -341,6 +351,30 @@ export class WebPluginLoader {
           ctx.services.optional(WEB_I18N_SERVICE)?.register(pluginId, locales)
         }
         const slots = ctx.services.optional(WEB_SLOTS_SERVICE)
+        if (configUi.settingsGroup === 'channels') {
+          // Tier 1 declarative channel: mount straight into the message-channel
+          // workbench (real status card via the default summary card), not as
+          // a standalone sidebar settings entry.
+          slots?.registerList(
+            ADMIN_CHANNEL_ITEM_EP,
+            {
+              channelId: entry.channelMeta?.channelId ?? configUi.navId,
+              tabLabelKey: configUi.titleKey,
+              namespace: pluginId,
+              order: configUi.order ?? 100,
+              SummaryCard: () =>
+                createElement(DefaultChannelSummaryCard, {
+                  channelId: entry.channelMeta?.channelId ?? configUi.navId,
+                }),
+              Panel: () => createElement(DeclarativeSettingsRenderer, { entry }),
+            },
+            {
+              key: `channel:${entry.channelMeta?.channelId ?? configUi.navId}`,
+              priority: configUi.order !== undefined ? -configUi.order : 0,
+            },
+          )
+          return
+        }
         slots?.registerKeyed(
           ADMIN_SETTINGS_PANEL_EP,
           {

@@ -479,7 +479,9 @@ export function buildInheritedConfig(
       concurrency_hint_cooldown_seconds: config.agent.concurrencyHintCooldownSeconds,
       bubble_handoff_transparency_participant_matches: parseJsonStringList(
         env['AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES'],
-        ['wecom:*', 'weixin:*', 'telegram:*', 'tg:*', 'coworker-desktop:*:local:*'],
+        // Only the stream channel's local-actor rule: which channels are
+        // transparent by default is declared on their descriptors.
+        ['coworker-desktop:*:local:*'],
       ),
       bubble_handoff_transparency_stream_transports: parseJsonStringList(
         env['AGENT__BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS'],

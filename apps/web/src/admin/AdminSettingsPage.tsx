@@ -1,4 +1,5 @@
 import { ac, adminStyles } from './adminStyles'
+import { type TranslateFn } from '../i18n/admin'
 import { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react'
 import {
   TriangleAlert,
@@ -22,6 +23,8 @@ import {
   useWebPluginHostSnapshot,
 } from '../runtime/WebPluginHostContext'
 import { PluginErrorBoundary } from '../shell/PluginErrorBoundary'
+import { DefaultChannelSummaryCard } from '../shell/DefaultChannelSummaryCard'
+import { useChannelStatuses } from '../runtime/channelStatus'
 import { useNavigationGuard } from './useAdminNavigation'
 import { settingsPanelLabels, settingsPanelRegistration } from './settings/registry'
 import {
@@ -147,7 +150,19 @@ function accessRuleCount(value: Json | undefined, channel: string) {
   )
 }
 
-/** The core transport status card plus dynamic plugin-contributed channel cards. */
+/** The access-rule summary line of one channel ("N rules" / "Unrestricted"). */
+function accessRulesDetail(t: TranslateFn, section: Json | undefined, channelId: string) {
+  const count = accessRuleCount(section, channelId)
+  return count ? t('settings.count_rules', { count }) : t('settings.unrestricted')
+}
+
+/**
+ * Live status cards for every registered channel: plugin-contributed
+ * `SummaryCard`s render for the channels that provide one, and every other
+ * channel (builtin stream/desktop, Tier 1 declarative channels, external
+ * plugins) falls back to `DefaultChannelSummaryCard` fed by the real
+ * `GET /api/admin/channels` + SSE snapshot.
+ */
 function ChannelStatusRow({
   draft,
   channelEntries,
@@ -161,27 +176,13 @@ function ChannelStatusRow({
   const { t } = useAdminI18n()
   const webHost = useWebPluginHost()
   const navigate = useHubNavigate()
-  const localRules =
-    accessRuleCount(draft.channel_access, 'stream') +
-    accessRuleCount(draft.channel_access, 'desktop')
+  const statuses = useChannelStatuses()
+  const withCard = new Set(channelEntries.map((entry) => entry.contribution.channelId))
+  const fallbackChannels = statuses.filter((status) => !withCard.has(status.id))
   return (
     <div className={ac('channel-status-row')}>
-      <article className={ac('channel-status-card')}>
-        <header>
-          <b>{t('common.desktop')} / Stream</b>
-          <Tag shape="pill" tone={'success'} dot>
-            {t('common.connected_2')}
-          </Tag>
-        </header>
-        <small>
-          {localRules
-            ? t('settings.count_rules', { count: localRules })
-            : t('settings.unrestricted')}
-        </small>
-      </article>
       {channelEntries.map((entry) => {
-        const SummaryCard = entry.contribution.SummaryCard
-        if (!SummaryCard) return null
+        const SummaryCard = entry.contribution.SummaryCard ?? DefaultChannelSummaryCard
         return (
           <PluginErrorBoundary
             key={entry.contribution.channelId}
@@ -196,6 +197,13 @@ function ChannelStatusRow({
           </PluginErrorBoundary>
         )
       })}
+      {fallbackChannels.map((status) => (
+        <DefaultChannelSummaryCard
+          key={status.id}
+          channelId={status.id}
+          detail={accessRulesDetail(t, draft.channel_access, status.id)}
+        />
+      ))}
     </div>
   )
 }

@@ -355,7 +355,20 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
             }
           })
           .filter((item): item is NonNullable<typeof item> => item !== null)
-      : []
+      : fields
+          .map((field) => {
+            // `plugin_config` bindings: an override exists when the field is
+            // present in `overrides.plugins.config.<pluginId>`; clearing it
+            // posts `plugins.config.<pluginId>.<key>` to `clear_overrides`.
+            const path = fieldDotPath(configUi.binding, field.key)
+            if (!Object.prototype.hasOwnProperty.call(overrideSection, field.key)) return null
+            return {
+              path,
+              label: resolveText(field.labelKey),
+              pending: clearOverridePaths.has(path),
+            }
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null)
 
   const formLabels: SchemaFormLabels = {
     hotReload: t('common.applies_without_restart'),
@@ -487,6 +500,8 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
           Object.keys(nextPluginFields).length > 0
             ? { plugins: { config: { [configUi.binding.pluginId]: nextPluginFields } } }
             : {},
+        // Field-level overrides clear back to the plugin's inherited config.
+        ...(clearOverridePaths.size > 0 ? { clear_overrides: [...clearOverridePaths] } : {}),
       }
     }
 

@@ -40,7 +40,7 @@ import {
 } from 'lucide-react'
 import type { Json } from './settings/types'
 import { type TranslateFn, useAdminI18n } from '../i18n/admin'
-import { useChannelMetaMap, type ResolvedChannelMeta } from '../runtime/channelMeta'
+import { useChannelDisplayNameMap } from '../runtime/channelMeta'
 import { isTargetBubbleRecord } from './interactionNavigation'
 import { mergeBubbleSnapshot, mergeBubbleEvent, bubbleTokenTotal } from './bubbleEvents'
 import { type BubbleStreamStatus, useBubbleEventStream } from '../hooks/useBubbleEventStream'
@@ -182,14 +182,15 @@ const MESSAGE_FILTERS = [
 
 type MessageFilter = (typeof MESSAGE_FILTERS)[number]['id']
 
+/**
+ * Non-channel system sources only: live channels resolve through
+ * `useChannelDisplayNameMap` (descriptor displayName / channelMeta label), so
+ * no channel names are hard-coded here.
+ */
 const MEMORY_SOURCE: Record<string, string> = {
   file: 'memory.file_delivery',
   rest: 'REST API',
   websocket: 'WebSocket',
-  wecom: 'memory.wecom',
-  weixin: 'common.weixin_claw',
-  telegram: 'Telegram',
-  coworker_desktop: 'common.desktop',
   codex: 'Codex',
   bubble: 'memory.bubble',
   alarm: 'memory.trigger_reminder',
@@ -211,14 +212,14 @@ const MEMORY_SOURCE: Record<string, string> = {
 
 function memorySourceName(
   source: unknown,
-  channelMetaMap: ReadonlyMap<string, ResolvedChannelMeta> | undefined,
+  displayNameMap: ReadonlyMap<string, string> | undefined,
   t: TranslateFn,
 ) {
   const names = String(source || '')
     .split(' + ')
     .map((item) => {
-      const meta = channelMetaMap?.get(item)
-      if (meta) return meta.label
+      const display = displayNameMap?.get(item)
+      if (display) return display
       const fallback = MEMORY_SOURCE[item]
       return fallback ? t(fallback) : ''
     })
@@ -354,13 +355,13 @@ function MemoryMessage({
   const dateTime = useDateTime()
   const { formatDateTime, formatTime } = dateTime
   const { t } = useAdminI18n()
-  const channelMetaMap = useChannelMetaMap()
+  const displayNameMap = useChannelDisplayNameMap()
   const [open, setOpen] = useState(defaultOpen)
   const role =
     message.role === 'assistant' && coworkerName && coworkerName.toLowerCase() !== 'coworker'
       ? coworkerName
       : message.role === 'user'
-        ? memorySourceName(message.source, channelMetaMap, t)
+        ? memorySourceName(message.source, displayNameMap, t)
         : t(MEMORY_ROLE[message.role] || message.role)
   const requestMetrics =
     message.role === 'assistant' && message.usage
@@ -609,7 +610,7 @@ function ShortTermMemoryView({
   const [actionError, setActionError] = useState('')
   const [actionMessage, setActionMessage] = useState('')
   const [rail, setRail] = useState<'tree' | 'pinned'>('tree')
-  const channelMetaMap = useChannelMetaMap()
+  const displayNameMap = useChannelDisplayNameMap()
   const [messageQuery, setMessageQuery] = useState('')
   const [messageFilter, setMessageFilter] = useState<MessageFilter>('all')
   const { tailRef, onTailScroll } = useFollowTail(data?.messages)
@@ -657,7 +658,7 @@ function ShortTermMemoryView({
           memoryContentText(message.content, t),
           String(message.reasoning_content || ''),
           String(message.role || ''),
-          memorySourceName(message.source, channelMetaMap, t),
+          memorySourceName(message.source, displayNameMap, t),
           memoryPreview(message, t),
         ]
           .join(' ')

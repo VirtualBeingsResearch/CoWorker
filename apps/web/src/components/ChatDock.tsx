@@ -46,7 +46,7 @@ import {
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import { PUBLIC_CHAT_TOOLBAR_EP, type WebPrincipalKind } from '@coworker/web-contracts'
 import { useHostSlotEntries } from '../runtime/WebPluginHostContext'
-import { useChannelMetaMap } from '../runtime/channelMeta'
+import { useChannelDisplayNameMap } from '../runtime/channelMeta'
 import { PluginErrorBoundary } from '../shell/PluginErrorBoundary'
 import { getChatEventStreamUrl, getChatSprites, postMessage } from '../api/client'
 import type { ChatSpriteSummary } from '../api/types'
@@ -583,7 +583,7 @@ export function ChatDock({
   const { t } = useAdminI18n()
   const { formatTime } = useDateTime()
   const { guards: guardComposition } = useCompositionGuard()
-  const channelMetaMap = useChannelMetaMap()
+  const displayNameMap = useChannelDisplayNameMap()
   const chatToolEntries = useHostSlotEntries(PUBLIC_CHAT_TOOLBAR_EP)
   const visibleChatTools = useMemo(
     () =>
@@ -1494,13 +1494,10 @@ export function ChatDock({
                 <span className={cc('chat-message-note')}>
                   <strong>
                     {(() => {
-                      const meta = channelMetaMap.get(message.connectionStatus.channel)
-                      if (meta) return t('chat.channel_connection', { channel: meta.label })
-                      return t(
-                        message.connectionStatus.channel === 'weixin'
-                          ? 'chat.weixin_claw_connection'
-                          : 'chat.channel_connection_2',
-                      )
+                      const channel = message.connectionStatus.channel
+                      const label = displayNameMap.get(channel)
+                      if (label) return t('chat.channel_connection', { channel: label })
+                      return t('chat.channel_connection_2')
                     })()}
                   </strong>
                   <em>{t(message.connectionStatus.status)}</em>

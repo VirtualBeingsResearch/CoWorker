@@ -132,7 +132,12 @@ function createCanaryAdapter(initialInstances) {
           restorable: true,
         }
         openHandles.set(msg.participant_id, handle)
-        progressEvents.push({ kind: 'open', participant: msg.participant_id, text, state: handle.state })
+        progressEvents.push({
+          kind: 'open',
+          participant: msg.participant_id,
+          text,
+          state: handle.state,
+        })
         return handle
       },
       async overwrite(handle, outboundMsg) {

@@ -71,6 +71,9 @@ test(
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'cw-channels-e2e-'))
     const prevMock = process.env['COWORKER_ENABLE_MOCK_PROVIDER']
     process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = '1'
+    // `WEIXIN__*` reaches the inherited config from the process environment.
+    const prevWeixinEnabled = process.env['WEIXIN__ENABLED']
+    process.env['WEIXIN__ENABLED'] = 'false'
     const adminToken = 'channels-e2e-admin-token'
 
     let server
@@ -176,9 +179,21 @@ test(
       }
       await page.goto(`${baseUrl}/admin?section=settings&group=channel_access`)
       await page.getByRole('tab', { name: '信道访问规则' }).waitFor()
+      // The plugin tabs/cards go, but the workbench still shows real status
+      // cards for the remaining registered channels (openai/stream/im).
       await page.waitForFunction(
-        () => document.querySelectorAll('[data-cw-channel-card]').length === 0,
+        () => {
+          const ids = [...document.querySelectorAll('[data-cw-channel-card]')].map((el) =>
+            el.getAttribute('data-cw-channel-card'),
+          )
+          return ids.length === 3 && ['openai', 'stream', 'im'].every((id) => ids.includes(id))
+        },
+        undefined,
+        { polling: 250 },
       )
+      assert.equal(await page.locator('[data-cw-channel-card="stream"]').count(), 1)
+      assert.equal(await page.locator('[data-cw-channel-card="im"]').count(), 1)
+      assert.equal(await page.locator('[data-cw-channel-card="openai"]').count(), 1)
       assert.equal(await page.getByRole('tab', { name: 'Telegram' }).count(), 0)
       assert.equal(await page.getByRole('tab', { name: '企业微信' }).count(), 0)
 
@@ -192,6 +207,8 @@ test(
       resetLogging()
       if (prevMock === undefined) delete process.env['COWORKER_ENABLE_MOCK_PROVIDER']
       else process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = prevMock
+      if (prevWeixinEnabled === undefined) delete process.env['WEIXIN__ENABLED']
+      else process.env['WEIXIN__ENABLED'] = prevWeixinEnabled
       rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     }
   },

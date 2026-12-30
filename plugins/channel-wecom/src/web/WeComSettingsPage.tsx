@@ -2,12 +2,16 @@ import type { PluginHostContext } from '@coworker/plugin-sdk'
 import {
   WEB_API_SERVICE,
   WEB_CONFIG_SERVICE,
+  WEB_I18N_SERVICE,
   WEB_ROUTER_SERVICE,
+  formatChannelMetrics,
+  useChannelHealth,
   usePluginI18n,
   useWebConfig,
   type WebConfigPatchPayload,
 } from '@coworker/web-contracts'
 import {
+  ChannelStatusCard,
   Drawer,
   NoticeBanner,
   SettingsOverrideStrip,
@@ -108,7 +112,23 @@ function formatPatchMessage(
 
 export function WeComSummaryCard({ ctx }: { readonly ctx: PluginHostContext }) {
   const { t } = usePluginI18n(ctx, WECOM_PLUGIN_ID)
+  const health = useChannelHealth(ctx, 'wecom')
   const snapshot = useWebConfig(ctx)
+  if (health) {
+    // Real runtime state from the server snapshot + SSE stream.
+    return (
+      <ChannelStatusCard
+        title={t('card.title')}
+        health={health.state}
+        healthLabel={ctx.services
+          .require(WEB_I18N_SERVICE)
+          .t('common', `channel_health_${health.state}`)}
+        summary={health.summary ?? health.error}
+        detail={formatChannelMetrics(health)}
+        testId="wecom"
+      />
+    )
+  }
   const bots = Object.values(readBots(snapshot.config))
   const activeCount = bots.filter((bot) => bot.enabled !== false).length
   return (

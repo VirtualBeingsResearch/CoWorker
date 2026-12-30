@@ -53,6 +53,7 @@ export const telegramDescriptor: ChannelDescriptor = {
   displayName: { 'zh-CN': 'Telegram', en: 'Telegram' },
   prefixes: ['tg:', 'telegram:'],
   requiresKnownParticipant: true,
+  defaultHandoffTransparency: true,
 }
 
 /**

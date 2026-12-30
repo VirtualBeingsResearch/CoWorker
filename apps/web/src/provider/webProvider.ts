@@ -19,6 +19,7 @@ import {
   PUBLIC_STATUS_CARD_EP,
   PUBLIC_TOPBAR_ACTION_EP,
   WEB_API_SERVICE,
+  WEB_CHANNEL_STATUS_CHANGED_EVENT,
   WEB_CHROME_SERVICE,
   WEB_CONFIG_PATCHED_EVENT,
   WEB_CONFIG_SERVICE,
@@ -444,6 +445,8 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
             callerCtx.events.on(WEB_PLUGIN_GRAPH_CHANGED_EVENT, listener),
           onConfigPatched: (listener) => callerCtx.events.on(WEB_CONFIG_PATCHED_EVENT, listener),
           onRuntimeStatus: (listener) => callerCtx.events.on(WEB_RUNTIME_STATUS_EVENT, listener),
+          onChannelStatusChanged: (listener) =>
+            callerCtx.events.on(WEB_CHANNEL_STATUS_CHANGED_EVENT, listener),
         }),
         { shortcut: 'webEvents' },
       )
