@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ADMIN_ROUTE_EP } from '@coworker/web-contracts'
+import { ADMIN_ROUTE_EP, ADMIN_SETTINGS_PANEL_EP } from '@coworker/web-contracts'
 import { readAdminToken, clearAdminToken } from '../lib/adminToken'
 // Load the shared styles, feature styles, and responsive overrides in cascade order.
 import './styles/foundation.css'
@@ -17,15 +17,13 @@ import './styles/identity-and-content.css'
 import './styles/audit.css'
 import './styles/typography-and-motion.css'
 import './styles/responsive.css'
-import './styles/relay.css'
 import './styles/people.css'
 import './styles/responsive-refinements.css'
-import './styles/tunnel.css'
 import './styles/sprites-and-subject.css'
 import './styles/hub-refresh.css'
 import { type AdminIdentity, AdminLoading, AdminLogin } from './AdminLogin'
 import { type LifeState, AdminShell } from './AdminShell'
-import { modelPricingHref } from './adminNavigation'
+import { modelPricingHref, sectionHref } from './adminNavigation'
 import { useAdminNavigation, NavigationGuardContext } from './useAdminNavigation'
 import { PageChromeProvider, type HubChrome } from './pageChrome'
 import { PluginRuntimeProvider } from './pluginRuntime'
@@ -33,7 +31,7 @@ import type { Json } from './settings/types'
 import { useAdminI18n, t, tr } from '../i18n/admin'
 import { SpritesPage } from './SpriteAdmin'
 import { AttentionRoomsPage } from './attention/AttentionRoomsPage'
-import { api } from './primitives'
+import { api, Loading, Panel } from './primitives'
 import { setServerTimezone } from '../lib/dateTime'
 import { Audit } from './AdminAuditPage'
 import { FirstRun } from './AdminBootstrap'
@@ -45,9 +43,9 @@ import { Models } from './AdminModelsPage'
 import { Overview, UsageAnalyticsPage } from './AdminOverviewPages'
 import { PeopleView } from './AdminPeoplePage'
 import { PluginsPage } from './AdminPluginsPage'
-import { RelayAccess } from './AdminRelayPage'
 import { Runtime } from './AdminRuntimePage'
 import { Settings } from './AdminSettingsPage'
+import { Button } from '@coworker/ui/primitives'
 import { NoticeBanner } from '@coworker/ui/patterns'
 import { createBrowserPluginHost } from '../runtime/browserHost'
 import { startAdminEventStream } from '../runtime/eventStream'
@@ -55,6 +53,7 @@ import { WebPluginLoader } from '../runtime/pluginLoader'
 import {
   toWebLanguage,
   useHostSlotEntries,
+  useWebPluginHost,
   useWebPluginHostSnapshot,
   WebPluginHostProvider,
   type WebPluginHostContextValue,
@@ -97,6 +96,56 @@ function AdminReleaseBannerSlot() {
   return <ReleaseMismatchBanner mismatch={snapshot.releaseMismatch} />
 }
 
+/** Compatibility outlet for legacy `/admin?section=relay` links without hardcoding plugin IDs. */
+function LegacyNetworkOutlet({
+  onRedirect,
+  onOpenPlugins,
+}: {
+  readonly onRedirect: (href: string) => void
+  readonly onOpenPlugins: () => void
+}) {
+  const webHost = useWebPluginHost()
+  const snapshot = useWebPluginHostSnapshot()
+  const settingsEntries = useHostSlotEntries(ADMIN_SETTINGS_PANEL_EP)
+  const networkEntries = useMemo(
+    () =>
+      [...settingsEntries]
+        .filter(
+          (entry) =>
+            entry.contribution.settingsGroup === 'network' &&
+            (entry.contribution.group === 'relay' || entry.contribution.group === 'tunnel'),
+        )
+        .sort((a, b) => a.contribution.order - b.contribution.order),
+    [settingsEntries],
+  )
+  const pending = Boolean(webHost && !snapshot.loaded)
+  const targetGroup = pending ? undefined : networkEntries[0]?.contribution.group
+
+  useEffect(() => {
+    if (!targetGroup) return
+    onRedirect(`/admin?section=settings&group=${encodeURIComponent(targetGroup)}`)
+  }, [targetGroup, onRedirect])
+
+  if (pending || targetGroup) {
+    return <Loading error="" />
+  }
+
+  return (
+    <Panel title={t('远程访问')} note={t('在“插件管理”页启用后即可回到这里配置。')}>
+      <NoticeBanner tone="neutral">
+        {t('{{name}}插件当前已停用，相关端点已下线；启用插件后此页面会自动恢复。', {
+          name: t('远程访问'),
+        })}
+      </NoticeBanner>
+      <div className="row-actions">
+        <Button size="sm" variant="primary" onClick={onOpenPlugins}>
+          {t('前往插件管理')}
+        </Button>
+      </div>
+    </Panel>
+  )
+}
+
 export default function AdminApp() {
   const { language } = useAdminI18n()
   const [ready, setReady] = useState(false)
@@ -122,6 +171,7 @@ export default function AdminApp() {
   }, [language])
   const maintenanceView =
     !pluginPath && section === 'runtime' && params.get('runtime_tab') === 'maintenance'
+  const legacyNetworkView = !pluginPath && params.get('section') === 'relay'
   const isScopedMaintenance = maintenanceView && (params.has('subject') || params.has('sprite'))
   const [lifeState, setLifeState] = useState<LifeState>('quiet')
   const [spriteCount, setSpriteCount] = useState(0)
@@ -361,6 +411,20 @@ export default function AdminApp() {
             }}
             onOpenPlugins={() => navigation.navigate('plugins')}
           />
+        ) : legacyNetworkView ? (
+          <LegacyNetworkOutlet
+            onRedirect={(nextHref) => {
+              const nextUrl = new URL(nextHref, window.location.href)
+              window.history.replaceState(
+                window.history.state,
+                '',
+                `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+              )
+              pluginHostValue?.provider.setLocation(nextUrl.href)
+              window.dispatchEvent(new PopStateEvent('popstate'))
+            }}
+            onOpenPlugins={() => navigation.navigateHref(sectionHref('plugins'))}
+          />
         ) : (
           <>
             {section === 'overview' && <Overview name={name} onNavigate={onSectionLinkClick} />}
@@ -393,7 +457,6 @@ export default function AdminApp() {
             {section === 'people' && <PeopleView />}
             {section === 'content' && <ContentManager />}
             {section === 'attention' && <AttentionRoomsPage hostName={name} />}
-            {section === 'relay' && <RelayAccess />}
             {section === 'plugins' && <PluginsPage />}
             {section === 'audit' && <Audit />}
           </>

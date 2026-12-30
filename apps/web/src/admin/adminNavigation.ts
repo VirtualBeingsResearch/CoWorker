@@ -4,7 +4,6 @@ import {
   Blocks,
   Bot,
   Brain,
-  CloudUpload,
   Database,
   FileCog,
   Fingerprint,
@@ -33,7 +32,6 @@ export type Section =
   | 'sprites'
   | 'attention'
   | 'content'
-  | 'relay'
   | 'plugins'
   | 'audit'
 export type Workspace = 'overview' | 'operations' | 'configuration' | 'relationships' | 'advanced'
@@ -134,14 +132,6 @@ export const NAV: Array<{
     icon: FileCog,
   },
   {
-    id: 'relay',
-    label: '远程访问',
-    description: '安全连接自托管 Relay 或 Cloudflare Tunnel',
-    workspace: 'advanced',
-    icon: CloudUpload,
-    pluginIds: ['builtin:net-relay', 'builtin:net-tunnel'],
-  },
-  {
     id: 'plugins',
     label: '插件管理',
     description: '管理外围插件状态、依赖链与运行时启停',
@@ -195,7 +185,7 @@ export const WORKSPACES: Array<{
     mobileLabel: '高级',
     description: '能力与远程接入',
     icon: Sparkles,
-    sections: ['content', 'relay', 'plugins'],
+    sections: ['content', 'plugins'],
   },
 ]
 export const DEFAULT_SECTION_BY_WORKSPACE: Record<Workspace, Section> = {
@@ -292,15 +282,6 @@ export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[]
         groupLabelKey: 'web.hub.connections',
         breadcrumbGroup: true,
       },
-      {
-        id: 'relay',
-        section: 'relay',
-        icon: CloudUpload,
-        labelKey: 'web.hub.remote_access',
-        groupLabelKey: 'web.hub.connections',
-        breadcrumbGroup: true,
-        pluginIds: ['builtin:net-relay', 'builtin:net-tunnel'],
-      },
     ],
   },
   {
@@ -357,7 +338,6 @@ export function isSettingsSection(section: Section, params: URLSearchParams) {
     section === 'models' ||
     section === 'settings' ||
     section === 'audit' ||
-    section === 'relay' ||
     section === 'plugins' ||
     (section === 'runtime' && params.get('runtime_tab') === 'maintenance')
   )
@@ -427,7 +407,6 @@ export const SECTION_LABEL_KEY: Partial<Record<Section, string>> = {
   content: 'web.hub.capabilities',
   models: 'web.hub.model_orchestration',
   settings: 'web.hub.settings',
-  relay: 'web.hub.remote_access',
   plugins: 'web.hub.plugins',
   audit: 'web.hub.diagnostics',
 }

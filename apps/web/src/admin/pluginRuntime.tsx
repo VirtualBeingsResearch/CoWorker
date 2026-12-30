@@ -10,8 +10,6 @@ import {
 import { api } from './primitives'
 
 export const IM_PLUGIN_ID = 'builtin:im'
-export const NET_RELAY_PLUGIN_ID = 'builtin:net-relay'
-export const NET_TUNNEL_PLUGIN_ID = 'builtin:net-tunnel'
 
 export type PluginLifecycleState =
   | 'registered'

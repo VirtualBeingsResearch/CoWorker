@@ -558,7 +558,7 @@ test(
       assert.equal(await sidebar.getByText('协作网络', { exact: true }).count(), 0)
 
       // Navigate to channels via Settings -> 消息信道: disabled channel tabs & cards are gone,
-      // 联网搜索 nav is hidden, and 远程访问 remains visible because builtin:net-tunnel is active!
+      // and dynamic plugin nav items (联网搜索 / Relay / Tunnel) are absent without ui-manifest.
       await page.goto('http://hub-plugins.test/admin?section=settings&group=channel_access')
       await page.getByRole('tab', { name: '信道访问规则' }).waitFor()
       assert.equal(await page.getByRole('tab', { name: '微信 Claw' }).count(), 0)
@@ -572,19 +572,20 @@ test(
         await page.locator('.admin-sidebar').getByText('联网搜索', { exact: true }).count(),
         0,
       )
-      await page.locator('.admin-sidebar').getByText('远程访问', { exact: true }).waitFor()
+      assert.equal(
+        await page.locator('.admin-sidebar').getByText('远程访问', { exact: true }).count(),
+        0,
+      )
 
       // Core api settings no longer embed a hardcoded plugin notice; plugin-owned
       // settings panels disappear when their plugin is disabled.
       await page.goto('http://hub-plugins.test/admin?section=settings&group=api')
       assert.equal(await page.getByText(/兼容接口插件（OpenAI-Compatible API）已停用/).count(), 0)
 
-      // Remote Access stays reachable while net-tunnel is active, defaults to the active Tunnel tab,
-      // and shows the degraded Relay view (without polling /api/admin/relay) on the Relay tab.
+      // Legacy ?section=relay renders the fallback without polling /api/admin/relay when no network plugin panel is mounted.
       requestedPaths.length = 0
       await page.goto('http://hub-plugins.test/admin?section=relay')
-      await page.getByRole('tab', { name: '自托管中继（Relay）' }).click()
-      await page.getByText(/自托管中继（Relay）插件当前已停用/).waitFor()
+      await page.getByText(/远程访问插件当前已停用/).waitFor()
       assert.equal(requestedPaths.includes('/api/admin/relay'), false)
 
       // Direct URL to disabled IM, Weixin, Telegram, WeCom & Web Search pages renders clean fallback without hitting 404 endpoints.

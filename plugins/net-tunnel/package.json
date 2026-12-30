@@ -10,13 +10,27 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "build": "tsc -p tsconfig.json && coworker-plugin-build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json"
+  },
+  "coworker": {
+    "web": {
+      "entry": "src/web/index.tsx"
+    }
   },
   "dependencies": {
     "@coworker/core": "workspace:*",
     "@coworker/i18n": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",
     "@coworker/server-contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@coworker/plugin-build": "workspace:*",
+    "@coworker/ui": "workspace:*",
+    "@coworker/web-contracts": "workspace:*",
+    "@coworker/web-testing": "workspace:*",
+    "@types/react": "^19.3.4",
+    "lucide-react": "^1.92.0",
+    "react": "^19.3.1"
   }
 }

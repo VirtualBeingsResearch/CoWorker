@@ -1,0 +1,366 @@
+.stack {
+  display: grid;
+  gap: 16px;
+}
+
+.panelCard {
+  display: grid;
+  gap: 16px;
+  padding: 20px 24px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-lg);
+  background: var(--cw-alias-panel);
+}
+
+.panelHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panelHeadingGroup {
+  display: grid;
+  gap: 4px;
+}
+
+.panelTitle {
+  margin: 0;
+  color: var(--cw-alias-text);
+  font: 500 18px/1.35 var(--font-display);
+}
+
+.panelNote {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 16px;
+  align-items: center;
+  padding: 18px 20px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.heroEyebrow {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.heroTitle {
+  margin: 4px 0;
+  color: var(--cw-alias-text);
+  font: 500 16px/1.4 var(--font-display);
+}
+
+.heroDetail {
+  margin: 4px 0 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.signal {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-sm);
+  color: var(--cw-alias-accent);
+  background: var(--cw-alias-panel);
+}
+
+.signalDot {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--hub-track);
+}
+
+.signalDotConnected {
+  background: var(--hub-success-dot);
+}
+
+.form {
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.formHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: var(--cw-hairline-width) solid var(--hub-line);
+}
+
+.formTitle {
+  margin: 0;
+  color: var(--cw-alias-text);
+  font: 500 16px/1.4 var(--font-display);
+}
+
+.formNote {
+  margin: 4px 0 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.formIcon {
+  color: var(--admin-vital);
+}
+
+.modeSwitch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.formFooter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.formFootnote {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.live {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(250px, 0.85fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.credentials {
+  display: grid;
+  grid-template-columns: 1fr;
+  overflow: hidden;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.credentialCard {
+  min-width: 0;
+  padding: 16px 20px;
+}
+
+.credentialCard + .credentialCard {
+  border-top: var(--cw-hairline-width) solid var(--hub-line);
+}
+
+.credentialLabel {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.credentialValueRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.credentialCode {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  user-select: all;
+}
+
+.linkButton {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-sm);
+  color: var(--cw-alias-text);
+  background: var(--cw-alias-panel);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.qrImage {
+  border-radius: var(--cw-radius-sm);
+  background: var(--admin-surface);
+  padding: 6px;
+}
+
+.side {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+}
+
+.factItem {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.factValue {
+  color: var(--cw-alias-text);
+  font-weight: 500;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 9px;
+}
+
+.disclosureBox {
+  padding: 14px 16px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.disclosureSummary {
+  display: grid;
+  gap: 3px;
+}
+
+.disclosureTitle {
+  color: var(--cw-alias-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.disclosureDetail {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.matrixGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  margin-top: 12px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.matrixCell {
+  min-width: 0;
+  padding: 14px 16px;
+  border-right: var(--cw-hairline-width) solid var(--hub-line);
+  border-bottom: var(--cw-hairline-width) solid var(--hub-line);
+}
+
+.matrixCell:nth-child(2n) {
+  border-right: 0;
+}
+
+.matrixCell:nth-last-child(-n + 2) {
+  border-bottom: 0;
+}
+
+.matrixLabel {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.matrixValue {
+  display: block;
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.matrixNote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.loadingFallback {
+  padding: 24px;
+  color: var(--cw-alias-muted);
+  font-size: 13px;
+}
+
+@media (max-width: 980px) {
+  .live {
+    grid-template-columns: 1fr;
+  }
+
+  .formGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .modeSwitch {
+    grid-template-columns: 1fr;
+  }
+
+  .hero {
+    grid-template-columns: auto 1fr;
+  }
+
+  .matrixGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .matrixCell {
+    border-right: 0;
+    border-bottom: var(--cw-hairline-width) solid var(--hub-line);
+  }
+
+  .matrixCell:last-child {
+    border-bottom: 0;
+  }
+
+  .actions,
+  .formFooter {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

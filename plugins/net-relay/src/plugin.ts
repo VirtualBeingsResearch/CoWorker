@@ -10,6 +10,8 @@ import {
   ADMIN_HTTP_SERVICE,
   RELAY_STATUS_SERVICE,
   RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+  WEB_UI_EXTENSION_POINT,
+  resolvePluginWebBundle,
   type RelayStatusService,
 } from '@coworker/server-contracts'
 import { RelayClient, type RelayWebSocketLike } from './relay/client.js'
@@ -213,6 +215,18 @@ export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPl
           resolve: () => relayClient.snapshot(false),
         },
         { key: NET_RELAY_PLUGIN_ID, priority: 0 },
+      )
+      const clientBundle = resolvePluginWebBundle(import.meta.url, {
+        devEntry: 'plugins/net-relay/src/web/index.tsx',
+      })
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'settings',
+          surface: 'admin',
+          clientBundle,
+        },
+        { key: 'settings' },
       )
 
       // Start the session on every activation; `start()` no-ops when relay is

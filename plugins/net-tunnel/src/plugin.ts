@@ -14,6 +14,8 @@ import {
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
   RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
   TUNNEL_STATUS_SERVICE,
+  WEB_UI_EXTENSION_POINT,
+  resolvePluginWebBundle,
   type TunnelStatusService,
 } from '@coworker/server-contracts'
 import { TunnelError, TunnelManager, type TunnelPhase } from './tunnelManager.js'
@@ -278,25 +280,44 @@ export function createNetTunnelPlugin(options: NetTunnelPluginOptions): Coworker
           return new Response(null, { status: 204 })
         },
       })
-      const serveQr = (): Promise<Response> => {
+      const serveQr = (request: Request): Promise<Response> => {
         const url = (tunnelManager.url || options.getQrEndpoint?.() || '').trim()
         if (!url) {
           return Promise.resolve(json({ detail: 'Tunnel URL is not active' }, 404))
         }
-        return renderQrPng(url).then(
-          (png) =>
-            new Response(new Uint8Array(png), {
-              status: 200,
-              headers: {
-                'content-type': 'image/png',
-                'content-length': String(png.length),
-                'cache-control': 'no-store',
-              },
-            }),
+        const wantsJson =
+          new URL(request.url).searchParams.get('format') === 'json' ||
+          Boolean(request.headers.get('accept')?.includes('application/json'))
+        return renderQrPng(url).then((png) =>
+          wantsJson
+            ? new Response(
+                JSON.stringify({
+                  data_url: `data:image/png;base64,${png.toString('base64')}`,
+                }),
+                {
+                  status: 200,
+                  headers: {
+                    'content-type': 'application/json',
+                    'cache-control': 'no-store',
+                  },
+                },
+              )
+            : new Response(new Uint8Array(png), {
+                status: 200,
+                headers: {
+                  'content-type': 'image/png',
+                  'content-length': String(png.length),
+                  'cache-control': 'no-store',
+                },
+              }),
         )
       }
-      register({ method: 'GET', path: '/tunnel/qr', handler: () => serveQr() })
-      register({ method: 'GET', path: '/tunnel/qr.png', handler: () => serveQr() })
+      register({ method: 'GET', path: '/tunnel/qr', handler: ({ request }) => serveQr(request) })
+      register({
+        method: 'GET',
+        path: '/tunnel/qr.png',
+        handler: ({ request }) => serveQr(request),
+      })
 
       ctx.services.provide(TUNNEL_STATUS_SERVICE, asTunnelStatus())
       ctx.services.provide(TUNNEL_MANAGER_SERVICE, tunnelManager)
@@ -328,6 +349,18 @@ export function createNetTunnelPlugin(options: NetTunnelPluginOptions): Coworker
           },
         },
         { key: NET_TUNNEL_PLUGIN_ID, priority: 0 },
+      )
+      const clientBundle = resolvePluginWebBundle(import.meta.url, {
+        devEntry: 'plugins/net-tunnel/src/web/index.tsx',
+      })
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'settings',
+          surface: 'admin',
+          clientBundle,
+        },
+        { key: 'settings' },
       )
       log.debug?.('net-tunnel plugin applied')
 
