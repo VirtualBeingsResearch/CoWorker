@@ -11,7 +11,6 @@ import {
   KeyRound,
   Languages,
   MessagesSquare,
-  Network,
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
@@ -30,7 +29,6 @@ export type Section =
   | 'identity'
   | 'people'
   | 'sprites'
-  | 'attention'
   | 'content'
   | 'plugins'
   | 'audit'
@@ -117,14 +115,6 @@ export const NAV: Array<{
     icon: Users,
   },
   {
-    id: 'attention',
-    label: 'IM 网络与好友',
-    description: '节点、托管房间、中继队列与注意力策略',
-    workspace: 'relationships',
-    icon: Network,
-    pluginId: 'builtin:im',
-  },
-  {
     id: 'content',
     label: '能力内容',
     description: 'Skill、Palace 与潜意识模式',
@@ -177,7 +167,7 @@ export const WORKSPACES: Array<{
     mobileLabel: '人物',
     description: '身份、精灵与群聊信道',
     icon: Users,
-    sections: ['identity', 'sprites', 'people', 'attention'],
+    sections: ['identity', 'sprites', 'people'],
   },
   {
     id: 'advanced',
@@ -401,7 +391,6 @@ export const SECTION_LABEL_KEY: Partial<Record<Section, string>> = {
   runtime: 'web.hub.runtime',
   memory: 'web.hub.memory',
   sprites: 'web.hub.sprites',
-  attention: 'web.hub.network',
   identity: 'web.hub.identity',
   people: 'web.hub.contacts',
   content: 'web.hub.capabilities',
@@ -468,12 +457,6 @@ export function sectionHref(next: Section, location = window.location.href) {
     if (rawSubject === 'all' || rawSubject === 'main') {
       url.searchParams.delete('subject')
     }
-  }
-  if (next !== 'attention') {
-    url.searchParams.delete('attention_tab')
-    url.searchParams.delete('attention_owner')
-    url.searchParams.delete('attention_room')
-    url.searchParams.delete('im_ops_view')
   }
   url.hash = ''
   return `${url.pathname}${url.search}${url.hash}`

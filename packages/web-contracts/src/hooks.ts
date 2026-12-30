@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { ExtensionPointToken, PluginHostContext } from '@coworker/plugin-sdk'
 import type { WebLanguage } from './manifest.js'
 import {
@@ -58,7 +58,7 @@ export function usePluginI18n(
   readonly language: WebLanguage
   readonly t: (key: string, values?: WebTranslationValues) => string
 } {
-  const i18n = ctx.services.require(WEB_I18N_SERVICE)
+  const i18n = useMemo(() => ctx.services.require(WEB_I18N_SERVICE), [ctx])
   const subscribe = useCallback((listener: () => void) => i18n.subscribe(listener), [i18n])
   const getLanguage = useCallback(() => i18n.getLanguage(), [i18n])
   const language = useSyncExternalStore(subscribe, getLanguage, getLanguage)
@@ -70,22 +70,25 @@ export function usePluginI18n(
 }
 
 export function useWebSession(ctx: PluginHostContext): WebSessionSnapshot {
-  return useWebStore(ctx.services.require(WEB_SESSION_SERVICE))
+  return useWebStore(useMemo(() => ctx.services.require(WEB_SESSION_SERVICE), [ctx]))
 }
 
 export function useWebLocation(ctx: PluginHostContext): WebLocationSnapshot {
-  return useWebStore(ctx.services.require(WEB_ROUTER_SERVICE))
+  return useWebStore(useMemo(() => ctx.services.require(WEB_ROUTER_SERVICE), [ctx]))
 }
 
 export function useWebConfig(ctx: PluginHostContext): WebConfigSnapshot {
-  return useWebStore(ctx.services.require(WEB_CONFIG_SERVICE))
+  return useWebStore(useMemo(() => ctx.services.require(WEB_CONFIG_SERVICE), [ctx]))
 }
 
 export function useWebSlotList<T>(
   ctx: PluginHostContext,
   token: ExtensionPointToken<T>,
 ): readonly T[] {
-  return useSlotList(ctx.services.require(WEB_SLOTS_SERVICE), token)
+  return useSlotList(
+    useMemo(() => ctx.services.require(WEB_SLOTS_SERVICE), [ctx]),
+    token,
+  )
 }
 
 export function useWebSlotItem<T extends { readonly key: string }>(
@@ -93,5 +96,9 @@ export function useWebSlotItem<T extends { readonly key: string }>(
   token: ExtensionPointToken<T>,
   key: string,
 ): T | undefined {
-  return useSlotItem(ctx.services.require(WEB_SLOTS_SERVICE), token, key)
+  return useSlotItem(
+    useMemo(() => ctx.services.require(WEB_SLOTS_SERVICE), [ctx]),
+    token,
+    key,
+  )
 }

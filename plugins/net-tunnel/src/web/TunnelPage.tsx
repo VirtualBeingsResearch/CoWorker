@@ -11,7 +11,7 @@ import {
   Tag,
 } from '@coworker/ui/primitives'
 import { CloudUpload, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import styles from './tunnel.module.css'
 
 export const NET_TUNNEL_PLUGIN_ID = 'builtin:net-tunnel'
@@ -27,8 +27,8 @@ const PHASE_LABEL_KEYS: Record<string, string> = {
 
 export function TunnelPage({ ctx }: { readonly ctx: PluginHostContext }) {
   const { t } = usePluginI18n(ctx, NET_TUNNEL_PLUGIN_ID)
-  const webApi = ctx.services.require(WEB_API_SERVICE)
-  const format = ctx.services.require(WEB_FORMAT_SERVICE)
+  const webApi = useMemo(() => ctx.services.require(WEB_API_SERVICE), [ctx])
+  const format = useMemo(() => ctx.services.require(WEB_FORMAT_SERVICE), [ctx])
   const requestConfirm = useConfirm()
 
   const [data, setData] = useState<TunnelSnapshot | null>(null)

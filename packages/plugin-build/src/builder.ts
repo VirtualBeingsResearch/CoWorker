@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { build, type Metafile } from 'esbuild'
+import { build, type Metafile, type Plugin } from 'esbuild'
 import {
   SHARED_IMPORT_MAP_SPECIFIERS,
   WEB_CONTRACTS_API_VERSION,
@@ -40,6 +40,64 @@ export interface PluginWebBuildResult {
   readonly noticesPath: string
   readonly manifest: PluginWebManifest
   readonly metafile: Metafile
+}
+
+const SHARED_UI_ENTRY_MAP: readonly { readonly suffix: RegExp; readonly specifier: string }[] = [
+  {
+    suffix: /\/packages\/ui\/src\/primitives\/index\.(?:[cm]?[jt]sx?)$/,
+    specifier: '@coworker/ui/primitives',
+  },
+  {
+    suffix: /\/packages\/ui\/src\/patterns\/index\.(?:[cm]?[jt]sx?)$/,
+    specifier: '@coworker/ui/patterns',
+  },
+  {
+    suffix: /\/packages\/ui\/src\/icons\/index\.(?:[cm]?[jt]sx?)$/,
+    specifier: '@coworker/ui/icons',
+  },
+  {
+    suffix: /\/packages\/ui\/src\/hooks\/portal\.(?:[cm]?[jt]sx?)$/,
+    specifier: '@coworker/ui/portal',
+  },
+  {
+    suffix: /\/packages\/ui\/src\/hooks\/keyboard-composition\.(?:[cm]?[jt]sx?)$/,
+    specifier: '@coworker/ui/keyboard-composition',
+  },
+  {
+    suffix: /\/packages\/ui\/src\/hooks\/input-modality\.(?:[cm]?[jt]sx?)$/,
+    specifier: '@coworker/ui/input-modality',
+  },
+  {
+    suffix: /\/packages\/ui\/src\/i18n\.(?:[cm]?[jt]sx?)$/,
+    specifier: '@coworker/ui/i18n',
+  },
+]
+
+/**
+ * Rewrites relative imports from bundled `@coworker/ui` L2 domains (such as
+ * `packages/ui/src/node-admin/`) targeting shared L1 entry points back into
+ * external Import Map specifiers so React Context, Toast, Confirm, and Portal
+ * singletons stay shared with the host shell.
+ */
+function sharedUiExternalPlugin(external: readonly string[]): Plugin {
+  const externalSet = new Set(external)
+  return {
+    name: 'coworker-shared-ui-external',
+    setup(pluginBuild) {
+      pluginBuild.onResolve({ filter: /^\.\.?\// }, (args) => {
+        if (!args.importer) return null
+        const importer = args.importer.replaceAll('\\', '/')
+        if (!importer.includes('/packages/ui/src/')) return null
+        const resolved = path.resolve(args.resolveDir, args.path).replaceAll('\\', '/')
+        for (const entry of SHARED_UI_ENTRY_MAP) {
+          if (externalSet.has(entry.specifier) && entry.suffix.test(resolved)) {
+            return { path: entry.specifier, external: true }
+          }
+        }
+        return null
+      })
+    },
+  }
 }
 
 const FORBIDDEN_BUNDLED_PATTERNS: readonly { readonly label: string; readonly pattern: RegExp }[] =
@@ -157,7 +215,7 @@ export async function buildPluginWeb(
     metafile: true,
     legalComments: 'linked',
     external,
-    plugins: [cssModulesPlugin(hashRoot)],
+    plugins: [sharedUiExternalPlugin(external), cssModulesPlugin(hashRoot)],
   })
 
   assertNoBundledSharedModules(result.metafile)

@@ -20,7 +20,6 @@ import {
   Fingerprint,
   HeartPulse,
   LogOut,
-  Network,
   Search,
   Settings2,
   Sparkles,
@@ -77,7 +76,6 @@ const PRIMARY = [
   ['runtime', 'web.hub.runtime', Activity],
   ['memory', 'web.hub.memory', Brain],
   ['sprites', 'web.hub.sprites', Sparkles],
-  ['attention', 'web.hub.network', Network],
 ] as const
 
 const SECONDARY: readonly Section[] = ['identity', 'content', 'people']

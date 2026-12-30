@@ -30,7 +30,6 @@ import { PluginRuntimeProvider } from './pluginRuntime'
 import type { Json } from './settings/types'
 import { useAdminI18n, t, tr } from '../i18n/admin'
 import { SpritesPage } from './SpriteAdmin'
-import { AttentionRoomsPage } from './attention/AttentionRoomsPage'
 import { api, Loading, Panel } from './primitives'
 import { setServerTimezone } from '../lib/dateTime'
 import { Audit } from './AdminAuditPage'
@@ -59,7 +58,7 @@ import {
   type WebPluginHostContextValue,
 } from '../runtime/WebPluginHostContext'
 import { createWebProviderController } from '../provider/webProvider'
-import { parseAdminPluginPath } from '../shell/pluginPaths'
+import { matchPluginRoutePattern, parseAdminPluginPath } from '../shell/pluginPaths'
 import { PluginRouteView } from '../shell/PluginRouteView'
 import { ReleaseMismatchBanner } from '../shell/ReleaseMismatchBanner'
 
@@ -146,6 +145,56 @@ function LegacyNetworkOutlet({
   )
 }
 
+/** Compatibility outlet for legacy `/admin?section=attention` links without hardcoding plugin IDs. */
+function LegacyImOutlet({
+  search,
+  onRedirect,
+  onOpenPlugins,
+}: {
+  readonly search: string
+  readonly onRedirect: (href: string) => void
+  readonly onOpenPlugins: () => void
+}) {
+  const webHost = useWebPluginHost()
+  const snapshot = useWebPluginHostSnapshot()
+  const routeEntries = useHostSlotEntries(ADMIN_ROUTE_EP)
+  const hasImRoute = useMemo(
+    () =>
+      routeEntries.some((entry) =>
+        Boolean(matchPluginRoutePattern(entry.contribution.pathPattern, '/admin/p/im')),
+      ),
+    [routeEntries],
+  )
+  const pending = Boolean(webHost && !snapshot.loaded)
+
+  useEffect(() => {
+    if (pending || !hasImRoute) return
+    const nextParams = new URLSearchParams(search)
+    nextParams.delete('section')
+    const query = nextParams.toString()
+    onRedirect(query ? `/admin/p/im?${query}` : '/admin/p/im')
+  }, [pending, hasImRoute, search, onRedirect])
+
+  if (pending || hasImRoute) {
+    return <Loading error="" />
+  }
+
+  return (
+    <Panel title={t('IM 插件未启用或暂不可用')} note={t('在“插件管理”页启用后即可回到这里配置。')}>
+      <NoticeBanner tone="neutral">
+        {t('{{name}}插件当前已停用，相关端点已下线；启用插件后此页面会自动恢复。', {
+          name: 'IM',
+        })}
+      </NoticeBanner>
+      <div className="row-actions">
+        <Button size="sm" variant="primary" onClick={onOpenPlugins}>
+          {t('前往插件管理')}
+        </Button>
+      </div>
+    </Panel>
+  )
+}
+
 export default function AdminApp() {
   const { language } = useAdminI18n()
   const [ready, setReady] = useState(false)
@@ -172,6 +221,7 @@ export default function AdminApp() {
   const maintenanceView =
     !pluginPath && section === 'runtime' && params.get('runtime_tab') === 'maintenance'
   const legacyNetworkView = !pluginPath && params.get('section') === 'relay'
+  const legacyImView = !pluginPath && params.get('section') === 'attention'
   const isScopedMaintenance = maintenanceView && (params.has('subject') || params.has('sprite'))
   const [lifeState, setLifeState] = useState<LifeState>('quiet')
   const [spriteCount, setSpriteCount] = useState(0)
@@ -425,6 +475,21 @@ export default function AdminApp() {
             }}
             onOpenPlugins={() => navigation.navigateHref(sectionHref('plugins'))}
           />
+        ) : legacyImView ? (
+          <LegacyImOutlet
+            search={parsedUrl.search}
+            onRedirect={(nextHref) => {
+              const nextUrl = new URL(nextHref, window.location.href)
+              window.history.replaceState(
+                window.history.state,
+                '',
+                `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+              )
+              pluginHostValue?.provider.setLocation(nextUrl.href)
+              window.dispatchEvent(new PopStateEvent('popstate'))
+            }}
+            onOpenPlugins={() => navigation.navigateHref(sectionHref('plugins'))}
+          />
         ) : (
           <>
             {section === 'overview' && <Overview name={name} onNavigate={onSectionLinkClick} />}
@@ -456,7 +521,6 @@ export default function AdminApp() {
             {section === 'sprites' && <SpritesPage />}
             {section === 'people' && <PeopleView />}
             {section === 'content' && <ContentManager />}
-            {section === 'attention' && <AttentionRoomsPage hostName={name} />}
             {section === 'plugins' && <PluginsPage />}
             {section === 'audit' && <Audit />}
           </>

@@ -9,7 +9,7 @@ import {
 } from '@coworker/ui/patterns'
 import { Button, DisclosureRow, Field, Input, Tag } from '@coworker/ui/primitives'
 import { CloudUpload, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import styles from './relay.module.css'
 
 export const NET_RELAY_PLUGIN_ID = 'builtin:net-relay'
@@ -18,8 +18,8 @@ type RelaySnapshot = Record<string, unknown>
 
 export function RelayPage({ ctx }: { readonly ctx: PluginHostContext }) {
   const { t } = usePluginI18n(ctx, NET_RELAY_PLUGIN_ID)
-  const webApi = ctx.services.require(WEB_API_SERVICE)
-  const format = ctx.services.require(WEB_FORMAT_SERVICE)
+  const webApi = useMemo(() => ctx.services.require(WEB_API_SERVICE), [ctx])
+  const format = useMemo(() => ctx.services.require(WEB_FORMAT_SERVICE), [ctx])
   const requestConfirm = useConfirm()
 
   const [data, setData] = useState<RelaySnapshot | null>(null)

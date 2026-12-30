@@ -9,8 +9,6 @@ import {
 } from 'react'
 import { api } from './primitives'
 
-export const IM_PLUGIN_ID = 'builtin:im'
-
 export type PluginLifecycleState =
   | 'registered'
   | 'disabled'

@@ -45,7 +45,7 @@ describe('net-relay browser plugin', () => {
       { key: 'relay', group: 'relay', settingsGroup: 'network', namespace: PLUGIN_ID },
     ])
     expect(mock.host.extensionPoints.list(ADMIN_ROUTE_EP)).toMatchObject([
-      { key: 'net-relay', pathPattern: '/admin/p/net-relay*', namespace: PLUGIN_ID },
+      { key: 'net-relay', pathPattern: '/admin/p/net-relay/*', namespace: PLUGIN_ID },
     ])
     expect(translate?.('nav.label')).toBe('自托管中继（Relay）')
 

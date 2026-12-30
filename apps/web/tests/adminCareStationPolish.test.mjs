@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { readAdminStyles, readImportedStyles } from './helpers/readAdminStyles.mjs'
+import { readAdminStyles } from './helpers/readAdminStyles.mjs'
 import { ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
 
 const styles = await readAdminStyles()
-const attentionStyles = await readImportedStyles(
-  new URL('../src/admin/attention/AttentionRoomsPage.tsx', import.meta.url),
+const attentionStyles = await readFile(
+  new URL('../../../plugins/im/src/web/im.module.css', import.meta.url),
+  'utf8',
 )
 const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8')
 const settings = await readFile(
@@ -65,17 +66,17 @@ test('keeps compact tabs on one row instead of wrapping the last tab', () => {
 test('removes the retired desktop release page and keeps the attention surface responsive', () => {
   assert.doesNotMatch(adminApp, /DesktopReleases|DesktopUpdateSettings|\/api\/desktop-updates/)
   assert.doesNotMatch(styles, /\.release-|\.desktop-update-settings/)
-  assert.match(adminApp, /section === 'attention' && <AttentionRoomsPage/)
-  assert.match(attentionStyles, /\.im-table-scroll\s*\{[^}]*width:\s*100%;[^}]*overflow:\s*auto;/)
+  assert.match(adminApp, /legacyImView \? \(\s*<LegacyImOutlet/)
+  assert.match(attentionStyles, /\.tableScroll\s*\{[^}]*width:\s*100%;[^}]*overflow:\s*auto;/)
   for (const [breakpoint, selector] of [
-    ['1260px', 'im-switch-grid'],
-    ['900px', 'im-rooms-summary'],
-    ['560px', 'im-kpi-grid'],
+    ['1260px', '\\.switchGrid'],
+    ['900px', '\\.roomsSummary(?:,\\s*\\.policySummary)?'],
+    ['560px', '\\.kpiGrid'],
   ]) {
     assert.match(
       attentionStyles,
       new RegExp(
-        `@media \\(max-width: ${breakpoint}\\)\\s*\\{[^}]*\\.attention-rooms-page \\.${selector}\\s*\\{\\s*grid-template-columns:\\s*minmax\\(0, 1fr\\);`,
+        `@media \\(max-width: ${breakpoint}\\)\\s*\\{[\\s\\S]*?${selector}\\s*\\{\\s*grid-template-columns:\\s*minmax\\(0, 1fr\\);`,
       ),
     )
   }

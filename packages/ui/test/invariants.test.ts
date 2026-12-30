@@ -299,11 +299,15 @@ it('discovers Web stylesheets beyond the shared controls', () => {
       `${web}web-foundation.css`,
       `${web}status/identity-card.css`,
       `${web}components/ChatDock.css`,
-      `${web}admin/attention/room-audit.css`,
       `${web}admin/styles/usage-analytics.css`,
     ]),
   )
-  for (const retired of ['styles.css', 'admin/admin.css', 'admin/attention/attention.css'])
+  for (const retired of [
+    'styles.css',
+    'admin/admin.css',
+    'admin/attention/attention.css',
+    'admin/attention/room-audit.css',
+  ])
     expect(webCss).not.toContain(`${web}${retired}`)
   expect(componentCss.length).toBeGreaterThan(0)
   // The remaining shared sheets are token/theme plumbing under styles/.

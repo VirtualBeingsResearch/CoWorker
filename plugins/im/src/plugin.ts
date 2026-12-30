@@ -16,6 +16,8 @@ import {
   SERVER_RUNTIME_INFO_SERVICE,
   STATUS_FIELDS_EXTENSION_POINT,
   TUNNEL_STATUS_SERVICE,
+  WEB_UI_EXTENSION_POINT,
+  resolvePluginWebBundle,
   type NetworkEndpointCandidate,
 } from '@coworker/server-contracts'
 import { ImAttentionBridge } from './attentionBridge.js'
@@ -195,6 +197,19 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
           resolve: () => im.publicIdentity.node_id,
         },
         { key: IM_PLUGIN_ID, priority: 0 },
+      )
+
+      const clientBundle = resolvePluginWebBundle(import.meta.url, {
+        devEntry: 'plugins/im/src/web/index.tsx',
+      })
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'console',
+          surface: 'admin',
+          clientBundle,
+        },
+        { key: 'console' },
       )
 
       ctx.services.provide(IM_RUNTIME_SERVICE, im)

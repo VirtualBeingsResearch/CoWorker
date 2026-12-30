@@ -87,4 +87,34 @@ describe('@coworker/plugin-build', () => {
       /must keep shared Import Map modules external.*react/i,
     )
   })
+
+  it('rewrites relative L1 imports inside @coworker/ui L2 domains to external Import Map specifiers', async () => {
+    const workspace = makeTempDir('cw-plugin-build-l2-')
+    const uiDir = path.join(workspace, 'packages/ui/src')
+    const pluginRoot = path.join(workspace, 'plugins/sample')
+    mkdirSync(path.join(uiDir, 'primitives'), { recursive: true })
+    mkdirSync(path.join(uiDir, 'node-admin'), { recursive: true })
+    mkdirSync(path.join(pluginRoot, 'src/web'), { recursive: true })
+    writeFileSync(
+      path.join(uiDir, 'primitives/index.ts'),
+      'export const Button = () => "shared-button"\n',
+    )
+    writeFileSync(
+      path.join(uiDir, 'node-admin/sample.ts'),
+      `import { Button } from '../primitives/index.js'\nexport const Widget = () => Button()\n`,
+    )
+    writeFileSync(
+      path.join(pluginRoot, 'package.json'),
+      JSON.stringify({ name: 'sample-plugin', version: '1.0.0' }),
+    )
+    writeFileSync(
+      path.join(pluginRoot, 'src/web/index.tsx'),
+      `import { Widget } from '../../../../packages/ui/src/node-admin/sample.js'\nexport default { manifest: { id: 'local:sample' }, Widget, apply() {} }\n`,
+    )
+
+    const result = await buildPluginWeb({ root: pluginRoot })
+    const entryJs = readFileSync(path.join(result.outDir, 'index.js'), 'utf8')
+    expect(entryJs).toMatch(/from\s+["']@coworker\/ui\/primitives["']/)
+    expect(entryJs).not.toContain('shared-button')
+  })
 })

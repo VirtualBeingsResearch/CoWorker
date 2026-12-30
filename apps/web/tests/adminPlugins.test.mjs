@@ -6,19 +6,16 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import { loadWebBrowserDeps } from './helpers/browserTest.mjs'
 import { ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
-import { sectionPluginId } from '../src/admin/adminNavigation.ts'
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
 
 test('Admin Plugins page copy and IM disabled fallback have English catalog coverage', async () => {
   const page = await read('../src/admin/AdminPluginsPage.tsx')
-  const roomsPage = await read('../src/admin/attention/AttentionRoomsPage.tsx')
   assert.match(page, /\/api\/admin\/plugins/)
   assert.match(page, /ConfirmDialog/)
-  assert.match(roomsPage, /sectionHref\('plugins'\)/)
   const registrySource = await read('../src/admin/settings/registry.ts')
   const navSource = await read('../src/admin/adminNavigation.ts')
-  assert.equal(sectionPluginId('attention'), 'builtin:im')
+  assert.doesNotMatch(navSource, /builtin:im/)
   assert.doesNotMatch(registrySource, /weixin:/)
   assert.doesNotMatch(registrySource, /telegram:/)
   assert.doesNotMatch(registrySource, /wecom:/)
@@ -512,10 +509,12 @@ test(
         return route.fulfill({ json: {} })
       })
 
-      // 1. Both plugins active: sidebar shows 协作网络, channels show 微信 Claw tab & card.
+      // 1. Dynamic plugins are absent from the mock fixture (no ui-manifest endpoint);
+      // channels show core 信道访问规则 tab.
       await page.goto('http://hub-plugins.test/admin?section=overview')
       const sidebar = page.locator('.admin-sidebar')
-      await sidebar.getByText('协作网络', { exact: true }).waitFor()
+      await sidebar.getByText('生命总览', { exact: true }).waitFor()
+      assert.equal(await sidebar.getByText('协作网络', { exact: true }).count(), 0)
 
       await page.goto('http://hub-plugins.test/admin?section=settings&group=channel_access')
       await page.getByRole('tab', { name: '信道访问规则' }).waitFor()
@@ -607,7 +606,7 @@ test(
       await page.goto('http://hub-plugins.test/admin?section=settings&group=web_search')
       await page.getByText(/该设置面板所属插件当前未启用或暂不可用/).waitFor()
 
-      // 3. Re-enable builtin:im -> 协作网络 returns immediately in sidebar.
+      // 3. Re-enable builtin:im from plugins page without error.
       await page.getByRole('button', { name: '前往插件管理' }).click()
       await page.getByText('Coworker IM').waitFor()
       await page
@@ -616,8 +615,6 @@ test(
         .getByRole('button', { name: '启用' })
         .click()
       await page.getByText('已启用插件 builtin:im').waitFor()
-      await page.locator('.admin-back-link').click()
-      await sidebar.getByText('协作网络', { exact: true }).waitFor()
 
       assert.deepEqual(pageErrors, [])
     } finally {

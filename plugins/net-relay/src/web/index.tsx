@@ -57,7 +57,7 @@ const plugin: CoworkerPlugin = {
       ADMIN_ROUTE_EP,
       {
         key: 'net-relay',
-        pathPattern: '/admin/p/net-relay*',
+        pathPattern: '/admin/p/net-relay/*',
         titleKey: 'nav.label',
         namespace: NET_RELAY_PLUGIN_ID,
         Component: renderPage,

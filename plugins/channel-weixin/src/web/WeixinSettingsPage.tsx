@@ -174,9 +174,9 @@ export function WeixinBootstrapStep({ ctx }: { readonly ctx: PluginHostContext }
 export function WeixinSettingsPage({ ctx }: { readonly ctx: PluginHostContext }) {
   const { t } = usePluginI18n(ctx, WEIXIN_PLUGIN_ID)
   const configSnapshot = useWebConfig(ctx)
-  const webConfig = ctx.services.require(WEB_CONFIG_SERVICE)
-  const webApi = ctx.services.require(WEB_API_SERVICE)
-  const router = ctx.services.require(WEB_ROUTER_SERVICE)
+  const webConfig = useMemo(() => ctx.services.require(WEB_CONFIG_SERVICE), [ctx])
+  const webApi = useMemo(() => ctx.services.require(WEB_API_SERVICE), [ctx])
+  const router = useMemo(() => ctx.services.require(WEB_ROUTER_SERVICE), [ctx])
   const notify = useToast()
   const confirmRequest = useConfirm()
   const { guards: guardComposition } = useCompositionGuard()

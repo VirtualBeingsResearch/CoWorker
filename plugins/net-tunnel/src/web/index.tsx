@@ -57,7 +57,7 @@ const plugin: CoworkerPlugin = {
       ADMIN_ROUTE_EP,
       {
         key: 'net-tunnel',
-        pathPattern: '/admin/p/net-tunnel*',
+        pathPattern: '/admin/p/net-tunnel/*',
         titleKey: 'nav.label',
         namespace: NET_TUNNEL_PLUGIN_ID,
         Component: renderPage,

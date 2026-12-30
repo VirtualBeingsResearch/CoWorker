@@ -45,7 +45,7 @@ describe('net-tunnel browser plugin', () => {
       { key: 'tunnel', group: 'tunnel', settingsGroup: 'network', namespace: PLUGIN_ID },
     ])
     expect(mock.host.extensionPoints.list(ADMIN_ROUTE_EP)).toMatchObject([
-      { key: 'net-tunnel', pathPattern: '/admin/p/net-tunnel*', namespace: PLUGIN_ID },
+      { key: 'net-tunnel', pathPattern: '/admin/p/net-tunnel/*', namespace: PLUGIN_ID },
     ])
     expect(translate?.('nav.label')).toBe('公网访问（Cloudflare Tunnel）')
 

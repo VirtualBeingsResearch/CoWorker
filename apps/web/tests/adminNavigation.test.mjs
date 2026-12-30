@@ -11,9 +11,10 @@ import {
 
 const admin = 'https://coworker.example.invalid/admin'
 
-test('opens the requested admin section and falls back for unknown sections', () => {
-  assert.equal(sectionFromLocation(`${admin}?section=attention`), 'attention')
-  assert.equal(workspaceForSection('attention').id, 'relationships')
+test('opens the requested admin section and falls back for unknown or plugin-owned sections', () => {
+  assert.equal(sectionFromLocation(`${admin}?section=sprites`), 'sprites')
+  assert.equal(workspaceForSection('sprites').id, 'relationships')
+  assert.equal(sectionFromLocation(`${admin}?section=attention`), 'overview')
   assert.equal(sectionFromLocation(`${admin}?section=unknown`), 'overview')
   assert.equal(sectionFromLocation(admin), 'overview')
 })
