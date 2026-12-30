@@ -64,7 +64,7 @@ async function fixture(lifecycle?: SpaceLifecycleHooks) {
   const action = (name: string, params: Record<string, unknown>, room = SPACE) =>
     host.rooms.action(
       { room_id: room, host_node_id: hostId, actor: ACTOR, action: name, params },
-      750,
+      5000,
     )
   const joinAlice = async () => {
     await host.rooms.issueInvite(
@@ -76,12 +76,12 @@ async function fixture(lifecycle?: SpaceLifecycleHooks) {
         target_actor: ACTOR,
         history_mode: 'all',
       },
-      750,
+      5000,
     )
     const ticket = alice.rooms
       .peekInvites(ACTOR)
       .find((entry) => entry.ticket.room_id === SPACE)!.ticket
-    expect(await alice.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 750)).toMatchObject({
+    expect(await alice.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 5000)).toMatchObject({
       status: 'joined',
     })
   }

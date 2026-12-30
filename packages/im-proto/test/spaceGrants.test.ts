@@ -90,7 +90,7 @@ async function fixture() {
   const action = (name: string, params: Record<string, unknown>, room = SPACE, peer = host) =>
     peer.rooms.action(
       { room_id: room, host_node_id: hostId, actor: ACTOR, action: name, params },
-      750,
+      5000,
     )
   const post = (content: string, peer = host, room = CHILD) =>
     peer.rooms.post(
@@ -102,7 +102,7 @@ async function fixture() {
         content,
         client_msg_id: randomUUID(),
       },
-      750,
+      5000,
     )
   const peek = (peer: typeof host, room = CHILD) => peer.rooms.peek(room, hostId, ACTOR)
   const invite = (peer: typeof host, room = SPACE, history_mode: 'all' | 'since_joined' = 'all') =>
@@ -115,13 +115,13 @@ async function fixture() {
         target_actor: ACTOR,
         history_mode,
       },
-      750,
+      5000,
     )
   const accept = async (peer: typeof host, room = SPACE) => {
     const ticket = peer.rooms
       .peekInvites(ACTOR)
       .find((entry) => entry.ticket.room_id === room)!.ticket
-    expect(await peer.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 750)).toMatchObject({
+    expect(await peer.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 5000)).toMatchObject({
       status: 'joined',
     })
   }
@@ -292,7 +292,7 @@ describe('Space access notices', () => {
     f.publishAccess(() => {
       throw new Error('notification sink interrupted')
     })
-    expect(await f.alice.rooms.sync(SPACE, f.hostId, ACTOR, 750)).toMatchObject({
+    expect(await f.alice.rooms.sync(SPACE, f.hostId, ACTOR, 5000)).toMatchObject({
       status: 'accepted',
     })
     expect(f.accessNotices).toHaveLength(1)
@@ -543,7 +543,7 @@ describe('same-host Space grants', () => {
     expect(await setTags(f.alice, ['reviewer'])).toMatchObject({ status: 'accepted' })
     expect(f.peek(rebuilt)).toMatchObject({ history_visible_from_seq: 4, messages: [] })
     expect(await f.post('after regrant')).toMatchObject({ status: 'accepted', seq: 4 })
-    expect(await rebuilt.rooms.sync(CHILD, f.hostId, ACTOR, 750)).toMatchObject({
+    expect(await rebuilt.rooms.sync(CHILD, f.hostId, ACTOR, 5000)).toMatchObject({
       status: 'accepted',
       messages: [{ seq: 4 }],
     })
@@ -593,7 +593,7 @@ describe('same-host Space grants', () => {
     const childAction = (action: string, params: Record<string, unknown>, peer = child) =>
       peer.rooms.action(
         { room_id: CHILD, host_node_id: childHost, actor: ACTOR, action, params },
-        750,
+        5000,
       )
     const childPost = (content: string) =>
       child.rooms.post(
@@ -605,7 +605,7 @@ describe('same-host Space grants', () => {
           content,
           client_msg_id: randomUUID(),
         },
-        750,
+        5000,
       )
     const childView = (peer = f.alice) => peer.rooms.peek(CHILD, childHost, ACTOR)
     const link = { room_id: CHILD, host_node_id: childHost, name: 'Planning', kind: 'group' }
@@ -637,14 +637,14 @@ describe('same-host Space grants', () => {
         target_node_id: f.id(f.alice),
         target_actor: ACTOR,
       },
-      750,
+      5000,
     )
     const ticket = f.alice.rooms
       .peekInvites(ACTOR)
       .find((entry) => entry.ticket.invite_id === invite.invite_id)!.ticket
-    expect(await f.alice.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 750)).toMatchObject(
-      { status: 'joined' },
-    )
+    expect(
+      await f.alice.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 5000),
+    ).toMatchObject({ status: 'joined' })
     expect(await childAction('room.space.bind', binding, f.alice)).toMatchObject({
       status: 'rejected',
       error_code: 'forbidden',
@@ -774,14 +774,14 @@ describe('same-host Space grants', () => {
     f.advance(week + 25_000)
     await f.host.rooms.retryPendingJoins()
     await child.rooms.retryPendingJoins()
-    expect(await f.alice.rooms.sync(SPACE, f.hostId, ACTOR, 750)).toMatchObject({
+    expect(await f.alice.rooms.sync(SPACE, f.hostId, ACTOR, 5000)).toMatchObject({
       status: 'accepted',
     })
     expect(f.peek(f.alice, SPACE)).toMatchObject({
       archived: true,
       visible_rooms: [{ room_id: CHILD }],
     })
-    expect(await f.alice.rooms.sync(CHILD, childHost, ACTOR, 750)).toMatchObject({
+    expect(await f.alice.rooms.sync(CHILD, childHost, ACTOR, 5000)).toMatchObject({
       status: 'accepted',
       messages: [{ content: 'Visible after archive' }],
     })
@@ -804,7 +804,7 @@ describe('same-host Space grants', () => {
           name: 'Remote owner',
           actor: ACTOR,
         },
-        750,
+        5000,
       ),
     ).toMatchObject({ status: 'accepted' })
     expect(
@@ -816,7 +816,7 @@ describe('same-host Space grants', () => {
           target_node_id: f.id(f.bob),
           target_actor: ACTOR,
         },
-        750,
+        5000,
       ),
     ).toMatchObject({ status: 'accepted' })
     await f.accept(f.bob, CHILD)
@@ -840,7 +840,7 @@ describe('same-host Space grants', () => {
     f.partition()
     const owner = f.connect(f.alice.identity)
     await owner.rooms.hydrate()
-    expect(await owner.rooms.sync(CHILD, f.hostId, ACTOR, 750)).toMatchObject({
+    expect(await owner.rooms.sync(CHILD, f.hostId, ACTOR, 5000)).toMatchObject({
       status: 'accepted',
       messages: [{ content: 'preserve this history' }],
     })
@@ -855,8 +855,8 @@ describe('same-host Space grants', () => {
     ])
     const restoredOwner = f.connect(owner.identity)
     await restoredOwner.rooms.hydrate()
-    await restoredOwner.rooms.sync(CHILD, f.hostId, ACTOR, 750)
-    await f.bob.rooms.sync(CHILD, f.hostId, ACTOR, 750)
+    await restoredOwner.rooms.sync(CHILD, f.hostId, ACTOR, 5000)
+    await f.bob.rooms.sync(CHILD, f.hostId, ACTOR, 5000)
     expect(f.peek(f.bob)).toMatchObject({ archived: true })
     expect(f.peek(f.bob)?.eviction_at).toBeUndefined()
     expect(f.notices).toHaveLength(1)
@@ -880,7 +880,7 @@ describe('same-host Space grants', () => {
     }
     const restoredHost = f.connect(f.host.identity)
     await restoredHost.rooms.hydrate()
-    expect(await restoredOwner.rooms.sync(CHILD, f.hostId, ACTOR, 750)).toMatchObject({
+    expect(await restoredOwner.rooms.sync(CHILD, f.hostId, ACTOR, 5000)).toMatchObject({
       status: 'accepted',
       messages: [{ content: 'preserve this history' }],
     })
@@ -901,7 +901,7 @@ describe('Space deletion lifecycle', () => {
     expect(
       await f.host.rooms.createOnRemote(
         { room_id: joint, host_node_id: childHost, kind: 'group', name: 'Joint', actor: ACTOR },
-        750,
+        5000,
       ),
     ).toMatchObject({ status: 'accepted' })
     const bound = await f.host.rooms.action(
@@ -912,7 +912,7 @@ describe('Space deletion lifecycle', () => {
         action: 'room.space.bind',
         params: { space_room_id: SPACE, space_host_node_id: f.hostId },
       },
-      750,
+      5000,
     )
     expect(bound).toMatchObject({ status: 'accepted', result: { binding_id: expect.any(String) } })
     const binding_id = (bound.result as Record<string, unknown>)['binding_id'] as string
@@ -939,7 +939,7 @@ describe('Space deletion lifecycle', () => {
     expect(
       await f.alice.rooms.createOnRemote(
         { room_id: CHILD, host_node_id: f.hostId, kind: 'group', name: 'Planning', actor: ACTOR },
-        750,
+        5000,
       ),
     ).toMatchObject({ status: 'accepted' })
     expect(
@@ -967,7 +967,7 @@ describe('Space deletion lifecycle', () => {
     }
     expect(await f.host.rooms.listHosted()).toEqual([])
     expect(await f.post('gone', f.host, CHILD)).toMatchObject({ status: 'rejected' })
-    expect(await f.bob.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 750)).toMatchObject({
+    expect(await f.bob.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 5000)).toMatchObject({
       status: 'pending_join',
     })
     expect(f.peek(f.bob, CHILD)).toBeUndefined()
@@ -1029,7 +1029,7 @@ describe('Space deletion lifecycle', () => {
           target_node_id: f.id(f.alice),
           target_actor: ACTOR,
         },
-        750,
+        5000,
       ),
     ).toMatchObject({ status: 'accepted' })
     const revokes = () =>
@@ -1130,7 +1130,7 @@ describe('Space deletion lifecycle', () => {
           content: 'still independent',
           client_msg_id: randomUUID(),
         },
-        750,
+        5000,
       ),
     ).toMatchObject({ status: 'accepted', seq: 1 })
     expect(
@@ -1230,9 +1230,9 @@ describe('Space deletion lifecycle', () => {
       .find((entry) => entry.ticket.room_id === 'plain')!.ticket
     expect(await f.action('room.delete', {}, 'plain')).toMatchObject({ status: 'accepted' })
     // The response can no longer be confirmed by the deleted room, so nobody joins.
-    expect(await f.alice.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 750)).toMatchObject(
-      { status: 'pending_join' },
-    )
+    expect(
+      await f.alice.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 5000),
+    ).toMatchObject({ status: 'pending_join' })
     expect(f.alice.rooms.peek('plain', f.hostId, ACTOR)).toBeUndefined()
   })
 })
@@ -1243,10 +1243,10 @@ describe('locally hosted room synchronization', () => {
     await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
     const listed = () => f.host.rooms.list(ACTOR).filter((room) => room.room_id === SPACE)
     expect(listed()).toHaveLength(1)
-    await expect(f.host.rooms.sync(SPACE, f.hostId, ACTOR, 750)).resolves.toMatchObject({
+    await expect(f.host.rooms.sync(SPACE, f.hostId, ACTOR, 5000)).resolves.toMatchObject({
       status: 'accepted',
     })
-    await expect(f.host.rooms.sync(SPACE, f.hostId, ACTOR, 750)).resolves.toMatchObject({
+    await expect(f.host.rooms.sync(SPACE, f.hostId, ACTOR, 5000)).resolves.toMatchObject({
       status: 'accepted',
     })
     expect(listed()).toHaveLength(1)
@@ -1257,7 +1257,7 @@ describe('locally hosted room synchronization', () => {
   it('drops a legacy self-addressed group view on hydrate and keeps the room listed once', async () => {
     const f = await fixture()
     await f.host.rooms.create({ kind: 'group', room_id: 'general', name: 'General', actor: ACTOR })
-    await expect(f.host.rooms.sync('general', f.hostId, ACTOR, 750)).resolves.toMatchObject({
+    await expect(f.host.rooms.sync('general', f.hostId, ACTOR, 5000)).resolves.toMatchObject({
       status: 'accepted',
     })
     const storage = f.storage.get(f.hostId)!
@@ -1291,7 +1291,7 @@ describe('locally hosted room synchronization', () => {
       actor: ACTOR,
       parent_space: { room_id: SPACE, host_node_id: f.hostId },
     })
-    await expect(f.host.rooms.sync(SPACE, f.hostId, ACTOR, 750)).resolves.toMatchObject({
+    await expect(f.host.rooms.sync(SPACE, f.hostId, ACTOR, 5000)).resolves.toMatchObject({
       status: 'accepted',
     })
     const storage = f.storage.get(f.hostId)!

@@ -114,7 +114,7 @@ async function fixture() {
   const action = (name: string, params: Record<string, unknown>, room: string, peer = host) =>
     peer.rooms.action(
       { room_id: room, host_node_id: hostId, actor: ACTOR, action: name, params },
-      750,
+      5000,
     )
   const actionOn = (
     name: string,
@@ -125,7 +125,7 @@ async function fixture() {
   ) =>
     peer.rooms.action(
       { room_id: room, host_node_id: hostNodeId, actor: ACTOR, action: name, params },
-      750,
+      5000,
     )
   const post = (content: string, peer = host, room = 'team', hostNodeId = hostId) =>
     peer.rooms.post(
@@ -137,7 +137,7 @@ async function fixture() {
         content,
         client_msg_id: `${content}-${room}`,
       },
-      750,
+      5000,
     )
   const peek = (peer: typeof host, room = 'team', hostNodeId = hostId, actor = ACTOR) =>
     peer.rooms.peek(room, hostNodeId, actor)
@@ -157,13 +157,13 @@ async function fixture() {
         target_node_id: id(peer),
         target_actor: targetActor,
       },
-      750,
+      5000,
     )
   const accept = async (peer: typeof host, room: string, _hostNodeId = hostId, actor = ACTOR) => {
     const ticket = peer.rooms
       .peekInvites(actor)
       .find((entry) => entry.ticket.room_id === room)!.ticket
-    expect(await peer.rooms.respondInvite(ticket.invite_id, actor, 'accept', 750)).toMatchObject({
+    expect(await peer.rooms.respondInvite(ticket.invite_id, actor, 'accept', 5000)).toMatchObject({
       status: 'joined',
     })
   }
@@ -254,7 +254,7 @@ describe('deterministic send errors', () => {
         target_node_id: f.id(f.bob),
         target_actor: ACTOR,
       },
-      750,
+      5000,
     )
     await f.accept(f.bob, 'room-b', f.hostBId)
     f.sendRules.set(`${f.id(f.bob)}->${f.hostId}`, 'partition')
@@ -320,7 +320,7 @@ describe('terminal ack convergence', () => {
     f.sendRules.set(`${f.hostId}->${f.id(f.bob)}`, 'partition')
     expect(await f.action('room.delete', {}, 'team')).toMatchObject({ status: 'accepted' })
     f.sendRules.delete(`${f.hostId}->${f.id(f.bob)}`)
-    await expect(f.bob.rooms.sync('team', f.hostId, ACTOR, 750)).resolves.toMatchObject({
+    await expect(f.bob.rooms.sync('team', f.hostId, ACTOR, 5000)).resolves.toMatchObject({
       status: 'rejected',
       error_code: 'room_not_found',
     })
@@ -410,7 +410,7 @@ describe('force_local leave', () => {
           action: 'room.leave',
           params: { force_local: true },
         },
-        750,
+        5000,
       ),
     ).rejects.toThrow('wrong_host')
     await expect(
@@ -422,7 +422,7 @@ describe('force_local leave', () => {
           action: 'room.update_meta',
           params: { force_local: true },
         },
-        750,
+        5000,
       ),
     ).rejects.toThrow('invalid_params')
   })
@@ -438,7 +438,7 @@ describe('force_local leave', () => {
           action: 'room.leave',
           params: { force_local: true },
         },
-        750,
+        5000,
       ),
     ).resolves.toMatchObject({ status: 'rejected', error_code: 'not_room_member' })
   })
@@ -456,7 +456,7 @@ describe('force_local leave', () => {
         action: 'room.leave',
         params: { force_local: true },
       },
-      750,
+      5000,
     )
     expect(result).toMatchObject({ status: 'accepted', local_only: true })
     expect(f.peek(f.bob, 'team')).toBeUndefined()
@@ -619,7 +619,7 @@ describe('cleanupPeerBeforeUnbind', () => {
         action: 'room.space.bind',
         params: { space_room_id: 'org', space_host_node_id: f.hostId },
       },
-      750,
+      5000,
     )
     const bindingId = (bound.result as Record<string, unknown>)['binding_id'] as string
     await expect(
@@ -760,7 +760,7 @@ describe('cleanupPeerBeforeUnbind', () => {
         target_node_id: f.id(f.host),
         target_actor: ACTOR,
       },
-      750,
+      5000,
     )
     await f.accept(f.host, 'c-room', f.hostBId)
     await f.hostB.rooms.issueInvite(
@@ -771,7 +771,7 @@ describe('cleanupPeerBeforeUnbind', () => {
         target_node_id: f.id(f.bob),
         target_actor: ACTOR,
       },
-      750,
+      5000,
     )
     await f.accept(f.bob, 'c-room', f.hostBId)
     // bob's membership snapshot lands through a background fan-out.

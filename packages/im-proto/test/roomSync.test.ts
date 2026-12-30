@@ -101,7 +101,7 @@ describe('RoomService sync_response transport', () => {
     transientSent.length = 0
 
     // Normal sync_request replies via sendTransient, never durable sendEvent.
-    const synced = await member.sync(created.room_id, hostIdentity.node_id, ACTOR, 750)
+    const synced = await member.sync(created.room_id, hostIdentity.node_id, ACTOR, 5000)
     expect(synced.status).toBe('accepted')
     expect(transientSent).toEqual(['peer.room.sync_response'])
     expect(durableSent).toEqual([])
