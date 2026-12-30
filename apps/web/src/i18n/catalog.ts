@@ -3229,12 +3229,8 @@ export const ENGLISH_PHRASES: Record<string, string> = {
   '停用 {{id}} 将同时级联停用以下下游或嵌套插件：':
     'Disabling {{id}} will also cascade-stop these downstream or nested plugins:',
   'IM 插件未启用或暂不可用': 'IM plugin is disabled or unavailable',
-  'builtin:im 插件当前未启用，可前往设置中的插件管理重新启用。':
-    'The builtin:im plugin is currently disabled. Re-enable it under Settings → Plugins.',
   '该面板所属插件 {{id}} 当前未启用，相关信道与管理接口已停用。':
     'Plugin {{id}} is currently disabled, so its channel and management endpoints are unavailable.',
-  '无法访问本机 IM 节点接口（{{error}}）。如果已停用 builtin:im 插件，可前往设置中的插件管理重新启用。':
-    'Unable to reach the local IM node API ({{error}}). If builtin:im was disabled, re-enable it under Settings → Plugins.',
   前往插件管理: 'Open Plugins',
   '该设置面板所属插件当前未启用或暂不可用，可前往插件管理查看。':
     'The plugin owning this settings panel is currently disabled or unavailable. Check Plugins to re-enable it.',

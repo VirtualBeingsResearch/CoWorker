@@ -63,6 +63,7 @@ export default tseslint.config(
       'packages/web-contracts/src/**/*.{ts,tsx}',
       'packages/web-testing/src/**/*.{ts,tsx}',
       'plugins/*/src/web/**/*.{ts,tsx}',
+      'examples/fullstack-plugin/src/web/**/*.{ts,tsx}',
     ],
     languageOptions: {
       globals: { ...globals.browser },
@@ -73,6 +74,13 @@ export default tseslint.config(
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
+    },
+  },
+  {
+    // Standalone browser scripts in the external plugin example.
+    files: ['examples/fullstack-plugin/standalone/**/*.js'],
+    languageOptions: {
+      globals: { ...globals.browser },
     },
   },
   {

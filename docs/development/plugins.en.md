@@ -4,7 +4,7 @@
 
 [← Back to Development and Collaboration](README.en.md)
 
-The CoWorker server manages outer capabilities through a **four-layer business-autonomous architecture** built on native `cordis@4.0.0-rc.16` inside `@coworker/plugin-host` and a zero-dependency, domain-agnostic `@coworker/plugin-sdk` (API v2).
+CoWorker manages outer capabilities across both server and browser through a **four-layer isomorphic business-autonomous architecture** built on native `cordis@4.0.0-rc.16` inside `@coworker/plugin-host` and a zero-dependency, domain-agnostic `@coworker/plugin-sdk` (API v2). All 11 built-in business plugins and external local plugins (`plugins.external`) share the exact same server-side manifest dispatch, Capability Path static serving, browser-native ESM `import()`, and W3C Import Map loading pipeline — `apps/web` holds zero static imports of concrete business plugins and zero hardcoded business plugin IDs.
 
 ## Four-Layer Architecture
 
@@ -20,34 +20,91 @@ The CoWorker server manages outer capabilities through a **four-layer business-a
    - **`@coworker/core`** (`createCoreProvider` → `builtin:core-provider`): defines `core:prompt.instructions` (`requireKey: true`) and provides caller-bound `core:tools` (with live-synced `ToolRegistry.scoped()` and `ToolScopeRegistry`), `core:communicate`, `core:attention`, plus optional shortcuts `ctx.tools` / `ctx.communicate` / `ctx.attention`.
    - **`@coworker/channels`** (`createChannelProvider` → `builtin:channels-provider`): provides caller-bound `channels:registry` (awaiting `startOne` with rollback on hot registration) plus optional shortcut `ctx.channels`.
    - **`@coworker/i18n`** (`createI18nProvider` → `builtin:i18n-provider`): provides caller-bound `i18n:registry` plus optional shortcut `ctx.i18n`.
-   - **`@coworker/server` + `@coworker/server-contracts`** (`createServerProvider` → `builtin:server-provider`): contracts live in implementation-free `@coworker/server-contracts`; defines `server:status.fields`, `server:network.endpoint_candidates`, and `server:runtime.diagnostics`, and provides caller-bound `server:http`, `server:admin`, `server:upgrades` (supporting per-owner reserved route handover via `reservedOwners`), `server:host_env` (`NODE_HOST_ENV_SERVICE`, exposing global `dataDir`, per-caller sanitized `pluginDataDir`, and `workspaceRoot`), `server:runtime_info`, plus optional shortcuts `ctx.http` / `ctx.admin` / `ctx.upgrades` / `ctx.hostEnv` / `ctx.serverInfo`.
-4. **Layer 4 · Business Plugins (mounted through the exact same plugin mechanism)**
-   - Consume Layer 3 contracts and SDK primitives; registrations through `provideBound` are attributed to the calling plugin and revoked automatically on unload. Every augmented shortcut property is optional (`?:`) and shares the exact same runtime path as `ctx.services.require(...)`.
+   - **`@coworker/server` + `@coworker/server-contracts`** (`createServerProvider` → `builtin:server-provider`): contracts live in implementation-free `@coworker/server-contracts`; defines `server:status.fields`, `server:network.endpoint_candidates`, `server:runtime.diagnostics`, and **`server:web.ui` (`WEB_UI_EXTENSION_POINT`, with the `resolvePluginWebBundle()` helper)**, and provides caller-bound `server:http`, `server:admin`, `server:upgrades` (supporting per-owner reserved route handover via `reservedOwners`), `server:host_env` (`NODE_HOST_ENV_SERVICE`, exposing global `dataDir`, per-caller sanitized `pluginDataDir`, and `workspaceRoot`), `server:runtime_info`, plus optional shortcuts `ctx.http` / `ctx.admin` / `ctx.upgrades` / `ctx.hostEnv` / `ctx.serverInfo`.
+   - **`@coworker/web-contracts` + `builtin:web-provider`** (browser side, implemented in `apps/web/src/provider/webProvider.ts`): runs the same `@coworker/plugin-host/browser` across both `/` and `/admin`, defining all frontend service tokens, 10 core extension points, and 3 runtime event tokens (`WEB_CONTRACTS_API_VERSION = 1`).
+4. **Layer 4 · Business Plugins (server and browser mounted through the exact same plugin mechanism)**
+   - Consume Layer 3 contracts and SDK primitives; registrations through `provideBound` are attributed to the calling plugin and revoked automatically in LIFO order on unload. Every augmented shortcut property is optional (`?:`) and shares the exact same runtime path as `ctx.services.require(...)`. Browser entries under `plugins/*/src/web/index.tsx` and server entries under `src/plugin.ts` are both standard `CoworkerPlugin` objects.
 
-## Initial Built-in Business Plugins
+## Initial Built-in Business Plugins (Full-Stack Mapping)
 
-| Plugin ID                       | Source                          | Responsibility                                                                                                                                                                                                                                        |
-| :------------------------------ | :------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `builtin:im`                    | `plugins/im`                    | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*` protocol routes, and `/api/admin/im/*` admin routes; contributes stable-keyed IM prompt guidance to `core:prompt.instructions` and provides `builtin:im.runtime`                 |
-| `builtin:channel-weixin`        | `plugins/channel-weixin`        | Owns `WeixinChannelManager`, registers the channel adapter and management provider on `channels:registry`, and supports live enable/disable; the legacy `weixin.*` top-level section is bridged onto the plugin's SDK v2 config by the assembly layer |
-| `builtin:channel-telegram`      | `plugins/channel-telegram`      | Owns `TelegramChannelManager` (grammy ships with this plugin); the legacy `telegram.*` section is bridged onto the plugin's SDK v2 config                                                                                                             |
-| `builtin:channel-wecom`         | `plugins/channel-wecom`         | Owns `WeComChannelManager` (the `ws` adapter ships with this plugin); the legacy `wecom.*` section (incl. flat-key folding) is bridged onto the plugin's SDK v2 config                                                                                |
-| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | Owns the reserved `/v1/*` prefix (granted via `reservedOwners` by the assembly) and the `call_client_tool` scoped tool across domains; `api.compat_timeout_seconds` and `api.compat_tool_result_fold_chars` hot patches flow through the plugin config bridge |
-| `builtin:net-relay`             | `plugins/net-relay`             | Owns the outbound E2EE relay session and the `/api/admin/relay*` management routes; provides the read-only `server:relay_status` snapshot and contributes `server:runtime.diagnostics` runtime diagnostics                                                 |
-| `builtin:net-tunnel`            | `plugins/net-tunnel`            | Owns the `cloudflared` supervisor and the `/api/admin/tunnel*` management routes (incl. the endpoint QR); provides `server:tunnel_status` and contributes `server:network.endpoint_candidates` and `server:runtime.diagnostics`                           |
-| `builtin:net-tailscale`         | `plugins/net-tailscale`         | Periodically probes Tailscale HTTPS endpoints and publishes candidates on the `server:network.endpoint_candidates` extension point                                                                                                                    |
-| `builtin:tool-browser`          | `plugins/tool-browser`          | Owns the shared `BrowserSessionStore` and every `browser_*` tool; Playwright (optional dependency) ships with this plugin, and disabling it removes the tools from all domains and closes all sessions                                                |
-| `builtin:tool-code-exec`        | `plugins/tool-code-exec`        | Owns `CodeJobRunner` plus `execute_code` / `get_code_result` / `kill_code_job`; builds an independent job runner per `main` / `sprite` / `bubble` scope, and disabling it kills every running job                                                     |
-| `builtin:tool-web-search`       | `plugins/tool-web-search`       | Owns `search_web` / `fetch_url` (Readability + linkedom + Turndown ship with this plugin), reading the live `web_search` config section; disabling it removes the tools from all domains                                                              |
+| Plugin ID | Source | Frontend Tier | Responsibility |
+| :--- | :--- | :--- | :--- |
+| `builtin:tool-browser` | `plugins/tool-browser` | **Tier 1** declarative | Owns the shared `BrowserSessionStore` and every `browser_*` tool; Playwright (optional dependency) ships with this plugin, closing all sessions on disable |
+| `builtin:tool-code-exec` | `plugins/tool-code-exec` | **Tier 1** declarative | Owns `CodeJobRunner` plus `execute_code` / `get_code_result` / `kill_code_job` with one runner per `main` / `sprite` / `bubble` scope |
+| `builtin:net-tailscale` | `plugins/net-tailscale` | **Tier 1** declarative | Periodically probes Tailscale HTTPS endpoints and publishes candidates on `server:network.endpoint_candidates` |
+| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | **Tier 1** declarative + `channelMeta` | Owns the reserved `/v1/*` prefix and the `call_client_tool` scoped tool; `api.compat_*` keys flow through the plugin config bridge |
+| `builtin:tool-web-search` | `plugins/tool-web-search` | **Tier 2** dynamic ESM | Owns `search_web` / `fetch_url` (Readability + linkedom + Turndown ship with this plugin) plus its standalone settings UI in `src/web/` and `locales/` |
+| `builtin:channel-weixin` | `plugins/channel-weixin` | **Tier 2** dynamic ESM | Owns `WeixinChannelManager`, QR login, and `ctx.effect`-scoped polling; mounts via `ADMIN_CHANNEL_ITEM_EP` and `ADMIN_BOOTSTRAP_STEP_EP` |
+| `builtin:channel-telegram` | `plugins/channel-telegram` | **Tier 2** dynamic ESM | Owns `TelegramChannelManager` (grammy ships with this plugin) and multi-bot management UI mounted via channel and bootstrap slots |
+| `builtin:channel-wecom` | `plugins/channel-wecom` | **Tier 2** dynamic ESM | Owns `WeComChannelManager` (`ws` adapter ships with this plugin) and multi-bot management UI mounted via channel and bootstrap slots |
+| `builtin:net-relay` | `plugins/net-relay` | **Tier 2** dynamic ESM | Owns the outbound E2EE relay session, `/api/admin/relay*` routes, `server:relay_status`, and its standalone Relay management view |
+| `builtin:net-tunnel` | `plugins/net-tunnel` | **Tier 2** dynamic ESM | Owns the `cloudflared` supervisor, `/api/admin/tunnel*` routes (incl. endpoint QR), `server:tunnel_status`, and its standalone Tunnel management view |
+| `builtin:im` | `plugins/im` | **Tier 2** dynamic ESM (bundles `@coworker/ui/node-admin`) | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*`, and `/api/admin/im/*`; bundles `@coworker/ui/node-admin` inside its own `dist/web/` output |
 
-_(Since Phase 4, the heavy/high-privilege tool plugins live in top-level `plugins/<slug>` workspace packages and `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, or `turndown`; every message channel (Weixin, Telegram, WeCom, the OpenAI-compatible endpoint), IM, and the network layer (Relay, Tunnel, Tailscale) now live in top-level `plugins/*` packages, `@coworker/channels` keeps only `shared/*` and `desktop/*` and no longer depends on `grammy`, and `@coworker/core` no longer depends on `@virtualbeings/im-proto` or `@coworker/im-runtime`.)_
+_(All 11 built-in business plugins live in top-level `plugins/<slug>` workspace packages; `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, `turndown`, `@virtualbeings/im-proto`, or `@coworker/im-runtime`; `@coworker/channels` keeps only `shared/*` and `desktop/*` without `grammy`; and `apps/web` holds zero static imports of any concrete business plugin or `@coworker/ui/{im,node-admin}`.)_
+
+## Isomorphic Frontend Extensions (Tier 1 / Tier 2 / Tier 3)
+
+### Three Frontend Mounting Tiers
+
+1. **Tier 1 · Declarative Config & Display Metadata (zero frontend code)**
+   - The Node plugin contributes `declarativeConfig` and/or `channelMeta` plus `locales` to `server:web.ui`. The host renders the settings sidebar entry, cards, field search, `hotReload` badges, `SettingsOverrideStrip` environment override notices, redacted `secret` inputs, and `visibleWhen` conditional visibility via `SchemaForm` from `@coworker/ui/patterns`.
+   - **New external plugins must use `binding: { mode: 'plugin_config', pluginId }`** (persisted at `plugins.config.<pluginId>`); `legacy_group` is reserved for built-in plugins bridging legacy top-level sections.
+2. **Tier 2 · Embedded Dynamic ESM (shared Import Map singletons)**
+   - `@coworker/plugin-build` (CLI: `coworker-plugin-build`) bundles `src/web/index.tsx` into `dist/web/` (`index.js`, `chunks/*`, deduplicated `index.css`, `manifest.json`, `THIRD_PARTY_NOTICES.md`), declared from Node via `resolvePluginWebBundle(import.meta.url)`.
+   - The host shares only a minimal singleton set via W3C Import Map (single source of truth: `packages/web-contracts/src/sharedModules.ts`):
+     - `react`, `react-dom`, `react-dom/client`, `react/jsx-runtime`
+     - `@coworker/web-contracts`
+     - `@coworker/ui/primitives`, `@coworker/ui/patterns`, `@coworker/ui/icons`, `@coworker/ui/portal`, `@coworker/ui/keyboard-composition`, `@coworker/ui/input-modality`, `@coworker/ui/i18n`
+   - **L2 domain subpaths (`@coworker/ui/im`, `@coworker/ui/node-admin`, etc.) are strictly excluded from the host Import Map**; plugins using them bundle them into their own `dist/web/` while `@coworker/plugin-build` rewrites internal relative L1 imports back into external Import Map specifiers.
+   - In dev mode (`COWORKER_WEB_DEV=1`), workspace built-in plugins load through `/__cw_dev_plugins/:slug` with native Vite HMR.
+3. **Tier 3 · Standalone Full-Page Micro-App**
+   - The Node plugin declares `standalonePage` (`slug`, `rootDir`, `principals`, optional `csp`, optional `entryLink`), served at `/p/<slug>/*`.
+   - Ships its own `index.html` and arbitrary frontend framework/React version without coupling to the host React major, served with a strict default `Content-Security-Policy`.
+
+### Frontend Contracts (`@coworker/web-contracts`) & API Stability Tiers
+
+- **10 core service tokens** (caller-bound via `provideBound`, revoked automatically in LIFO order on disable): `web:slots` (`ctx.slots`), `web:router` (`ctx.router`, including auto-disposed `registerDirtyGuard`), `web:chrome` (`ctx.chrome`), `web:session` (`ctx.session`), `web:i18n` (`ctx.webI18n`, replacing module-level language singletons), `web:format` (`ctx.format`), `web:api` (`ctx.webApi`), `web:config` (`ctx.webConfig`), `web:style` (`ctx.styles`, tagging nodes with `data-cw-plugin-id`), and `web:events` (`ctx.webEvents`).
+- **10 core extension points**:
+  - Admin surface (6): `web:admin.nav`, `web:admin.route`, `web:admin.settings.panel`, `web:admin.channels.item`, `web:admin.bootstrap.step`, `web:admin.command`.
+  - Public surface (4): `web:public.route`, `web:public.topbar.action`, `web:public.status.card`, `web:public.chat.toolbar`.
+- **API stability tiers**:
+  - **Stable (strict SemVer, at least one minor deprecation window)**: `@coworker/plugin-sdk`, `@coworker/web-contracts` core service tokens, the Manifest JSON protocol, the Tier 3 standalone page protocol, and `WEB_CONTRACTS_API_VERSION`.
+  - **Experimental (may evolve with explicit CHANGELOG notes)**: the shared `@coworker/ui` L1 Import Map subset, `web:public.*` extension points, and newly added optional fields.
+
+### Runtime Loading, Live Sync & Fault Isolation
+
+- **Capability Path asset serving**: `GET /api/plugin-assets/:token/*` issues 192-bit high-entropy in-memory tokens per `(pluginId, surface, rev)`. Disabling, reloading, or leaving `active` revokes tokens immediately (returning `404`). Path resolution enforces both `path.resolve` and `realpathSync` confinement and a strict MIME allowlist that forbids `.html`.
+- **Prefetch + atomic swap**: after fetching `ui-manifest`, the loader prefetches `import(entryUrl)` and CSS for added or updated `rev` entries; failures leave the previous version running and surface retry controls in Plugins; only successful prefetches replace the running Fiber.
+- **Live sync & release guard**: the admin console subscribes to Bearer-authenticated `GET /api/admin/events` via `@microsoft/fetch-event-source` (`hello`, `plugin.graph_changed`, `config.patched`). When the server's `release` fingerprint diverges from `initialRelease`, the host refuses to load cross-version ESM modules and renders a refresh banner.
+- **Render fault isolation**: plugin routes, settings panels, channel cards, and public cards are wrapped in `<PluginErrorBoundary>` so one plugin crash never brings down navigation or other core views.
+
+### Building & Testing External Full-Stack Plugins
+
+See the copyable reference template at [`examples/fullstack-plugin/`](../../examples/fullstack-plugin/README.en.md), which demonstrates Tier 1 declarative config, Tier 2 dual-surface ESM, and a Tier 3 standalone page:
+
+```bash
+# 1. Build workspace dependencies at the repo root first
+pnpm run build
+
+# 2. Install, typecheck, build, and test the external template standalone
+cd examples/fullstack-plugin
+pnpm install --ignore-workspace
+pnpm run typecheck
+pnpm run build
+pnpm run test
+```
+
+- Conventions: plugin stylesheets must use `.module.css` with `--cw-*` semantic tokens (no `:global(`, no color literals); locale dictionaries live at `locales/{zh-CN,en}.json` with 100% aligned keys; `coworker-plugin-build` fails immediately if `react`, `react-dom`, or `@coworker/ui` L1 modules leak into the bundle and writes `dist/web/THIRD_PARTY_NOTICES.md` from the actual metafile.
+- Isolated unit tests: use `createMockWebHost()` from `@coworker/web-testing` to exercise slot registration, locale switching, config patches, dirty guards, and unload cleanup under `vitest` with zero `apps/web` dependency.
+- Mounting: enable `COWORKER_ALLOW_EXTERNAL_PLUGINS=1` and list `dist/index.js` in `PLUGINS__EXTERNAL` (see [External Local Plugin Security Boundary](#external-local-plugin-security-boundary)) to run on `/`, `/admin`, and `/p/fullstack-example` without editing `apps/web`.
 
 ## Three-Domain Tool Scopes and Heavy Tool Plugins
 
 - **`TOOL_SERVICE.registerScopedFactory(factory)`** (backed by `@coworker/core`'s `ToolScopeRegistry`): plugins register tool factories per `main` / `sprite` / `bubble` domain. Opening a scope (the main line, each sprite, each bubble) invokes the factory immediately and attaches the tools to that domain's registry (same-name overrides of inherited tools preserve schema slot order); whichever side closes first — the business scope or the plugin — idempotently tears the bundle down once (killing jobs, closing browser sessions).
 - **Scope context**: `ToolScopeContext` carries `workspaceRoot`, `dataDir`, `inbox` (late-completion notices for long-running tools), `imageMaxDimension`, `codeHardTimeoutMs`, `pythonCwd` (a worktree bubble still resolves the Python interpreter from the main project), and a `codeJobDone` callback.
 - **The generic `code_job_done` contract**: `@coworker/core` exposes only the structural `CodeJobEventSource` / `CodeJobEventHub` (`triggers/codeJobEvents.ts`); the code-execution plugin publishes each scope's finished jobs into the owning runtime's hub, so `AgentRuntime` and `LifecycleTriggerSource` never reference the concrete runner type. Pure process primitives (`spawnShell` / `killProcessTree` / `UTF8_ENV`) stay in `@coworker/core` at `runtime/processExec.ts`, shared by the code-execution plugin and `CommandProbeTriggerSource` so probes and jobs agree on encoding and process behavior.
-- **Web Hub binding**: the `web_search` settings panel and its sidebar entry are bound to `pluginId: 'builtin:tool-web-search'`; disabling the plugin degrades the panel and hides the entry. All three tool plugins are disablable business plugins (not `critical`); manage them under **Settings → Plugin Extensions → Plugins**.
+- **Web Hub binding**: `web_search`'s settings UI (`plugins/tool-web-search/src/web/`) mounts dynamically via `server:web.ui` and `ADMIN_SETTINGS_PANEL_EP`, while `tool-browser` and `tool-code-exec` attach via Tier 1 `declarativeConfig`. All three tool plugins are disablable business plugins (not `critical`); manage them under **Settings → Plugin Extensions → Plugins**.
 
 ## Dependency Declarations & API v2 Rules
 
@@ -61,12 +118,20 @@ _(Since Phase 4, the heavy/high-privilege tool plugins live in top-level `plugin
 All admin endpoints require `Authorization: Bearer <ADMIN__TOKEN>`:
 
 - `GET /api/admin/plugins`: returns registered plugin snapshots and failed external whitelist entries (redacting `secretConfigPaths`), including `failed` / `rejected` states, ownership tree, active scopes, `cascadeDependents`, and teardown timeout / residual task diagnostics;
+- `GET /api/admin/plugins/ui-manifest`: returns the current `release` and admin-visible Tier 1/2/3 plugin UI manifest with Capability Path asset URLs;
+- `GET /api/admin/events`: Bearer-authenticated SSE stream emitting `hello` (with `release`), `plugin.graph_changed`, and `config.patched`;
 - `POST /api/admin/plugins/:id/enable`: enables a plugin and wakes waiting downstream dependents; persists explicit enables of `defaultEnabled: false` plugins in `plugins.enabled`;
 - `POST /api/admin/plugins/:id/disable`: stops downstream dependents and nested children in reverse order and persists `plugins.disabled`; attempting to disable a `critical: true` provider returns `409 Conflict`;
 - `POST /api/admin/plugins/:id/reload`: reloads the plugin and safely recovers to the last committed config after a failed restart;
 - `PATCH /api/admin/config`: applies `plugins.config.<id>` updates with `plugin_results` (returning `422` without writing disk on validation failure) and broadcasts sanitized `server:admin.config_patched` events after persisting.
 
-In CoWorker Hub, plugin management lives under **Settings → Plugin Extensions → Plugins** (`?section=plugins`), displaying business plugins separately from protected core capability providers and updating navigation, command palette, and plugin-owned settings tabs live.
+Public and asset-serving endpoints:
+
+- `GET /api/public/plugins/ui-manifest`: resolves `anonymous` / `authenticated` from the optional communication token and returns only active contributions whose `surface` is `public` or `both` and whose `principals` match — leaking zero admin metadata;
+- `GET /api/plugin-assets/:token/*`: serves Tier 2 dynamic ESM bundles, split chunks, and CSS via high-entropy Capability Tokens (returning `404` immediately after disable or reload);
+- `GET /p/:slug` and `GET /p/:slug/*`: serves Tier 3 standalone HTML documents and static assets with `Content-Security-Policy`.
+
+In CoWorker Hub, plugin management lives under **Settings → Plugin Extensions → Plugins** (`?section=plugins`), grouping business plugins by capability/manifest metadata (zero hardcoded plugin IDs), displaying protected core providers separately, surfacing Tier 1/2/3 mount badges, surface tags (`admin` / `public`), load failure diagnostics with retry actions, and updating navigation, command palette, and plugin-owned settings tabs live.
 
 ## Selection & Rollback (Phase 0 record)
 
@@ -76,7 +141,7 @@ After evaluating `@cordisjs/core@3.18.1` against `cordis@4.0.0-rc.16` under Node
   - **Native Cordis 4**: component `Fiber` lifecycles, hard service-capability dependencies (`inject`), `isolate()` realm isolation, Standard Schema async config validation with concurrent supersede (`fiber.update`), managed tasks and cancellation (`fiber.task` / `fiber.signal`), and reverse-dependency shutdown (`root.fiber.dispose`).
   - **`@coworker/plugin-host` adapter**: serial LIFO async cleanup stack (compensating for Cordis 4 running sibling effects concurrently), per-execution `execAlive` guards (rejecting late registrations after timeout or restart), bounded startup/teardown timeouts with residual-task diagnostics, caller-bound service wrappers (`provideBound` + collision-guarded `BusinessContextExtensions` shortcuts), automatic Fiber restart on config update when no `onUpdate` handler is registered, and the generic `ExtensionPointBus` / `PluginEventBus`.
 - **Pre-release risk & rollback boundary**: RC pre-release risk is explicitly accepted and mitigated by exact version pinning plus the behavioral suite in `packages/plugin-host/test/pluginHost.test.ts`. Rollback is bounded strictly to replacing the internal adapter inside `packages/plugin-host`, switching `packages/plugin-host/package.json` back from `cordis@4.0.0-rc.16` to `@cordisjs/core@3.18.1`, and refreshing `pnpm-lock.yaml` — with zero changes to plugin IDs, user data directories, persisted config keys, or any of the 11 business plugins.
-- **Architecture & isomorphic guards**: `packages/plugin-host/test/architectureBoundaries.test.ts` continuously enforces SDK zero-dependency, zero Cordis leakage in both source and emitted `.d.ts` declarations, no concrete-plugin imports in non-assembly server or domain packages, an acyclic workspace dependency graph, and a business-autonomy canary test; `packages/plugin-host/test/browserHost.test.ts` continuously verifies `@coworker/plugin-host/browser` bundles cleanly under esbuild `platform: 'browser'` with zero `node:*` imports and enforces `manifest.target` rejection.
+- **Architecture, style & isomorphic guards**: `packages/plugin-host/test/architectureBoundaries.test.ts` continuously enforces SDK zero-dependency, zero Cordis leakage in both source and emitted `.d.ts` declarations, no concrete-plugin imports in non-assembly server or domain packages, an acyclic workspace dependency graph, a business-autonomy canary test, zero concrete plugin imports or hardcoded `builtin:(tool|channel|net|im)` IDs in `apps/web/src`, `plugins/*/src/web` isolation (no host/backend/peer-plugin imports, `.module.css` only, 100% aligned `locales/{zh-CN,en}.json` keys), `packages/server/public/index.html` Import Map completeness, and built `dist/web/` exclusion of shared singletons plus `THIRD_PARTY_NOTICES.md`; `packages/ui/test/invariants.test.ts` audits every `plugins/*/src/web/**/*.module.css`; and `packages/plugin-host/test/browserHost.test.ts` continuously verifies `@coworker/plugin-host/browser` bundles cleanly under esbuild `platform: 'browser'` with zero `node:*` imports and enforces `manifest.target` rejection.
 
 ## Migrating from SDK v1 (v1 → v2)
 
@@ -102,15 +167,16 @@ External local plugins execute inside the **same Node.js process** with full hos
 1. Set `COWORKER_ALLOW_EXTERNAL_PLUGINS=1` (or `PLUGINS__ALLOW_EXTERNAL=true`);
 2. Explicitly list absolute file paths or installed package specifiers in `PLUGINS__EXTERNAL` or `admin_config.json` (`plugins.external`); relative paths, wildcards, and directory scanning are rejected.
 
-External plugins must declare `apiVersion: 2` and `trustTier: 'local'`, and cannot use the reserved `builtin:` ID prefix. Specifiers that fail loading or validation appear in `/api/admin/plugins` with `state: 'rejected'`.
+External plugins must declare `apiVersion: 2` and `trustTier: 'local'`, and cannot use the reserved `builtin:` ID prefix. Specifiers that fail loading or validation appear in `/api/admin/plugins` with `state: 'rejected'`. See the [Security Policy](../../SECURITY.en.md) for browser Tier 2 same-origin trust, public-bundle non-secret rules, Capability Path protections, and Tier 3 CSP requirements.
 
 ## Verification Commands
 
 ```bash
-pnpm test packages/plugin-host/test packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts plugins/
+pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/
 pnpm run build:clean
 pnpm run verify:ci
 pnpm run server:check
+pnpm run dsh:build
 ```
 
 [← Back to Development and Collaboration](README.en.md)

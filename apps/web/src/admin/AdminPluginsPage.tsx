@@ -18,6 +18,7 @@ import {
   type PluginStatusItem,
   type PluginsResponse,
 } from './pluginRuntime'
+import type { UiManifestPluginEntry } from '@coworker/web-contracts'
 import { useWebPluginHost, useWebPluginHostSnapshot } from '../runtime/WebPluginHostContext'
 import { api, Loading, Panel, useLoad } from './primitives'
 
@@ -59,11 +60,38 @@ const CATEGORY_LABELS: Record<PluginCategory, string> = {
   other: '其他扩展',
 }
 
-function pluginCategory(id: string): PluginCategory {
-  if (id.startsWith('builtin:channel-')) return 'channels'
-  if (id.startsWith('builtin:net-')) return 'network'
-  if (id === 'builtin:im') return 'im'
-  if (id.startsWith('builtin:tool-')) return 'tools'
+function pluginCategory(
+  plugin: PluginStatusItem,
+  manifestEntries: readonly UiManifestPluginEntry[],
+): PluginCategory {
+  if (
+    manifestEntries.some(
+      (item) => item.channelMeta || item.declarativeConfig?.settingsGroup === 'channels',
+    ) ||
+    plugin.requires.includes('channels:registry')
+  ) {
+    return 'channels'
+  }
+  if (
+    manifestEntries.some((item) => item.declarativeConfig?.settingsGroup === 'network') ||
+    plugin.providesServices.some(
+      (svc) => svc === 'server:relay_status' || svc === 'server:tunnel_status',
+    )
+  ) {
+    return 'network'
+  }
+  if (
+    plugin.providesServices.some((svc) => svc.endsWith('.runtime')) ||
+    plugin.requires.includes('core:attention')
+  ) {
+    return 'im'
+  }
+  if (
+    manifestEntries.some((item) => item.declarativeConfig?.settingsGroup === 'tools') ||
+    plugin.requires.includes('core:tools')
+  ) {
+    return 'tools'
+  }
   return 'other'
 }
 
@@ -115,13 +143,16 @@ export function PluginsPage() {
     for (const plugin of businessPlugins) {
       if (!matchesStatusFilter(plugin, statusFilter)) continue
       if (!matchesQuery(plugin, query)) continue
-      const category = pluginCategory(plugin.id)
+      const manifestEntries = webHostSnapshot.manifestPlugins.filter(
+        (item) => item.id === plugin.id,
+      )
+      const category = pluginCategory(plugin, manifestEntries)
       const bucket = out.get(category) ?? []
       bucket.push(plugin)
       out.set(category, bucket)
     }
     return out
-  }, [businessPlugins, statusFilter, query])
+  }, [businessPlugins, statusFilter, query, webHostSnapshot.manifestPlugins])
   const filteredTotal = useMemo(
     () => [...grouped.values()].reduce((sum, items) => sum + items.length, 0),
     [grouped],

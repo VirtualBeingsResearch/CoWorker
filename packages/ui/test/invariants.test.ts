@@ -1,26 +1,42 @@
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { expect, it } from 'vitest'
 
 const repo = new URL('../../../', import.meta.url)
 const ui = 'packages/ui/src/'
 const plugin = 'packages/dsh-plugin/src/client/'
 const web = 'apps/web/src/'
+const pluginsRoot = 'plugins/'
 
 function read(file: string) {
   return readFileSync(new URL(file, repo), 'utf8')
 }
 
 function files(directory: string) {
+  if (!existsSync(new URL(directory, repo))) return []
   return readdirSync(new URL(directory, repo), { recursive: true, encoding: 'utf8' }).map(
     (name) => directory + name.replaceAll('\\', '/'),
   )
 }
 
+function pluginWebCssFiles(): string[] {
+  const rootUrl = new URL(pluginsRoot, repo)
+  if (!existsSync(rootUrl)) return []
+  const out: string[] = []
+  for (const entry of readdirSync(rootUrl, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const webDir = `${pluginsRoot}${entry.name}/src/web/`
+    out.push(...files(webDir).filter((file) => file.endsWith('.css')))
+  }
+  return out.sort()
+}
+
 const uiFiles = files(ui)
 const componentCss = uiFiles.filter((file) => file.endsWith('.module.css'))
 const pluginModules = files(plugin).filter((file) => file.endsWith('.module.css'))
+const pluginWebCss = pluginWebCssFiles()
+const pluginWebModules = pluginWebCss.filter((file) => file.endsWith('.module.css'))
 const webCss = files(web).filter((file) => file.endsWith('.css'))
-const guardedCss = [...componentCss, ...pluginModules, ...webCss]
+const guardedCss = [...componentCss, ...pluginModules, ...pluginWebModules, ...webCss]
 
 type Block = { head: string; context: string[]; declarations: [string, string][] }
 
@@ -330,7 +346,7 @@ it('enforces page and component styles and uses each exception exactly once', ()
 
 it('does not hide conflicting CSS declarations behind duplicates', () => {
   const offenders: string[] = []
-  for (const file of [...componentCss, ...pluginModules]) {
+  for (const file of [...componentCss, ...pluginModules, ...pluginWebModules]) {
     for (const block of blocks(read(file))) {
       const seen = new Map<string, string>()
       for (const [property, value] of block.declarations) {
@@ -341,6 +357,14 @@ it('does not hide conflicting CSS declarations behind duplicates', () => {
     }
   }
   expect(offenders).toEqual([])
+})
+
+it('keeps plugin web stylesheets strictly CSS Modules without :global() selectors', () => {
+  expect(pluginWebModules.length).toBeGreaterThan(0)
+  expect(pluginWebCss.filter((file) => !file.endsWith('.module.css'))).toEqual([])
+  for (const file of pluginWebModules) {
+    expect(read(file), `${file} must not use :global(`).not.toMatch(/:global\(/)
+  }
 })
 
 it('resolves every --cw-alias-* token and keeps DSH host --dsw-* tokens inside dsh-host.css', () => {

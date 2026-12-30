@@ -99,6 +99,7 @@ export function listBuildInputs(root: string): string[] {
   const files: string[] = []
   for (const { group, name } of packageNames(root)) {
     collectFiles(root, `${group}/${name}/src`, files)
+    collectFiles(root, `${group}/${name}/locales`, files)
     for (const file of ['package.json', 'tsconfig.json']) {
       if (existsSync(path.join(root, group, name, file))) files.push(`${group}/${name}/${file}`)
     }

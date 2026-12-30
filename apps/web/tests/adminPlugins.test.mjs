@@ -42,7 +42,6 @@ test('Admin Plugins page copy and IM disabled fallback have English catalog cove
     '领域工具',
     '其他扩展',
     'IM 插件未启用或暂不可用',
-    'builtin:im 插件当前未启用，可前往设置中的插件管理重新启用。',
     '该面板所属插件 {{id}} 当前未启用，相关信道与管理接口已停用。',
     '前往插件管理',
   ]) {
