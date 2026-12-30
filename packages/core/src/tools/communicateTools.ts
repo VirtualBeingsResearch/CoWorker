@@ -1,101 +1,13 @@
 import { tr } from '@coworker/i18n'
-import { getLogger } from '@coworker/logging'
 import type { CommunicateDispatchRequest, ConnectionSummary } from '@coworker/contracts'
 import { bubbleParticipantId, parseBubbleParticipantId } from '../sprite/spriteMessaging.js'
 import type { Tool } from './registry.js'
-
-const log = getLogger('core.communicate')
 
 export type { CommunicateDispatchRequest, ConnectionSummary } from '@coworker/contracts'
 
 export interface CommunicateDispatcher {
   send(request: CommunicateDispatchRequest): Promise<string>
   listConnections(): ConnectionSummary[] | Promise<ConnectionSummary[]>
-}
-
-export interface CommunicateDestinationRoute {
-  readonly id: string
-  /** Higher priority runs earlier (e.g. IM = 100, platform = 90). */
-  readonly priority?: number
-  /** Channel name used for `channel_access` policy checks; defaults to `id`. */
-  readonly channel?: string
-  matches(participantId: string): boolean
-  send(actor: string, request: CommunicateDispatchRequest): Promise<string>
-  listConnections(actor: string): Promise<ConnectionSummary[]> | ConnectionSummary[]
-}
-
-/**
- * Host-injected gate run before a destination route delivers. Throwing denies
- * the send. Route addresses otherwise bypass `channels.dispatch`, where the
- * channel access policy is enforced, so the host re-attaches that check here.
- */
-export type CommunicatePolicyGate = (
-  route: CommunicateDestinationRoute,
-  request: CommunicateDispatchRequest,
-) => Promise<void> | void
-
-/**
- * Pluggable destination router for `communicate` and `list_connections`.
- * Plugins (such as IM and the future collaboration platform) register address
- * matchers here instead of hard-wiring branches into server bootstrap.
- */
-export class CompositeCommunicateRouter {
-  /** Original route kept by reference so class-instance routes keep their prototype methods. */
-  private readonly routes: Array<{ route: CommunicateDestinationRoute; order: number }> = []
-  private policyGate: CommunicatePolicyGate | null = null
-  private nextOrder = 1
-
-  /** Attaches the host's channel access policy for route addresses. */
-  setPolicyGate(gate: CommunicatePolicyGate | null): void {
-    this.policyGate = gate
-  }
-
-  registerDestination(route: CommunicateDestinationRoute): () => void {
-    if (this.routes.some((existing) => existing.route.id === route.id)) {
-      throw new Error(`Communicate destination "${route.id}" is already registered`)
-    }
-    const entry = { route, order: this.nextOrder++ }
-    this.routes.push(entry)
-    this.routes.sort(
-      (a, b) => (b.route.priority ?? 0) - (a.route.priority ?? 0) || a.order - b.order,
-    )
-
-    let disposed = false
-    return () => {
-      if (disposed) return
-      disposed = true
-      const idx = this.routes.findIndex((item) => item.order === entry.order)
-      if (idx >= 0) this.routes.splice(idx, 1)
-    }
-  }
-
-  match(participantId: string): CommunicateDestinationRoute | undefined {
-    const trimmed = participantId.trim()
-    return this.routes.find((entry) => entry.route.matches(trimmed))?.route
-  }
-
-  async send(actor: string, request: CommunicateDispatchRequest): Promise<string | null> {
-    const matched = this.match(request.participant_id)
-    if (!matched) return null
-    if (this.policyGate) {
-      await this.policyGate(matched, request)
-    }
-    return await matched.send(actor, request)
-  }
-
-  async listConnections(actor: string): Promise<ConnectionSummary[]> {
-    const out: ConnectionSummary[] = []
-    // One failing destination must not hide the others' connections.
-    for (const { route } of [...this.routes]) {
-      try {
-        const items = await route.listConnections(actor)
-        out.push(...items)
-      } catch (error) {
-        log.warn(`Communicate destination "${route.id}" listConnections failed:`, error)
-      }
-    }
-    return out
-  }
 }
 
 /**
@@ -223,7 +135,9 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
         const items = [...(byChannel.get(channel) ?? [])].sort((a, b) =>
           a.participant_id.localeCompare(b.participant_id),
         )
-        if (channel === 'im') {
+        if (items.every((info) => info.compact_label)) {
+          // A channel that asked for compact rows renders one line per
+          // connection, without the activity footer.
           lines.push(...items.map((info) => `${info.participant_id} · ${info.display_name ?? ''}`))
           continue
         }

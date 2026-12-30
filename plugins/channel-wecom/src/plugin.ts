@@ -1,5 +1,10 @@
-import { CHANNEL_SERVICE } from '@coworker/channels'
-import { coworkerVersion } from '@coworker/core'
+import { createRequire } from 'node:module'
+import {
+  type ChannelAdapter,
+  type ChannelDescriptor,
+  CHANNEL_SERVICE,
+} from '@coworker/channel-contracts'
+import { tr } from '@coworker/i18n'
 import {
   PLUGIN_API_VERSION,
   type CoworkerPlugin,
@@ -14,6 +19,13 @@ export { WECOM_PLUGIN_CONFIG_DEFAULTS, wecomConfigFromSection } from './config.j
 export type { WeComPluginRuntimeConfig } from './config.js'
 
 export const WECOM_PLUGIN_ID = 'builtin:channel-wecom'
+
+const require = createRequire(import.meta.url)
+
+function wecomPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
 
 const wecomConfigSchema: PluginConfigSchema<WeComPluginRuntimeConfig> = {
   validate(raw: unknown) {
@@ -32,12 +44,15 @@ const wecomConfigSchema: PluginConfigSchema<WeComPluginRuntimeConfig> = {
 }
 
 export interface WeComPluginOptions {
-  readonly dataDir: string
-  /** Directory for channel state files; `<dataDir>/memory` unless set. */
-  readonly stateDir: string
-  readonly workspaceRoot: string
-  /** Overrides the manifest version; defaults to the workspace version. */
+  /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
+}
+
+export const wecomDescriptor: ChannelDescriptor = {
+  id: 'wecom',
+  displayName: { 'zh-CN': '企业微信', en: 'WeCom' },
+  prefixes: ['wecom:'],
+  requiresKnownParticipant: true,
 }
 
 /**
@@ -46,35 +61,39 @@ export interface WeComPluginOptions {
  * supervisor sockets.
  */
 export function createWeComChannelPlugin(
-  options: WeComPluginOptions,
+  options: WeComPluginOptions = {},
 ): CoworkerPlugin<WeComPluginRuntimeConfig> {
   return {
     manifest: {
       id: WECOM_PLUGIN_ID,
-      version: options.version ?? coworkerVersion(),
+      version: options.version ?? wecomPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
       displayName: 'WeCom Channel',
       description: 'WeCom smart-bot WebSocket channel adapter with multi-bot hot reload',
       requires: [CHANNEL_SERVICE.id],
       secretConfigPaths: ['bots.*.secret'],
+      atomicConfigPaths: ['bots'],
       defaultEnabled: true,
     },
     configSchema: wecomConfigSchema,
     async apply(ctx) {
       const channels = ctx.services.require(CHANNEL_SERVICE)
       const live = ctx.config.get()
-      const manager = new WeComChannelManager({
-        dataDir: options.dataDir,
-        stateDir: options.stateDir,
-        workspaceRoot: options.workspaceRoot,
+      const manager: ChannelAdapter & {
+        reconfigure(bots: Record<string, WeComBotEntry>): Promise<void>
+        drainUploads(): Promise<void>
+      } = new WeComChannelManager({
         bots: live.bots,
         createWebSocket: (url) => createWebSocketAdapter(url),
       })
 
       // The channels provider wraps registration in a caller-bound effect, so
       // the adapter is revoked with this context.
-      await channels.register(manager)
+      await channels.register(wecomDescriptor, manager, {
+        // The [CHANNELS] instruction rides the unified prompt rail now.
+        promptInstructions: () => tr('prompt.channel.wecom'),
+      })
       // The host awaits update handlers, so a PATCH only reports the config as
       // applied once the supervisor sockets actually reloaded (and reports
       // reconfigure failures as apply_failed instead of swallowing them).

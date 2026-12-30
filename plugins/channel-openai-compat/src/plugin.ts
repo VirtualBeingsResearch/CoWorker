@@ -1,5 +1,6 @@
 import path from 'node:path'
-import { CHANNEL_SERVICE } from '@coworker/channels'
+import { type ChannelDescriptor, CHANNEL_SERVICE } from '@coworker/channel-contracts'
+import { tr } from '@coworker/i18n'
 import {
   TOOL_SERVICE,
   coworkerVersion,
@@ -30,6 +31,14 @@ export { OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS, openaiCompatConfigFromApiSection 
 export type { OpenAiCompatPluginRuntimeConfig } from './config.js'
 
 export const OPENAI_COMPAT_PLUGIN_ID = 'builtin:channel-openai-compat'
+
+export const openaiCompatDescriptor: ChannelDescriptor = {
+  id: 'openai',
+  displayName: { 'zh-CN': 'OpenAI 兼容 API', en: 'OpenAI-Compatible API' },
+  prefixes: ['openai:'],
+  requiresKnownParticipant: true,
+  controlParticipants: ['openai:control'],
+}
 
 const openaiCompatConfigSchema: PluginConfigSchema<OpenAiCompatPluginRuntimeConfig> = {
   validate(raw: unknown) {
@@ -138,7 +147,9 @@ export function createOpenAiCompatChannelPlugin(
 
       // The channels provider wraps registration in a caller-bound effect, so
       // the adapter is revoked with this context.
-      await channels.register(channel)
+      await channels.register(openaiCompatDescriptor, channel, {
+        promptInstructions: () => tr('prompt.channel.openai'),
+      })
       ctx.config.onUpdate((next) => {
         channel.setTimeoutSeconds(next.timeoutSeconds)
         channel.setToolResultFoldChars(next.toolResultFoldChars)

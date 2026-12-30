@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { getLogger, tr } from '@coworker/core'
+import { getLogger } from '@coworker/logging'
+import { tr } from '@coworker/i18n'
 
 const log = getLogger('plugin.channel-weixin.version')
 

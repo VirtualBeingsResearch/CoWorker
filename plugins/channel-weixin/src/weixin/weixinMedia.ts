@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv } from 'node:crypto'
-import { renderQrPng } from '@coworker/core'
+import QRCode from 'qrcode'
 
 /**
  * Weixin ClawBot CDN media helpers (AES-128-ECB + PKCS7 via node:crypto)
@@ -62,4 +62,20 @@ export function resolveWeixinMediaKey(
     return parseMediaAesKey(mediaAesKey)
   }
   return null
+}
+
+/**
+ * Generates a real, scannable PNG QR code buffer using the pure-JS `qrcode`
+ * library (zero native ABI dependencies; safe in Electron and Docker). Kept
+ * beside the pairing flow so the plugin does not depend on the runtime.
+ */
+async function renderQrPng(text: string): Promise<Buffer> {
+  const value = text.trim()
+  if (!value) throw new Error('QR content must not be empty')
+  return QRCode.toBuffer(value, {
+    type: 'png',
+    errorCorrectionLevel: 'M',
+    margin: 2,
+    width: 256,
+  })
 }

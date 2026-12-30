@@ -1,9 +1,18 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { telegramDescriptor } from '@coworker/plugin-channel-telegram'
+import { wecomDescriptor } from '@coworker/plugin-channel-wecom'
+import { weixinDescriptor } from '@coworker/plugin-channel-weixin'
+import { openaiCompatDescriptor } from '@coworker/plugin-channel-openai-compat'
+import { imDescriptor } from '@coworker/plugin-im'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { tr, type ConnectionSummary } from '@coworker/core'
-import { ChannelRegistry, ChannelTrafficStore, type ChannelAdapter } from '@coworker/channels'
+import {
+  ChannelRegistry,
+  ChannelTrafficStore,
+  createInMemoryChannelContext,
+} from '@coworker/channels'
 import {
   TelegramChannel,
   TelegramChannelManager,
@@ -43,7 +52,7 @@ const similar = (participant: string, options: string[]) =>
 const noChannel = (participant: string) => tr('tool_result.communicate.no_channel', { participant })
 
 /** A channel that lists connections and does not vouch for anything itself. */
-class Probe implements ChannelAdapter {
+class Probe {
   readonly name = 'probe'
   readonly participantPrefix = 'probe:'
   readonly requiresKnownParticipant = true
@@ -72,10 +81,27 @@ class VouchingProbe extends Probe {
 }
 
 describe('channels vouch for the participants they can reach', () => {
-  it('require a known participant on every channel', () => {
-    expect(new TelegramChannelManager({}).requiresKnownParticipant).toBe(true)
+  it('require a known participant on every channel descriptor', () => {
+    // The guarantee now lives on the descriptor; the base refuses unknown
+    // participants before the channel is even reached.
+    for (const [id, descriptor] of Object.entries({
+      telegram: telegramDescriptor,
+      wecom: wecomDescriptor,
+      weixin: weixinDescriptor,
+      openai: openaiCompatDescriptor,
+    })) {
+      expect(`${id}:${descriptor.requiresKnownParticipant === true}`).toBe(`${id}:true`)
+    }
+    // IM answers for its own actors: membership is checked at send time, so
+    // the descriptor does not vouch for enumerable participants.
+    expect(imDescriptor.requiresKnownParticipant).toBeUndefined()
     // A single Bot instance registered on its own gives the same guarantee.
-    expect(new TelegramChannel({ botToken: 'tok' }).requiresKnownParticipant).toBe(true)
+    expect(
+      new TelegramChannel({
+        context: createInMemoryChannelContext({ channelId: 'telegram' }),
+        botToken: 'tok',
+      }).requiresKnownParticipant,
+    ).toBe(true)
     const noopClient: WeComSdkClientLike = {
       connect: () => {},
       disconnect: () => {},
@@ -83,14 +109,8 @@ describe('channels vouch for the participants they can reach', () => {
     }
     expect(new WeComChannel({ createClient: () => noopClient }).requiresKnownParticipant).toBe(true)
     expect(
-      new WeComChannelManager({ dataDir: tmpDir('coworker-flag-') }).requiresKnownParticipant,
-    ).toBe(true)
-    expect(
       new WeixinChannel({ baseUrl: 'https://ilink.invalid', botToken: 'tok' })
         .requiresKnownParticipant,
-    ).toBe(true)
-    expect(
-      new WeixinChannelManager({ dataDir: tmpDir('coworker-flag-') }).requiresKnownParticipant,
     ).toBe(true)
     expect(new OpenAIChannel().requiresKnownParticipant).toBe(true)
   })
@@ -99,7 +119,18 @@ describe('channels vouch for the participants they can reach', () => {
     const traffic = new ChannelTrafficStore()
     const registry = new ChannelRegistry(undefined, traffic)
     const probe = new Probe()
-    registry.register(probe)
+    registry.registerDescriptor(
+      { id: 'probe', displayName: 'probe', prefixes: ['probe:'], requiresKnownParticipant: true },
+      {
+        async start() {},
+        async stop() {},
+        send: (message: { participant_id: string }) => probe.send(message),
+        status: () => ({ ...probe.status(), health: 'healthy' as const }),
+        listConnections: () => probe.listed,
+        knownParticipantIds: () => probe.listed.map((c) => c.participant_id),
+      },
+      { trustTier: 'builtin' },
+    )
     await registry.startAll(async () => {})
 
     // Without an explicit list the listed connections count.
@@ -175,7 +206,6 @@ describe('Telegram: known chats, shorthands, and no fallback to another Bot', ()
     const sent: Array<{ instance: string; chatId: number | string; text: string }> = []
     const handlers = new Map<string, (ctx: unknown) => Promise<void> | void>()
     const manager = new TelegramChannelManager({
-      dataDir: tmpDir('coworker-tg-known-'),
       bots: {
         alpha: { enabled: true, bot_token: 'tok-alpha' },
         beta: { enabled: true, bot_token: 'tok-beta' },
@@ -195,7 +225,11 @@ describe('Telegram: known chats, shorthands, and no fallback to another Bot', ()
       }),
     })
     const registry = new ChannelRegistry()
-    registry.register(manager)
+    registry.registerDescriptor(telegramDescriptor, manager, { trustTier: 'builtin' })
+    const tgDataDir = tmpDir('coworker-tg-known-')
+    registry.setContextFactory((id) =>
+      registry.createContext(id, { dataDir: tgDataDir, workspaceRoot: '' }),
+    )
     /** One inbound message from a chat, through the registry's inbound path. */
     const hear = async (instance: string, chatId: number) => {
       await handlers.get(instance)!({
@@ -257,9 +291,11 @@ describe('Telegram: known chats, shorthands, and no fallback to another Bot', ()
     await expect(registry.dispatch({ participant_id: 'alpha:4242', message: 'x' })).rejects.toThrow(
       noChannel('alpha:4242'),
     )
+    // The legacy `telegram:` prefix rides the descriptor, so the address
+    // reaches the known-participant gate and is refused with a hint.
     await expect(
       registry.dispatch({ participant_id: 'telegram:4242', message: 'x' }),
-    ).rejects.toThrow(noChannel('telegram:4242'))
+    ).rejects.toThrow(similar('telegram:4242', ['tg:beta:4242']))
     expect(sent).toEqual([])
 
     // A unique bare id goes to the one Bot that knows it.
@@ -331,7 +367,6 @@ describe('WeCom, Weixin, and OpenAI: known participants', () => {
       close() {},
     }
     const manager = new WeComChannelManager({
-      dataDir: tmpDir('coworker-wecom-known-'),
       bots: {
         corp: { enabled: true, bot_id: 'b1', secret: 's1' },
         team: { enabled: true, bot_id: 'b2', secret: 's2' },
@@ -339,7 +374,10 @@ describe('WeCom, Weixin, and OpenAI: known participants', () => {
       createWebSocket: () => ws,
     })
     const registry = new ChannelRegistry()
-    registry.register(manager)
+    registry.registerDescriptor(wecomDescriptor, manager, { trustTier: 'builtin' })
+    registry.setContextFactory((id) =>
+      registry.createContext(id, { dataDir: tmpDir('coworker-wecom-known-'), workspaceRoot: '' }),
+    )
     await registry.startAll(async () => {})
     const frame = (reqId: string, userid: string) => ({
       data: JSON.stringify({
@@ -423,7 +461,10 @@ describe('WeCom, Weixin, and OpenAI: known participants', () => {
       }) as typeof fetch,
     })
     const registry = new ChannelRegistry()
-    registry.register(manager)
+    registry.registerDescriptor(weixinDescriptor, manager, { trustTier: 'builtin' })
+    registry.setContextFactory((id) =>
+      registry.createContext(id, { dataDir: tmpDir('coworker-wx-known-'), workspaceRoot: '' }),
+    )
     await registry.startAll(async () => {})
     expect([...manager.knownParticipantIds()].sort()).toEqual(['weixin:control', 'weixin:wx-bot-1'])
     // The control address is reachable (its answer is about pairing, not about an unknown id).
@@ -457,7 +498,13 @@ describe('WeCom, Weixin, and OpenAI: known participants', () => {
   it('knows the OpenAI control address, the tokens, and whoever the HTTP layer admitted', async () => {
     const channel = new OpenAIChannel({ timeoutMs: 1000 })
     const registry = new ChannelRegistry()
-    registry.register(channel)
+    registry.registerDescriptor(openaiCompatDescriptor, channel, { trustTier: 'builtin' })
+    registry.setContextFactory((id) =>
+      registry.createContext(id, {
+        dataDir: mkdtempSync(path.join(os.tmpdir(), 'coworker-ctx-')),
+        workspaceRoot: '',
+      }),
+    )
     await registry.startAll(async () => {})
     // Known, but nobody is waiting: that is the answer, not "unknown participant".
     await expect(registry.dispatch({ participant_id: 'openai:api', message: '' })).rejects.toThrow(

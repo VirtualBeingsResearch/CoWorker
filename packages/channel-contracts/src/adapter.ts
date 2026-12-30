@@ -44,9 +44,23 @@ export interface OutboundChannelMessage {
   /** Internal provenance for traffic logs; never sent to the channel adapter payload. */
   actor?: string
   actor_name?: string
+  /** Internal caller workspace root (main or per-sprite) for attachment sandboxing. */
+  workspace_root?: string
 }
 
 export type InboundHandler = (message: InboundChannelMessage) => Promise<void> | void
+
+/**
+ * Whether an inbound event says anything: text the Agent can read, or an
+ * attachment it can open. An event with neither is not a message — delivering
+ * it would only leave the model answering an empty turn.
+ */
+export function hasInboundContent(
+  content: string,
+  attachments?: readonly unknown[] | null,
+): boolean {
+  return content.trim().length > 0 || (attachments?.length ?? 0) > 0
+}
 
 /**
  * A send whose outcome the channel has already put into words (a localized
@@ -58,6 +72,23 @@ export class ChannelDeliveryError extends Error {
   constructor(content: string) {
     super(content)
     this.name = 'ChannelDeliveryError'
+  }
+}
+
+/**
+ * An inbound sender the access policy rejected. The base carries the channel
+ * and participant for traffic and tests; the message is supplied by whoever
+ * throws it (the host localizes it through its own i18n). Channel adapters
+ * catch the base class to answer with the localized rejection notice.
+ */
+export class ChannelAccessDeniedError extends Error {
+  constructor(
+    readonly channel: string,
+    readonly participantId: string,
+    message = `${channel} denied inbound from ${participantId}`,
+  ) {
+    super(message)
+    this.name = 'ChannelAccessDeniedError'
   }
 }
 

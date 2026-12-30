@@ -30,3 +30,4 @@ export {
   renderWeixinLoginQr,
   resolveWeixinMediaKey,
 } from './weixin/weixinMedia.js'
+export { weixinDescriptor } from './plugin.js'

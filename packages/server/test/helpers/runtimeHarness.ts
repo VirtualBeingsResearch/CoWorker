@@ -99,7 +99,16 @@ export async function createHarness(options: HarnessOptions = {}) {
       attachments: message.attachments,
     })
   })
-  channels.register(openaiChannel)
+  channels.registerDescriptor(
+    {
+      id: 'openai',
+      displayName: 'OpenAI-Compatible API',
+      prefixes: ['openai:'],
+      requiresKnownParticipant: true,
+    },
+    openaiChannel,
+    { trustTier: 'builtin' },
+  )
   // A fallback token that is not "explicit": generic REST/WS/SSE endpoints stay open,
   // which is the legacy behaviour Python keeps when API__COMMUNICATION_TOKEN is unset.
   const tokens =

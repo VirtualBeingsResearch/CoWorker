@@ -1,53 +1,65 @@
-import { coworkerVersion } from '@coworker/core'
+import { coworkerVersion, PROMPT_INSTRUCTIONS_EXTENSION_POINT } from '@coworker/core'
+import {
+  CHANNEL_SERVICE,
+  CHANNEL_SERVICE_SHORTCUT,
+  type ChannelAdapter,
+  type ChannelDescriptor,
+  type ChannelService as ChannelServiceContract,
+  type ChannelStatusSnapshot,
+  type RegisterChannelOptions,
+} from '@coworker/channel-contracts'
 import {
   PLUGIN_API_VERSION,
   PluginHostError,
-  defineServiceToken,
   type CoworkerPlugin,
   type Dispose,
   type PluginHostContext,
 } from '@coworker/plugin-sdk'
 import type { ChannelRegistry } from './shared/registry.js'
-import type { ChannelAdapter } from './shared/types.js'
+import type { ChannelStorageLocations } from './shared/registry.js'
 
-export interface PluginChannelManagementProvider {
-  managementSnapshot(): unknown
-  executeManagementCommand(command: string, body: Record<string, unknown>): Promise<unknown>
-}
+export {
+  CHANNEL_SERVICE,
+  type ChannelDescriptor,
+  type RegisterChannelOptions,
+} from '@coworker/channel-contracts'
 
-export interface ChannelService {
-  register(
-    adapter: ChannelAdapter,
-    options?: { management?: PluginChannelManagementProvider },
-  ): Dispose | Promise<Dispose>
-}
-
-export const CHANNEL_SERVICE = defineServiceToken<ChannelService>('channels:registry')
-export const CHANNEL_SERVICE_SHORTCUT = 'channels' as const
 export const CHANNEL_PROVIDER_PLUGIN_ID = 'builtin:channels-provider'
 
 declare module '@coworker/plugin-sdk' {
   interface BusinessContextExtensions {
-    readonly channels?: ChannelService
+    readonly channels?: ChannelServiceContract
   }
 }
 
 export interface ChannelProviderOptions {
   readonly registry?: ChannelRegistry
-  readonly service?: ChannelService
+  readonly service?: ChannelServiceContract
   readonly version?: string
+  /** Storage locations the runtime contexts are built from (data/state/workspace). */
+  readonly storage?: ChannelStorageLocations
+  /**
+   * Prompt instructions for channels registered directly by the assembly (the
+   * interim stream fallback) — contributed once, under the unified
+   * `core:prompt.instructions` rail.
+   */
+  readonly promptInstructions?: readonly {
+    readonly id: string
+    readonly resolve: () => string | readonly string[] | null | undefined
+    readonly priority?: number
+  }[]
 }
 
-function createChannelServiceFromRegistry(registry: ChannelRegistry): ChannelService {
+function createChannelServiceFromRegistry(registry: ChannelRegistry): ChannelServiceContract {
   return {
-    async register(adapter, opts) {
-      registry.register(adapter, opts?.management)
+    async register(descriptor, adapter) {
+      registry.registerDescriptor(descriptor, adapter, { trustTier: 'builtin' })
       if (registry.isStarted()) {
         try {
-          await registry.startOne(adapter.name)
+          await registry.startOne(descriptor.id)
         } catch (error) {
-          if (registry.get(adapter.name) === adapter) {
-            registry.unregister(adapter.name)
+          if (registry.get(descriptor.id) === adapter) {
+            registry.unregister(descriptor.id)
           }
           throw error
         }
@@ -56,48 +68,62 @@ function createChannelServiceFromRegistry(registry: ChannelRegistry): ChannelSer
       return () => {
         if (disposePromise) return disposePromise
         disposePromise = (async () => {
-          if (registry.get(adapter.name) !== adapter) return
+          if (registry.get(descriptor.id) !== adapter) return
           try {
-            await registry.stopOne(adapter.name)
+            await registry.stopOne(descriptor.id)
           } finally {
             // A failed stop must not leave a zombie adapter registered: the
             // caller-bound dispose always revokes the registration if still owned.
-            if (registry.get(adapter.name) === adapter) {
-              registry.unregister(adapter.name)
+            if (registry.get(descriptor.id) === adapter) {
+              registry.unregister(descriptor.id)
             }
           }
         })()
         return disposePromise
       }
     },
+    listDescriptors: () => registry.listChannelDescriptors(),
+    listStatuses: (): ChannelStatusSnapshot[] => registry.listStatuses(),
   }
 }
 
 /**
  * Provides `channels:registry` via `provideBound` so channel registrations are
  * checked against caller liveness before mutating the registry, await channel
- * startup when already running, and automatically revoke with the caller.
+ * startup when already running, automatically revoke with the caller, and
+ * contribute their prompt instructions under the single prompt rail.
  */
-export function provideChannelService(ctx: PluginHostContext, service: ChannelService): string {
+export function provideChannelService(
+  ctx: PluginHostContext,
+  service: ChannelServiceContract,
+): string {
   ctx.services.provideBound(
     CHANNEL_SERVICE,
     (callerCtx) => ({
-      register: async (adapter, options) => {
+      register: async (descriptor, adapter, options) => {
         if (!callerCtx.isLive()) {
           throw new PluginHostError(
             'inactive_context',
             `Cannot call "channels.register" on inactive context "${callerCtx.pluginId}"`,
           )
         }
-        const dispose = await service.register(adapter, options)
+        const dispose = await service.register(descriptor, adapter, options)
         if (!callerCtx.isLive()) {
           await dispose()
           throw new PluginHostError(
             'inactive_context',
-            `Context "${callerCtx.pluginId}" became inactive while starting channel "${adapter.name}"`,
+            `Context "${callerCtx.pluginId}" became inactive while starting channel "${descriptor.id}"`,
           )
         }
-        return callerCtx.effect(() => dispose, `channel:${adapter.name}`)
+        const prompt = options?.promptInstructions
+        if (prompt) {
+          callerCtx.extensionPoints.contribute(
+            PROMPT_INSTRUCTIONS_EXTENSION_POINT,
+            { id: 'channel:' + descriptor.id, resolve: prompt },
+            { key: 'channel:' + descriptor.id, priority: options?.promptPriority ?? 0 },
+          )
+        }
+        return callerCtx.effect(() => dispose, `channel:${descriptor.id}`)
       },
     }),
     { shortcut: CHANNEL_SERVICE_SHORTCUT },
@@ -106,7 +132,9 @@ export function provideChannelService(ctx: PluginHostContext, service: ChannelSe
 }
 
 /**
- * Channels-owned built-in provider plugin exposing caller-bound `channels:registry`.
+ * Channels-owned built-in provider plugin exposing caller-bound
+ * `channels:registry`, building every runtime context from the assembly's
+ * storage locations.
  */
 export function createChannelProvider(options: ChannelProviderOptions): CoworkerPlugin {
   const service =
@@ -129,6 +157,19 @@ export function createChannelProvider(options: ChannelProviderOptions): Coworker
       critical: true,
     },
     apply(ctx) {
+      const registry = options.registry
+      if (registry && options.storage) {
+        registry.setContextFactory((channelId) =>
+          registry.createContext(channelId, options.storage!),
+        )
+      }
+      for (const instruction of options.promptInstructions ?? []) {
+        ctx.extensionPoints.contribute(
+          PROMPT_INSTRUCTIONS_EXTENSION_POINT,
+          { id: instruction.id, resolve: instruction.resolve },
+          { key: instruction.id, priority: instruction.priority ?? 0 },
+        )
+      }
       provideChannelService(ctx, service)
     },
   }
@@ -136,8 +177,9 @@ export function createChannelProvider(options: ChannelProviderOptions): Coworker
 
 export function registerChannel(
   ctx: PluginHostContext,
+  descriptor: ChannelDescriptor,
   adapter: ChannelAdapter,
-  options?: { management?: PluginChannelManagementProvider },
-): Dispose | Promise<Dispose> {
-  return ctx.services.require(CHANNEL_SERVICE).register(adapter, options)
+  options?: RegisterChannelOptions,
+): Promise<Dispose> {
+  return ctx.services.require(CHANNEL_SERVICE).register(descriptor, adapter, options)
 }

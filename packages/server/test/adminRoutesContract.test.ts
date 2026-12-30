@@ -33,8 +33,6 @@ const ADMIN_ROUTE_ORDER = [
   'GET /usage',
   'GET /status',
   'GET /channels',
-  'GET /channels/:channel_name/management',
-  'POST /channels/:channel_name/management/:command',
   'GET /config',
   'GET /communication-token',
   'GET /communication-tokens/:name',

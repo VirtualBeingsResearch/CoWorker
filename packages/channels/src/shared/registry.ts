@@ -1,3 +1,5 @@
+import os from 'node:os'
+import path from 'node:path'
 import {
   getLogger,
   hasInboundContent,
@@ -7,25 +9,43 @@ import {
 } from '@coworker/core'
 import {
   CHANNEL_ID_PATTERN,
+  DEFAULT_CAPABILITIES,
+  attachmentDisplayName,
+  filterOutboundByCapabilities,
+  type ChannelAccessGate,
+  type ChannelAdapter,
   type ChannelDescriptor,
   type ChannelHealthReport,
-} from '@coworker/channel-contracts'
-import { PluginHostError, type Dispose, type PluginTrustTier } from '@coworker/plugin-sdk'
-import { ChannelAccessDeniedError, ChannelAccessPolicy, type AccessDirection } from './access.js'
-import { CHANNEL_UPLOAD_SOURCE } from './outboundUpload.js'
-import type { ChannelProgressCoordinator, ClosePlaceholdersOptions } from './progress.js'
-import { ChannelTrafficStore, type ChannelTrafficActor } from './traffic.js'
-import {
-  DEFAULT_CAPABILITIES,
-  filterOutboundByCapabilities,
-  type ChannelAccessController,
-  type ChannelAdapter,
-  type ChannelManagementProvider,
+  type ChannelRuntimeContext,
   type ChannelStatusSnapshot,
+  type ChannelTrafficDraft,
+  type ChannelTrafficSink,
   type InboundChannelMessage,
   type InboundHandler,
   type OutboundChannelMessage,
-} from './types.js'
+} from '@coworker/channel-contracts'
+import { PluginHostError, type Dispose, type PluginTrustTier } from '@coworker/plugin-sdk'
+import {
+  ATTACHMENT_EXT_TO_MIME,
+  ATTACHMENT_MIME_TO_EXT,
+  resolveAttachmentMeta,
+  safeAttachmentFilename,
+  saveInboundAttachment,
+} from './attachments.js'
+import { ChannelAccessDeniedError, ChannelAccessPolicy, type AccessDirection } from './access.js'
+import {
+  CHANNEL_UPLOAD_SOURCE,
+  UploadTracker,
+  formatUploadToolResult,
+  pushUploadStatus,
+  resolveOutboundAttachmentPath,
+  safeUploadError,
+} from './outboundUpload.js'
+import type { ChannelProgressCoordinator, ClosePlaceholdersOptions } from './progress.js'
+import { ChannelTrafficStore, type ChannelTrafficActor } from './traffic.js'
+import { DetailStore } from './detailStore.js'
+import { ChannelActivityStore } from './activity.js'
+import type { ChannelAccessController, ChannelAdapter as LegacyChannelAdapter } from './types.js'
 
 const log = getLogger('channels.registry')
 /** Progress-placeholder failures that surface through the registry's inbound gate. */
@@ -111,14 +131,31 @@ export function assertChannelRegistration(
   }
 }
 
-function resolveOutboundActor(source: {
-  actor?: string
-  actor_name?: string
-}): ChannelTrafficActor | null {
-  const actor = typeof source.actor === 'string' ? source.actor.trim() : ''
-  if (!actor) return null
-  const actorName = typeof source.actor_name === 'string' ? source.actor_name.trim() : ''
-  return { actor, ...(actorName ? { actor_name: actorName } : {}) }
+/**
+ * How the host builds a `ChannelRuntimeContext` for one starting channel. The
+ * channels provider wires this once from the assembly's storage locations.
+ */
+export type ChannelContextFactory = (channelId: string) => ChannelRuntimeContext
+
+/** Storage locations the host hands the context factory. */
+export interface ChannelStorageLocations {
+  /** Root CoWorker data directory (today's plugin `dataDir` option). */
+  readonly dataDir: string
+  /** Channel state directory (`memory.db_path`); empty falls back to `<dataDir>/memory`. */
+  readonly stateDir?: string
+  /** Main-line workspace root for attachment sandboxing. */
+  readonly workspaceRoot: string
+}
+
+/** One registered channel: declarative descriptor plus a unified adapter. */
+interface ChannelEntry {
+  descriptor: ChannelDescriptor
+  adapter: ChannelAdapter
+  trustTier: PluginTrustTier
+  /** The registry-driven legacy adapter this entry wraps, when registered as one. */
+  legacy?: LegacyChannelAdapter
+  /** Abort controller of the running channel (set by `startOne`). */
+  controller?: AbortController
 }
 
 /** Whether two health reports say the same thing (state, summary, error, metrics). */
@@ -127,6 +164,16 @@ function sameHealthReport(left: ChannelHealthReport, right: ChannelHealthReport)
   if (left.summary !== right.summary) return false
   if (left.error !== right.error) return false
   return JSON.stringify(left.metrics ?? null) === JSON.stringify(right.metrics ?? null)
+}
+
+function resolveOutboundActor(source: {
+  actor?: string
+  actor_name?: string
+}): ChannelTrafficActor | null {
+  const actor = typeof source.actor === 'string' ? source.actor.trim() : ''
+  if (!actor) return null
+  const actorName = typeof source.actor_name === 'string' ? source.actor_name.trim() : ''
+  return { actor, ...(actorName ? { actor_name: actorName } : {}) }
 }
 
 function boundedEditDistance(left: string, right: string, limit: number): number | null {
@@ -193,30 +240,73 @@ function similarParticipantIds(participantId: string, knownIds: string[]): strin
   return ranked.map((r) => r.id)
 }
 
+/**
+ * Wraps a legacy registry-driven adapter (`start(onInbound, signal)`) so the
+ * registry stores one adapter shape. The interim `stream` fallback adapter is
+ * the only legacy speaker left; the builtin channel plugins use the
+ * descriptor-based `ChannelAdapter` from `@coworker/channel-contracts`.
+ */
+function legacyAdapterBridge(
+  registry: ChannelRegistry,
+  legacy: LegacyChannelAdapter,
+): ChannelAdapter {
+  return {
+    async start(ctx) {
+      legacy.setAccessController?.(registry.legacyAccessController())
+      await legacy.start((msg) => ctx.publishInbound(msg), ctx.signal)
+    },
+    async stop() {
+      await legacy.stop()
+    },
+    send: (message) => legacy.send(message),
+    // Health is overridden by the registry's report store; the placeholder
+    // keeps the contract shape intact.
+    status: () => {
+      const legacyStatus = legacy.status()
+      return {
+        name: legacyStatus.name,
+        running: legacyStatus.running === true,
+        details: legacyStatus.details,
+        health: 'healthy',
+      }
+    },
+    ...(legacy.capabilitiesFor
+      ? { capabilitiesFor: (participantId: string) => legacy.capabilitiesFor!(participantId) }
+      : {}),
+    ...(legacy.resolveParticipant
+      ? { resolveParticipant: (raw: string) => legacy.resolveParticipant!(raw) }
+      : {}),
+    ...(legacy.listConnections ? { listConnections: () => legacy.listConnections!() } : {}),
+    ...(legacy.knownParticipantIds
+      ? { knownParticipantIds: () => legacy.knownParticipantIds!() }
+      : {}),
+  }
+}
+
 export class ChannelRegistry {
-  private readonly adapters = new Map<string, ChannelAdapter>()
-  private readonly managementProviders = new Map<string, ChannelManagementProvider>()
-  private readonly controllers = new Map<string, AbortController>()
-  /** Descriptor-based registrations; the runtime wiring arrives with the unified channel service. */
-  private readonly descriptorEntries = new Map<
-    string,
-    { descriptor: ChannelDescriptor; adapter: ChannelAdapter; trustTier: PluginTrustTier }
-  >()
+  private readonly entries = new Map<string, ChannelEntry>()
   private readonly healthReports = new Map<string, ChannelHealthReport>()
   private readonly healthListeners = new Set<
     (channelId: string, report: ChannelHealthReport) => void
   >()
   private inboundHandler: InboundHandler | null = null
-  private fallbackAdapter: ChannelAdapter | null = null
-  private descriptorFallbackId: string | null = null
+  private contextFactory: ChannelContextFactory | null = null
   private progressCoordinator: ChannelProgressCoordinator | null = null
   readonly access: ChannelAccessPolicy
   readonly traffic: ChannelTrafficStore
+  readonly activity: ChannelActivityStore
   private readonly accessController: ChannelAccessController
 
-  constructor(access = new ChannelAccessPolicy(), traffic = new ChannelTrafficStore()) {
+  constructor(
+    access = new ChannelAccessPolicy(),
+    traffic = new ChannelTrafficStore(),
+    activity?: ChannelActivityStore,
+  ) {
     this.access = access
     this.traffic = traffic
+    // One activity store for every channel in the process: several per-channel
+    // stores merging into the same file raced each other on Windows renames.
+    this.activity = activity ?? new ChannelActivityStore()
     this.accessController = {
       allows: (channel, participantId, direction: AccessDirection) =>
         access.allows(channel, direction, participantId),
@@ -224,8 +314,25 @@ export class ChannelRegistry {
     }
   }
 
+  /** The access surface legacy adapters install right before `start()`. */
+  legacyAccessController(): ChannelAccessController {
+    return this.accessController
+  }
+
+  /** Sets how the host builds runtime contexts; required before any start. */
+  setContextFactory(factory: ChannelContextFactory | null): void {
+    this.contextFactory = factory
+  }
+
   get fallbackChannel(): ChannelAdapter | null {
-    return this.fallbackAdapter
+    return this.fallbackEntry()?.adapter ?? null
+  }
+
+  private fallbackEntry(): ChannelEntry | null {
+    for (const entry of this.entries.values()) {
+      if (entry.descriptor.isFallback === true) return entry
+    }
+    return null
   }
 
   setProgressCoordinator(coordinator: ChannelProgressCoordinator | null): void {
@@ -236,57 +343,50 @@ export class ChannelRegistry {
     return this.progressCoordinator
   }
 
-  register(adapter: ChannelAdapter, management?: ChannelManagementProvider): void {
-    this.adapters.set(adapter.name, adapter)
-    if (management) {
-      this.managementProviders.set(adapter.name, management)
-    } else {
-      this.managementProviders.delete(adapter.name)
+  private registrationSnapshot(): ExistingChannelsSnapshot {
+    const descriptors: ChannelDescriptor[] = []
+    const legacyPrefixes: string[] = []
+    const legacyNames: string[] = []
+    let legacyFallback = false
+    for (const entry of this.entries.values()) {
+      descriptors.push(entry.descriptor)
+      if (entry.legacy) {
+        legacyNames.push(entry.legacy.name)
+        if (entry.legacy.participantPrefix) legacyPrefixes.push(entry.legacy.participantPrefix)
+        if (entry.legacy.participantPrefix === '') legacyFallback = true
+      }
     }
-    if (adapter.participantPrefix === '') {
-      this.fallbackAdapter = adapter
-    }
-  }
-
-  /** Descriptor id → adapter name for the legacy adapters registered so far. */
-  private legacyRegistrationSnapshot(): ExistingChannelsSnapshot {
-    return {
-      descriptors: [...this.descriptorEntries.values()].map((entry) => entry.descriptor),
-      legacyPrefixes: [...this.adapters.values()]
-        .map((adapter) => adapter.participantPrefix)
-        .filter((prefix): prefix is string => Boolean(prefix)),
-      legacyFallback: this.fallbackAdapter !== null,
-      legacyNames: [...this.adapters.keys()],
-    }
+    return { descriptors, legacyPrefixes, legacyFallback, legacyNames }
   }
 
   /**
    * Descriptor-based registration with the unified guards (duplicate
-   * id/prefix, builtin-only fallback and `channel_managed`). The descriptor
-   * entry is stored for the unified service; lifecycle wiring follows in the
-   * `ChannelRuntimeContext` integration.
+   * id/prefix, builtin-only fallback and `channel_managed`).
    */
   registerDescriptor(
     descriptor: ChannelDescriptor,
     adapter: ChannelAdapter,
     meta: ChannelRegistrationMeta,
   ): void {
-    assertChannelRegistration(descriptor, meta.trustTier, this.legacyRegistrationSnapshot())
-    this.descriptorEntries.set(descriptor.id, { descriptor, adapter, trustTier: meta.trustTier })
-    if (descriptor.isFallback === true) {
-      this.descriptorFallbackId = descriptor.id
-    }
-  }
-
-  unregisterDescriptor(id: string): boolean {
-    if (this.descriptorFallbackId === id) {
-      this.descriptorFallbackId = null
-    }
-    return this.descriptorEntries.delete(id)
+    assertChannelRegistration(descriptor, meta.trustTier, this.registrationSnapshot())
+    this.entries.set(descriptor.id, { descriptor, adapter, trustTier: meta.trustTier })
+    this.reportHealth(descriptor.id, { state: 'stopped' })
   }
 
   listChannelDescriptors(): ChannelDescriptor[] {
-    return [...this.descriptorEntries.values()].map((entry) => entry.descriptor)
+    return [...this.entries.values()].map((entry) => entry.descriptor)
+  }
+
+  /**
+   * The sprite authorization model of the channel that owns `participantId`,
+   * or `null` when no channel matches. `channel_managed` channels
+   * authenticate their actors themselves (the host allowlist never applies).
+   */
+  spriteAuthorizationFor(participantId: string): 'channel_managed' | 'host_allowlist' | null {
+    const { channelId } = this.resolveParticipant(participantId)
+    if (!channelId) return null
+    const entry = this.entries.get(channelId)
+    return entry?.descriptor.spriteAuthorization ?? 'host_allowlist'
   }
 
   getDescriptorEntry(
@@ -294,7 +394,90 @@ export class ChannelRegistry {
   ):
     | { descriptor: ChannelDescriptor; adapter: ChannelAdapter; trustTier: PluginTrustTier }
     | undefined {
-    return this.descriptorEntries.get(id)
+    const entry = this.entries.get(id)
+    if (!entry) return undefined
+    return { descriptor: entry.descriptor, adapter: entry.adapter, trustTier: entry.trustTier }
+  }
+
+  /**
+   * Legacy registration (registry-driven adapter, e.g. the interim stream
+   * fallback). Synthesizes the descriptor and wraps the adapter; re-registering
+   * the same legacy name replaces it (tests hot-swap failing adapters), while a
+   * legacy name colliding with a descriptor registration is refused. A
+   * management provider is no longer part of the registration surface —
+   * channels that need one register their admin routes themselves.
+   */
+  register(adapter: LegacyChannelAdapter): void {
+    const existing = this.entries.get(adapter.name)
+    if (!existing || !existing.legacy) {
+      assertChannelRegistration(
+        {
+          id: adapter.name,
+          displayName: adapter.name,
+          ...(adapter.participantPrefix ? { prefixes: [adapter.participantPrefix] } : {}),
+          ...(adapter.participantPrefix === '' ? { isFallback: true } : {}),
+        },
+        'builtin',
+        this.registrationSnapshot(),
+      )
+    }
+    this.entries.set(adapter.name, {
+      descriptor: {
+        id: adapter.name,
+        displayName: adapter.name,
+        ...(adapter.participantPrefix ? { prefixes: [adapter.participantPrefix] } : {}),
+        ...(adapter.participantPrefix === '' ? { isFallback: true } : {}),
+        requiresKnownParticipant: adapter.requiresKnownParticipant === true,
+      },
+      adapter: legacyAdapterBridge(this, adapter),
+      trustTier: 'builtin',
+      legacy: adapter,
+    })
+    this.reportHealth(adapter.name, { state: 'stopped' })
+  }
+
+  unregister(id: string): boolean {
+    const entry = this.entries.get(id)
+    if (!entry) return false
+    entry.controller?.abort(new Error(`channel ${id} unregistered`))
+    this.healthReports.delete(id)
+    return this.entries.delete(id)
+  }
+
+  /** The unified adapter of one channel (legacy adapters come back bridged). */
+  get(id: string): ChannelAdapter | undefined {
+    return this.entries.get(id)?.adapter
+  }
+
+  isStarted(): boolean {
+    return this.inboundHandler !== null
+  }
+
+  /** Legacy-shaped status rows (name/running/details) for existing clients. */
+  listStatus(): { name: string; running: boolean; details?: Record<string, unknown> }[] {
+    return [...this.entries.values()].map((entry) => entry.adapter.status())
+  }
+
+  /** Runtime status of every registered channel in the contract shape. */
+  listStatuses(): ChannelStatusSnapshot[] {
+    const now = new Date().toISOString()
+    return [...this.entries.values()].map((entry) => {
+      const legacyStatus = entry.adapter.status()
+      const health = this.healthReports.get(entry.descriptor.id)
+      return {
+        id: entry.descriptor.id,
+        name: entry.descriptor.id,
+        pluginId: null,
+        displayName: entry.descriptor.displayName,
+        running: legacyStatus.running === true,
+        health: health?.state ?? 'stopped',
+        ...(health?.summary !== undefined ? { summary: health.summary } : {}),
+        ...(health?.error !== undefined ? { error: health.error } : {}),
+        ...(health?.metrics !== undefined ? { metrics: health.metrics } : {}),
+        details: legacyStatus.details,
+        updatedAt: now,
+      }
+    })
   }
 
   /**
@@ -326,48 +509,12 @@ export class ChannelRegistry {
     }
   }
 
-  unregister(name: string): boolean {
-    this.managementProviders.delete(name)
-    const adapter = this.adapters.get(name)
-    if (!adapter) return false
-    if (this.fallbackAdapter === adapter) {
-      this.fallbackAdapter = null
-    }
-    return this.adapters.delete(name)
-  }
-
-  getManagement(name: string): ChannelManagementProvider | undefined {
-    return this.managementProviders.get(name)
-  }
-
-  isStarted(): boolean {
-    return this.inboundHandler !== null
-  }
-
-  get(name: string): ChannelAdapter | undefined {
-    return this.adapters.get(name)
-  }
-
-  listStatus(): ChannelStatusSnapshot[] {
-    return [...this.adapters.values()].map((a) => a.status())
-  }
-
-  agentInstructions(): string[] {
-    // Deterministic order independent of registration timing: plugin hot
-    // start/stop or startup races must never reorder the shared prompt (it
-    // would invalidate the model's prompt prefix cache).
-    return [...this.adapters.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([, adapter]) => adapter.agentInstructions?.().trim() ?? '')
-      .filter((text) => text.length > 0)
-  }
-
-  listConnections(): ConnectionSummary[] {
+  async listConnections(actor?: string): Promise<ConnectionSummary[]> {
     const out: ConnectionSummary[] = []
-    for (const adapter of this.adapters.values()) {
-      const list = adapter.listConnections?.() ?? []
+    for (const entry of this.entries.values()) {
+      const list = (await entry.adapter.listConnections?.(actor ? { actor } : undefined)) ?? []
       for (const conn of list) {
-        const accessChannel = conn.channel || adapter.name
+        const accessChannel = conn.channel || entry.descriptor.id
         if (this.access.allows(accessChannel, 'outbound', conn.participant_id)) {
           out.push(conn)
         }
@@ -379,39 +526,69 @@ export class ChannelRegistry {
   resolveParticipant(participantId: string): {
     canonical: string
     adapter: ChannelAdapter | null
+    channelId: string | null
   } {
-    // 1. Longest prefix match
-    let matched: ChannelAdapter | null = null
-    for (const adapter of this.adapters.values()) {
-      const prefix = adapter.participantPrefix
-      if (prefix && participantId.startsWith(prefix)) {
-        if (!matched || prefix.length > (matched.participantPrefix?.length ?? 0)) {
-          matched = adapter
+    // 1. Longest prefix match across descriptors.
+    let matched: ChannelEntry | null = null
+    let matchedLength = 0
+    for (const entry of this.entries.values()) {
+      for (const prefix of entry.descriptor.prefixes ?? []) {
+        if (prefix && participantId.startsWith(prefix) && prefix.length > matchedLength) {
+          matched = entry
+          matchedLength = prefix.length
         }
       }
     }
     if (matched) {
-      return { canonical: participantId, adapter: matched }
+      return {
+        canonical: participantId,
+        adapter: matched.adapter,
+        channelId: matched.descriptor.id,
+      }
     }
 
-    // 2. Shorthand resolution across channels
-    const resolved = new Map<ChannelAdapter, string>()
-    for (const adapter of this.adapters.values()) {
-      const canonical = adapter.resolveParticipant?.(participantId)
+    // 2. Descriptor matchers, highest priority first (builtin:im = 100).
+    const matcherCandidates = [...this.entries.values()]
+      .filter((entry) => entry.descriptor.matches)
+      .sort(
+        (a, b) =>
+          (b.descriptor.priority ?? 0) - (a.descriptor.priority ?? 0) ||
+          a.descriptor.id.localeCompare(b.descriptor.id),
+      )
+    for (const entry of matcherCandidates) {
+      if (entry.descriptor.matches?.(participantId)) {
+        return {
+          canonical: participantId,
+          adapter: entry.adapter,
+          channelId: entry.descriptor.id,
+        }
+      }
+    }
+
+    // 3. Shorthand resolution across channels.
+    const resolved = new Map<ChannelEntry, string>()
+    for (const entry of this.entries.values()) {
+      const canonical = entry.adapter.resolveParticipant?.(participantId)
       if (canonical) {
-        resolved.set(adapter, canonical)
+        resolved.set(entry, canonical)
       }
     }
     if (resolved.size === 1) {
-      const entry = resolved.entries().next().value
-      if (entry) return { canonical: entry[1], adapter: entry[0] }
+      const entry = resolved.keys().next().value
+      if (entry) {
+        return {
+          canonical: resolved.get(entry) ?? participantId,
+          adapter: entry.adapter,
+          channelId: entry.descriptor.id,
+        }
+      }
     }
     if (resolved.size > 1) {
       const options = [...resolved.entries()]
-        .map(([ch, id]) =>
+        .map(([entry, id]) =>
           tr('tool_result.communicate.option', {
             id,
-            prefix: ch.participantPrefix || ch.name,
+            prefix: entry.descriptor.prefixes?.[0] || entry.descriptor.id,
           }),
         )
         .join('\n')
@@ -423,19 +600,19 @@ export class ChannelRegistry {
       )
     }
 
-    return { canonical: participantId, adapter: null }
+    return { canonical: participantId, adapter: null, channelId: null }
   }
 
   /**
    * Unified `communicate` dispatch matching Python's `ChannelRegistry.send()`:
-   * prefix/shorthand resolution, known-participant Levenshtein hints, access policy,
-   * and capability filtering with omitted-field notices.
+   * prefix/matcher/shorthand resolution, known-participant hints, access policy,
+   * capability filtering with omitted-field notices, and traffic bookkeeping.
    */
   async dispatch(request: CommunicateDispatchRequest): Promise<string> {
     const actorMeta = resolveOutboundActor(request) ?? {}
-    const { canonical, adapter } = this.resolveParticipant(request.participant_id)
-    const target = adapter ?? this.fallbackAdapter
-    if (!target) {
+    const { canonical, channelId } = this.resolveParticipant(request.participant_id)
+    const entry = (channelId ? this.entries.get(channelId) : null) ?? this.fallbackEntry()
+    if (!entry) {
       this.traffic.record({
         direction: 'outbound',
         channel: 'unknown',
@@ -449,16 +626,18 @@ export class ChannelRegistry {
         tr('tool_result.communicate.no_channel', { participant: request.participant_id }),
       )
     }
+    const target = entry.adapter
+    const targetId = entry.descriptor.id
 
-    if (target.requiresKnownParticipant) {
+    if (entry.descriptor.requiresKnownParticipant === true) {
       // Every channel contributes the participants it can vouch for: its own
       // `knownParticipantIds()` when it defines one, otherwise its listed
       // connections (Python `BaseChannel.known_participant_ids`).
       const knownSet = new Set<string>()
-      for (const ch of this.adapters.values()) {
+      for (const candidate of this.entries.values()) {
+        const listed = (await candidate.adapter.listConnections?.()) ?? []
         const known =
-          ch.knownParticipantIds?.() ??
-          (ch.listConnections?.() ?? []).map((conn) => conn.participant_id)
+          candidate.adapter.knownParticipantIds?.() ?? listed.map((conn) => conn.participant_id)
         for (const id of known) {
           if (id) knownSet.add(id)
         }
@@ -466,7 +645,7 @@ export class ChannelRegistry {
       if (!knownSet.has(canonical)) {
         this.traffic.record({
           direction: 'outbound',
-          channel: target.name,
+          channel: targetId,
           participant_id: canonical,
           status: 'failed',
           source: 'agent',
@@ -492,10 +671,7 @@ export class ChannelRegistry {
       }
     }
 
-    const outboundAccessChannel =
-      target.name === 'stream' && canonical.startsWith('coworker-desktop:')
-        ? 'desktop'
-        : target.name
+    const outboundAccessChannel = entry.descriptor.accessChannelFor?.(canonical) ?? targetId
     if (!this.access.allows(outboundAccessChannel, 'outbound', canonical)) {
       this.traffic.record({
         direction: 'outbound',
@@ -527,6 +703,7 @@ export class ChannelRegistry {
       content: request.message,
       attachments: request.attachments,
       extra: request.extra,
+      ...(request.workspace_root ? { workspace_root: request.workspace_root } : {}),
       ...actorMeta,
     }
     const { filtered, omitted } = filterOutboundByCapabilities(caps, outboundRaw)
@@ -538,7 +715,7 @@ export class ChannelRegistry {
     } catch (err) {
       this.traffic.record({
         direction: 'outbound',
-        channel: target.name,
+        channel: targetId,
         participant_id: canonical,
         status: 'failed',
         source: 'agent',
@@ -549,14 +726,15 @@ export class ChannelRegistry {
     }
     this.traffic.record({
       direction: 'outbound',
-      channel: target.name,
+      channel: targetId,
       participant_id: canonical,
       status: 'sent',
       source: 'agent',
       ...actorMeta,
     })
+    this.activity.recordSent(canonical)
     const baseText =
-      typeof res === 'string' && res ? res : `Message sent to ${canonical} via ${target.name}.`
+      typeof res === 'string' && res ? res : `Message sent to ${canonical} via ${targetId}.`
 
     if (omitted.length === 0) return baseText
     const onlyMessage =
@@ -574,43 +752,168 @@ export class ChannelRegistry {
   async startAll(onInbound: InboundHandler): Promise<void> {
     this.inboundHandler = onInbound
     this.progressCoordinator?.start()
-    for (const adapter of this.adapters.values()) {
-      await this.startOne(adapter.name)
+    for (const entry of [...this.entries.values()]) {
+      try {
+        await this.startOne(entry.descriptor.id)
+      } catch (err) {
+        // One broken channel must not keep the others from starting: the
+        // failure surfaces as the channel's health, not as a lost startup.
+        log.error('Channel runtime exited with error:', err, { channel: entry.descriptor.id })
+      }
     }
   }
 
-  async startOne(name: string): Promise<void> {
-    const adapter = this.adapters.get(name)
-    const onInbound = this.inboundHandler
-    if (!adapter || !onInbound || this.controllers.has(name)) return
+  async startOne(id: string): Promise<void> {
+    const entry = this.entries.get(id)
+    if (!entry || entry.controller) return
     const controller = new AbortController()
-    this.controllers.set(name, controller)
-    adapter.setAccessController?.(this.accessController)
+    entry.controller = controller
+    this.reportHealth(id, { state: 'degraded', summary: 'starting' })
     try {
-      await adapter.start((msg) => this.deliverInbound(adapter, onInbound, msg), controller.signal)
+      await entry.adapter.start(this.buildContext(entry))
+      this.reportHealth(id, { state: 'healthy' })
     } catch (err) {
-      this.controllers.delete(name)
-      log.error('Channel runtime exited with error:', err, { channel: adapter.name })
+      entry.controller = undefined
+      this.reportHealth(id, {
+        state: 'error',
+        error: err instanceof Error ? err.message : String(err),
+      })
+      log.error('Channel runtime exited with error:', err, { channel: id })
       throw err
     }
   }
 
-  async stopOne(name: string): Promise<void> {
+  async stopOne(id: string): Promise<void> {
     // Close this channel's open placeholders first: once the adapter stopped,
     // nobody can rewrite the "thinking" message it left behind.
     await this.progressCoordinator
-      ?.closeChannelPlaceholders(name, { reason: 'channel_stopped' })
+      ?.closeChannelPlaceholders(id, { reason: 'channel_stopped' })
       .catch((err) => {
-        log.warn(`failed to close placeholders of channel ${name}:`, err)
+        log.warn(`failed to close placeholders of channel ${id}:`, err)
       })
-    const controller = this.controllers.get(name)
-    if (controller) {
-      controller.abort(new Error(`channel ${name} stopping`))
-      this.controllers.delete(name)
+    const entry = this.entries.get(id)
+    const controller = entry?.controller
+    if (controller && entry) {
+      controller.abort(new Error(`channel ${id} stopping`))
+      entry.controller = undefined
     }
-    const adapter = this.adapters.get(name)
-    if (adapter) {
-      await adapter.stop()
+    if (entry) {
+      this.reportHealth(id, { state: 'stopped' })
+      await entry.adapter.stop()
+    }
+  }
+
+  /** Builds the runtime context the host injects into `adapter.start()`. */
+  private buildContext(entry: ChannelEntry): ChannelRuntimeContext {
+    if (this.contextFactory) {
+      return this.contextFactory(entry.descriptor.id)
+    }
+    // No host factory (plain-registry tests, embedded runs): a self-contained
+    // context that still routes inbound through the unified gate. Legacy
+    // adapters only consume `publishInbound` and `signal` — the rest surfaces
+    // through `setAccessController` and the registry stores.
+    return this.createContext(entry.descriptor.id, {
+      dataDir: path.join(os.tmpdir(), 'coworker-channel-standalone'),
+      workspaceRoot: '',
+    })
+  }
+
+  /**
+   * The context factory body the channels provider wires in: one shared
+   * implementation per registry so every channel sees the same gate, traffic,
+   * activity, attachment, and upload surfaces.
+   */
+  createContext(channelId: string, storage: ChannelStorageLocations): ChannelRuntimeContext {
+    const entry = this.entries.get(channelId)
+    const descriptor: ChannelDescriptor = entry?.descriptor ?? {
+      id: channelId,
+      displayName: channelId,
+    }
+    const accessChannelFor = (participantId: string): string =>
+      descriptor.accessChannelFor?.(participantId) ?? channelId
+    const publishInbound = async (msg: InboundChannelMessage): Promise<void> => {
+      const onInbound = this.inboundHandler
+      if (!onInbound) {
+        throw new PluginHostError(
+          'channels_not_started',
+          `Cannot publish inbound for channel "${channelId}" before the registry started`,
+        )
+      }
+      await this.deliverInbound(channelId, onInbound, msg)
+    }
+    const access: ChannelAccessGate = {
+      allows: (direction, participantId, channelOverride) =>
+        this.access.allows(
+          channelOverride ?? accessChannelFor(participantId),
+          direction,
+          participantId,
+        ),
+      deniedReplyMessage: () => tr('channel.access.inbound_denied_reply'),
+    }
+    const traffic: ChannelTrafficSink = {
+      record: (draft: ChannelTrafficDraft) => {
+        this.traffic.record({
+          channel: channelId,
+          participant_id: draft.participant_id,
+          direction: draft.direction,
+          status: draft.status,
+          source: draft.source ?? channelId,
+          reason: draft.reason ?? '',
+          ...(draft.conversation_id !== undefined
+            ? { conversation_id: draft.conversation_id }
+            : {}),
+          ...(draft.actor ? { actor: draft.actor } : {}),
+          ...(draft.actor_name ? { actor_name: draft.actor_name } : {}),
+        })
+      },
+    }
+    return {
+      channelId,
+      signal: entry?.controller?.signal ?? new AbortController().signal,
+      logger: log,
+      publishInbound,
+      access,
+      traffic,
+      activity: {
+        get: (participantId) => this.activity.activityFor(participantId),
+        recordSent: (participantId) => this.activity.recordSent(participantId),
+        recordReceived: (participantId) => this.activity.recordReceived(participantId),
+      },
+      attachments: {
+        saveInbound: (options) =>
+          saveInboundAttachment({
+            dataDir: options.dataDir ?? storage.dataDir,
+            buffer: options.buffer,
+            filename: options.filename,
+            mediaType: options.mediaType,
+            ...(options.inlineBase64LimitBytes !== undefined
+              ? { inlineBase64LimitBytes: options.inlineBase64LimitBytes }
+              : {}),
+          }),
+        resolveOutboundPath: (rawPath) =>
+          resolveOutboundAttachmentPath(rawPath, storage.workspaceRoot),
+        resolveMeta: (options) => resolveAttachmentMeta(options),
+        safeFilename: (value, fallback) => safeAttachmentFilename(value, fallback),
+        extToMime: ATTACHMENT_EXT_TO_MIME,
+        mimeToExt: ATTACHMENT_MIME_TO_EXT,
+      },
+      uploads: {
+        createTracker: () => new UploadTracker(),
+        displayName: (attachment) => attachmentDisplayName(attachment),
+        safeError: (error) => safeUploadError(error),
+        formatToolResult: (options) => formatUploadToolResult(options),
+        pushStatus: async (options) => {
+          await pushUploadStatus((msg) => publishInbound(msg), options)
+        },
+      },
+      storage: {
+        pluginDataDir: storage.dataDir,
+        legacyStateDir: storage.stateDir ?? '',
+        workspaceRoot: storage.workspaceRoot,
+        openDetailStore: (subdir) =>
+          new DetailStore(path.join(storage.dataDir, 'channel_details', subdir ?? '')),
+      },
+      reportHealth: (report) => this.reportHealth(channelId, report),
     }
   }
 
@@ -624,10 +927,11 @@ export class ChannelRegistry {
    * catch it, so a denial never becomes an unhandled rejection.
    */
   private async deliverInbound(
-    adapter: ChannelAdapter,
+    channelId: string,
     onInbound: InboundHandler,
     msg: InboundChannelMessage,
   ): Promise<void> {
+    const entry = this.entries.get(channelId)
     const inboundSource = msg.source ?? msg.channel
     if (inboundSource === CHANNEL_UPLOAD_SOURCE) {
       await onInbound(msg)
@@ -691,11 +995,12 @@ export class ChannelRegistry {
       status: 'received',
       source: inboundSource,
     })
-    adapter.recordReceived?.(msg.participant_id)
+    this.activity.recordReceived(msg.participant_id)
+    entry?.legacy?.recordReceived?.(msg.participant_id)
   }
 
   async send(channelName: string, message: OutboundChannelMessage): Promise<string | void> {
-    const adapter = this.adapters.get(channelName)
+    const adapter = this.get(channelName)
     if (!adapter) throw new Error(`Unknown channel: ${channelName}`)
     const actorMeta = resolveOutboundActor(message) ?? {}
     try {
@@ -722,6 +1027,7 @@ export class ChannelRegistry {
         source: 'agent',
         ...actorMeta,
       })
+      this.activity.recordSent(message.participant_id)
       return res
     } catch (err) {
       this.traffic.record({
@@ -741,11 +1047,14 @@ export class ChannelRegistry {
     this.inboundHandler = null
     this.progressCoordinator?.stop()
     await this.progressCoordinator?.closeAllPlaceholders(options).catch(() => {})
-    for (const [name, controller] of this.controllers.entries()) {
-      controller.abort(new Error('channel registry stopping'))
-      const adapter = this.adapters.get(name)
-      if (adapter) await adapter.stop()
+    for (const [id, entry] of this.entries.entries()) {
+      entry.controller?.abort(new Error('channel registry stopping'))
+      this.reportHealth(id, { state: 'stopped' })
+      await entry.adapter.stop()
+      entry.controller = undefined
     }
-    this.controllers.clear()
   }
 }
+
+// `invokeInboundSafely` stays re-exported through `./types.js` for callers of
+// the package root; the registry itself delivers inbound only on awaited turns.

@@ -1,11 +1,12 @@
-import {
-  ATTENTION_SERVICE,
-  COMMUNICATE_SERVICE,
-  PROMPT_INSTRUCTIONS_EXTENSION_POINT,
-  coworkerVersion,
-} from '@coworker/core'
+import { ATTENTION_SERVICE, coworkerVersion } from '@coworker/core'
 import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
 import { tr } from '@coworker/i18n'
+import {
+  type ChannelAdapter,
+  type ChannelDescriptor,
+  CHANNEL_SERVICE,
+  type ChannelRuntimeContext,
+} from '@coworker/channel-contracts'
 import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
@@ -21,7 +22,7 @@ import {
   type NetworkEndpointCandidate,
 } from '@coworker/server-contracts'
 import { ImAttentionBridge } from './attentionBridge.js'
-import { ImToolService, type ImTrafficRecorder } from './imTools.js'
+import { ImToolService, isImDestination, type ImTrafficEvent } from './imTools.js'
 import { ackImFramesRequest, receiveImFrameRequest, streamImFramesRequest } from './imRoutes.js'
 import { registerImAdminRoutes } from './imAdminRoutes.js'
 
@@ -30,9 +31,20 @@ export const IM_RUNTIME_SERVICE = defineServiceToken<ImRuntime>('builtin:im.runt
 export interface ImPluginOptions {
   /** Root CoWorker data directory (keeps existing IM identity and SQLite paths unchanged). */
   readonly imDataDir: string
-  readonly traffic?: ImTrafficRecorder
   readonly getImPublicEndpoint?: () => string | null
   readonly setImPublicEndpoint?: (endpoint: string | null) => void
+}
+
+export const imDescriptor: ChannelDescriptor = {
+  id: 'im',
+  displayName: { 'zh-CN': 'IM 网络', en: 'IM Network' },
+  prefixes: ['peer:', 'room:'],
+  priority: 100,
+  matches: (participantId) => isImDestination(participantId),
+  // IM answers for its own actors (peer membership is the authorization).
+  spriteAuthorization: 'channel_managed',
+  // Inbound frames enter through the Attention bridge, not the inbox gate.
+  inboundMode: 'custom',
 }
 
 export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
@@ -48,7 +60,7 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         SERVER_RUNTIME_INFO_SERVICE.id,
         PUBLIC_HTTP_SERVICE.id,
         ADMIN_HTTP_SERVICE.id,
-        COMMUNICATE_SERVICE.id,
+        CHANNEL_SERVICE.id,
       ],
       optionalRequires: [
         ATTENTION_SERVICE.id,
@@ -67,7 +79,7 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
       const serverInfo = ctx.services.require(SERVER_RUNTIME_INFO_SERVICE)
       const publicHttp = ctx.services.require(PUBLIC_HTTP_SERVICE)
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
-      const communicate = ctx.services.require(COMMUNICATE_SERVICE)
+      const channels = ctx.services.require(CHANNEL_SERVICE)
       const attention = ctx.services.optional(ATTENTION_SERVICE)
 
       const im = await createImRuntime({
@@ -78,12 +90,27 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
       })
       ctx.effect(() => () => im.close(), 'im:runtime')
 
+      // The runtime context arrives with the adapter start; traffic rows the
+      // Attention bridge records before that are dropped (nothing has been
+      // delivered yet anyway).
+      const runtimeContext: { current: ChannelRuntimeContext | null } = { current: null }
+      const recordTraffic = (event: ImTrafficEvent) => {
+        runtimeContext.current?.traffic.record({
+          direction: event.direction,
+          participant_id: event.participant_id,
+          status: event.status,
+          source: 'im',
+          reason: event.reason,
+          ...(event.actor ? { actor: event.actor } : {}),
+        })
+      }
+
       if (attention) {
         const bridge = new ImAttentionBridge({
           runtime: im,
           router: attention.router,
           mailbox: attention.mailbox,
-          ...(options.traffic ? { traffic: options.traffic } : {}),
+          traffic: recordTraffic,
         })
         ctx.effect(() => () => bridge.close(), 'im:attention-bridge')
         // Read receipts flow through the attention service's subscription API
@@ -100,7 +127,7 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
       }
 
       const imTools = new ImToolService({
-        ...(options.traffic ? { traffic: options.traffic } : {}),
+        traffic: recordTraffic,
         resolveContext: (actor) =>
           im.actors().includes(actor)
             ? {
@@ -118,21 +145,52 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
             : null,
       })
 
-      communicate.registerDestination({
-        id: IM_PLUGIN_ID,
-        // Matches the traffic audit's channel name so `[channel_access.im]`
-        // rules govern IM route sends like any other channel.
-        channel: 'im',
-        priority: 100,
-        matches: (participantId) => imTools.isDestination(participantId),
-        send: (actor, request) =>
-          imTools.send(actor, request.actor_name ?? actor, request, {
-            workspaceRoot:
-              request.workspace_root ||
-              ctx.services.optional(NODE_HOST_ENV_SERVICE)?.workspaceRoot ||
-              process.cwd(),
-          }),
-        listConnections: (actor) => imTools.listConnections(actor),
+      // The IM channel rides the unified registry: descriptor routing
+      // (`peer:`/`room:` prefixes plus its address matcher), `channel_access`
+      // policy, and traffic audit all come from the host.
+      const imAdapter: ChannelAdapter = {
+        async start(context) {
+          runtimeContext.current = context
+        },
+        async stop() {},
+        async send(message) {
+          // The IM runtime authenticates its own actors: `main` and sprites
+          // send as themselves; anything else (system notices, bubbles) goes
+          // out as the main line, matching the old destination-route binding.
+          const rawActor = message.actor ?? 'main'
+          const actor = rawActor === 'main' || /^sprite:[^:]+$/.test(rawActor) ? rawActor : 'main'
+          return await imTools.send(
+            actor,
+            message.actor_name ?? actor,
+            {
+              participant_id: message.participant_id,
+              message: message.content,
+              conversation_id: message.conversation_id ?? null,
+              attachments: message.attachments,
+              extra: message.extra,
+              actor: message.actor,
+              actor_name: message.actor_name,
+              workspace_root: message.workspace_root,
+            },
+            {
+              workspaceRoot:
+                message.workspace_root ||
+                ctx.services.optional(NODE_HOST_ENV_SERVICE)?.workspaceRoot ||
+                process.cwd(),
+            },
+          )
+        },
+        status: () => ({
+          name: imDescriptor.id,
+          running: true,
+          health: 'healthy',
+          details: { node_id: im.publicIdentity.node_id },
+        }),
+        listConnections: (context) => imTools.listConnections(context?.actor ?? 'main'),
+      }
+      await channels.register(imDescriptor, imAdapter, {
+        promptInstructions: () => tr('prompt.channel.im'),
+        promptPriority: 100,
       })
 
       publicHttp.registerRoute({
@@ -183,14 +241,6 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         },
       })
 
-      ctx.extensionPoints.contribute(
-        PROMPT_INSTRUCTIONS_EXTENSION_POINT,
-        {
-          id: IM_PLUGIN_ID,
-          resolve: () => tr('prompt.channel.im'),
-        },
-        { key: IM_PLUGIN_ID, priority: 0 },
-      )
       // Publish the IM node id on /status for every visibility branch.
       ctx.extensionPoints.contribute(
         STATUS_FIELDS_EXTENSION_POINT,

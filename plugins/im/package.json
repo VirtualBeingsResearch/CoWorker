@@ -19,6 +19,7 @@
     }
   },
   "dependencies": {
+    "@coworker/channel-contracts": "workspace:*",
     "@coworker/core": "workspace:*",
     "@coworker/i18n": "workspace:*",
     "@coworker/im-runtime": "workspace:*",

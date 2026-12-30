@@ -19,8 +19,9 @@
     }
   },
   "dependencies": {
-    "@coworker/channels": "workspace:*",
-    "@coworker/core": "workspace:*",
+    "@coworker/channel-contracts": "workspace:*",
+    "@coworker/i18n": "workspace:*",
+    "@coworker/logging": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",
     "@coworker/server-contracts": "workspace:*",
     "grammy": "^1.48.0"

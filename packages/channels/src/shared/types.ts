@@ -1,7 +1,6 @@
 import type { ConnectionSummary } from '@coworker/core'
 import type {
   ChannelCapabilities,
-  InboundChannelMessage,
   InboundHandler,
   OutboundChannelMessage,
 } from '@coworker/channel-contracts'
@@ -33,26 +32,18 @@ export interface ChannelAccessController {
   readonly traffic: ChannelTrafficStore
 }
 
-export interface ProgressTransport {
-  channel: string
-  participant_id: string
-  frame?: Record<string, unknown> | null
-  stream_id?: string | null
-  telegram_chat_id?: number | string | null
-  telegram_message_id?: number | null
-}
-
 export interface ChannelStatusSnapshot {
   name: string
   running: boolean
   details?: Record<string, unknown>
 }
 
-export interface ChannelManagementProvider {
-  managementSnapshot(): unknown
-  executeManagementCommand(command: string, body: Record<string, unknown>): Promise<unknown>
-}
-
+/**
+ * Legacy adapter surface (registry-driven `start(onInbound, signal)`). Only
+ * the interim `stream` fallback adapter still speaks it; channel plugins use
+ * the descriptor-based `ChannelAdapter` from `@coworker/channel-contracts`,
+ * which the registry wraps into this shape internally.
+ */
 export interface ChannelAdapter {
   readonly name: string
   readonly participantPrefix?: string
@@ -73,15 +64,4 @@ export interface ChannelAdapter {
   listConnections?(): ConnectionSummary[]
   knownParticipantIds?(): string[]
   recordReceived?(participantId: string): void
-  openProgress?(event: InboundChannelMessage, text: string): Promise<ProgressTransport | null>
-  overwriteProgress?(
-    transport: ProgressTransport,
-    message: OutboundChannelMessage,
-  ): Promise<{ ok: boolean; result?: string }>
-  closeProgress?(transport: ProgressTransport, text: string): Promise<void>
-  /**
-   * Changes the text of an open placeholder without ending it, for a handoff
-   * that keeps the user waiting ("handed to X; X is thinking").
-   */
-  updateProgress?(transport: ProgressTransport, text: string): Promise<void>
 }

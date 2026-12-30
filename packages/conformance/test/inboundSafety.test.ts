@@ -11,6 +11,7 @@ import {
   type ChannelAdapter,
   type InboundChannelMessage,
   type InboundHandler,
+  createInMemoryChannelContext,
 } from '@coworker/channels'
 import {
   TelegramChannel,
@@ -157,9 +158,11 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
       new ChannelAccessPolicy({ telegram: { inbound_allow: ['tg:default:42'] } }),
       traffic,
     )
+    // The channel shares the registry's own context so the pre-check and the
+    // registry gate evaluate the same policy object.
     const channel = new TelegramChannel({
+      context: registry.createContext('telegram', { dataDir: dir, workspaceRoot: '' }),
       botToken: 'tok',
-      dataDir: dir,
       retrySeconds: 0.02,
       createBot: () => bot,
     })
@@ -229,7 +232,15 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
       new ChannelAccessPolicy({ telegram: { inbound_deny: ['tg:default:77'] } }),
       traffic,
     )
-    registry.register(new TelegramChannel({ botToken: 'tok', dataDir: dir, createBot: () => bot }))
+    registry.register(
+      new TelegramChannel({
+        // Registry-owned context: the pre-check and the registry gate share
+        // one policy object, so the typed denial test flips both together.
+        context: registry.createContext('telegram', { dataDir: dir, workspaceRoot: '' }),
+        botToken: 'tok',
+        createBot: () => bot,
+      }),
+    )
     const received: string[] = []
     await registry.startAll(async (msg) => {
       received.push(msg.content)
@@ -328,8 +339,8 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
     })
     const lines = captureLogs()
     const channel = new TelegramChannel({
+      context: createInMemoryChannelContext({ channelId: 'telegram', dataDir: dir }),
       botToken: 'tok',
-      dataDir: dir,
       retrySeconds: 0.02,
       pollTimeoutSeconds: 45,
       createBot: () => bot,
@@ -404,8 +415,8 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
     })
     const lines = captureLogs()
     const channel = new TelegramChannel({
+      context: createInMemoryChannelContext({ channelId: 'telegram', dataDir: dir }),
       botToken: 'bad',
-      dataDir: dir,
       retrySeconds: 0.02,
       createBot: () => bot,
     })
@@ -465,7 +476,6 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
     const lines = captureLogs('info')
     const sockets = new Map<string, FakeWS>()
     const manager = new WeComChannelManager({
-      dataDir: dir,
       bots: { corp: { enabled: true, bot_id: 'b', secret: 's' } },
       createWebSocket: (_url, instanceId) => {
         const ws = new FakeWS()
@@ -478,7 +488,16 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
       new ChannelAccessPolicy({ wecom: { inbound_allow: ['wecom:corp:single:alice'] } }),
       traffic,
     )
-    registry.register(manager)
+    registry.registerDescriptor(
+      { id: 'wecom', displayName: 'WeCom', prefixes: ['wecom:'], requiresKnownParticipant: true },
+      manager,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    registry.setContextFactory((id) =>
+      registry.createContext(id, { dataDir: dir, workspaceRoot: '' }),
+    )
     const received: string[] = []
     let failOnce = true
     await registry.startAll(async (msg) => {
@@ -618,7 +637,21 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
       new ChannelAccessPolicy({ weixin: { inbound_deny: ['weixin:wx-bot-1'] } }),
       traffic,
     )
-    registry.register(manager)
+    registry.registerDescriptor(
+      {
+        id: 'weixin',
+        displayName: 'Weixin Claw',
+        prefixes: ['weixin:'],
+        requiresKnownParticipant: true,
+      },
+      manager,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    registry.setContextFactory((id) =>
+      registry.createContext(id, { dataDir: dir, workspaceRoot: '' }),
+    )
     const received: string[] = []
     let failOnce = true
     await registry.startAll(async (msg) => {

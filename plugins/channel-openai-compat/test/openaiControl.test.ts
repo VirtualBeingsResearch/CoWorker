@@ -217,7 +217,23 @@ describe('openai:control extra-token actions', () => {
   it('serves control actions through the registry and keeps the primary token out of reach', async () => {
     const store = new InMemoryExtraTokenStore({}, { onChange: () => {} })
     const registry = new ChannelRegistry()
-    registry.register(new OpenAIChannel({ extraTokens: store }))
+    const channel = new OpenAIChannel({ extraTokens: store })
+    registry.registerDescriptor(
+      {
+        id: 'openai',
+        displayName: 'OpenAI-Compatible API',
+        prefixes: ['openai:'],
+        requiresKnownParticipant: true,
+      },
+      channel,
+      { trustTier: 'builtin' },
+    )
+    registry.setContextFactory((id) =>
+      registry.createContext(id, {
+        dataDir: mkdtempSync(path.join(os.tmpdir(), 'coworker-ctx-')),
+        workspaceRoot: '',
+      }),
+    )
     await registry.startAll(() => {})
 
     const result = await registry.dispatch({
@@ -238,7 +254,9 @@ describe('openai:control extra-token actions', () => {
     expect(listed).toContain(
       tr('tool_result.communicate.unsupported_omitted', { fields: 'conversation_id' }),
     )
-    expect(registry.listConnections().map((c) => c.participant_id)).toContain('openai:control')
+    expect((await registry.listConnections()).map((c) => c.participant_id)).toContain(
+      'openai:control',
+    )
 
     // The primary address is a plain waiter target, not the control address.
     await expect(

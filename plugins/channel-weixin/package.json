@@ -19,12 +19,15 @@
     }
   },
   "dependencies": {
-    "@coworker/channels": "workspace:*",
-    "@coworker/core": "workspace:*",
+    "@coworker/channel-contracts": "workspace:*",
+    "@coworker/i18n": "workspace:*",
+    "@coworker/logging": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",
-    "@coworker/server-contracts": "workspace:*"
+    "@coworker/server-contracts": "workspace:*",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
+    "@types/qrcode": "^1.5.6",
     "@coworker/plugin-build": "workspace:*",
     "@coworker/ui": "workspace:*",
     "@coworker/web-contracts": "workspace:*",

@@ -61,9 +61,12 @@ export interface ChannelAttachmentSandbox {
   resolveOutboundPath(rawPath: string): string
   resolveMeta(options: {
     buffer: Buffer
-    preferredFilename?: string
+    preferredFilename?: string | null
+    contentDisposition?: string | null
+    contentType?: string | null
     fallbackBasename: string
-    fallbackMime: string
+    fallbackExt?: string | null
+    fallbackMime?: string | null
   }): { filename: string; mediaType: string }
   safeFilename(value: string, fallback?: string): string
   readonly extToMime: Readonly<Record<string, string>>

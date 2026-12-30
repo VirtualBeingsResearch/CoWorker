@@ -657,8 +657,8 @@ export function createApp(options: ServerAppOptions): Hono {
     let owner: string | null = null
     if (options.channels) {
       try {
-        const { adapter } = options.channels.resolveParticipant(senderId)
-        owner = (adapter ?? options.channels.fallbackChannel)?.name ?? null
+        const { channelId } = options.channels.resolveParticipant(senderId)
+        owner = channelId ?? options.channels.fallbackChannel?.status().name ?? null
       } catch {
         owner = null
       }

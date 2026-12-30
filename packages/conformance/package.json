@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@coworker/channel-contracts": "workspace:*",
     "@coworker/channels": "workspace:*",
     "@coworker/contracts": "workspace:*",
     "@coworker/core": "workspace:*",
@@ -15,6 +16,7 @@
     "@coworker/plugin-channel-telegram": "workspace:*",
     "@coworker/plugin-channel-wecom": "workspace:*",
     "@coworker/plugin-channel-weixin": "workspace:*",
+    "@coworker/plugin-im": "workspace:*",
     "@coworker/plugin-net-relay": "workspace:*"
   }
 }

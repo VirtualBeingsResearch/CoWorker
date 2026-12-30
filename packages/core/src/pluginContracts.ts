@@ -10,7 +10,6 @@ import type { AttentionControl } from './attention/control.js'
 import type { MailboxMessage, MailboxStore } from './attention/mailbox.js'
 import type { AttentionRouter } from './attention/router.js'
 import { coworkerVersion } from './runtime/version.js'
-import type { CommunicateDispatchRequest, ConnectionSummary } from './tools/communicateTools.js'
 import type { ScopedToolFactory, Tool, ToolRegistry, ToolScopeRegistry } from './tools/registry.js'
 
 /**
@@ -37,20 +36,6 @@ export interface ToolService {
   registerScopedFactory?(factory: ScopedToolFactory): Dispose
 }
 
-export interface CommunicateDestinationProvider {
-  readonly id: string
-  readonly priority?: number
-  /** Channel name used for `channel_access` policy checks; defaults to `id`. */
-  readonly channel?: string
-  matches(participantId: string): boolean
-  send(actor: string, request: CommunicateDispatchRequest): Promise<string>
-  listConnections(actor: string): Promise<ConnectionSummary[]> | ConnectionSummary[]
-}
-
-export interface CommunicateService {
-  registerDestination(provider: CommunicateDestinationProvider): Dispose
-}
-
 export interface AttentionService {
   readonly router: AttentionRouter
   readonly mailbox: MailboxStore
@@ -73,17 +58,14 @@ export const PROMPT_INSTRUCTIONS_EXTENSION_POINT =
   defineExtensionPoint<PromptInstructionContribution>('core:prompt.instructions')
 
 export const TOOL_SERVICE = defineServiceToken<ToolService>('core:tools')
-export const COMMUNICATE_SERVICE = defineServiceToken<CommunicateService>('core:communicate')
 export const ATTENTION_SERVICE = defineServiceToken<AttentionService>('core:attention')
 
 export const CORE_TOOLS_SHORTCUT = 'tools' as const
-export const CORE_COMMUNICATE_SHORTCUT = 'communicate' as const
 export const CORE_ATTENTION_SHORTCUT = 'attention' as const
 
 declare module '@coworker/plugin-sdk' {
   interface BusinessContextExtensions {
     readonly tools?: ToolService
-    readonly communicate?: CommunicateService
     readonly attention?: AttentionService
   }
 }
@@ -94,7 +76,6 @@ export interface CoreServicesProviderDeps {
   readonly toolRegistry?: ToolRegistry
   readonly toolScopes?: ToolScopeRegistry
   readonly tools?: ToolService
-  readonly communicate?: CommunicateService
   readonly attention?: AttentionService
 }
 
@@ -129,8 +110,8 @@ function resolveToolService(deps: CoreServicesProviderDeps): ToolService | undef
 /**
  * Registers Core-owned extension points (`core:prompt.instructions` with
  * required stable key) and caller-bound Core services (`core:tools`,
- * `core:communicate`, `core:attention`) so registrations happen inside
- * `callerCtx.effect()` and are automatically revoked with the calling plugin.
+ * `core:attention`) so registrations happen inside `callerCtx.effect()` and
+ * are automatically revoked with the calling plugin.
  */
 export function provideCoreServices(
   ctx: PluginHostContext,
@@ -171,21 +152,6 @@ export function provideCoreServices(
     )
     provided.push(TOOL_SERVICE.id)
   }
-  if (deps.communicate) {
-    const communicate = deps.communicate
-    ctx.services.provideBound(
-      COMMUNICATE_SERVICE,
-      (callerCtx) => ({
-        registerDestination: (provider) =>
-          callerCtx.effect(
-            () => communicate.registerDestination(provider),
-            `communicate:${provider.id}`,
-          ),
-      }),
-      { shortcut: CORE_COMMUNICATE_SHORTCUT },
-    )
-    provided.push(COMMUNICATE_SERVICE.id)
-  }
   if (deps.attention) {
     const attention = deps.attention
     // Caller-bound: a plugin subscribing through `onRead` gets its read-receipt
@@ -214,7 +180,6 @@ export function createCoreProvider(options: CoreProviderOptions = {}): CoworkerP
   if (options.tools || options.toolRegistry || options.toolScopes) {
     providesServices.push(TOOL_SERVICE.id)
   }
-  if (options.communicate) providesServices.push(COMMUNICATE_SERVICE.id)
   if (options.attention) providesServices.push(ATTENTION_SERVICE.id)
 
   return {
@@ -224,7 +189,7 @@ export function createCoreProvider(options: CoreProviderOptions = {}): CoworkerP
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
       displayName: 'CoWorker Core Services',
-      description: 'Provides Core tool, communication destination, attention, and prompt contracts',
+      description: 'Provides Core tool, attention, and prompt contracts',
       providesServices,
       definesExtensionPoints: [PROMPT_INSTRUCTIONS_EXTENSION_POINT.id],
       defaultEnabled: true,
@@ -238,11 +203,4 @@ export function createCoreProvider(options: CoreProviderOptions = {}): CoworkerP
 
 export function registerTools(ctx: PluginHostContext, tools: readonly Tool[]): Dispose {
   return ctx.services.require(TOOL_SERVICE).register(tools)
-}
-
-export function registerCommunicateDestination(
-  ctx: PluginHostContext,
-  provider: CommunicateDestinationProvider,
-): Dispose {
-  return ctx.services.require(COMMUNICATE_SERVICE).registerDestination(provider)
 }

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { ChannelAdapter, ChannelRegistry, OutboundChannelMessage } from '@coworker/channels'
+import type { ChannelRegistry, OutboundChannelMessage } from '@coworker/channels'
 import {
   AgentRuntime,
   Brain,
@@ -150,27 +150,27 @@ describe('Runtime error_state API exposure and outbound error notices', () => {
       })
 
       const sent: OutboundChannelMessage[] = []
-      const fakeChannel: ChannelAdapter = {
-        name: 'telegram',
-        participantPrefix: 'telegram',
-        start: async () => {},
-        stop: async () => {},
-        send: async (msg) => {
-          sent.push(msg)
-          return 'sent'
+      ;(booted.channels as ChannelRegistry).registerDescriptor(
+        // A distinct id: the real telegram plugin (if enabled) owns 'telegram'.
+        { id: 'notice-fake', displayName: 'Notice Fake', prefixes: ['notice:'] },
+        {
+          start: async () => {},
+          stop: async () => {},
+          send: async (msg) => {
+            sent.push(msg)
+            return 'sent'
+          },
+          status: () => ({ name: 'notice-fake', running: true, health: 'healthy' }),
+          capabilitiesFor: () => ({
+            conversation_id: true,
+            attachments: false,
+            extra: false,
+            progress: false,
+          }),
+          knownParticipantIds: () => ['notice:user-1'],
         },
-        status: () => ({ name: 'telegram', running: true, connected: true }),
-        capabilitiesFor: () => ({
-          text: true,
-          conversation_id: true,
-          attachments: false,
-          attachment_types: [],
-          extra: false,
-          progress: false,
-        }),
-        knownParticipantIds: () => ['telegram:user-1'],
-      }
-      ;(booted.channels as ChannelRegistry).register(fakeChannel)
+        { trustTier: 'builtin' },
+      )
 
       booted.runtime.brain.upsertProvider(
         new MockLLMProvider('mock', 'mock-model', () => {
@@ -185,7 +185,7 @@ describe('Runtime error_state API exposure and outbound error notices', () => {
       booted.runtime.brain.switchModel('mock', 'mock-model')
 
       booted.runtime.enqueue({
-        sender_id: 'telegram:user-1',
+        sender_id: 'notice:user-1',
         content: 'hello coworker',
         conversation_id: 'chat-1',
         source: 'telegram',
@@ -194,7 +194,7 @@ describe('Runtime error_state API exposure and outbound error notices', () => {
 
       expect(await waitUntil(() => sent.length > 0)).toBe(true)
       expect(sent[0]).toMatchObject({
-        participant_id: 'telegram:user-1',
+        participant_id: 'notice:user-1',
         conversation_id: 'chat-1',
         content: tr('loop.user_error_quota'),
       })
@@ -251,10 +251,17 @@ describe('Runtime error_state API exposure and outbound error notices', () => {
       // Let the pending-participant notice fan-out settle before inspecting traffic.
       await new Promise((r) => setTimeout(r, 500))
 
-      const misrouted = booted.trafficStore
+      // D2: peer:* addresses ride the unified bus through the IM channel and
+      // only that channel — the stream fallback must never see them. The fake
+      // peer here fails at the IM address grammar, which surfaces as one
+      // failed `im` row (the unified audit), never as a stream row.
+      const peerRows = booted.trafficStore
         .recent(100)
         .filter((entry) => entry.participant_id.startsWith('peer:'))
-      expect(misrouted).toEqual([])
+      for (const row of peerRows) {
+        expect(row.channel).toBe('im')
+      }
+      expect(peerRows.some((entry) => entry.channel === 'stream')).toBe(false)
     } finally {
       if (prevMock === undefined) delete process.env['COWORKER_ENABLE_MOCK_PROVIDER']
       else process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = prevMock

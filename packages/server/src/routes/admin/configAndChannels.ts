@@ -26,40 +26,6 @@ export function registerConfigAndChannelsRoutes(app: Hono, ctx: AdminContext): v
     return c.json({ channels: channels?.listStatus() ?? [] })
   })
 
-  const resolveChannelManagement = (channelName: string) => {
-    // Channel plugins (e.g. builtin:channel-weixin) register their management
-    // providers through the channel registry; disabled plugins are simply absent.
-    return channels?.getManagement(channelName)
-  }
-
-  app.get('/channels/:channel_name/management', (c) => {
-    const channelName = c.req.param('channel_name')
-    const provider = resolveChannelManagement(channelName)
-    if (provider) {
-      return c.json(provider.managementSnapshot())
-    }
-    return c.json({ detail: `Channel management unavailable: ${channelName}` }, 404)
-  })
-
-  app.post('/channels/:channel_name/management/:command', async (c) => {
-    const channelName = c.req.param('channel_name')
-    const command = c.req.param('command')
-    const provider = resolveChannelManagement(channelName)
-    if (provider) {
-      const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
-      try {
-        const result = await provider.executeManagementCommand(command, body ?? {})
-        audit(c, `channel.${channelName}.${command}`, channelName)
-        return c.json(result)
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        audit(c, `channel.${channelName}.${command}`, channelName, 'failed', msg)
-        return c.json({ detail: msg }, 400)
-      }
-    }
-    return c.json({ detail: `Channel management unavailable: ${channelName}` }, 404)
-  })
-
   app.get('/config', (c) => {
     return c.json(
       buildAdminConfigSnapshot(inheritedConfig, runtime, adminToken, {

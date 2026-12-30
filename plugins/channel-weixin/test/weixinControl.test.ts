@@ -74,7 +74,21 @@ function boot(options: { enabled?: boolean } = {}) {
     }) as typeof fetch,
   })
   const registry = new ChannelRegistry()
-  registry.register(manager)
+  registry.registerDescriptor(
+    {
+      id: 'weixin',
+      displayName: 'Weixin Claw',
+      prefixes: ['weixin:'],
+      requiresKnownParticipant: true,
+    },
+    manager,
+    {
+      trustTier: 'builtin',
+    },
+  )
+  registry.setContextFactory((id) =>
+    registry.createContext(id, { dataDir: dir, workspaceRoot: '' }),
+  )
   const control = (extra: Record<string, unknown>) =>
     registry.dispatch({ participant_id: 'weixin:control', message: '', extra })
   const readConnections = () =>
@@ -106,7 +120,9 @@ describe('weixin:control connection actions', () => {
       ['weixin:wx-bot-1', 'weixin:direct'],
     ])
     expect(manager.listConnections()[0]?.display_name).toBe(tr('channel.weixin.control_name'))
-    expect(registry.listConnections().map((c) => c.participant_id)).toContain('weixin:control')
+    expect((await registry.listConnections()).map((c) => c.participant_id)).toContain(
+      'weixin:control',
+    )
     expect(manager.resolveParticipant('wx-bot-1')).toBe('weixin:wx-bot-1')
     expect(manager.resolveParticipant('Main')).toBe('weixin:wx-bot-1')
     expect(manager.resolveParticipant('nobody')).toBeNull()

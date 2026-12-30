@@ -1,13 +1,14 @@
-import { getLogger, tr, type ConnectionSummary } from '@coworker/core'
-import { sendFailedError } from '@coworker/channels'
-import { invokeInboundSafely } from '@coworker/channels'
-import type {
-  ChannelAdapter,
-  ChannelCapabilities,
-  ChannelStatusSnapshot,
-  InboundHandler,
-  OutboundChannelMessage,
-} from '@coworker/channels'
+import { getLogger } from '@coworker/logging'
+import { tr } from '@coworker/i18n'
+import {
+  ChannelDeliveryError,
+  describeSendError,
+  invokeInboundSafely,
+  type ChannelCapabilities,
+  type ConnectionSummary,
+  type InboundHandler,
+  type OutboundChannelMessage,
+} from '@coworker/channel-contracts'
 
 const log = getLogger('channels.wecom')
 
@@ -42,7 +43,7 @@ interface WeComContact {
  * WeCom AI Bot channel adapter aligned with Python's
  * `wecom:{instance}:single|group:{id}` participant ID convention.
  */
-export class WeComChannel implements ChannelAdapter {
+export class WeComChannel {
   readonly name = 'wecom'
   readonly participantPrefix = 'wecom:'
   /** Only a chat this Bot has already heard from may be written to. */
@@ -163,7 +164,10 @@ export class WeComChannel implements ChannelAdapter {
     try {
       await this.client.sendText(target, message.content, message.conversation_id)
     } catch (err) {
-      throw sendFailedError('wecom', err)
+      if (err instanceof ChannelDeliveryError) throw err
+      throw new ChannelDeliveryError(
+        tr('tool_result.communicate.wecom_failed', { error: describeSendError(err) }),
+      )
     }
     const now = new Date().toISOString()
     const existing = this.contacts.get(message.participant_id)
@@ -173,7 +177,7 @@ export class WeComChannel implements ChannelAdapter {
     return tr('tool_result.communicate.wecom_sent', { participant: message.participant_id })
   }
 
-  status(): ChannelStatusSnapshot {
+  status(): { name: string; running: boolean; details?: Record<string, unknown> } {
     return { name: this.name, running: this.running, details: { instance_id: this.instanceId } }
   }
 }

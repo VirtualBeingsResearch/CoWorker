@@ -74,7 +74,7 @@ import { createPersonaTools, type PersonStore } from '../context/persona.js'
 import { createAlarmTools, AlarmStore } from '../tools/alarmTools.js'
 import { createBubbleTools } from '../tools/bubbleTools.js'
 import { createFileTools } from '../tools/builtin.js'
-import type { CompositeCommunicateRouter } from '../tools/communicateTools.js'
+import type { ExternalCommunicateDispatch } from '../sprite/spriteMessaging.js'
 import { createCommunicateTools } from '../tools/communicateTools.js'
 import type { CommunicateDispatchRequest } from '../tools/communicateTools.js'
 import { createMemoryTools } from '../tools/memoryTools.js'
@@ -174,7 +174,7 @@ export interface SpriteManagerOptions {
   messaging?: SpriteMessagingHost | null
   /** Each sprite's own attention controller, resolved when it communicates. */
   getAttentionControl?: () => AttentionControl | null
-  getDestinationRouter?: () => CompositeCommunicateRouter | null
+  getExternalDispatch?: () => ExternalCommunicateDispatch | null
   /** Registers a newly loaded/created sprite runtime with attention delivery. */
   onRuntimeRegistered?: (handle: SpriteHandle) => void
   /** Releases attention delivery when a sprite is archived or the host stops. */
@@ -1391,7 +1391,7 @@ export class SpriteManager {
         workspaceRoot: context.workspaceRoot,
         getManifest: () => this.getManifest(manifest.id),
         getAttentionControl: this.options.getAttentionControl,
-        getDestinationRouter: this.options.getDestinationRouter,
+        getExternalDispatch: this.options.getExternalDispatch,
         // A bubble may open a conversation across runtimes, so a reply reaches
         // it wherever it lives: this sprite's own bubbles get their message
         // pinned as an owner instruction, everyone else's arrive as a peer

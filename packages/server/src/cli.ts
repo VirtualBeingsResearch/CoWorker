@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import {
   ChannelAccessPolicy,
+  ChannelActivityStore,
+  channelActivityPath,
   ChannelProgressCoordinator,
   ChannelRegistry,
   ChannelTrafficStore,
@@ -16,6 +18,7 @@ import {
   type ChannelAccessRule,
   type ClosePlaceholdersReason,
 } from '@coworker/channels'
+import type { CommunicateDispatchRequest } from '@coworker/contracts'
 import {
   AgentRuntime,
   AlarmStore,
@@ -29,7 +32,6 @@ import {
   bubbleParticipantId,
   CodeJobEventHub,
   CommunicationTokenRegistry,
-  CompositeCommunicateRouter,
   createAlarmTools,
   configureLogging,
   flushLogging,
@@ -111,7 +113,7 @@ import {
   createServerProvider,
   resolvePromptInstructions,
 } from './plugins/index.js'
-import { createImPlugin, IM_PLUGIN_ID, type ImTrafficRecorder } from '@coworker/plugin-im'
+import { createImPlugin, IM_PLUGIN_ID } from '@coworker/plugin-im'
 import { NET_RELAY_PLUGIN_ID, createNetRelayPlugin } from '@coworker/plugin-net-relay'
 import { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin } from '@coworker/plugin-net-tunnel'
 import { createNetTailscalePlugin } from '@coworker/plugin-net-tailscale'
@@ -790,7 +792,13 @@ export async function createRuntimeFromConfig(
   const accessPolicy = new ChannelAccessPolicy(
     effChannelAccess as Record<string, ChannelAccessRule>,
   )
-  const channels = new ChannelRegistry(accessPolicy, trafficStore)
+  // One process-wide activity store, file-backed like Python's
+  // `channel_activity.json`; every channel reads and writes through it.
+  const channels = new ChannelRegistry(
+    accessPolicy,
+    trafficStore,
+    new ChannelActivityStore(channelActivityPath(config.dataDir, memoryDbPath)),
+  )
 
   const streamAdapter = new StreamChannelAdapter(streamHub, workspaceRoot)
   channels.register(streamAdapter)
@@ -851,10 +859,9 @@ export async function createRuntimeFromConfig(
     log.child('env').info(`Environment changed since last run: ${envSnapshot.envDiff}`)
   }
   let pluginHostRef: CoworkerPluginHost | null = null
-  const channelInstructions = () => [
-    ...channels.agentInstructions(),
-    ...(pluginHostRef ? resolvePromptInstructions(pluginHostRef) : []),
-  ]
+  // Every channel contributes its [CHANNELS] instructions through the single
+  // `core:prompt.instructions` rail; there is no per-adapter second track.
+  const channelInstructions = () => (pluginHostRef ? resolvePromptInstructions(pluginHostRef) : [])
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
     skills: skillsLoader,
@@ -1085,38 +1092,23 @@ export async function createRuntimeFromConfig(
     })
   }
 
-  const destinationRouter = new CompositeCommunicateRouter()
-  // Destination routes bypass `channels.dispatch`, so the channel access
-  // policy must be re-attached here: same `channel_access` rules keyed by the
-  // route's channel name, and the same denial traffic record on rejection.
-  destinationRouter.setPolicyGate((route, request) => {
-    const participant = request.participant_id.trim()
-    const channel = route.channel ?? route.id
-    if (accessPolicy.allows(channel, 'outbound', participant)) return
-    const actor = typeof request.actor === 'string' ? request.actor.trim() : ''
-    const actorName = typeof request.actor_name === 'string' ? request.actor_name.trim() : ''
-    trafficStore.record({
-      direction: 'outbound',
-      channel,
-      participant_id: participant,
-      status: 'denied',
-      source: 'agent',
-      reason: 'policy',
-      ...(actor ? { actor, ...(actorName ? { actor_name: actorName } : {}) } : {}),
-    })
-    log.info(
-      tr('channel.access.outbound_denied', {
-        channel,
-        participant,
-      }),
-    )
-    throw new Error(
-      tr('tool_result.communicate.channel_access_denied', {
-        channel,
-        participant,
-      }),
-    )
-  })
+  // The unified external dispatch: every external address that is not an
+  // internal sprite/bubble/control address goes through `channels.dispatch`,
+  // which enforces routing, `channel_access`, traffic, and activity itself.
+  const externalDispatch = {
+    send: async (request: CommunicateDispatchRequest) => {
+      const result = await channels.dispatch(request)
+      const { canonical } = channels.resolveParticipant(request.participant_id)
+      runtime.markParticipantReplied(request.participant_id)
+      if (canonical !== request.participant_id) {
+        runtime.markParticipantReplied(canonical)
+      }
+      return result
+    },
+    spriteAuthorizationFor: (participantId: string) =>
+      channels.spriteAuthorizationFor(participantId),
+    listConnections: (actor: string) => channels.listConnections(actor),
+  }
 
   // Folded Desktop prompts and actor snapshots live in the configured registry
   // directory (`AGENT__DESKTOP_REGISTRY_DIR` / `agent.desktop_registry_dir`).
@@ -1212,7 +1204,7 @@ export async function createRuntimeFromConfig(
     // adapter only needs it once a message names a `bubble:<id>` address.
     getBubbles: () => bubbles.store,
     getAttentionControl: () => attentionControl,
-    getDestinationRouter: () => destinationRouter,
+    getExternalDispatch: () => externalDispatch,
     // Routed replies used to leave the pending-reply tracking behind, so any
     // later cycle failure notified a conversation that had already been
     // answered. Clear it here, mirroring the fallback's bookkeeping above.
@@ -1417,7 +1409,7 @@ export async function createRuntimeFromConfig(
     bubbleStore: bubbles.store,
     handoffMatcher,
     getAttentionControl: () => attentionControl,
-    getDestinationRouter: () => destinationRouter,
+    getExternalDispatch: () => externalDispatch,
     onRuntimeRegistered: registerSpriteAttention,
     onRuntimeUnregistered: (spriteId) => {
       attentionRouter.unregisterOwner(spriteParticipantId(spriteId))
@@ -1602,12 +1594,6 @@ export async function createRuntimeFromConfig(
     writeAdminOverrides(config.admin.configFile, { ...overrides, im: nextIm })
   }
 
-  // IM is audited like any other channel: metadata-only rows under channel `im`,
-  // with inbound actor attribution left to the store's resolver.
-  const recordImTraffic: ImTrafficRecorder = (event) => {
-    trafficStore.record({ ...event, channel: 'im', source: 'im' })
-  }
-
   const effPlugins = asRec(effective['plugins'])
   const disabledPlugins = Array.isArray(effPlugins['disabled'])
     ? effPlugins['disabled'].map((item) => String(item).trim()).filter(Boolean)
@@ -1676,6 +1662,8 @@ export async function createRuntimeFromConfig(
       { prefix: '/relay', ownerPluginId: NET_RELAY_PLUGIN_ID },
       { prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID },
       { prefix: '/im', ownerPluginId: IM_PLUGIN_ID },
+      // The Weixin pairing management surface keeps its historic URLs.
+      { prefix: '/channels/weixin', ownerPluginId: WEIXIN_PLUGIN_ID },
     ],
   })
   const pluginHost = new CoworkerPluginHost({
@@ -1709,7 +1697,6 @@ export async function createRuntimeFromConfig(
     createCoreProvider({
       toolRegistry: runtime.tools,
       toolScopes,
-      communicate: destinationRouter,
       attention: {
         router: attentionRouter,
         mailbox,
@@ -1722,7 +1709,17 @@ export async function createRuntimeFromConfig(
       },
     }),
   )
-  pluginHost.register(createChannelProvider({ registry: channels }))
+  pluginHost.register(
+    createChannelProvider({
+      registry: channels,
+      // Storage locations every channel runtime context is built from.
+      storage: { dataDir: config.dataDir, stateDir: memoryDbPath, workspaceRoot },
+      // The interim stream fallback adapter is registered by the assembly, not
+      // by a plugin, so its [CHANNELS] instruction rides the same prompt rail
+      // through the provider.
+      promptInstructions: [{ id: 'channel:stream', resolve: () => tr('prompt.channel.stream') }],
+    }),
+  )
   pluginHost.register(createI18nProvider())
   pluginHost.register(
     createServerProvider({
@@ -1750,25 +1747,12 @@ export async function createRuntimeFromConfig(
   pluginHost.register(
     createImPlugin({
       imDataDir: config.dataDir,
-      traffic: recordImTraffic,
       getImPublicEndpoint,
       setImPublicEndpoint,
     }),
   )
-  pluginHost.register(
-    createTelegramChannelPlugin({
-      dataDir: config.dataDir,
-      stateDir: memoryDbPath,
-      workspaceRoot,
-    }),
-  )
-  pluginHost.register(
-    createWeComChannelPlugin({
-      dataDir: config.dataDir,
-      stateDir: memoryDbPath,
-      workspaceRoot,
-    }),
-  )
+  pluginHost.register(createTelegramChannelPlugin())
+  pluginHost.register(createWeComChannelPlugin())
   pluginHost.register(
     createOpenAiCompatChannelPlugin({
       runtime,

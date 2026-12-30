@@ -7,6 +7,25 @@
 import type { InboundChannelMessage, OutboundChannelMessage } from './adapter.js'
 
 /**
+ * How far a placeholder reply's remaining content got (Python
+ * `ProgressTailDelivery`). The counts cover only what this delivery was asked
+ * to send: the first text chunk already went into the placeholder itself.
+ */
+export interface ProgressTailDelivery {
+  chunksSent: number
+  chunksTotal: number
+  attachmentsSent: number
+  attachmentsTotal: number
+  /** Why delivery stopped; absent when everything was sent. */
+  error?: string
+}
+
+/** Whether a tail delivery finished without an error. */
+export function tailDeliveryComplete(delivery: ProgressTailDelivery): boolean {
+  return delivery.error === undefined
+}
+
+/**
  * Channel-private, opaque placeholder state (e.g. Telegram:
  * `{ chat_id, message_id }`; WeCom: `{ frame, stream_id }`). The base never
  * interprets `state`; it persists and hands it back verbatim.

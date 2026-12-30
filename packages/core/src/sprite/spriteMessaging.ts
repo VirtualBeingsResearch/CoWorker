@@ -10,7 +10,6 @@ import { findSpriteBinding, isValidSpriteId, type SpriteManifest } from './sprit
 import type {
   CommunicateDispatcher,
   CommunicateDispatchRequest,
-  CompositeCommunicateRouter,
   ConnectionSummary,
 } from '../tools/communicateTools.js'
 
@@ -141,7 +140,7 @@ export interface SpriteMessagingRegistry {
 export interface SpriteExternalDispatcher {
   send(request: CommunicateDispatchRequest): Promise<string>
   supportsMessageExtra(participantId: string): boolean
-  listConnections?(): ConnectionSummary[]
+  listConnections?(): ConnectionSummary[] | Promise<ConnectionSummary[]>
 }
 
 export interface SpriteTrafficRecord {
@@ -499,6 +498,22 @@ async function deliverToAttentionControl(
   return await control.handle(ownerId, request)
 }
 
+/**
+ * The unified external channel bus the communicate adapters dispatch to. The
+ * host binds it to the channel registry, which owns routing, access policy,
+ * traffic, and activity; the adapters here only add internal addressing and
+ * (for `host_allowlist` channels) the sprite authorization.
+ */
+export interface ExternalCommunicateDispatch {
+  send(request: CommunicateDispatchRequest): Promise<string>
+  /**
+   * `'channel_managed'` when the participant's channel authenticates its
+   * actors itself (builtin trust only); `null` when no channel matches.
+   */
+  spriteAuthorizationFor(participantId: string): 'channel_managed' | 'host_allowlist' | null
+  listConnections(actor: string): Promise<ConnectionSummary[]>
+}
+
 /** Main-line `communicate` adapter. `sprite:<id>` and `bubble:<id>` addresses
  * are routed inside the process; every other address keeps using the host
  * channel bus. */
@@ -510,7 +525,11 @@ export function createMainCommunicateAdapter(options: {
   getBubbles?: () => BubbleStore | null
   /** The main line's attention controller, resolved per send. */
   getAttentionControl?: () => AttentionControl | null
-  getDestinationRouter?: () => CompositeCommunicateRouter | null
+  /**
+   * The unified external channel bus (the channel registry): every external
+   * address that is not internal goes through exactly this one dispatcher.
+   */
+  getExternalDispatch?: () => ExternalCommunicateDispatch | null
   workspaceRoot?: string
   getMainDisplayName?: () => string
   /** Optional metadata-only traffic recorder for in-process deliveries. */
@@ -572,9 +591,9 @@ export function createMainCommunicateAdapter(options: {
         })
         return reply
       }
-      // Plugin destination routes resolve external addresses only (IM, future
-      // collaboration platform, ...); internal addresses never reach them.
-      const routed = await options.getDestinationRouter?.()?.send(MAIN_PARTICIPANT_ID, {
+      // The unified external bus resolves external addresses only (IM,
+      // telegram, ...); internal addresses never reach it.
+      const routed = await options.getExternalDispatch?.()?.send({
         ...request,
         actor: request.actor ?? MAIN_PARTICIPANT_ID,
         actor_name: request.actor_name ?? (options.getMainDisplayName?.() || MAIN_PARTICIPANT_ID),
@@ -593,14 +612,14 @@ export function createMainCommunicateAdapter(options: {
     },
     async listConnections() {
       const manifests = options.getSpriteManifests?.() ?? options.getRegistry()?.list() ?? []
-      const router = options.getDestinationRouter?.() ?? null
-      const routerConnections = await (router?.listConnections(MAIN_PARTICIPANT_ID) ??
+      const external = options.getExternalDispatch?.() ?? null
+      const externalConnections = await (external?.listConnections(MAIN_PARTICIPANT_ID) ??
         Promise.resolve([]))
       return mergeConnections(
         [
           ...spriteConnectionSummaries(manifests),
           ...bubbleConnectionSummaries(options.getBubbles?.()?.listActive() ?? []),
-          ...routerConnections,
+          ...externalConnections,
         ],
         await options.fallback.listConnections(),
       )
@@ -625,7 +644,7 @@ export function createSpriteCommunicateAdapter(options: {
   getManifest?: () => SpriteManifest | null
   /** This sprite's attention controller, resolved per send. */
   getAttentionControl?: () => AttentionControl | null
-  getDestinationRouter?: () => CompositeCommunicateRouter | null
+  getExternalDispatch?: () => ExternalCommunicateDispatch | null
   workspaceRoot?: string
   /**
    * Resolves a bubble id to a live bubble anywhere in the process. `own` marks
@@ -743,11 +762,22 @@ export function createSpriteCommunicateAdapter(options: {
         })
         return tr('bubble.messaging.delivered_to_bubble', { target })
       }
-      // Plugin destination routes resolve external addresses only (IM, future
-      // collaboration platform, ...); internal and control addresses were all
-      // handled above, so an over-broad plugin matcher cannot hijack them.
+      // The unified external bus resolves external addresses only; internal
+      // and control addresses were all handled above.
+      const external = options.getExternalDispatch?.() ?? null
       const spriteActor = spriteParticipantId(manifest.id)
-      const routed = await options.getDestinationRouter?.()?.send(spriteActor, {
+      // A `channel_managed` channel (e.g. IM) authenticates the sending actor
+      // itself: the host allowlist and signature never apply, and the actor
+      // provenance passes through unchanged.
+      if (external?.spriteAuthorizationFor(participant) === 'channel_managed') {
+        return await external.send({
+          ...request,
+          actor: spriteActor,
+          actor_name: manifest.name,
+          workspace_root: request.workspace_root ?? options.workspaceRoot ?? '',
+        })
+      }
+      const routed = await external?.send({
         ...request,
         actor: spriteActor,
         actor_name: manifest.name,
@@ -787,22 +817,24 @@ export function createSpriteCommunicateAdapter(options: {
           .list()
           .filter((peer) => peer.id !== options.spriteId && peer.status !== 'archived'),
       )
-      const spriteActor = spriteParticipantId(options.spriteId)
-      const router = options.getDestinationRouter?.() ?? null
-      const routerConnections = await (router?.listConnections(spriteActor) ?? Promise.resolve([]))
-      const external = (options.host.external.listConnections?.() ?? []).filter((connection) => {
-        const participant = connection.participant_id.trim()
-        if (
-          !participant ||
-          isHostControlParticipant(participant) ||
-          parseInternalAddress(participant)
-        ) {
-          return false
-        }
-        if (spriteMayMessage(manifest, participant)) return true
-        return options.resolveWebChatReply?.(participant, null)?.allowed === true
-      })
-      return mergeConnections([main, ...peers, ...routerConnections], external)
+      // The host external dispatcher (the channel registry) already includes
+      // every registered channel — IM now among them — so its rows are the
+      // only external source here.
+      const externalRows = ((await options.host.external.listConnections?.()) ?? []).filter(
+        (connection) => {
+          const participant = connection.participant_id.trim()
+          if (
+            !participant ||
+            isHostControlParticipant(participant) ||
+            parseInternalAddress(participant)
+          ) {
+            return false
+          }
+          if (spriteMayMessage(manifest, participant)) return true
+          return options.resolveWebChatReply?.(participant, null)?.allowed === true
+        },
+      )
+      return mergeConnections([main, ...peers], externalRows)
     },
   }
 }

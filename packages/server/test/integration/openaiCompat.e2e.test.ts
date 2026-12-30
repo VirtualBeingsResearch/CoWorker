@@ -45,7 +45,16 @@ async function bootOpenAIE2E(options: { setupMode?: boolean; primaryToken?: stri
   const tools = new ToolRegistry()
   const openaiChannel = new OpenAIChannel({ timeoutMs: 10_000 })
   const channels = new ChannelRegistry()
-  channels.register(openaiChannel)
+  channels.registerDescriptor(
+    {
+      id: 'openai',
+      displayName: 'OpenAI-Compatible API',
+      prefixes: ['openai:'],
+      requiresKnownParticipant: true,
+    },
+    openaiChannel,
+    { trustTier: 'builtin' },
+  )
 
   const runtime = new AgentRuntime({
     brain,

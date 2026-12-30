@@ -3,7 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { configureLogging, resetLogging, tr } from '@coworker/core'
-import type { ChannelDescriptor, ChannelHealthReport } from '@coworker/channel-contracts'
+import type {
+  ChannelAdapter as ContractChannelAdapter,
+  ChannelDescriptor,
+  ChannelHealthReport,
+} from '@coworker/channel-contracts'
 import { PluginHostError } from '@coworker/plugin-sdk'
 import {
   assertChannelRegistration,
@@ -22,7 +26,7 @@ import {
   saveInboundAttachment,
   sniffMediaFromBuffer,
   UploadTracker,
-  type ChannelAdapter,
+  type ChannelAdapter as LegacyChannelAdapter,
   type InboundChannelMessage,
 } from '../src/index.js'
 
@@ -113,7 +117,7 @@ describe('@coworker/channels edge cases', () => {
   })
 
   it('logs a message the access policy refuses at info, and a runtime that fails to start at error', async () => {
-    const probe: ChannelAdapter = {
+    const probe: LegacyChannelAdapter = {
       name: 'probe',
       participantPrefix: 'probe:',
       async start() {},
@@ -147,7 +151,11 @@ describe('@coworker/channels edge cases', () => {
         throw new Error('boot failed')
       },
     })
-    await expect(registry.startAll(async () => {})).rejects.toThrow('boot failed')
+    // One broken runtime no longer aborts the whole startAll: the failure
+    // surfaces as the channel's health and an error log line.
+    await registry.startAll(async () => {})
+    expect(registry.getHealth('probe')?.state).toBe('error')
+    expect(registry.getHealth('probe')?.error).toContain('boot failed')
     expect(lines.at(-1)).toContain(
       '| ERROR    | [channels.registry] Channel runtime exited with error: boot failed',
     )
@@ -155,7 +163,7 @@ describe('@coworker/channels edge cases', () => {
 
   it('drops an inbound message that carries neither text nor an attachment', async () => {
     let deliver: ((msg: InboundChannelMessage) => Promise<void>) | null = null
-    const probe: ChannelAdapter = {
+    const probe: LegacyChannelAdapter = {
       name: 'probe',
       participantPrefix: 'probe:',
       async start(onInbound) {
@@ -262,12 +270,11 @@ describe('@coworker/channels edge cases', () => {
       displayName: 'Probe',
       ...patch,
     })
-    const adapter: ChannelAdapter = {
-      name: 'probe',
+    const adapter: ContractChannelAdapter = {
       async start() {},
       async stop() {},
       async send() {},
-      status: () => ({ name: 'probe', running: false }),
+      status: () => ({ name: 'probe', running: false, health: 'stopped' }),
     }
 
     registry.registerDescriptor(descriptor({ isFallback: true }), adapter, {
@@ -279,23 +286,19 @@ describe('@coworker/channels edge cases', () => {
 
     // A second builtin fallback, and a non-builtin fallback, are both refused.
     expect(() =>
-      registry.registerDescriptor(
-        descriptor({ id: 'stream', isFallback: true }),
-        { ...adapter, name: 'stream' },
-        { trustTier: 'builtin' },
-      ),
+      registry.registerDescriptor(descriptor({ id: 'stream', isFallback: true }), adapter, {
+        trustTier: 'builtin',
+      }),
     ).toThrow(expect.objectContaining({ code: 'forbidden_channel_capability' }))
     expect(() =>
-      registry.registerDescriptor(
-        descriptor({ id: 'local-fb', isFallback: true }),
-        { ...adapter, name: 'local-fb' },
-        { trustTier: 'local' },
-      ),
+      registry.registerDescriptor(descriptor({ id: 'local-fb', isFallback: true }), adapter, {
+        trustTier: 'local',
+      }),
     ).toThrow(expect.objectContaining({ code: 'forbidden_channel_capability' }))
     expect(() =>
       registry.registerDescriptor(
         descriptor({ id: 'local-managed', spriteAuthorization: 'channel_managed' }),
-        { ...adapter, name: 'local-managed' },
+        adapter,
         { trustTier: 'local' },
       ),
     ).toThrow(expect.objectContaining({ code: 'forbidden_channel_capability' }))
@@ -306,7 +309,7 @@ describe('@coworker/channels edge cases', () => {
     ).toThrow(PluginHostError)
 
     // Prefixes collide with both descriptors and legacy adapters.
-    const legacy: ChannelAdapter = {
+    const legacy: LegacyChannelAdapter = {
       name: 'legacy',
       participantPrefix: 'taken:',
       async start() {},
@@ -329,14 +332,12 @@ describe('@coworker/channels edge cases', () => {
 
     // A builtin channel may take over the fallback when none exists yet.
     const fallbackRegistry = new ChannelRegistry()
-    fallbackRegistry.registerDescriptor(
-      descriptor({ id: 'stream', isFallback: true }),
-      { ...adapter, name: 'stream' },
-      { trustTier: 'builtin' },
-    )
+    fallbackRegistry.registerDescriptor(descriptor({ id: 'stream', isFallback: true }), adapter, {
+      trustTier: 'builtin',
+    })
     expect(fallbackRegistry.listChannelDescriptors().map((d) => d.id)).toEqual(['stream'])
     expect(fallbackRegistry.getDescriptorEntry('stream')?.trustTier).toBe('builtin')
-    fallbackRegistry.unregisterDescriptor('stream')
+    fallbackRegistry.unregister('stream')
     expect(fallbackRegistry.getDescriptorEntry('stream')).toBeUndefined()
   })
 
@@ -364,33 +365,46 @@ describe('@coworker/channels edge cases', () => {
   it('closes only the stopped channel placeholders, labeled channel_stopped', async () => {
     const opened: string[] = []
     const closed: Array<[string, string]> = []
-    const makeAdapter = (name: string, prefix: string): ChannelAdapter => ({
-      name,
-      participantPrefix: prefix,
+    const makeAdapter = (name: string): ContractChannelAdapter => ({
       async start() {},
       async stop() {},
       async send() {},
-      status: () => ({ name, running: false }),
+      status: () => ({ name, running: false, health: 'stopped' }),
       capabilitiesFor: () => ({
         conversation_id: false,
         attachments: false,
         extra: false,
         progress: true,
       }),
-      async openProgress(event) {
-        opened.push(`${name}:${event.participant_id}`)
-        return { channel: name, participant_id: event.participant_id, frame: { text: '' } }
-      },
-      async overwriteProgress() {
-        return { ok: true }
-      },
-      async closeProgress(transport, text) {
-        closed.push([transport.channel, text])
+      progress: {
+        async open(event) {
+          opened.push(`${name}:${event.participant_id}`)
+          return {
+            channel: name,
+            participant_id: event.participant_id,
+            state: { text: '' },
+            restorable: false,
+          }
+        },
+        async overwrite() {
+          return { ok: true }
+        },
+        async close(handle, text) {
+          closed.push([handle.channel, text])
+        },
       },
     })
     const registry = new ChannelRegistry(new ChannelAccessPolicy())
-    registry.register(makeAdapter('probe', 'probe:'))
-    registry.register(makeAdapter('other', 'other:'))
+    registry.registerDescriptor(
+      { id: 'probe', displayName: 'probe', prefixes: ['probe:'] },
+      makeAdapter('probe'),
+      { trustTier: 'builtin' },
+    )
+    registry.registerDescriptor(
+      { id: 'other', displayName: 'other', prefixes: ['other:'] },
+      makeAdapter('other'),
+      { trustTier: 'builtin' },
+    )
     const coordinator = new ChannelProgressCoordinator({
       registry,
       config: { enabled: true, replyReminderSeconds: 60, timeoutSeconds: 600 },
@@ -414,13 +428,13 @@ describe('@coworker/channels edge cases', () => {
     await coordinator.closeChannelPlaceholders('probe')
     expect(closed).toEqual([['probe', tr('channel.progress.channel_stopped')]])
     expect(
-      coordinator.livePlaceholders().some((p) => p.participant_id === 'other:bob' && p.transport),
+      coordinator.livePlaceholders().some((p) => p.participant_id === 'other:bob' && p.handle),
     ).toBe(true)
 
     // Stopping a channel through the registry closes its placeholders first.
     await registry.stopOne('other')
     expect(closed).toHaveLength(2)
     expect(closed[1]).toEqual(['other', tr('channel.progress.channel_stopped')])
-    expect(coordinator.livePlaceholders().some((p) => p.transport)).toBe(false)
+    expect(coordinator.livePlaceholders().some((p) => p.handle)).toBe(false)
   })
 })

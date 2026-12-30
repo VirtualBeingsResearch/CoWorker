@@ -1,4 +1,3 @@
-import { foldLegacyWeComConfig } from '@coworker/core'
 import type { WeComBotEntry } from './wecom/wecomManager.js'
 
 export interface WeComPluginRuntimeConfig {
@@ -13,6 +12,34 @@ function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {}
+}
+
+/**
+ * Fold legacy flat WeCom settings (`enabled`, `bot_id`, `secret`, `ws_url`) into
+ * `bots.default` when `bots` is empty (matching Python `WeComConfig._fold_legacy_singleton`).
+ */
+function foldLegacyWeComConfig(wecom: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...wecom }
+  const existingBots =
+    out['bots'] && typeof out['bots'] === 'object' && !Array.isArray(out['bots'])
+      ? ({ ...(out['bots'] as Record<string, unknown>) } as Record<string, unknown>)
+      : {}
+  const enabled = Boolean(out['enabled'])
+  const botId = String(out['bot_id'] ?? '').trim()
+  const secret = String(out['secret'] ?? '').trim()
+  const wsUrl = String(out['ws_url'] ?? '').trim()
+
+  if (Object.keys(existingBots).length === 0 && (enabled || botId || secret || wsUrl)) {
+    existingBots['default'] = {
+      enabled,
+      bot_id: botId,
+      secret,
+      ws_url: wsUrl,
+      upload_timeout_seconds: 60,
+    }
+  }
+  out['bots'] = existingBots
+  return out
 }
 
 /**

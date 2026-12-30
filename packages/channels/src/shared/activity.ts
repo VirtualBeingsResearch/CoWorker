@@ -1,5 +1,6 @@
 import { getLogger } from '@coworker/core'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 
 const log = getLogger('channels.activity')
@@ -130,7 +131,12 @@ export class ChannelActivityStore {
 
   private save(): void {
     if (!this.filePath) return
-    const temporary = path.join(path.dirname(this.filePath), `.${path.basename(this.filePath)}.tmp`)
+    // A random suffix keeps concurrent stores (and a Windows rename racing a
+    // second write) from clobbering each other's temporary file.
+    const temporary = path.join(
+      path.dirname(this.filePath),
+      `.${path.basename(this.filePath)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`,
+    )
     try {
       mkdirSync(path.dirname(this.filePath), { recursive: true })
       // Keep what other stores wrote to the same file.
