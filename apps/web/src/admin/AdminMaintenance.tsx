@@ -3,9 +3,9 @@ import { ConfirmDialog, useConfirm } from '@coworker/ui/patterns'
 import { useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import type { Json } from './settings/types'
-import { t } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 import { useLoad, api, Panel, Empty } from './primitives'
-import { formatDateTime } from '../lib/dateTime'
+import { useDateTime } from '../lib/DateTimeContext'
 
 export function DangerAction({
   title,
@@ -20,6 +20,7 @@ export function DangerAction({
   confirmationName: string
   onConfirm: () => Promise<void>
 }) {
+  const { t } = useAdminI18n()
   const [open, setOpen] = useState(false)
   const [done, setDone] = useState('')
   const [busy, setBusy] = useState(false)
@@ -35,9 +36,9 @@ export function DangerAction({
     try {
       await onConfirm()
       setOpen(false)
-      setDone(t('操作已提交'))
+      setDone(t("runtime.action_submitted"))
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t('请求失败'))
+      setError(caught instanceof Error ? caught.message : t("runtime.request_failed"))
     } finally {
       setBusy(false)
     }
@@ -66,12 +67,12 @@ export function DangerAction({
           description={t(description)}
           tone="danger"
           confirmLabel={t(button)}
-          cancelLabel={t('取消')}
+          cancelLabel={t("common.cancel")}
           busy={busy}
           error={error}
           confirmInput={{
             expected: confirmationName,
-            label: t('输入“{{name}}”以确认', { name: confirmationName }),
+            label: t("runtime.type_name_to_confirm", { name: confirmationName }),
           }}
           onConfirm={() => void submit()}
           onDismiss={close}
@@ -82,13 +83,15 @@ export function DangerAction({
 }
 
 export function Maintenance({ confirmationName }: { confirmationName: string }) {
+  const { formatDateTime } = useDateTime()
+  const { t } = useAdminI18n()
   const backups = useLoad(() => api<Json>('/api/admin/backups'), [])
   const request = useConfirm()
   return (
     <div className="page-stack maintenance-page">
       <Panel
-        title="应急备份"
-        note="摘要恢复会把备份压缩后注入 inbox；完整恢复会替换当前短期上下文。"
+        title="runtime.emergency_backups"
+        note="runtime.summary_restore_injects_a_compressed_backup"
       >
         <div className="record-list">
           {backups.data?.backups?.length ? (
@@ -97,9 +100,9 @@ export function Maintenance({ confirmationName }: { confirmationName: string }) 
                 <div>
                   <b>{backup.filename}</b>
                   <small>
-                    {backup.timestamp ? formatDateTime(backup.timestamp) : t('时间未知')}
+                    {backup.timestamp ? formatDateTime(backup.timestamp) : t("common.unknown_time")}
                     {' · '}
-                    {t('{{count}} 条消息', { count: backup.message_count ?? '—' })}
+                    {t("common.count_messages", { count: backup.message_count ?? '—' })}
                   </small>
                 </div>
                 <div className="row-actions">
@@ -108,11 +111,11 @@ export function Maintenance({ confirmationName }: { confirmationName: string }) 
                     className="ghost"
                     onClick={() => {
                       void request({
-                        title: t('以摘要方式吸收备份 {{filename}}？', {
+                        title: t("runtime.absorb_backup_filename_as_a_summary", {
                           filename: backup.filename,
                         }),
                         tone: 'primary',
-                        confirmLabel: t('摘要恢复'),
+                        confirmLabel: t("runtime.restore_summary"),
                         onConfirm: async () => {
                           await api('/api/admin/backups/restore', {
                             method: 'POST',
@@ -125,7 +128,7 @@ export function Maintenance({ confirmationName }: { confirmationName: string }) 
                       })
                     }}
                   >
-                    {t('摘要恢复')}
+                    {t("runtime.restore_summary")}
                   </Button>
                   <BackupFullRestore
                     filename={backup.filename}
@@ -151,11 +154,11 @@ export function Maintenance({ confirmationName }: { confirmationName: string }) 
               </article>
             ))
           ) : (
-            <Empty text="当前没有应急备份。" />
+            <Empty text="runtime.there_are_no_emergency_backups" />
           )}
         </div>
       </Panel>
-      <Panel title="维护舱" note="重启会改变运行状态，因此需要明确确认。">
+      <Panel title="runtime.maintenance" note="runtime.restarting_changes_runtime_state_so_it_requires">
         <div className="danger-list">
           <DangerAction
             title="安全重启 Coworker"
@@ -182,6 +185,7 @@ function BackupFullRestore({
   filename: string
   confirmationName: string
 }) {
+  const { t } = useAdminI18n()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -200,7 +204,7 @@ function BackupFullRestore({
       })
       setOpen(false)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t('请求失败'))
+      setError(caught instanceof Error ? caught.message : t("runtime.request_failed"))
     } finally {
       setBusy(false)
     }
@@ -208,20 +212,20 @@ function BackupFullRestore({
   return (
     <>
       <Button variant="danger" className="danger-outline" onClick={() => setOpen(true)}>
-        {t('完整恢复')}
+        {t("runtime.full_restore")}
       </Button>
       {open && (
         <ConfirmDialog
-          title={t('完整恢复备份')}
-          description={t('用 {{filename}} 替换当前短期上下文；现有上下文会被覆盖。', { filename })}
+          title={t("runtime.restore_full_backup")}
+          description={t("runtime.replace_current_short_term_context_with", { filename })}
           tone="danger"
-          confirmLabel={t('完整恢复')}
-          cancelLabel={t('取消')}
+          confirmLabel={t("runtime.full_restore")}
+          cancelLabel={t("common.cancel")}
           busy={busy}
           error={error}
           confirmInput={{
             expected: confirmationName,
-            label: t('输入“{{name}}”以确认', { name: confirmationName }),
+            label: t("runtime.type_name_to_confirm", { name: confirmationName }),
           }}
           onConfirm={() => void restore()}
           onDismiss={close}
@@ -240,6 +244,7 @@ function BackupDelete({
   confirmationName: string
   onDeleted: () => void
 }) {
+  const { t } = useAdminI18n()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -259,7 +264,7 @@ function BackupDelete({
       onDeleted()
       setOpen(false)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t('请求失败'))
+      setError(caught instanceof Error ? caught.message : t("runtime.request_failed"))
     } finally {
       setBusy(false)
     }
@@ -267,20 +272,20 @@ function BackupDelete({
   return (
     <>
       <Button variant="danger" className="danger-outline" onClick={() => setOpen(true)}>
-        {t('删除')}
+        {t("common.delete")}
       </Button>
       {open && (
         <ConfirmDialog
-          title={t('删除应急备份')}
-          description={t('永久删除 {{filename}}；删除后无法再从这份备份恢复。', { filename })}
+          title={t("runtime.delete_emergency_backup")}
+          description={t("runtime.permanently_delete_filename_this_backup_cannot", { filename })}
           tone="danger"
-          confirmLabel={t('删除')}
-          cancelLabel={t('取消')}
+          confirmLabel={t("common.delete")}
+          cancelLabel={t("common.cancel")}
           busy={busy}
           error={error}
           confirmInput={{
             expected: confirmationName,
-            label: t('输入“{{name}}”以确认', { name: confirmationName }),
+            label: t("runtime.type_name_to_confirm", { name: confirmationName }),
           }}
           onConfirm={() => void remove()}
           onDismiss={close}

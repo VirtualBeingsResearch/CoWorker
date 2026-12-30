@@ -9,8 +9,8 @@ import {
   Tag,
   type TagTone,
 } from '@coworker/ui/primitives'
-import { formatDateTime } from '../lib/dateTime'
-import { t, useAdminI18n } from '../i18n/admin'
+import { useDateTime } from '../lib/DateTimeContext'
+import { useAdminI18n } from '../i18n/admin'
 import { usePageChrome } from './pageChrome'
 import {
   usePluginRuntime,
@@ -53,11 +53,11 @@ type PluginCategory = 'channels' | 'network' | 'im' | 'tools' | 'other'
 const CATEGORY_ORDER: readonly PluginCategory[] = ['channels', 'network', 'im', 'tools', 'other']
 
 const CATEGORY_LABELS: Record<PluginCategory, string> = {
-  channels: '消息信道',
-  network: '网络接入',
-  im: '消息与协作',
-  tools: '领域工具',
-  other: '其他扩展',
+  channels: "plugins.messaging_channels",
+  network: "plugins.network_access",
+  im: "plugins.messaging_collaboration",
+  tools: "plugins.domain_tools",
+  other: "plugins.other_extensions",
 }
 
 function pluginCategory(
@@ -121,7 +121,8 @@ function matchesQuery(plugin: PluginStatusItem, query: string): boolean {
 }
 
 export function PluginsPage() {
-  const { language } = useAdminI18n()
+  const { formatDateTime } = useDateTime()
+  const { language, t } = useAdminI18n()
   const pluginRuntime = usePluginRuntime()
   const webPluginHost = useWebPluginHost()
   const webHostSnapshot = useWebPluginHostSnapshot()
@@ -162,7 +163,7 @@ export function PluginsPage() {
     () => (
       <>
         <Tag shape="pill" tone={activeCount > 0 ? 'success' : 'neutral'} dot>
-          {t('运行中 {{active}} / {{total}}', { active: activeCount, total: plugins.length })}
+          {t("plugins.active_active_total", { active: activeCount, total: plugins.length })}
         </Tag>
         <Button
           size="sm"
@@ -174,10 +175,10 @@ export function PluginsPage() {
             ])
           }
           disabled={loaded.loading}
-          aria-label={t('刷新')}
+          aria-label={t("common.refresh")}
         >
           <RefreshCw size={14} />
-          {t('刷新')}
+          {t("common.refresh")}
         </Button>
       </>
     ),
@@ -187,7 +188,7 @@ export function PluginsPage() {
 
   usePageChrome(
     {
-      description: t('管理 CoWorker 进程内外围插件的启停、重载与依赖级联状态'),
+      description: t("plugins.manage_coworker_in_process_plugin_enablement"),
       actions,
     },
     [actions, language],
@@ -205,23 +206,23 @@ export function PluginsPage() {
       if (verb === 'disable' && res.cascaded && res.cascaded.length > 0) {
         setNotice({
           kind: 'success',
-          text: t('已停用插件 {{id}}，并级联停用：{{deps}}', {
+          text: t("plugins.disabled_plugin_id_and_cascaded_stop_to_deps", {
             id: plugin.id,
             deps: res.cascaded.join(', '),
           }),
         })
       } else if (verb === 'disable') {
-        setNotice({ kind: 'success', text: t('已停用插件 {{id}}', { id: plugin.id }) })
+        setNotice({ kind: 'success', text: t("plugins.disabled_plugin_id", { id: plugin.id }) })
       } else if (verb === 'enable') {
-        setNotice({ kind: 'success', text: t('已启用插件 {{id}}', { id: plugin.id }) })
+        setNotice({ kind: 'success', text: t("plugins.enabled_plugin_id", { id: plugin.id }) })
       } else {
-        setNotice({ kind: 'success', text: t('已重载插件 {{id}}', { id: plugin.id }) })
+        setNotice({ kind: 'success', text: t("plugins.reloaded_plugin_id", { id: plugin.id }) })
       }
       await Promise.all([loaded.reload(), pluginRuntime.refresh(), webPluginHost?.loader.refresh()])
     } catch (error) {
       setNotice({
         kind: 'error',
-        text: error instanceof Error ? error.message : t('操作失败'),
+        text: error instanceof Error ? error.message : t("common.operation_failed"),
       })
     } finally {
       setBusyId('')
@@ -240,7 +241,7 @@ export function PluginsPage() {
     const isBusy = busyId.startsWith(`${plugin.id}:`)
     const isRejected = plugin.state === 'rejected'
     if (isRejected) {
-      return <Tag tone="danger">{t('不可启用')}</Tag>
+      return <Tag tone="danger">{t("plugins.cannot_enable")}</Tag>
     }
     return (
       <>
@@ -252,11 +253,11 @@ export function PluginsPage() {
             onClick={() => void runAction(plugin, 'reload')}
           >
             <RotateCcw size={14} />
-            {t('重载')}
+            {t("plugins.reload")}
           </Button>
         )}
         {plugin.critical ? (
-          <Tag tone="neutral">{t('核心受保护')}</Tag>
+          <Tag tone="neutral">{t("plugins.protected")}</Tag>
         ) : plugin.enabled ? (
           <Button
             size="sm"
@@ -271,7 +272,7 @@ export function PluginsPage() {
             }}
           >
             <Power size={14} />
-            {t('停用')}
+            {t("plugins.disabled")}
           </Button>
         ) : (
           <Button
@@ -281,7 +282,7 @@ export function PluginsPage() {
             onClick={() => void runAction(plugin, 'enable')}
           >
             <Power size={14} />
-            {t('启用')}
+            {t("plugins.enabled")}
           </Button>
         )}
       </>
@@ -311,21 +312,21 @@ export function PluginsPage() {
       <div className="plugin-card-meta">
         <code className="plugin-meta-id">{plugin.id}</code>
         <span className="plugin-meta-item">v{plugin.version}</span>
-        {hasTier1 && <Tag tone="neutral">{t('Tier 1 声明式')}</Tag>}
+        {hasTier1 && <Tag tone="neutral">{t("plugins.tier_1_declarative")}</Tag>}
         {hasTier2 && runtimeRecord?.phase === 'active' && (
-          <Tag tone="success">{t('Tier 2 运行中')}</Tag>
+          <Tag tone="success">{t("plugins.tier_2_active")}</Tag>
         )}
         {hasTier2 && runtimeRecord?.phase === 'loading' && (
-          <Tag tone="info">{t('Tier 2 加载中')}</Tag>
+          <Tag tone="info">{t("plugins.tier_2_loading")}</Tag>
         )}
         {hasTier2 && runtimeRecord?.phase === 'incompatible' && (
-          <Tag tone="danger">{t('前端版本不兼容')}</Tag>
+          <Tag tone="danger">{t("plugins.incompatible_web_api")}</Tag>
         )}
         {hasTier2 &&
           runtimeRecord?.phase !== 'incompatible' &&
           (runtimeRecord?.phase === 'load_failed' || Boolean(runtimeRecord?.error)) && (
             <>
-              <Tag tone="danger">{t('前端加载失败')}</Tag>
+              <Tag tone="danger">{t("plugins.web_bundle_failed")}</Tag>
               {runtimeRecord?.error && (
                 <span role="alert">
                   <Tag tone="danger">{runtimeRecord.error}</Tag>
@@ -338,11 +339,11 @@ export function PluginsPage() {
                 onClick={() => void webPluginHost?.loader.reloadPlugin(plugin.id)}
               >
                 <RotateCcw size={13} />
-                {t('重试加载')}
+                {t("plugins.retry_load")}
               </Button>
             </>
           )}
-        {hasTier3 && <Tag tone="accent">{t('Tier 3 整页')}</Tag>}
+        {hasTier3 && <Tag tone="accent">{t("plugins.tier_3_standalone")}</Tag>}
         {[...surfaces].map((surface) => (
           <Tag key={surface} tone={surface === 'public' ? 'info' : 'neutral'}>
             {surface}
@@ -350,17 +351,17 @@ export function PluginsPage() {
         ))}
         {plugin.parentId && (
           <span className="plugin-meta-item">
-            {t('隶属 {{parent}}', { parent: plugin.parentId })}
+            {t("plugins.mounted_under_parent", { parent: plugin.parentId })}
           </span>
         )}
         {plugin.activeScopes && plugin.activeScopes.length > 0 && (
           <span className="plugin-meta-item">
-            {t('作用域：{{scopes}}', { scopes: plugin.activeScopes.join(', ') })}
+            {t("plugins.scopes_scopes", { scopes: plugin.activeScopes.join(', ') })}
           </span>
         )}
         {plugin.requires.length > 0 && (
           <span className="plugin-meta-chips">
-            <span className="plugin-meta-label">{t('依赖')}</span>
+            <span className="plugin-meta-label">{t("plugins.requires")}</span>
             {plugin.requires.map((dep) => (
               <code key={dep}>{dep}</code>
             ))}
@@ -368,7 +369,7 @@ export function PluginsPage() {
         )}
         {plugin.providesServices.length > 0 && (
           <span className="plugin-meta-chips">
-            <span className="plugin-meta-label">{t('提供服务')}</span>
+            <span className="plugin-meta-label">{t("plugins.provides")}</span>
             {plugin.providesServices.map((svc) => (
               <code key={svc}>{svc}</code>
             ))}
@@ -376,20 +377,20 @@ export function PluginsPage() {
         )}
         {!plugin.critical && plugin.cascadeDependents.length > 0 && (
           <Tag tone="warning">
-            {t('停用将级联 {{count}} 个插件', { count: plugin.cascadeDependents.length })}
+            {t("plugins.disabling_cascades_to_count_plugin_s", { count: plugin.cascadeDependents.length })}
           </Tag>
         )}
         {plugin.cleanupTimedOut && (
           <Tag tone="warning">
             {residualTasks.length > 0
-              ? t('卸载超时（残留任务：{{tasks}}）', { tasks: residualTasks.join(', ') })
-              : t('卸载超时')}
+              ? t("plugins.cleanup_timed_out_residual_tasks_tasks", { tasks: residualTasks.join(', ') })
+              : t("plugins.cleanup_timed_out")}
           </Tag>
         )}
         {plugin.error && (
           <span role="alert">
             <Tag tone="danger">
-              {t('最近异常（{{time}}）：{{message}}', {
+              {t("plugins.last_error_time_message", {
                 time: formatDateTime(plugin.error.since),
                 message: plugin.error.message,
               })}
@@ -410,9 +411,9 @@ export function PluginsPage() {
               {t(badge.label)}
             </Tag>
             <strong>{plugin.displayName}</strong>
-            {plugin.critical && <Tag tone="info">{t('核心能力')}</Tag>}
+            {plugin.critical && <Tag tone="info">{t("plugins.core")}</Tag>}
             <Tag tone="neutral">
-              {plugin.trustTier === 'builtin' ? t('内置插件') : t('本地扩展')}
+              {plugin.trustTier === 'builtin' ? t("plugins.built_in") : t("plugins.local")}
             </Tag>
           </div>
           <div className="row-actions">{renderActions(plugin)}</div>
@@ -441,42 +442,42 @@ export function PluginsPage() {
       )}
 
       <Panel
-        title="运行时插件列表"
-        note="停用内置或本地插件会立即回收其注册的路由、工具、信道与定时器，并持久化到本地管理员配置。"
+        title="plugins.runtime_plugins"
+        note="plugins.disabling_a_built_in_or_local_plugin"
       >
         {!hostEnabled ? (
-          <EmptyState message={`${t('插件宿主未启用')} — ${t('当前服务实例未挂载插件运行时。')}`} />
+          <EmptyState message={`${t("plugins.plugin_host_is_not_enabled")} — ${t("plugins.no_plugin_runtime_is_attached_to_this_server")}`} />
         ) : businessPlugins.length === 0 ? (
           <EmptyState
-            message={`${t('暂无已注册插件')} — ${t('当前进程中尚未注册任何外围插件。')}`}
+            message={`${t("plugins.no_plugins_registered")} — ${t("plugins.no_outer_plugins_are_registered_in_this_process")}`}
           />
         ) : (
           <>
             <div className="plugin-toolbar">
               <SearchField
                 className="plugin-search"
-                aria-label={t('搜索插件名称、ID 或描述')}
+                aria-label={t("plugins.search_plugins_by_name_id_or_description")}
                 value={query}
                 onChange={setQuery}
-                placeholder={t('搜索插件名称、ID 或描述')}
+                placeholder={t("plugins.search_plugins_by_name_id_or_description")}
                 decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
               />
               <SegmentedControl
                 className="plugin-status-filter"
-                label={t('状态筛选')}
+                label={t("plugins.status_filter")}
                 value={statusFilter}
                 onChange={(next) => setStatusFilter(next as StatusFilter)}
                 options={[
-                  { value: 'all', label: t('全部') },
-                  { value: 'active', label: t('运行中') },
-                  { value: 'inactive', label: t('未启用') },
-                  { value: 'attention', label: t('异常') },
+                  { value: 'all', label: t("common.all") },
+                  { value: 'active', label: t("common.running") },
+                  { value: 'inactive', label: t("common.disabled_2") },
+                  { value: 'attention', label: t("common.failed_2") },
                 ]}
               />
             </div>
             {filteredTotal === 0 ? (
               <EmptyState
-                message={`${t('没有匹配的插件')} — ${t('调整搜索词或状态筛选后重试。')}`}
+                message={`${t("plugins.no_plugins_match")} — ${t("plugins.adjust_the_search_term_or_status_filter_and_try")}`}
               />
             ) : (
               CATEGORY_ORDER.map((category) => {
@@ -499,41 +500,41 @@ export function PluginsPage() {
 
       {hostEnabled && coreProviders.length > 0 && (
         <Panel
-          title="核心能力提供者"
-          note="提供 Core、Channels、I18n 与 Server 等运行时基础服务，随宿主自动装配且不可停用。"
+          title="plugins.core_capability_providers"
+          note="plugins.provides_foundational_core_channels_i18n_and"
         >
           <div className="plugin-group-list">{coreProviders.map(renderPluginCard)}</div>
         </Panel>
       )}
 
       <Panel
-        title="外部本地插件安全边界"
-        note="外部本地插件与 CoWorker 运行在同一 Node.js 进程中，拥有本机进程同等信任级别，默认关闭。"
+        title="plugins.external_local_plugin_security_boundary"
+        note="plugins.external_local_plugins_run_inside_the_same_node"
       >
         <div className="plugin-boundary">
           <div className="plugin-boundary-status">
             <Tag tone={externalAllowed ? 'warning' : 'neutral'}>
               <ShieldAlert size={12} />
-              {t(externalAllowed ? '已允许白名单加载' : '已关闭（仅内置插件）')}
+              {t(externalAllowed ? "plugins.whitelist_enabled" : "plugins.disabled_built_in_only")}
             </Tag>
             <span className="plugin-boundary-summary">
               {externalAllowed
-                ? t('外部白名单已开启，仅加载显式列出的条目。')
-                : t('外部白名单加载未开启。')}
+                ? t("plugins.external_whitelist_is_on_only_explicitly_listed")
+                : t("plugins.external_whitelist_loading_is_off")}
             </span>
           </div>
           {!externalAllowed && (
             <div className="plugin-boundary-enable">
-              <span className="plugin-meta-label">{t('开启方式（需同时满足）')}</span>
+              <span className="plugin-meta-label">{t("plugins.how_to_enable_both_required")}</span>
               <ol className="plugin-boundary-steps">
                 <li>
                   {t(
-                    '设置环境变量 COWORKER_ALLOW_EXTERNAL_PLUGINS=1（或配置 PLUGINS__ALLOW_EXTERNAL=true）。',
+                    "plugins.set_the_environment_variable_coworker_allow",
                   )}
                 </li>
                 <li>
                   {t(
-                    '在 PLUGINS__EXTERNAL 或 admin_config.json 的 plugins.external 中显式列出本地绝对路径或已安装包名（不支持自动扫描目录或通配符）。',
+                    "plugins.list_local_absolute_paths_or_installed_package",
                   )}
                 </li>
               </ol>
@@ -541,7 +542,7 @@ export function PluginsPage() {
           )}
           {localPlugins.length > 0 && (
             <div className="plugin-meta-chips">
-              <span className="plugin-meta-label">{t('已加载的外部插件')}</span>
+              <span className="plugin-meta-label">{t("plugins.loaded_external_plugins")}</span>
               {localPlugins.map((item) => (
                 <code key={item.id}>{item.id}</code>
               ))}
@@ -552,14 +553,14 @@ export function PluginsPage() {
 
       {confirmDisable && (
         <ConfirmDialog
-          title={t('确认停用插件 {{name}}？', { name: confirmDisable.displayName })}
-          confirmLabel={t('确认停用')}
-          cancelLabel={t('取消')}
+          title={t("plugins.disable_plugin_name", { name: confirmDisable.displayName })}
+          confirmLabel={t("plugins.disable_plugin")}
+          cancelLabel={t("common.cancel")}
           busy={busyId === `${confirmDisable.id}:disable`}
           onDismiss={() => setConfirmDisable(null)}
           onConfirm={() => void runAction(confirmDisable, 'disable')}
         >
-          <p>{t('停用 {{id}} 将同时级联停用以下下游或嵌套插件：', { id: confirmDisable.id })}</p>
+          <p>{t("plugins.disabling_id_will_also_cascade_stop_these", { id: confirmDisable.id })}</p>
           <ul>
             {confirmDisable.cascadeDependents.map((depId) => (
               <li key={depId}>

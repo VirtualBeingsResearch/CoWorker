@@ -34,7 +34,7 @@ import {
 } from '@coworker/web-contracts'
 import { useHostSlotEntries, useWebPluginHost } from '../runtime/WebPluginHostContext'
 import { matchPluginRoutePattern, parseAdminPluginPath } from '../shell/pluginPaths'
-import { LanguageSwitch, t, tr } from '../i18n/admin'
+import { LanguageSwitch, useAdminI18n } from '../i18n/admin'
 import { ThemeCycleButton } from '../theme/ThemeSwitch'
 import {
   activeSettingsItem,
@@ -128,6 +128,7 @@ export function AdminShell({
   onLogout,
   children,
 }: AdminShellProps) {
+  const { t, tr } = useAdminI18n()
   const [settingsQuery, setSettingsQuery] = useState('')
   const [paletteOpen, setPaletteOpen] = useState(false)
   const identityGroupRef = useRef<HTMLDetailsElement | null>(null)
@@ -346,12 +347,12 @@ export function AdminShell({
       ? tr('web.hub.idle')
       : t(
           lifeState === 'live'
-            ? '生命信号在线'
+            ? "shell.life_signal_online"
             : lifeState === 'paused'
-              ? '已暂停响应'
+              ? "shell.paused"
               : lifeState === 'degraded'
-                ? '请求异常退避中'
-                : '等待生命信号',
+                ? "shell.backing_off_after_request_error"
+                : "shell.waiting_for_life_signal",
         )
   const crumbs = activePluginPath
     ? [
@@ -574,7 +575,7 @@ export function AdminShell({
               )}
               {matchedFields.length > 0 && (
                 <section className="settings-sidebar-group settings-sidebar-matches">
-                  <h2>{t('匹配的配置项')}</h2>
+                  <h2>{t("shell.matching_settings")}</h2>
                   {matchedFields.map((entry) => {
                     const isPluginField = entry.id.startsWith('plugin-field:')
                     const displayLabel = isPluginField ? entry.label : t(entry.label)
@@ -708,10 +709,10 @@ export function AdminShell({
             <div className="admin-local-preferences">
               <ThemeCycleButton
                 labels={{
-                  appearance: t('界面外观'),
-                  system: t('跟随系统'),
-                  light: t('浅色'),
-                  dark: t('深色'),
+                  appearance: t("common.appearance"),
+                  system: t("shell.system"),
+                  light: t("common.light"),
+                  dark: t("common.dark"),
                 }}
               />
               <LanguageSwitch className="admin-language-toggle" />
@@ -750,7 +751,7 @@ export function AdminShell({
           title={tr('web.hub.commands')}
           searchLabel={tr('web.hub.search_commands')}
           emptyLabel={tr('web.hub.no_matches')}
-          closeLabel={t('关闭')}
+          closeLabel={t("common.off")}
           onDismiss={() => setPaletteOpen(false)}
           commands={paletteCommands}
         />

@@ -35,28 +35,21 @@ import {
 } from '@coworker/ui/primitives'
 import { NoticeBanner, Dialog, useConfirm } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
-import { t, tr, useAdminI18n } from '../i18n/admin'
+import { type TranslateFn, useAdminI18n } from '../i18n/admin'
 import { loadInteractionHistoryPage } from './interactionHistory'
 import { shouldShowInteractionContextAction } from './interactionNavigation'
 import { TriggerPanel } from './TriggerPanel'
 import { useAdminSubject, SubjectPill, SubjectContextBar, withSpriteQuery } from './SubjectBar'
 import { HubTabs, usePageChrome } from './pageChrome'
 import { useUrlTab, useLoad, api, Loading, Panel, Empty, Field } from './primitives'
-import {
-  toAbsoluteIso,
-  toLocalDateTimeInput,
-  formatDateTime,
-  pastedLogTimeToInput,
-  localDateTimeInputToIso,
-  timestampMillis,
-} from '../lib/dateTime'
+import { useDateTime } from '../lib/DateTimeContext'
 import { terminalText } from '../lib/terminalText'
 import { boundedLocationParam, safeLocationParam } from './adminPageParams'
 import { pushAdminHistory, replaceAdminHistory } from './adminHistory'
 
 type RuntimeTab = 'tasks' | 'alarms' | 'logs'
 
-function logTimeFromLocation(key: 'log_start' | 'log_end'): string {
+function logTimeFromLocation(key: 'log_start' | 'log_end', toAbsoluteIso: (v: string) => string): string {
   const value = new URLSearchParams(window.location.search).get(key) || ''
   return toAbsoluteIso(value)
 }
@@ -76,14 +69,14 @@ function editableLogTimeValue(value: string): string {
   return value.replace('T', ' ').replace(/\.000$/, '')
 }
 
-function logTimeInputValue(value: string): string {
+function logTimeInputValue(value: string, toLocalDateTimeInput: (v: string) => string): string {
   return editableLogTimeValue(toLocalDateTimeInput(value))
 }
 
 const TASK_STATUS: Record<string, string> = {
-  pending: '待处理',
-  in_progress: '进行中',
-  completed: '已完成',
+  pending: "common.pending",
+  in_progress: "common.in_progress",
+  completed: "common.completed",
 }
 
 const TASK_STATUS_TONE: Record<string, 'accent' | 'warning' | 'success' | 'neutral'> = {
@@ -92,7 +85,7 @@ const TASK_STATUS_TONE: Record<string, 'accent' | 'warning' | 'success' | 'neutr
   completed: 'success',
 }
 
-const taskStatusOptions = (): SelectOption[] =>
+const taskStatusOptions = (t: TranslateFn): SelectOption[] =>
   Object.entries(TASK_STATUS).map(([value, label]) => ({ value, label: t(label) }))
 
 const HISTORY_LOG_EVENT_TYPES = [
@@ -172,12 +165,12 @@ export function Runtime({ hostName }: { hostName: string }) {
   )
   const reportTasks = useCallback((value: number) => reportCount('tasks', value), [reportCount])
   const reportAlarms = useCallback((value: number) => reportCount('alarms', value), [reportCount])
-  const { language } = useAdminI18n()
+  const { language, t, tr } = useAdminI18n()
   const currentCounts = counts.subject === subject.subjectId ? counts : null
   const tabs = useMemo(
     () => (
       <HubTabs<RuntimeTab>
-        label={t('运行中心视图')}
+        label={t("runtime.runtime_center_views")}
         value={tab}
         onChange={changeTab}
         items={[
@@ -188,7 +181,7 @@ export function Runtime({ hostName }: { hostName: string }) {
           },
           {
             id: 'alarms',
-            label: t('触发器'),
+            label: t("runtime.triggers"),
             count: currentCounts?.alarms === undefined ? undefined : `(${currentCounts.alarms})`,
           },
           { id: 'logs', label: tr('web.hub.life_log') },
@@ -249,7 +242,8 @@ function Tasks({
   onCount?: (count: number) => void
 }) {
   const { guards: guardComposition } = useCompositionGuard()
-  const { language } = useAdminI18n()
+  const { language, t } = useAdminI18n()
+  const { toAbsoluteIso, toLocalDateTimeInput, formatDateTime, pastedLogTimeToInput, localDateTimeInputToIso, timestampMillis } = useDateTime()
   const dateLocale = language === 'zh' ? 'zh-CN' : 'en-US'
   const request = useConfirm()
   const { data, error, loading, reload } = useLoad(
@@ -303,12 +297,12 @@ function Tasks({
   const filters = [
     [
       'active',
-      t('进行中 {{count}}', {
+      t("runtime.active_count", {
         count: Number(counts.pending || 0) + Number(counts.in_progress || 0),
       }),
     ],
-    ['completed', t('已完成 {{count}}', { count: counts.completed || 0 })],
-    ['all', t('全部 {{count}}', { count: data.tasks.length })],
+    ['completed', t("runtime.completed_count", { count: counts.completed || 0 })],
+    ['all', t("runtime.all_count", { count: data.tasks.length })],
   ]
   const note = spriteId
     ? '展示该精灵自己的任务板，与它的 task 工具实时共享。'
@@ -317,13 +311,13 @@ function Tasks({
     <>
       {readOnly && (
         <NoticeBanner tone="info" role="status" className="runtime-notice">
-          <span>{t('该精灵已归档：任务板为只读视图，唤醒后可继续增删改。')}</span>
+          <span>{t("runtime.this_sprite_is_archived_its_task_board_is_read")}</span>
         </NoticeBanner>
       )}
       {!readOnly && (
         <div className="task-compose runtime-compose">
           <Input
-            aria-label={t('任务描述')}
+            aria-label={t("runtime.task_description")}
             value={draft.description}
             onChange={(event) => setDraft({ ...draft, description: event.target.value })}
             onKeyDown={(event) => {
@@ -334,13 +328,13 @@ function Tasks({
               )
                 void create()
             }}
-            placeholder={t('要完成什么？')}
+            placeholder={t("runtime.what_needs_to_be_done")}
           />
           <Textarea
-            aria-label={t('执行细节')}
+            aria-label={t("runtime.execution_details")}
             value={draft.details}
             onChange={(event) => setDraft({ ...draft, details: event.target.value })}
-            placeholder={t('补充执行细节（可选）')}
+            placeholder={t("runtime.add_execution_details_optional")}
           />
           <Button
             variant="primary"
@@ -349,13 +343,13 @@ function Tasks({
             onClick={() => void create()}
           >
             <Plus size={15} />
-            {t('添加任务')}
+            {t("runtime.add_task")}
           </Button>
         </div>
       )}
-      <section className="runtime-card" aria-label={t('任务板')}>
+      <section className="runtime-card" aria-label={t("runtime.task_board")}>
         <header className="runtime-card-head">
-          <div className="runtime-chips" role="group" aria-label={t('任务')}>
+          <div className="runtime-chips" role="group" aria-label={t("runtime.tasks")}>
             {filters.map(([id, label]) => (
               <button
                 key={id}
@@ -374,8 +368,8 @@ function Tasks({
           <div className="runtime-card-tools">
             <SearchField
               className="runtime-search"
-              aria-label={t('搜索')}
-              placeholder={`${t('搜索')}…`}
+              aria-label={t("runtime.search")}
+              placeholder={`${t("runtime.search")}…`}
               value={query}
               onChange={setQuery}
               decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
@@ -384,8 +378,8 @@ function Tasks({
               className="icon-btn"
               type="button"
               onClick={() => void reload()}
-              title={t('刷新任务')}
-              aria-label={t('刷新任务')}
+              title={t("runtime.refresh_tasks")}
+              aria-label={t("runtime.refresh_tasks")}
             >
               <RefreshCw size={15} />
             </button>
@@ -407,7 +401,7 @@ function Tasks({
                     className="runtime-task-meta"
                     title={formatDateTime(task.updated_at, dateLocale)}
                   >
-                    {t('更新于 {{time}}', {
+                    {t("common.updated_time", {
                       time: formatDateTime(task.updated_at, dateLocale, {
                         month: '2-digit',
                         day: '2-digit',
@@ -422,7 +416,7 @@ function Tasks({
                 {!readOnly && (
                   <div className="runtime-task-actions">
                     <Select
-                      aria-label={t('更新任务“{{description}}”的状态', {
+                      aria-label={t("runtime.update_status_for_task_description", {
                         description: task.description,
                       })}
                       value={task.status}
@@ -437,13 +431,13 @@ function Tasks({
                         })
                         await reload()
                       }}
-                      options={taskStatusOptions()}
+                      options={taskStatusOptions(t)}
                     />
                     <button
                       className="icon-btn"
                       type="button"
-                      title={t('编辑任务')}
-                      aria-label={t('编辑任务')}
+                      title={t("runtime.edit_task")}
+                      aria-label={t("runtime.edit_task")}
                       onClick={() => setEditing({ ...task })}
                     >
                       <Pencil size={15} />
@@ -451,15 +445,15 @@ function Tasks({
                     <button
                       className="danger-icon"
                       type="button"
-                      title={t('删除任务')}
-                      aria-label={t('删除任务“{{description}}”', { description: task.description })}
+                      title={t("runtime.delete_task")}
+                      aria-label={t("runtime.delete_task_description", { description: task.description })}
                       onClick={() => {
                         void request({
-                          title: t('删除任务“{{description}}”？', {
+                          title: t("runtime.delete_task_description_2", {
                             description: task.description,
                           }),
                           tone: 'danger',
-                          confirmLabel: t('删除任务'),
+                          confirmLabel: t("runtime.delete_task"),
                           onConfirm: async () => {
                             await api(withSpriteQuery('/api/admin/tasks/' + task.id, spriteId), {
                               method: 'DELETE',
@@ -478,7 +472,7 @@ function Tasks({
           ) : (
             <Empty
               text={
-                data.tasks.length ? '这个分类里没有任务。' : '还没有任务，先写下第一件要推进的事。'
+                data.tasks.length ? "runtime.there_are_no_tasks_in_this_category" : "runtime.there_are_no_tasks_yet_write_down_the_first"
               }
             />
           )}
@@ -487,12 +481,12 @@ function Tasks({
       {editing && (
         <Dialog
           size="md"
-          title={t('编辑任务')}
-          closeLabel={t('关闭')}
+          title={t("runtime.edit_task")}
+          closeLabel={t("common.off")}
           footer={
             <>
               <Button variant="ghost" onClick={() => setEditing(null)}>
-                {t('取消')}
+                {t("common.cancel")}
               </Button>
               <Button
                 variant="primary"
@@ -500,7 +494,7 @@ function Tasks({
                 onClick={() => void saveEdit()}
               >
                 <Check size={15} />
-                {t('保存任务')}
+                {t("runtime.save_task")}
               </Button>
             </>
           }
@@ -520,25 +514,25 @@ function Tasks({
               void saveEdit()
             }}
           >
-            <Field label="任务描述">
+            <Field label="runtime.task_description">
               <Input
                 autoFocus
                 value={editing.description}
                 onChange={(event) => setEditing({ ...editing, description: event.target.value })}
               />
             </Field>
-            <Field label="执行细节">
+            <Field label="runtime.execution_details">
               <Textarea
                 value={editing.details || ''}
                 onChange={(event) => setEditing({ ...editing, details: event.target.value })}
-                placeholder={t('记录计划、进度或下一步')}
+                placeholder={t("runtime.record_the_plan_progress_or_next_step")}
               />
             </Field>
-            <Field label="状态">
+            <Field label="common.status">
               <Select
                 value={editing.status}
                 onChange={(status) => setEditing({ ...editing, status })}
-                options={taskStatusOptions()}
+                options={taskStatusOptions(t)}
               />
             </Field>
             {/* Native submit keeps Enter-to-save working inside the dialog. */}
@@ -551,7 +545,8 @@ function Tasks({
 }
 
 function Logs({ spriteId = '' }: { spriteId?: string }) {
-  const { language } = useAdminI18n()
+  const { language, t, tr } = useAdminI18n()
+  const { toAbsoluteIso, toLocalDateTimeInput, formatDateTime, pastedLogTimeToInput, localDateTimeInputToIso, timestampMillis } = useDateTime()
   const dateLocale = language === 'zh' ? 'zh-CN' : 'en-US'
   const initialQuery = boundedLocationParam('log_q', 500)
   const initialSeqStart = safeLocationParam('log_seq_start', /^\d+$/)
@@ -561,8 +556,8 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
     Boolean(
       initialSeqStart ||
       initialSeqEnd ||
-      logTimeFromLocation('log_start') ||
-      logTimeFromLocation('log_end'),
+      logTimeFromLocation('log_start', toAbsoluteIso) ||
+      logTimeFromLocation('log_end', toAbsoluteIso),
     ),
   )
   const initialCursor = boundedLocationParam('log_cursor', 512) || null
@@ -575,13 +570,13 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
   const [seqEnd, setSeqEnd] = useState(initialSeqEnd)
   const [sequenceError, setSequenceError] = useState('')
   const [timeStartDraft, setTimeStartDraft] = useState(() =>
-    logTimeInputValue(logTimeFromLocation('log_start')),
+    logTimeInputValue(logTimeFromLocation('log_start', toAbsoluteIso), toLocalDateTimeInput),
   )
   const [timeEndDraft, setTimeEndDraft] = useState(() =>
-    logTimeInputValue(logTimeFromLocation('log_end')),
+    logTimeInputValue(logTimeFromLocation('log_end', toAbsoluteIso), toLocalDateTimeInput),
   )
-  const [timeStart, setTimeStart] = useState(() => logTimeFromLocation('log_start'))
-  const [timeEnd, setTimeEnd] = useState(() => logTimeFromLocation('log_end'))
+  const [timeStart, setTimeStart] = useState(() => logTimeFromLocation('log_start', toAbsoluteIso))
+  const [timeEnd, setTimeEnd] = useState(() => logTimeFromLocation('log_end', toAbsoluteIso))
   const [timeError, setTimeError] = useState('')
   const [cursor, setCursor] = useState<string | null>(initialCursor)
   const [newerCursors, setNewerCursors] = useState<Array<string | null>>([])
@@ -639,7 +634,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       })
       .catch((reason) => {
         if (version !== contextVersion.current) return
-        setDetailError(reason instanceof Error ? reason.message : t('日志详情加载失败'))
+        setDetailError(reason instanceof Error ? reason.message : t("runtime.could_not_load_log_details"))
       })
   }, [contextSeq, spriteId])
 
@@ -653,7 +648,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
     const start = normalize(seqStartDraft)
     const end = normalize(seqEndDraft)
     if ((start && !/^\d+$/.test(start)) || (end && !/^\d+$/.test(end))) {
-      setSequenceError(t('序列号必须是非负整数。'))
+      setSequenceError(t("runtime.sequence_numbers_must_be_non_negative_integers"))
       return
     }
     if (
@@ -661,13 +656,13 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       end &&
       (start.length > end.length || (start.length === end.length && start > end))
     ) {
-      setSequenceError(t('序列下限不能大于序列上限。'))
+      setSequenceError(t("runtime.the_minimum_sequence_cannot_exceed_the_maximum"))
       return
     }
     const draftedTimeStart = timeStartDraft.trim()
     const draftedTimeEnd = timeEndDraft.trim()
     if (Boolean(draftedTimeStart) !== Boolean(draftedTimeEnd)) {
-      setTimeError(t('日志起止时间必须同时提供'))
+      setTimeError(t("runtime.both_log_start_and_end_times_are_required"))
       return
     }
     const normalizedTimeStart = draftedTimeStart
@@ -675,7 +670,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       : ''
     const normalizedTimeEnd = draftedTimeEnd ? pastedLogTimeToInput(draftedTimeEnd, 'end') : ''
     if ((draftedTimeStart && !normalizedTimeStart) || (draftedTimeEnd && !normalizedTimeEnd)) {
-      setTimeError(t('无法识别粘贴的日志时间'))
+      setTimeError(t("runtime.the_pasted_log_timestamp_could_not_be_recognized"))
       return
     }
     const selectedTimeStart = normalizedTimeStart
@@ -686,11 +681,11 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       const startTimestamp = timestampMillis(selectedTimeStart)
       const endTimestamp = timestampMillis(selectedTimeEnd)
       if (startTimestamp == null || endTimestamp == null || startTimestamp > endTimestamp) {
-        setTimeError(t('日志起始时间不能晚于结束时间'))
+        setTimeError(t("runtime.the_log_start_time_must_not_be_later_than_the"))
         return
       }
       if (endTimestamp - startTimestamp > 86_400_000) {
-        setTimeError(t('日志时间范围不能超过 24 小时'))
+        setTimeError(t("runtime.the_log_time_range_cannot_exceed_24_hours"))
         return
       }
     }
@@ -699,8 +694,8 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
     setSeqStart(start)
     setSeqEnd(end)
     setSequenceError('')
-    setTimeStartDraft(logTimeInputValue(selectedTimeStart))
-    setTimeEndDraft(logTimeInputValue(selectedTimeEnd))
+    setTimeStartDraft(logTimeInputValue(selectedTimeStart, toLocalDateTimeInput))
+    setTimeEndDraft(logTimeInputValue(selectedTimeEnd, toLocalDateTimeInput))
     setTimeStart(selectedTimeStart)
     setTimeEnd(selectedTimeEnd)
     setTimeError('')
@@ -724,7 +719,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       const value = pastedLogTimeToInput(event.clipboardData.getData('text'), boundary)
       event.preventDefault()
       if (!value) {
-        setTimeError(t('无法识别粘贴的日志时间'))
+        setTimeError(t("runtime.the_pasted_log_timestamp_could_not_be_recognized"))
         return
       }
       if (boundary === 'start') setTimeStartDraft(editableLogTimeValue(value))
@@ -784,7 +779,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       .catch((reason) => {
         if (version !== requestVersion.current) return
         if (reason instanceof DOMException && reason.name === 'AbortError') return
-        setError(reason instanceof Error ? reason.message : t('历史记录加载失败'))
+        setError(reason instanceof Error ? reason.message : t("common.could_not_load_history"))
       })
       .finally(() => {
         if (version === requestVersion.current) setLoading(false)
@@ -859,7 +854,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       if (version !== detailVersion.current) return
       setRowDetailErrors((current) => ({
         ...current,
-        [seq]: reason instanceof Error ? reason.message : t('日志详情加载失败'),
+        [seq]: reason instanceof Error ? reason.message : t("runtime.could_not_load_log_details"),
       }))
     }
   }
@@ -931,19 +926,19 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
   const effectiveCursor = contextSeq == null ? cursor : contextCursor
   const canShowNewer = contextSeq == null ? newerCursors.length > 0 : contextNewerCursors.length > 0
   const loadedLabel = page?.has_more
-    ? t('本页 {{count}} 条，可继续向更早的记录回溯。', { count: events.length })
-    : t('本页 {{count}} 条，已到最早记录。', { count: events.length })
+    ? t("runtime.count_records_on_this_page_earlier_history_is", { count: events.length })
+    : t("runtime.count_records_on_this_page_this_is_the_earliest", { count: events.length })
   const sequenceScope =
     seqStart && seqEnd
-      ? t('序列 {{start}} 至 {{end}}', { start: seqStart, end: seqEnd })
+      ? t("runtime.sequence_start_to_end", { start: seqStart, end: seqEnd })
       : seqStart
-        ? t('序列下限 {{start}}', { start: seqStart })
+        ? t("runtime.minimum_sequence_start", { start: seqStart })
         : seqEnd
-          ? t('序列上限 {{end}}', { end: seqEnd })
+          ? t("runtime.maximum_sequence_end", { end: seqEnd })
           : ''
   const timeScope =
     timeStart && timeEnd
-      ? t('{{start}} 至 {{end}}', {
+      ? t("runtime.start_to_end", {
           start: formatDateTime(timeStart, dateLocale),
           end: formatDateTime(timeEnd, dateLocale),
         })
@@ -959,13 +954,13 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
     sequenceTotal > 0 &&
     Number.isInteger(sequenceFirst) &&
     Number.isInteger(sequenceLatest)
-      ? t('总序列 {{count}} · #{{first}}–#{{latest}}', {
+      ? t("runtime.total_sequences_count_first_latest", {
           count: sequenceTotal.toLocaleString(),
           first: sequenceFirst.toLocaleString(),
           latest: sequenceLatest.toLocaleString(),
         })
       : page
-        ? t('总序列 0')
+        ? t("runtime.total_sequences_0")
         : ''
   const searchContinuation =
     contextSeq == null &&
@@ -994,10 +989,10 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
     cursor,
   )
   const continuationLabel = activeScope
-    ? t('继续查看范围内更早记录')
+    ? t("runtime.view_earlier_records_in_range")
     : searchContinuation
-      ? t('继续搜索更早日志')
-      : t('查看更早记录')
+      ? t("runtime.continue_searching_earlier_logs")
+      : t("runtime.view_earlier_records")
   const emptyHistoryText = searchContinuation
     ? '这个扫描窗口里没有符合条件的记录；继续向更早的日志查找。'
     : filteredResults
@@ -1016,7 +1011,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
           }}
         >
           <Select
-            aria-label={t('筛选事件类型')}
+            aria-label={t("runtime.filter_event_type")}
             value={type}
             onChange={(selectedType) => {
               setType(selectedType)
@@ -1026,7 +1021,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
               replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
             }}
             options={[
-              { value: '', label: t('全部事件') },
+              { value: '', label: t("runtime.all_events") },
               ...HISTORY_LOG_EVENT_TYPES.map((eventType) => ({
                 value: eventType,
                 label: eventType,
@@ -1034,10 +1029,10 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
             ]}
           />
           <input
-            aria-label={t('过滤日志内容')}
+            aria-label={t("runtime.filter_log_content")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={t('过滤内容')}
+            placeholder={t("runtime.filter_content")}
           />
           <Button
             variant="ghost"
@@ -1056,7 +1051,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
               onClick={clearHistorySearch}
             >
               <X size={13} />
-              {t('清除筛选')}
+              {t("runtime.clear_filters")}
             </button>
           )}
           <button
@@ -1069,13 +1064,13 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
             <RefreshCw size={15} />
           </button>
           <div className="history-range-controls" id={rangeId} hidden={!rangeOpen}>
-            <div className="history-time-range" aria-label={t('日志时间范围')}>
+            <div className="history-time-range" aria-label={t("runtime.log_time_range")}>
               <label>
-                <span>{t('开始')}</span>
+                <span>{t("runtime.start")}</span>
                 <div className="history-editable-time">
                   <input
-                    aria-label={t('日志开始时间')}
-                    title={t('可直接粘贴日志时间')}
+                    aria-label={t("runtime.log_start_time")}
+                    title={t("runtime.you_can_paste_a_copied_log_timestamp")}
                     type="text"
                     inputMode="numeric"
                     autoComplete="off"
@@ -1090,7 +1085,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                   <CalendarDays size={13} aria-hidden="true" />
                   <input
                     className="history-native-time-picker"
-                    aria-label={t('选择日志开始时间')}
+                    aria-label={t("runtime.choose_log_start_time")}
                     lang={dateLocale}
                     type="datetime-local"
                     step="any"
@@ -1106,11 +1101,11 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                 –
               </span>
               <label>
-                <span>{t('结束')}</span>
+                <span>{t("runtime.end")}</span>
                 <div className="history-editable-time">
                   <input
-                    aria-label={t('日志结束时间')}
-                    title={t('可直接粘贴日志时间')}
+                    aria-label={t("runtime.log_end_time")}
+                    title={t("runtime.you_can_paste_a_copied_log_timestamp")}
                     type="text"
                     inputMode="numeric"
                     autoComplete="off"
@@ -1125,7 +1120,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                   <CalendarDays size={13} aria-hidden="true" />
                   <input
                     className="history-native-time-picker"
-                    aria-label={t('选择日志结束时间')}
+                    aria-label={t("runtime.choose_log_end_time")}
                     lang={dateLocale}
                     type="datetime-local"
                     step="any"
@@ -1139,11 +1134,11 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                 </div>
               </label>
             </div>
-            <div className="sequence-range" aria-label={t('序列范围')}>
+            <div className="sequence-range" aria-label={t("runtime.sequence_range")}>
               <label>
-                <span>{t('序列下限')}</span>
+                <span>{t("runtime.minimum_sequence")}</span>
                 <input
-                  aria-label={t('序列下限')}
+                  aria-label={t("runtime.minimum_sequence")}
                   type="number"
                   min="0"
                   step="1"
@@ -1160,9 +1155,9 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                 –
               </span>
               <label>
-                <span>{t('序列上限')}</span>
+                <span>{t("runtime.maximum_sequence")}</span>
                 <input
-                  aria-label={t('序列上限')}
+                  aria-label={t("runtime.maximum_sequence")}
                   type="number"
                   min="0"
                   step="1"
@@ -1172,12 +1167,12 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                     setSeqEndDraft(event.target.value)
                     setSequenceError('')
                   }}
-                  placeholder={t('当前')}
+                  placeholder={t("runtime.current")}
                 />
               </label>
             </div>
             <button className="ghost mini sequence-locate" type="submit">
-              {t('应用范围')}
+              {t("runtime.apply_range")}
             </button>
           </div>
         </form>
@@ -1202,18 +1197,18 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
             <b>
               {contextSeq != null
                 ? effectiveCursor
-                  ? t('从日志 #{{seq}} 继续回溯', { seq: contextSeq })
-                  : t('已定位日志 #{{seq}}', { seq: contextSeq })
+                  ? t("runtime.browsing_earlier_from_log_seq", { seq: contextSeq })
+                  : t("runtime.located_log_seq", { seq: contextSeq })
                 : cursor
-                  ? t('正在回溯更早的记录')
+                  ? t("runtime.browsing_earlier_records")
                   : activeScope
-                    ? t('已应用日志范围')
-                    : t('最新记录')}
+                    ? t("runtime.log_range_applied")
+                    : t("runtime.latest_records")}
             </b>
             <div className="history-detail-line">
               <small>
                 {contextSeq != null
-                  ? t('目标日志位于这一页，并按正常生命全史顺序展示上下文。') + ' · ' + loadedLabel
+                  ? t("runtime.the_target_log_is_on_this_page_with_context") + ' · ' + loadedLabel
                   : activeScope
                     ? activeScope + ' · ' + loadedLabel
                     : loadedLabel}
@@ -1228,7 +1223,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
           {contextSeq != null && (
             <Button variant="outline" size="sm" className="ghost mini" onClick={closeContext}>
               <X size={13} />
-              {t('返回筛选结果')}
+              {t("runtime.back_to_filtered_results")}
             </Button>
           )}
           <Button
@@ -1239,7 +1234,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
             onClick={showNewer}
           >
             <ChevronRight size={14} />
-            {t('较新')}
+            {t("runtime.newer")}
           </Button>
           <Button
             variant="outline"
@@ -1249,7 +1244,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
             onClick={showOlder}
           >
             <ChevronLeft size={14} />
-            {contextSeq != null ? t('查看更早记录') : continuationLabel}
+            {contextSeq != null ? t("runtime.view_earlier_records") : continuationLabel}
           </Button>
         </div>
       </div>
@@ -1260,10 +1255,10 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       ) : (
         <div className="log-table lifecycle-log-table">
           <div className="log-head" aria-hidden="true">
-            <b>{t('时间')}</b>
-            <b>{t('事件')}</b>
-            <b>{t('内容')}</b>
-            <b>{t('操作')}</b>
+            <b>{t("common.time")}</b>
+            <b>{t("runtime.event")}</b>
+            <b>{t("runtime.content")}</b>
+            <b>{t("runtime.actions")}</b>
           </div>
           {events.length ? (
             events.map((event: Json) => {
@@ -1300,7 +1295,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                     )}
                   </div>
                   {anchored ? (
-                    <span className="context-anchor-label">{t('当前日志')}</span>
+                    <span className="context-anchor-label">{t("runtime.current_log")}</span>
                   ) : (
                     Number.isInteger(seq) && (
                       <div className="interaction-row-actions">
@@ -1308,14 +1303,14 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                           className="ghost mini interaction-detail-toggle"
                           onClick={() => void toggleDetail(seq)}
                         >
-                          {t(rowOpen ? '收起' : '详情')}
+                          {t(rowOpen ? "common.collapse" : "common.details")}
                         </button>
                         {filteredResults && (
                           <button
                             className="ghost mini interaction-context-toggle"
                             onClick={() => openContext(seq)}
                           >
-                            {t('查看上下文')}
+                            {t("runtime.view_context")}
                           </button>
                         )}
                       </div>
@@ -1331,14 +1326,14 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                         <>
                           <CodeSurface
                             text={JSON.stringify(contextDetail.entry, null, 2) ?? ''}
-                            label={t('当前日志')}
+                            label={t("runtime.current_log")}
                           />
                           {contextDetail.truncated && (
-                            <small>{t('为了保持页面流畅，这条超长记录已在详情中截断。')}</small>
+                            <small>{t("runtime.this_unusually_large_record_is_truncated_in_the")}</small>
                           )}
                         </>
                       ) : (
-                        <div className="bubble-history-loading">{t('正在读取日志详情…')}</div>
+                        <div className="bubble-history-loading">{t("runtime.loading_log_details")}</div>
                       )}
                     </div>
                   )}
@@ -1352,14 +1347,14 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                         <>
                           <CodeSurface
                             text={JSON.stringify(rowDetail.entry, null, 2) ?? ''}
-                            label={t('详情')}
+                            label={t("common.details")}
                           />
                           {rowDetail.truncated && (
-                            <small>{t('为了保持页面流畅，这条超长记录已在详情中截断。')}</small>
+                            <small>{t("runtime.this_unusually_large_record_is_truncated_in_the")}</small>
                           )}
                         </>
                       ) : (
-                        <div className="bubble-history-loading">{t('正在读取日志详情…')}</div>
+                        <div className="bubble-history-loading">{t("runtime.loading_log_details")}</div>
                       )}
                     </div>
                   )}

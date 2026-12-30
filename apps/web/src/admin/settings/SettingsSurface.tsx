@@ -9,7 +9,7 @@ import { RotateCcw } from 'lucide-react'
 import { SectionCard } from '@coworker/ui/patterns'
 import { Chip } from '@coworker/ui/primitives'
 
-import { t } from '../../i18n/admin'
+import { type TranslateFn, useAdminI18n } from '../../i18n/admin'
 
 export function SettingsPage({
   children,
@@ -102,15 +102,16 @@ export function SettingsOverrideStrip({
   onToggle: (path: string) => void
   onToggleAll: () => void
 }) {
+  const { t } = useAdminI18n()
   const allPending = items.length > 0 && items.every((item) => item.pending)
   return (
     <section className="hub-override-strip">
       <header>
         <b>
-          {t('管理端覆盖（{{count}} 项已脱离环境变量继承，可随时恢复）', { count: items.length })}
+          {t("common.admin_overrides_count_fields_no_longer_inherit", { count: items.length })}
         </b>
         <button type="button" className="hub-override-all" onClick={onToggleAll}>
-          {t(allPending ? '撤销全部恢复' : '全部恢复继承')}
+          {t(allPending ? "common.undo_all_restores" : "common.restore_all_to_inherited")}
         </button>
       </header>
       <div className="hub-override-chips">
@@ -119,8 +120,8 @@ export function SettingsOverrideStrip({
             key={item.path}
             onClick={() => onToggle(item.path)}
             className={item.pending ? 'pending' : undefined}
-            aria-label={`${t(item.pending ? '保存后恢复继承' : '恢复继承')}：${item.label}`}
-            title={t(item.pending ? '保存后恢复继承' : '恢复继承')}
+            aria-label={`${t(item.pending ? "common.restore_inherited_on_save" : "common.restore_inherited")}：${item.label}`}
+            title={t(item.pending ? "common.restore_inherited_on_save" : "common.restore_inherited")}
           >
             <span>{item.label}</span>
             <RotateCcw size={12} aria-hidden="true" />
@@ -136,9 +137,10 @@ export function hotReloadBadge(
   paths: string[],
   isHot: (path: string) => boolean,
   group: string,
+  t: TranslateFn,
 ): SettingsBadge {
   const hot = paths.filter((key) => isHot(`${group}.${key}`)).length
-  if (paths.length > 0 && hot === paths.length) return { label: t('热更新生效'), tone: 'success' }
-  if (hot > 0) return { label: t('部分修改立即生效'), tone: 'warning' }
-  return { label: t('修改后需安全重启'), tone: 'neutral' }
+  if (paths.length > 0 && hot === paths.length) return { label: t("common.applies_without_restart"), tone: 'success' }
+  if (hot > 0) return { label: t("common.some_changes_apply_immediately"), tone: 'warning' }
+  return { label: t("common.requires_a_safe_restart"), tone: 'neutral' }
 }

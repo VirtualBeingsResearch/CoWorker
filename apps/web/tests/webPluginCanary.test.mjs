@@ -600,7 +600,7 @@ export default canaryPlugin
 
       // Activate dirty guard and verify it intercepts navigation.
       await adminPage.locator('[data-canary-dirty-btn="true"]').click()
-      await adminPage.locator('a[href="/admin"]').first().click()
+      await adminPage.locator('a[href="/admin/overview"]').first().click()
       await adminPage.getByText('当前页面有未保存修改，确定离开？').waitFor({ timeout: 5000 })
       await adminPage.getByRole('button', { name: '取消' }).click()
       await adminPage.locator('[data-canary-admin-page="true"]').waitFor({ timeout: 5000 })
@@ -637,7 +637,7 @@ export default canaryPlugin
       assert.equal((await fetch(`${baseUrl}${canaryAssetUrl}`)).status, 404)
 
       // Navigating back to Overview must NOT trigger a ghost dirty confirm dialog!
-      await adminPage.locator('a[href="/admin"]').first().click()
+      await adminPage.locator('a[href="/admin/overview"]').first().click()
       assert.equal(await adminPage.getByText('当前页面有未保存修改，确定离开？').count(), 0)
       await adminPage.waitForFunction(
         () => !location.pathname.includes('/admin/p/canary-fullstack'),

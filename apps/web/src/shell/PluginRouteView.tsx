@@ -1,7 +1,7 @@
 import type { PluginContributionEntry } from '@coworker/plugin-sdk'
 import type { AdminRouteContribution, PublicRouteContribution } from '@coworker/web-contracts'
 import { Button } from '@coworker/ui/primitives'
-import { t } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 import { PluginErrorBoundary } from './PluginErrorBoundary'
 import { matchPluginRoutePattern } from './pluginPaths'
 import styles from './PluginRouteView.module.css'
@@ -27,6 +27,7 @@ export function PluginRouteView({
   onOpenPlugins,
   showAdminFallbackActions = false,
 }: PluginRouteViewProps) {
+  const { t } = useAdminI18n()
   for (const entry of entries) {
     const params = matchPluginRoutePattern(entry.contribution.pathPattern, pathname)
     if (!params) continue
@@ -49,12 +50,12 @@ export function PluginRouteView({
 
   return (
     <section className={styles.fallback} role="status" data-cw-plugin-unavailable={slug}>
-      <h2 className={styles.heading}>{t('插件页面暂不可用')}</h2>
-      <p className={styles.body}>{t('插件路由 /p/{{slug}} 当前未启用或未加载。', { slug })}</p>
+      <h2 className={styles.heading}>{t("common.plugin_page_unavailable")}</h2>
+      <p className={styles.body}>{t("common.plugin_route_p_slug_is_currently_disabled_or", { slug })}</p>
       {showAdminFallbackActions && onOpenPlugins && (
         <div className={styles.actions}>
           <Button size="sm" variant="primary" onClick={onOpenPlugins}>
-            {t('前往插件管理')}
+            {t("common.open_plugins")}
           </Button>
         </div>
       )}

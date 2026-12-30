@@ -27,7 +27,7 @@ import type {
   TriggerRecord,
   TriggerStatusFilter,
 } from '../api/types'
-import { t } from '../i18n/admin'
+import { type TranslateFn, useAdminI18n } from '../i18n/admin'
 import { useChannelMetaMap } from '../runtime/channelMeta'
 import { Tag, DisclosureRow, Button, Input, Textarea, Select } from '@coworker/ui/primitives'
 import { NoticeBanner, CopyButton, useConfirm } from '@coworker/ui/patterns'
@@ -104,6 +104,7 @@ const OUTSIDE_POLICY_OPTIONS = (
 
 function phrase(
   parts: readonly TriggerPhrase[],
+  t: TranslateFn,
   resolveChannel?: (id: string) => string | undefined,
 ): string {
   return parts
@@ -126,6 +127,7 @@ export function TriggerPanel({
   archived?: boolean
   onCount?: (count: number) => void
 }) {
+  const { t } = useAdminI18n()
   const channelMetaMap = useChannelMetaMap()
   const resolveChannel = (id: string) => channelMetaMap.get(id)?.label
   const { data, error, loading, reload } = useLoad(
@@ -212,10 +214,10 @@ export function TriggerPanel({
           label: message,
         })
       } else {
-        setFeedback({ kind: 'success', text: t('触发器已创建') })
+        setFeedback({ kind: 'success', text: t("triggers.trigger_created") })
       }
     } catch (caught) {
-      setFormError(caught instanceof Error ? caught.message : t('创建触发器失败'))
+      setFormError(caught instanceof Error ? caught.message : t("triggers.could_not_create_the_trigger"))
     } finally {
       setCreating(false)
     }
@@ -232,13 +234,13 @@ export function TriggerPanel({
       await reload()
       setFeedback({
         kind: 'success',
-        text: status === 'paused' ? t('已暂停触发器') : t('已恢复触发器'),
+        text: status === 'paused' ? t("triggers.trigger_paused") : t("triggers.trigger_resumed"),
       })
     } catch (caught) {
       setFeedback({
         kind: 'error',
-        text: t('操作失败：{{error}}', {
-          error: caught instanceof Error ? caught.message : t('未知错误'),
+        text: t("triggers.operation_failed_error", {
+          error: caught instanceof Error ? caught.message : t("triggers.unknown_error"),
         }),
       })
     } finally {
@@ -252,12 +254,12 @@ export function TriggerPanel({
     try {
       await api(alarmPath(record.id) + '/test', { method: 'POST' })
       await reload()
-      setFeedback({ kind: 'success', text: t('测试触发已投递') })
+      setFeedback({ kind: 'success', text: t("triggers.test_trigger_delivered") })
     } catch (caught) {
       setFeedback({
         kind: 'error',
-        text: t('操作失败：{{error}}', {
-          error: caught instanceof Error ? caught.message : t('未知错误'),
+        text: t("triggers.operation_failed_error", {
+          error: caught instanceof Error ? caught.message : t("triggers.unknown_error"),
         }),
       })
     } finally {
@@ -268,9 +270,9 @@ export function TriggerPanel({
   const deleteTrigger = (record: TriggerRecord) => {
     void (async () => {
       const ok = await request({
-        title: t('删除触发器“{{message}}”？此操作不可撤销。', { message: record.message }),
+        title: t("triggers.delete_trigger_message_this_cannot_be_undone", { message: record.message }),
         tone: 'danger',
-        confirmLabel: t('删除触发器'),
+        confirmLabel: t("triggers.delete_trigger"),
       })
       if (!ok) return
       setBusyId(record.id)
@@ -278,12 +280,12 @@ export function TriggerPanel({
       try {
         await api(alarmPath(record.id), { method: 'DELETE' })
         await reload()
-        setFeedback({ kind: 'success', text: t('已删除触发器') })
+        setFeedback({ kind: 'success', text: t("triggers.trigger_deleted") })
       } catch (caught) {
         setFeedback({
           kind: 'error',
-          text: t('操作失败：{{error}}', {
-            error: caught instanceof Error ? caught.message : t('未知错误'),
+          text: t("triggers.operation_failed_error", {
+            error: caught instanceof Error ? caught.message : t("triggers.unknown_error"),
           }),
         })
       } finally {
@@ -293,22 +295,22 @@ export function TriggerPanel({
   }
 
   const summary = visible.length
-    ? t('正在守候 {{count}} 个触发器', { count: visible.length })
-    : t('当前没有待触发触发器')
+    ? t("triggers.watching_count_triggers", { count: visible.length })
+    : t("triggers.no_triggers_are_waiting_right_now")
 
   return (
     <Panel
       className="runtime-trigger-panel"
-      title="触发器与守候"
+      title="triggers.triggers_and_watch"
       note={
         spriteId
-          ? '条件命中后会唤醒该精灵，并把提醒投递到它的 inbox；时间按本地时区输入。'
-          : '条件命中后提醒会进入 Coworker 的 inbox；时间按本地时区输入。'
+          ? "triggers.a_match_wakes_this_sprite_and_delivers_the"
+          : "triggers.a_match_sends_the_reminder_to_coworkers_inbox"
       }
     >
       {readOnly && (
         <NoticeBanner tone="info" role="status">
-          <span>{t('该精灵已归档：触发器为只读视图，唤醒后可继续创建、暂停或删除。')}</span>
+          <span>{t("triggers.this_sprite_is_archived_triggers_are_read_only")}</span>
         </NoticeBanner>
       )}
 
@@ -322,13 +324,13 @@ export function TriggerPanel({
       )}
 
       {reveal && (
-        <section className="trigger-reveal" role="alert" aria-label={t('Webhook 已创建')}>
+        <section className="trigger-reveal" role="alert" aria-label={t("triggers.webhook_created")}>
           <header>
             <span className="trigger-reveal-mark">
               <ShieldCheck size={17} />
             </span>
             <div>
-              <b>{t('Webhook 已创建')}</b>
+              <b>{t("triggers.webhook_created")}</b>
               <p>{reveal.label}</p>
             </div>
           </header>
@@ -336,32 +338,32 @@ export function TriggerPanel({
             <TriangleAlert size={15} />
             <span>
               {t(
-                '请立即复制并妥善保存以下地址和 Token。关闭后无法再次查看明文 Token，列表只显示前缀。',
+                "triggers.copy_and_store_this_url_and_token_now_the",
               )}
             </span>
           </div>
           <div className="trigger-reveal-value">
-            <span>{t('Webhook 地址')}</span>
+            <span>{t("triggers.webhook_url")}</span>
             <code>{reveal.url}</code>
             <CopyButton
               variant="outline"
               size="sm"
               className="ghost mini"
               value={reveal.url}
-              label={t('复制文本')}
-              copiedLabel={t('已复制')}
+              label={t("triggers.copy")}
+              copiedLabel={t("common.copied")}
             />
           </div>
           <div className="trigger-reveal-value">
-            <span>{t('Webhook Token')}</span>
+            <span>{t("triggers.webhook_token")}</span>
             <code>{reveal.token}</code>
             <CopyButton
               variant="outline"
               size="sm"
               className="ghost mini"
               value={reveal.token}
-              label={t('复制文本')}
-              copiedLabel={t('已复制')}
+              label={t("triggers.copy")}
+              copiedLabel={t("common.copied")}
             />
           </div>
           <footer>
@@ -371,7 +373,7 @@ export function TriggerPanel({
               className="primary"
               onClick={() => setReveal(null)}
             >
-              {t('我已保存，关闭')}
+              {t("triggers.i_have_saved_it_close")}
             </Button>
           </footer>
         </section>
@@ -379,7 +381,7 @@ export function TriggerPanel({
 
       <div className="trigger-toolbar">
         <div className="trigger-filters">
-          <Field label="触发器状态">
+          <Field label="triggers.trigger_status">
             <Select
               value={statusFilter}
               onChange={(next) => setStatusFilter(next as TriggerStatusFilter)}
@@ -389,7 +391,7 @@ export function TriggerPanel({
               }))}
             />
           </Field>
-          <Field label="触发器类型">
+          <Field label="triggers.trigger_kind">
             <Select
               value={kindFilter}
               onChange={(next) => setKindFilter(next as TriggerKind | 'all')}
@@ -406,11 +408,11 @@ export function TriggerPanel({
             type="button"
             className="ghost"
             onClick={() => void reload()}
-            title={t('刷新触发器')}
-            aria-label={t('刷新触发器')}
+            title={t("triggers.refresh_triggers")}
+            aria-label={t("triggers.refresh_triggers")}
           >
             <RefreshCw size={14} />
-            {t('刷新')}
+            {t("common.refresh")}
           </Button>
           {!readOnly && (
             <Button
@@ -421,7 +423,7 @@ export function TriggerPanel({
               onClick={toggleCreate}
             >
               {createOpen ? <X size={15} /> : <Plus size={15} />}
-              {createOpen ? t('收起') : t('新建触发器')}
+              {createOpen ? t("common.collapse") : t("triggers.new_trigger")}
             </Button>
           )}
         </div>
@@ -431,21 +433,21 @@ export function TriggerPanel({
         <form className="trigger-create" onSubmit={(event) => void submit(event)}>
           <header>
             <div>
-              <h3>{t('新建触发器')}</h3>
-              <p>{t('选择触发来源，填写条件与可选策略。')}</p>
+              <h3>{t("triggers.new_trigger")}</h3>
+              <p>{t("triggers.choose_a_source_then_fill_in_the_condition_and")}</p>
             </div>
             <button
               type="button"
               className="icon-btn"
               onClick={closeCreate}
-              aria-label={t('关闭创建表单')}
+              aria-label={t("triggers.close_the_creation_form")}
             >
               <X size={15} />
             </button>
           </header>
 
           <div className="trigger-form-grid">
-            <Field label="触发器类型">
+            <Field label="triggers.trigger_kind">
               <Select
                 value={draft.kind}
                 onChange={(next) =>
@@ -457,7 +459,7 @@ export function TriggerPanel({
                 }))}
               />
             </Field>
-            <Field label="标签（逗号分隔）" hint="可选；用于在列表中归类同一组触发器。">
+            <Field label="triggers.tags_comma_separated" hint="triggers.optional_groups_related_triggers_in_the_list">
               <Input
                 value={draft.tags}
                 onChange={(event) => updateDraft({ tags: event.target.value })}
@@ -466,23 +468,23 @@ export function TriggerPanel({
             </Field>
           </div>
 
-          <Field label="触发器消息" hint="条件命中时，这句话会进入唤醒消息。">
+          <Field label="triggers.trigger_message" hint="triggers.this_sentence_becomes_part_of_the_wake_up">
             <Input
               value={draft.message}
               onChange={(event) => updateDraft({ message: event.target.value })}
-              placeholder={t('到点或条件命中时要提醒什么？')}
+              placeholder={t("triggers.what_should_be_remembered_when_this_fires")}
             />
           </Field>
 
-          <div className="trigger-kind-fields">{renderKindFields(draft, updateDraft)}</div>
+          <div className="trigger-kind-fields">{renderKindFields(draft, updateDraft, t)}</div>
 
           <DisclosureRow
             className="trigger-policy"
             summary={
               <>
                 <SlidersHorizontal size={14} />
-                <span>{t('策略')}</span>
-                <small>{t('可选：最大触发次数、过期、冷却、防抖与生效时段。')}</small>
+                <span>{t("triggers.policy")}</span>
+                <small>{t("triggers.optional_fire_limit_expiry_cooldown_debounce")}</small>
                 <ChevronDown size={14} />
               </>
             }
@@ -494,38 +496,38 @@ export function TriggerPanel({
                 onChange={(event) => updateDraft({ policy_enabled: event.target.checked })}
               />
               <i />
-              <span>{t('启用策略覆盖')}</span>
+              <span>{t("triggers.override_the_default_policy")}</span>
             </label>
             {draft.policy_enabled && (
               <div className="trigger-policy-grid">
-                <Field label="最大触发次数" hint="留空按来源默认；输入 unlimited 表示不限制。">
+                <Field label="triggers.maximum_fires" hint="triggers.leave_empty_for_the_source_default_enter">
                   <Input
                     inputMode="numeric"
                     value={draft.max_fires}
                     onChange={(event) => updateDraft({ max_fires: event.target.value })}
-                    placeholder={t('例如 1 或 unlimited')}
+                    placeholder={t("triggers.for_example_1_or_unlimited")}
                   />
                 </Field>
-                <Field label="过期时间（可选）">
+                <Field label="triggers.expiry_time_optional">
                   <input
                     type="datetime-local"
                     value={draft.expires_at}
                     onChange={(event) => updateDraft({ expires_at: event.target.value })}
                   />
                 </Field>
-                <Field label="过期行为">
+                <Field label="triggers.on_expiry">
                   <Select
                     value={draft.on_expire}
                     onChange={(next) =>
                       updateDraft({ on_expire: next as TriggerDraft['on_expire'] })
                     }
                     options={[
-                      { value: 'silent', label: t('静默失效') },
-                      { value: 'fire', label: t('过期时触发一次') },
+                      { value: 'silent', label: t("triggers.expire_silently") },
+                      { value: 'fire', label: t("triggers.fire_once_on_expiry") },
                     ]}
                   />
                 </Field>
-                <Field label="冷却秒数（可选）">
+                <Field label="triggers.cooldown_seconds_optional">
                   <Input
                     inputMode="numeric"
                     value={draft.cooldown_seconds}
@@ -533,7 +535,7 @@ export function TriggerPanel({
                     placeholder="0"
                   />
                 </Field>
-                <Field label="防抖毫秒（可选）">
+                <Field label="triggers.debounce_milliseconds_optional">
                   <Input
                     inputMode="numeric"
                     value={draft.debounce_ms}
@@ -549,33 +551,33 @@ export function TriggerPanel({
                       onChange={(event) => updateDraft({ window_enabled: event.target.checked })}
                     />
                     <i />
-                    <span>{t('限制生效时段')}</span>
+                    <span>{t("triggers.limit_to_an_active_window")}</span>
                   </label>
                 </div>
                 {draft.window_enabled && (
                   <>
-                    <Field label="开始时间">
+                    <Field label="triggers.start_time">
                       <input
                         type="time"
                         value={draft.window_start}
                         onChange={(event) => updateDraft({ window_start: event.target.value })}
                       />
                     </Field>
-                    <Field label="结束时间">
+                    <Field label="triggers.end_time">
                       <input
                         type="time"
                         value={draft.window_end}
                         onChange={(event) => updateDraft({ window_end: event.target.value })}
                       />
                     </Field>
-                    <Field label="时段时区（可选）" hint="留空使用宿主时区。">
+                    <Field label="triggers.window_timezone_optional" hint="triggers.leave_empty_to_use_the_host_timezone">
                       <Input
                         value={draft.window_timezone}
                         onChange={(event) => updateDraft({ window_timezone: event.target.value })}
                         placeholder="Asia/Shanghai"
                       />
                     </Field>
-                    <Field label="窗口外策略">
+                    <Field label="triggers.outside_the_window">
                       <Select
                         value={draft.window_outside_policy}
                         onChange={(next) =>
@@ -590,7 +592,7 @@ export function TriggerPanel({
                       />
                     </Field>
                     <div className="trigger-form-wide">
-                      <span className="trigger-check-label">{t('生效星期')}</span>
+                      <span className="trigger-check-label">{t("triggers.active_weekdays")}</span>
                       <div className="trigger-check-row">
                         {TRIGGER_WEEKDAY_LABEL.map((label, day) => (
                           <label key={label}>
@@ -611,7 +613,7 @@ export function TriggerPanel({
                           </label>
                         ))}
                       </div>
-                      <small className="trigger-field-hint">{t('不勾选表示每天。')}</small>
+                      <small className="trigger-field-hint">{t("triggers.leave_all_unchecked_for_every_day")}</small>
                     </div>
                   </>
                 )}
@@ -627,11 +629,11 @@ export function TriggerPanel({
 
           <footer>
             <Button variant="outline" type="button" className="ghost" onClick={closeCreate}>
-              {t('取消')}
+              {t("common.cancel")}
             </Button>
             <Button variant="primary" type="submit" className="primary" disabled={creating}>
               <AlarmClock size={15} />
-              {creating ? t('创建中…') : t('创建触发器')}
+              {creating ? t("common.creating") : t("triggers.create_trigger")}
             </Button>
           </footer>
         </form>
@@ -644,8 +646,8 @@ export function TriggerPanel({
           type="button"
           className="icon-btn"
           onClick={() => void reload()}
-          title={t('刷新触发器')}
-          aria-label={t('刷新触发器')}
+          title={t("triggers.refresh_triggers")}
+          aria-label={t("triggers.refresh_triggers")}
         >
           <RefreshCw size={14} />
         </button>
@@ -695,7 +697,7 @@ export function TriggerPanel({
                     <b className="trigger-title">{record.message}</b>
                   </div>
                   <p className="trigger-condition">
-                    {phrase(triggerConditionParts(record), resolveChannel)}
+                    {phrase(triggerConditionParts(record), t, resolveChannel)}
                   </p>
                   <div className="trigger-facts">
                     {triggerRuntimeParts(record).map((part) => (
@@ -707,7 +709,7 @@ export function TriggerPanel({
                   {policyParts.length > 0 && (
                     <div className="trigger-policy-line">
                       <ShieldCheck size={12} />
-                      <span>{phrase(policyParts)}</span>
+                      <span>{phrase(policyParts, t)}</span>
                     </div>
                   )}
                   {facts.lastError && (
@@ -716,9 +718,9 @@ export function TriggerPanel({
                       role={facts.failing ? 'alert' : undefined}
                     >
                       <TriangleAlert size={13} />
-                      <span>{t('最近错误：{{error}}', { error: facts.lastError })}</span>
+                      <span>{t("triggers.last_error_error", { error: facts.lastError })}</span>
                       {facts.consecutiveErrors > 0 && (
-                        <em>{t('连续 {{count}} 次', { count: facts.consecutiveErrors })}</em>
+                        <em>{t("common.count_in_a_row", { count: facts.consecutiveErrors })}</em>
                       )}
                     </div>
                   )}
@@ -732,11 +734,11 @@ export function TriggerPanel({
                       type="button"
                       className="ghost mini"
                       disabled={actions.disabled || busy}
-                      title={t('暂停触发器“{{message}}”', { message: record.message })}
+                      title={t("triggers.pause_trigger_message", { message: record.message })}
                       onClick={() => void patchStatus(record, 'paused')}
                     >
                       <Pause size={13} />
-                      {t('暂停')}
+                      {t("common.pause")}
                     </Button>
                   )}
                   {actions.resume && (
@@ -746,11 +748,11 @@ export function TriggerPanel({
                       type="button"
                       className="ghost mini"
                       disabled={actions.disabled || busy}
-                      title={t('恢复触发器“{{message}}”', { message: record.message })}
+                      title={t("triggers.resume_trigger_message", { message: record.message })}
                       onClick={() => void patchStatus(record, 'active')}
                     >
                       <Play size={13} />
-                      {t('恢复')}
+                      {t("triggers.resume")}
                     </Button>
                   )}
                   {actions.test && (
@@ -760,11 +762,11 @@ export function TriggerPanel({
                       type="button"
                       className="ghost mini"
                       disabled={actions.disabled || busy}
-                      title={t('测试触发器“{{message}}”', { message: record.message })}
+                      title={t("triggers.test_trigger_message", { message: record.message })}
                       onClick={() => void testTrigger(record)}
                     >
                       <FlaskConical size={13} />
-                      {t('测试')}
+                      {t("triggers.test")}
                     </Button>
                   )}
                   {actions.delete && (
@@ -772,8 +774,8 @@ export function TriggerPanel({
                       type="button"
                       className="danger-icon"
                       disabled={actions.disabled || busy}
-                      title={t('删除触发器“{{message}}”', { message: record.message })}
-                      aria-label={t('删除触发器“{{message}}”', { message: record.message })}
+                      title={t("triggers.delete_trigger_message", { message: record.message })}
+                      aria-label={t("triggers.delete_trigger_message", { message: record.message })}
                       onClick={() => void deleteTrigger(record)}
                     >
                       <Trash2 size={15} />
@@ -787,8 +789,8 @@ export function TriggerPanel({
           <Empty
             text={
               records.length
-                ? '当前筛选条件下没有触发器。'
-                : '尚未创建触发器。设定一个按时提醒，或监听消息、文件、Webhook 与条件探针。'
+                ? "triggers.no_triggers_match_the_current_filters"
+                : "triggers.no_triggers_yet_set_a_timed_reminder_or_watch"
             }
           />
         )}
@@ -800,12 +802,13 @@ export function TriggerPanel({
 function renderKindFields(
   draft: TriggerDraft,
   updateDraft: (patch: Partial<TriggerDraft>) => void,
+  t: TranslateFn,
 ) {
   switch (draft.kind) {
     case 'time':
       return (
         <>
-          <Field label="触发时间">
+          <Field label="triggers.trigger_time">
             <input
               type="datetime-local"
               value={draft.at}
@@ -813,7 +816,7 @@ function renderKindFields(
               onChange={(event) => updateDraft({ at: event.target.value })}
             />
           </Field>
-          <Field label="重复间隔（秒，可选）" hint="留空表示只触发一次；例如 86400 表示每天。">
+          <Field label="triggers.repeat_interval_in_seconds_optional" hint="triggers.leave_empty_to_fire_once_86400_repeats_daily">
             <Input
               inputMode="numeric"
               value={draft.repeat_seconds}
@@ -826,14 +829,14 @@ function renderKindFields(
     case 'cron':
       return (
         <>
-          <Field label="Cron 表达式" hint="标准 5 段表达式，例如 0 9 * * 1-5。">
+          <Field label="triggers.cron_expression" hint="triggers.a_standard_five_field_expression_for_example_0">
             <Input
               value={draft.cron_expression}
               onChange={(event) => updateDraft({ cron_expression: event.target.value })}
               placeholder="0 9 * * *"
             />
           </Field>
-          <Field label="IANA 时区（可选）" hint="留空使用宿主时区，例如 Asia/Shanghai。">
+          <Field label="triggers.iana_timezone_optional" hint="triggers.leave_empty_for_the_host_timezone_for_example">
             <Input
               value={draft.cron_timezone}
               onChange={(event) => updateDraft({ cron_timezone: event.target.value })}
@@ -845,34 +848,34 @@ function renderKindFields(
     case 'message':
       return (
         <>
-          <Field label="参与者 ID（可选）">
+          <Field label="triggers.participant_id_optional">
             <Input
               value={draft.participant_id}
               onChange={(event) => updateDraft({ participant_id: event.target.value })}
               placeholder="wecom:..."
             />
           </Field>
-          <Field label="会话 ID（可选）">
+          <Field label="common.conversation_id_optional">
             <Input
               value={draft.conversation_id}
               onChange={(event) => updateDraft({ conversation_id: event.target.value })}
             />
           </Field>
-          <Field label="来源（可选）" hint="例如 wecom、telegram、sprite。">
+          <Field label="triggers.source_optional" hint="triggers.for_example_wecom_telegram_or_sprite">
             <Input
               value={draft.source}
               onChange={(event) => updateDraft({ source: event.target.value })}
               placeholder="telegram"
             />
           </Field>
-          <Field label="匹配内容（可选）">
+          <Field label="triggers.matching_text_optional">
             <Input
               value={draft.pattern}
               onChange={(event) => updateDraft({ pattern: event.target.value })}
-              placeholder={t('关键词或正则表达式')}
+              placeholder={t("triggers.keyword_or_regular_expression")}
             />
           </Field>
-          <Field label="匹配方式">
+          <Field label="triggers.match_mode">
             <Select
               value={draft.match_mode}
               onChange={(next) => updateDraft({ match_mode: next as TriggerDraft['match_mode'] })}
@@ -889,27 +892,27 @@ function renderKindFields(
               onChange={(event) => updateDraft({ case_insensitive: event.target.checked })}
             />
             <i />
-            <span>{t('忽略大小写')}</span>
+            <span>{t("triggers.ignore_case")}</span>
           </label>
         </>
       )
     case 'no_reply':
       return (
         <>
-          <Field label="参与者 ID">
+          <Field label="triggers.participant_id">
             <Input
               value={draft.participant_id}
               onChange={(event) => updateDraft({ participant_id: event.target.value })}
               placeholder="telegram:..."
             />
           </Field>
-          <Field label="会话 ID（可选）">
+          <Field label="common.conversation_id_optional">
             <Input
               value={draft.conversation_id}
               onChange={(event) => updateDraft({ conversation_id: event.target.value })}
             />
           </Field>
-          <Field label="截止时间" hint="到点仍未收到对方回复时触发；期间收到回复会自动撤防。">
+          <Field label="triggers.deadline" hint="triggers.fires_at_the_deadline_unless_the_other_party">
             <input
               type="datetime-local"
               value={draft.deadline_at}
@@ -922,25 +925,25 @@ function renderKindFields(
     case 'idle':
       return (
         <>
-          <Field label="静默秒数" hint="连续无新消息超过该时长时触发。">
+          <Field label="triggers.idle_seconds" hint="triggers.fires_after_this_long_without_a_new_message">
             <Input
               inputMode="numeric"
               value={draft.idle_seconds}
               onChange={(event) => updateDraft({ idle_seconds: event.target.value })}
             />
           </Field>
-          <Field label="静默范围">
+          <Field label="triggers.idle_scope">
             <Select
               value={draft.idle_scope}
               onChange={(next) => updateDraft({ idle_scope: next as TriggerDraft['idle_scope'] })}
               options={[
-                { value: 'global', label: t('全局') },
-                { value: 'participant', label: t('指定参与者') },
+                { value: 'global', label: t("triggers.global") },
+                { value: 'participant', label: t("triggers.specific_participant") },
               ]}
             />
           </Field>
           {draft.idle_scope === 'participant' && (
-            <Field label="参与者 ID">
+            <Field label="triggers.participant_id">
               <Input
                 value={draft.participant_id}
                 onChange={(event) => updateDraft({ participant_id: event.target.value })}
@@ -952,7 +955,7 @@ function renderKindFields(
     case 'lifecycle':
       return (
         <>
-          <Field label="生命周期事件">
+          <Field label="triggers.lifecycle_event">
             <Select
               value={draft.lifecycle_event}
               onChange={(next) =>
@@ -964,13 +967,13 @@ function renderKindFields(
               }))}
             />
           </Field>
-          <Field label="目标 ID（可选）" hint="例如 task_id、bubble_id 或 code job id。">
+          <Field label="triggers.target_id_optional" hint="triggers.for_example_a_task_id_bubble_id_or_code_job_id">
             <Input
               value={draft.target_id}
               onChange={(event) => updateDraft({ target_id: event.target.value })}
             />
           </Field>
-          <Field label="目标状态（逗号分隔，可选）" hint="例如 completed, cancelled。">
+          <Field label="triggers.target_statuses_comma_separated_optional" hint="triggers.for_example_completed_cancelled">
             <Input
               value={draft.target_statuses}
               onChange={(event) => updateDraft({ target_statuses: event.target.value })}
@@ -984,8 +987,8 @@ function renderKindFields(
         <>
           <div className="trigger-form-wide">
             <Field
-              label="监控路径（每行一个，或用逗号分隔）"
-              hint="路径必须位于当前工作区内；运行时会拒绝监听自身状态与日志文件。"
+              label="triggers.watched_paths_one_per_line_or_comma_separated"
+              hint="triggers.paths_must_stay_inside_the_current_workspace"
             >
               <Textarea
                 value={draft.file_paths}
@@ -995,7 +998,7 @@ function renderKindFields(
             </Field>
           </div>
           <div className="trigger-form-wide">
-            <span className="trigger-check-label">{t('文件变更类型')}</span>
+            <span className="trigger-check-label">{t("triggers.file_change_types")}</span>
             <div className="trigger-check-row">
               {(Object.keys(TRIGGER_FILE_EVENT_LABEL) as FileTriggerEvent[]).map((event) => (
                 <label key={event}>
@@ -1015,14 +1018,14 @@ function renderKindFields(
               ))}
             </div>
           </div>
-          <Field label="内容匹配（可选）">
+          <Field label="triggers.content_match_optional">
             <Input
               value={draft.content_pattern}
               onChange={(event) => updateDraft({ content_pattern: event.target.value })}
-              placeholder={t('关键词或正则表达式')}
+              placeholder={t("triggers.keyword_or_regular_expression")}
             />
           </Field>
-          <Field label="匹配方式">
+          <Field label="triggers.match_mode">
             <Select
               value={draft.match_mode}
               onChange={(next) => updateDraft({ match_mode: next as TriggerDraft['match_mode'] })}
@@ -1037,14 +1040,14 @@ function renderKindFields(
     case 'webhook':
       return (
         <>
-          <Field label="Webhook 标签（可选）" hint="例如 github-ci；用于在列表中识别调用方。">
+          <Field label="triggers.webhook_label_optional" hint="triggers.for_example_github_ci_identifies_the_caller_in">
             <Input
               value={draft.webhook_label}
               onChange={(event) => updateDraft({ webhook_label: event.target.value })}
               placeholder="github-ci"
             />
           </Field>
-          <Field label="Payload 匹配（可选）" hint="仅当请求体包含该文本时触发。">
+          <Field label="triggers.payload_match_optional" hint="triggers.fires_only_when_the_request_body_contains_this">
             <Input
               value={draft.payload_pattern}
               onChange={(event) => updateDraft({ payload_pattern: event.target.value })}
@@ -1054,7 +1057,7 @@ function renderKindFields(
             <NoticeBanner tone="warning" role="status">
               <ShieldCheck size={15} />
               <span>
-                {t('创建后会一次性显示调用地址和 Token。明文 Token 不会保存，也无法再次查看。')}
+                {t("triggers.the_call_url_and_token_are_shown_once_after")}
               </span>
             </NoticeBanner>
           </div>
@@ -1063,7 +1066,7 @@ function renderKindFields(
     case 'http_poll':
       return (
         <>
-          <Field label="请求 URL">
+          <Field label="triggers.request_url">
             <Input
               type="url"
               value={draft.http_url}
@@ -1071,7 +1074,7 @@ function renderKindFields(
               placeholder="https://example.invalid/health"
             />
           </Field>
-          <Field label="请求方法">
+          <Field label="triggers.http_method">
             <Select
               value={draft.http_method}
               onChange={(next) => updateDraft({ http_method: next as TriggerDraft['http_method'] })}
@@ -1084,8 +1087,8 @@ function renderKindFields(
           </Field>
           <div className="trigger-form-wide">
             <Field
-              label="请求头（每行一个 Name: Value）"
-              hint="支持 ${ENV_VAR} 环境变量占位符；敏感头在列表和日志中自动脱敏。"
+              label="triggers.request_headers_one_name_value_per_line"
+              hint="triggers.supports_env_var_placeholders_sensitive_headers"
             >
               <Textarea
                 value={draft.http_headers}
@@ -1096,7 +1099,7 @@ function renderKindFields(
           </div>
           {draft.http_method === 'POST' && (
             <div className="trigger-form-wide">
-              <Field label="请求体（仅 POST）">
+              <Field label="triggers.request_body_post_only">
                 <Textarea
                   value={draft.http_body}
                   onChange={(event) => updateDraft({ http_body: event.target.value })}
@@ -1105,14 +1108,14 @@ function renderKindFields(
               </Field>
             </div>
           )}
-          <Field label="轮询间隔（秒）" hint="最小 30 秒；默认 300 秒。">
+          <Field label="triggers.poll_interval_seconds" hint="triggers.minimum_30_seconds_default_300_seconds">
             <Input
               inputMode="numeric"
               value={draft.http_interval_seconds}
               onChange={(event) => updateDraft({ http_interval_seconds: event.target.value })}
             />
           </Field>
-          <Field label="判定模式">
+          <Field label="triggers.decision_mode">
             <Select
               value={draft.http_mode}
               onChange={(next) => updateDraft({ http_mode: next as TriggerDraft['http_mode'] })}
@@ -1122,13 +1125,13 @@ function renderKindFields(
               }))}
             />
           </Field>
-          <Field label="期望值（match 模式必填）" hint="例如 200，或 JSON 字段中应出现的文本。">
+          <Field label="triggers.expected_value_required_in_match_mode" hint="triggers.for_example_200_or_text_expected_inside_a_json">
             <Input
               value={draft.http_expect}
               onChange={(event) => updateDraft({ http_expect: event.target.value })}
             />
           </Field>
-          <Field label="JSON 路径（可选）" hint="例如 data.status；留空则比较整个响应。">
+          <Field label="triggers.json_path_optional" hint="triggers.for_example_data_status_leave_empty_to_compare">
             <Input
               value={draft.http_extract_json_path}
               onChange={(event) => updateDraft({ http_extract_json_path: event.target.value })}
@@ -1142,7 +1145,7 @@ function renderKindFields(
               onChange={(event) => updateDraft({ http_extract_status: event.target.checked })}
             />
             <i />
-            <span>{t('提取 HTTP 状态码')}</span>
+            <span>{t("triggers.extract_the_http_status_code")}</span>
           </label>
           <label className="switch">
             <input
@@ -1151,14 +1154,14 @@ function renderKindFields(
               onChange={(event) => updateDraft({ http_edge_triggered: event.target.checked })}
             />
             <i />
-            <span>{t('仅边缘触发')}</span>
+            <span>{t("triggers.edge_triggered_only")}</span>
           </label>
         </>
       )
     case 'command_probe':
       return (
         <>
-          <Field label="探针语言">
+          <Field label="triggers.probe_language">
             <Select
               value={draft.probe_language}
               onChange={(next) =>
@@ -1172,7 +1175,7 @@ function renderKindFields(
               }))}
             />
           </Field>
-          <Field label="轮询间隔（秒）" hint="最小 30 秒。">
+          <Field label="triggers.poll_interval_seconds" hint="triggers.minimum_30_seconds">
             <Input
               inputMode="numeric"
               value={draft.probe_interval_seconds}
@@ -1180,7 +1183,7 @@ function renderKindFields(
             />
           </Field>
           <div className="trigger-form-wide">
-            <Field label="命令" hint="在受控子进程中执行；标准输出与退出码会按判定模式比较。">
+            <Field label="triggers.command" hint="triggers.runs_in_a_controlled_subprocess_stdout_and_the">
               <Textarea
                 value={draft.probe_command}
                 onChange={(event) => updateDraft({ probe_command: event.target.value })}
@@ -1188,7 +1191,7 @@ function renderKindFields(
               />
             </Field>
           </div>
-          <Field label="判定模式">
+          <Field label="triggers.decision_mode">
             <Select
               value={draft.probe_mode}
               onChange={(next) => updateDraft({ probe_mode: next as TriggerDraft['probe_mode'] })}
@@ -1199,7 +1202,7 @@ function renderKindFields(
             />
           </Field>
           {draft.probe_mode === 'exit_code' && (
-            <Field label="期望退出码">
+            <Field label="triggers.expected_exit_code">
               <Input
                 inputMode="numeric"
                 value={draft.probe_expect_exit_code}
@@ -1208,7 +1211,7 @@ function renderKindFields(
             </Field>
           )}
           {draft.probe_mode === 'stdout_match' && (
-            <Field label="期望输出（stdout_match 必填）">
+            <Field label="triggers.expected_output_required_for_stdout_match">
               <Input
                 value={draft.probe_expect_pattern}
                 onChange={(event) => updateDraft({ probe_expect_pattern: event.target.value })}
@@ -1222,7 +1225,7 @@ function renderKindFields(
               onChange={(event) => updateDraft({ probe_edge_triggered: event.target.checked })}
             />
             <i />
-            <span>{t('仅边缘触发')}</span>
+            <span>{t("triggers.edge_triggered_only")}</span>
           </label>
         </>
       )

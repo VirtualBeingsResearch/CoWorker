@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { t } from '../../i18n/admin'
+import { type TranslateFn, useAdminI18n } from '../../i18n/admin'
 import { pushAdminHistory } from '../adminHistory'
 import { validateModelPrices } from './modelPricing'
 import { loadSettingsDraft, loadSettingsGroup } from './settingsRowIdentity'
@@ -30,6 +30,7 @@ function selectedSettingsGroup() {
 }
 
 export function useSettingsDraft({ serverData, updateServerData, request }: SettingsDraftOptions) {
+  const { t } = useAdminI18n()
   const [draft, setDraft] = useState(() => loadSettingsDraft(serverData.config))
   const [syncedServerConfig, setSyncedServerConfig] = useState<Json>(() => serverData.config || {})
   const [group, setGroup] = useState(selectedSettingsGroup)
@@ -152,7 +153,7 @@ export function useSettingsDraft({ serverData, updateServerData, request }: Sett
   }, [draft, group, serverData])
 
   const save = useCallback(async (): Promise<boolean> => {
-    const validationMessage = settingsValidationMessage(group, draft, invalidJsonDrafts)
+    const validationMessage = settingsValidationMessage(group, draft, invalidJsonDrafts, t)
     if (validationMessage) {
       setMessage({ kind: 'error', text: validationMessage })
       return false
@@ -170,7 +171,7 @@ export function useSettingsDraft({ serverData, updateServerData, request }: Sett
           buildConfigPatch(group, beforeGroup, afterGroup, secretInputs, clearOverridePaths),
         ),
       })
-      const savedMessage = configSavedMessage(result)
+      const savedMessage = configSavedMessage(result, t)
       setSecretInputs((current) => omitGroupEntries(current, group))
       setClearOverridePaths((current) => omitGroupPaths(current, group))
       setMessage({ kind: 'success', text: savedMessage })
@@ -183,7 +184,7 @@ export function useSettingsDraft({ serverData, updateServerData, request }: Sett
     } catch (saveError) {
       setMessage({
         kind: 'error',
-        text: saveError instanceof Error ? saveError.message : t('保存失败'),
+        text: saveError instanceof Error ? saveError.message : t("common.save_failed"),
       })
       return false
     } finally {
@@ -256,27 +257,28 @@ function settingsValidationMessage(
   group: string,
   draft: Json,
   invalidJsonDrafts: ReadonlyMap<string, string>,
+  t: TranslateFn,
 ) {
-  if (invalidJsonDrafts.size > 0) return t('请先修正标出的 JSON 格式。')
+  if (invalidJsonDrafts.size > 0) return t("common.fix_the_highlighted_json_before_saving")
   const maxTokens = Number(draft.llm?.max_tokens)
   if (group === 'llm' && (!Number.isInteger(maxTokens) || maxTokens <= 0)) {
-    return t('单次输出上限必须是正整数。')
+    return t("settings.maximum_output_tokens_must_be_a_positive_integer")
   }
   if (group === 'llm') {
     for (const provider of draft.llm?.managed_providers || []) {
       const models = Array.isArray(provider.model_capabilities) ? provider.model_capabilities : []
       const ids = models.map((item: Json) => String(item.model || '').trim())
-      if (ids.some((model: string) => !model)) return t('模型能力声明必须填写模型 ID。')
-      if (new Set(ids).size !== ids.length) return t('同一个 Provider 中不能重复声明模型能力。')
+      if (ids.some((model: string) => !model)) return t("settings.every_model_capability_declaration_requires_a")
+      if (new Set(ids).size !== ids.length) return t("settings.a_provider_cannot_declare_capabilities_for_the")
       if (models.some((item: Json) => item.video && !item.vision))
-        return t('支持视频的模型也必须支持图片理解。')
+        return t("settings.a_video_capable_model_must_also_support_image")
     }
     const pricingError = validateModelPrices(draft.llm?.model_prices)
-    if (pricingError === 'identity') return t('模型定价必须填写 Provider 和模型 ID。')
-    if (pricingError === 'currency') return t('模型定价币种必须是三个英文字母。')
-    if (pricingError === 'rates') return t('输入价和输出价必须是非负数。')
-    if (pricingError === 'cached_rate') return t('缓存输入价必须留空或填写非负数。')
-    if (pricingError === 'duplicate') return t('同一个 Provider 中不能重复配置模型价格。')
+    if (pricingError === 'identity') return t("settings.every_model_price_requires_a_provider_and_model")
+    if (pricingError === 'currency') return t("settings.a_model_price_currency_must_contain_three")
+    if (pricingError === 'rates') return t("settings.input_and_output_prices_must_be_non_negative")
+    if (pricingError === 'cached_rate') return t("settings.cached_input_price_must_be_blank_or_a_non")
+    if (pricingError === 'duplicate') return t("settings.a_provider_cannot_define_more_than_one_price")
   }
   return ''
 }
@@ -300,22 +302,22 @@ function buildConfigPatch(
   }
 }
 
-function configSavedMessage(result: Json) {
+function configSavedMessage(result: Json, t: TranslateFn) {
   const hotCount = result.applied_now?.length || 0
   const restartCount = result.requires_restart?.length || 0
   if (hotCount && restartCount) {
-    return t('已保存：{{hot}} 项立即生效，{{restart}} 项等待重启。', {
+    return t("common.saved_hot_changes_apply_now_restart_are_waiting", {
       hot: hotCount,
       restart: restartCount,
     })
   }
-  if (hotCount) return t('已保存，{{count}} 项修改已立即生效。', { count: hotCount })
+  if (hotCount) return t("common.saved_count_changes_apply_now", { count: hotCount })
   if (restartCount) {
-    return t('已保存，{{count}} 项修改将在安全重启后生效。', {
+    return t("common.saved_count_changes_apply_after_a_safe_restart", {
       count: restartCount,
     })
   }
-  return t('配置没有变化。')
+  return t("common.no_configuration_changes")
 }
 
 function changedConfigFields(before: Json, after: Json): Json {

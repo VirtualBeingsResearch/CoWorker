@@ -28,10 +28,11 @@ import { useAdminNavigation, NavigationGuardContext } from './useAdminNavigation
 import { PageChromeProvider, type HubChrome } from './pageChrome'
 import { PluginRuntimeProvider } from './pluginRuntime'
 import type { Json } from './settings/types'
-import { useAdminI18n, t, tr } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 import { SpritesPage } from './SpriteAdmin'
 import { api, Loading, Panel } from './primitives'
-import { setServerTimezone } from '../lib/dateTime'
+import { DateTimeProvider } from '../lib/DateTimeContext'
+import { normalizeServerTimezone } from '../lib/dateTime'
 import { Audit } from './AdminAuditPage'
 import { FirstRun } from './AdminBootstrap'
 import { ContentManager } from './AdminContentPage'
@@ -103,6 +104,7 @@ function LegacyNetworkOutlet({
   readonly onRedirect: (href: string) => void
   readonly onOpenPlugins: () => void
 }) {
+  const { t } = useAdminI18n()
   const webHost = useWebPluginHost()
   const snapshot = useWebPluginHostSnapshot()
   const settingsEntries = useHostSlotEntries(ADMIN_SETTINGS_PANEL_EP)
@@ -132,15 +134,15 @@ function LegacyNetworkOutlet({
   }
 
   return (
-    <Panel title={t('远程访问')} note={t('在“插件管理”页启用后即可回到这里配置。')}>
+    <Panel title={t("common.remote_access")} note={t("shell.enable_the_plugin_on_the_plugin_management_page")}>
       <NoticeBanner tone="neutral">
-        {t('{{name}}插件当前已停用，相关端点已下线；启用插件后此页面会自动恢复。', {
-          name: t('远程访问'),
+        {t("shell.the_name_plugin_is_currently_disabled_and_its", {
+          name: t("common.remote_access"),
         })}
       </NoticeBanner>
       <div className="row-actions">
         <Button size="sm" variant="primary" onClick={onOpenPlugins}>
-          {t('前往插件管理')}
+          {t("common.open_plugins")}
         </Button>
       </div>
     </Panel>
@@ -157,6 +159,7 @@ function LegacyImOutlet({
   readonly onRedirect: (href: string) => void
   readonly onOpenPlugins: () => void
 }) {
+  const { t } = useAdminI18n()
   const webHost = useWebPluginHost()
   const snapshot = useWebPluginHostSnapshot()
   const routeEntries = useHostSlotEntries(ADMIN_ROUTE_EP)
@@ -184,15 +187,15 @@ function LegacyImOutlet({
   }
 
   return (
-    <Panel title={t('IM 插件未启用或暂不可用')} note={t('在“插件管理”页启用后即可回到这里配置。')}>
+    <Panel title={t("shell.im_plugin_is_disabled_or_unavailable")} note={t("shell.enable_the_plugin_on_the_plugin_management_page")}>
       <NoticeBanner tone="neutral">
-        {t('{{name}}插件当前已停用，相关端点已下线；启用插件后此页面会自动恢复。', {
+        {t("shell.the_name_plugin_is_currently_disabled_and_its", {
           name: 'IM',
         })}
       </NoticeBanner>
       <div className="row-actions">
         <Button size="sm" variant="primary" onClick={onOpenPlugins}>
-          {t('前往插件管理')}
+          {t("common.open_plugins")}
         </Button>
       </div>
     </Panel>
@@ -200,7 +203,8 @@ function LegacyImOutlet({
 }
 
 export default function AdminApp() {
-  const { language } = useAdminI18n()
+  const { language, tr, t, registerServiceTranslator } = useAdminI18n()
+  const [serverTimezone, setServerTimezone] = useState('')
   const [ready, setReady] = useState(false)
   const [sessionChecked, setSessionChecked] = useState(false)
   const [bootstrap, setBootstrap] = useState<Json | null>(null)
@@ -266,6 +270,7 @@ export default function AdminApp() {
       surface: 'admin',
       initialPrincipal: 'admin',
       initialLanguage: toWebLanguage(languageRef.current),
+      initialTimezone: serverTimezone,
       initialHref: window.location.href,
       navigate: (nextPath, opts) => {
         if (opts?.replace) {
@@ -322,13 +327,27 @@ export default function AdminApp() {
     pluginHostValue?.provider.setLanguage(toWebLanguage(language))
   }, [pluginHostValue, language])
   useEffect(() => {
+    pluginHostValue?.provider.setTimezone(serverTimezone)
+  }, [pluginHostValue, serverTimezone])
+  useEffect(() => {
+    if (!pluginHostValue) {
+      registerServiceTranslator(null)
+      return
+    }
+    const { provider } = pluginHostValue
+    registerServiceTranslator((ns, localKey, values) =>
+      provider.translate(ns, localKey, values),
+    )
+    return () => registerServiceTranslator(null)
+  }, [pluginHostValue, registerServiceTranslator])
+  useEffect(() => {
     pluginHostValue?.provider.setLocation(href)
   }, [pluginHostValue, href])
   useEffect(() => {
     if (!ready) return
     api<Json>('/api/admin/bootstrap')
       .then((result) => {
-        setServerTimezone(result.server_timezone)
+        setServerTimezone(normalizeServerTimezone(result.server_timezone))
         setBootstrap(result)
       })
       .catch(() => setBootstrap({ required: false }))
@@ -402,7 +421,7 @@ export default function AdminApp() {
     document.title = ready && displayName ? `${displayName} · ${hub}` : hub
   }, [language, displayName, ready])
   const confirmationName = identity.confirmation_name || ''
-  if (!sessionChecked) return <AdminLoading message={t('正在确认本地值守状态…')} />
+  if (!sessionChecked) return <AdminLoading message={t("shell.confirming_local_supervision_status")} />
   if (!ready)
     return (
       <AdminLogin
@@ -412,7 +431,7 @@ export default function AdminApp() {
         }}
       />
     )
-  if (!bootstrap) return <AdminLoading message={t('正在读取初始化状态…')} />
+  if (!bootstrap) return <AdminLoading message={t("shell.reading_initialization_status")} />
   if (bootstrap.required) {
     const firstRun = (
       <FirstRun
@@ -534,7 +553,8 @@ export default function AdminApp() {
   )
 
   return (
-    <NavigationGuardContext.Provider value={navigation.reportNavigationDirty}>
+    <DateTimeProvider serverTimezone={serverTimezone} locale={language === 'zh' ? 'zh-CN' : 'en-US'}>
+      <NavigationGuardContext.Provider value={navigation.reportNavigationDirty}>
       <PluginRuntimeProvider enabled={ready}>
         {pluginHostValue ? (
           <WebPluginHostProvider value={pluginHostValue}>{shellContent}</WebPluginHostProvider>
@@ -543,5 +563,6 @@ export default function AdminApp() {
         )}
       </PluginRuntimeProvider>
     </NavigationGuardContext.Provider>
+    </DateTimeProvider>
   )
 }

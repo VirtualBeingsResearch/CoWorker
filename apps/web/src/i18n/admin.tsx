@@ -1,35 +1,32 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Select } from '@coworker/ui/primitives'
 import { Globe2 } from 'lucide-react'
 
 import { ThemeSwitch } from '../theme/ThemeSwitch'
-import { setDateTimeLocale } from '../lib/dateTime'
-import { ENGLISH_PHRASES, STATUS_ENGLISH_PHRASES } from './catalog'
-import messageCatalogs from './hub.generated.json'
-import { hasOwn, selectEnglishPhrase } from './plural'
+import { CORE_LOCALE_BUNDLES, resolveCoreMessage, type TranslateFn } from './locales'
 
 export type AdminLanguage = 'zh' | 'en'
 export type LanguageSurface = 'admin' | 'status'
+export type { TranslateFn }
+
+type ServiceTranslator = (
+  namespace: string,
+  localKey: string,
+  values?: Readonly<Record<string, string | number>>,
+) => string | undefined
 
 type AdminI18nValue = {
   language: AdminLanguage
+  surface: LanguageSurface
   setLanguage: (language: AdminLanguage) => void
+  t: TranslateFn
+  tr: TranslateFn
+  registerServiceTranslator: (translator: ServiceTranslator | null) => void
 }
 
 const STORAGE_KEY = 'coworker-language'
 const LEGACY_STORAGE_KEY = 'coworker-admin-language'
 const I18nContext = createContext<AdminI18nValue | null>(null)
-
-/*
- * English copy lives in catalog.ts. The admin console predates the desktop
- * application's keyed dictionaries, so Chinese source strings remain stable
- * migration identifiers while React chooses the visible language during
- * render. API values and user-authored content are intentionally untouched.
- */
-let activeLanguage: AdminLanguage = 'zh'
-let activeSurface: LanguageSurface = 'admin'
-const CJK_SOURCE = /[\u3400-\u9fff]/
-const reportedMissingPhrases = new Set<string>()
 
 function detectInitialLanguage(): AdminLanguage {
   try {
@@ -42,62 +39,13 @@ function detectInitialLanguage(): AdminLanguage {
   return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
 }
 
-function interpolate(template: string, values?: Record<string, string | number>) {
-  if (!values) return template
-  return template.replace(/\{\{(\w+)\}\}/g, (match, key) =>
-    hasOwn(values, key) ? String(values[key]) : match,
-  )
-}
-
-/**
- * Translation entry point for the legacy-sized admin surface. Components call
- * this while rendering; no DOM post-processing is used, so React remains the
- * source of truth for copy, accessibility labels, and updates.
- *
- * Chinese source strings are stable keys so the migration can stay incremental.
- * English count phrases keep their plural form in the catalogs; the singular
- * override is selected only when `count` is exactly one.
- */
-export function tr(key: string, values?: Record<string, string | number>) {
-  const locale = activeLanguage === 'zh' ? 'zh-CN' : 'en'
-  const catalog: Record<string, string> = messageCatalogs[locale]
-  const template = hasOwn(catalog, key) ? catalog[key] : undefined
-  if (template === undefined) {
-    if (import.meta.env.DEV && !reportedMissingPhrases.has(key)) {
-      reportedMissingPhrases.add(key)
-      // eslint-disable-next-line no-console -- development-only missing-translation hint
-      console.warn(`[i18n] Missing catalog key: ${key}`)
-    }
-    return key
-  }
-  return interpolate(template, values)
-}
-
-export function t(source: string, values?: Record<string, string | number>) {
-  if (source.startsWith('web.hub.')) return tr(source, values)
-  const primary = activeSurface === 'admin' ? ENGLISH_PHRASES : STATUS_ENGLISH_PHRASES
-  const secondary = activeSurface === 'admin' ? STATUS_ENGLISH_PHRASES : ENGLISH_PHRASES
-  const english = hasOwn(primary, source)
-    ? primary[source]
-    : hasOwn(secondary, source)
-      ? secondary[source]
-      : undefined
-  if (
-    activeLanguage === 'en' &&
-    english === undefined &&
-    CJK_SOURCE.test(source) &&
-    import.meta.env.DEV &&
-    !reportedMissingPhrases.has(source)
-  ) {
-    reportedMissingPhrases.add(source)
-    // eslint-disable-next-line no-console -- development-only missing-translation hint
-    console.warn(`[i18n] Missing English phrase: ${source}`)
-  }
-  const message =
-    activeLanguage === 'en' && english !== undefined
-      ? selectEnglishPhrase(source, english, values)
-      : source
-  return interpolate(message, values)
+export function createCoreTranslator(
+  language: AdminLanguage,
+  serviceTranslator?: ServiceTranslator | null,
+): TranslateFn {
+  const webLang = language === 'zh' ? 'zh-CN' : 'en'
+  return (key, values) =>
+    resolveCoreMessage(webLang, key, values, serviceTranslator ?? undefined)
 }
 
 export function LanguageProvider({
@@ -108,16 +56,19 @@ export function LanguageProvider({
   surface?: LanguageSurface
 }) {
   const [language, setLanguageState] = useState<AdminLanguage>(detectInitialLanguage)
-  activeLanguage = language
-  activeSurface = surface
-  setDateTimeLocale(language === 'zh' ? 'zh-CN' : 'en-US')
+  const serviceTranslatorRef = useRef<ServiceTranslator | null>(null)
+  const [serviceRevision, setServiceRevision] = useState(0)
+
   useEffect(() => {
     document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en'
     if (surface === 'status') document.title = language === 'zh' ? '搭档状态' : 'Coworker Status'
   }, [language, surface])
-  const value = useMemo<AdminI18nValue>(
-    () => ({
+
+  const value = useMemo<AdminI18nValue>(() => {
+    const t = createCoreTranslator(language, serviceTranslatorRef.current)
+    return {
       language,
+      surface,
       setLanguage: (nextLanguage: AdminLanguage) => {
         try {
           window.localStorage.setItem(STORAGE_KEY, nextLanguage)
@@ -126,9 +77,18 @@ export function LanguageProvider({
         }
         setLanguageState(nextLanguage)
       },
-    }),
-    [language],
-  )
+      t,
+      tr: t,
+      registerServiceTranslator: (translator) => {
+        if (serviceTranslatorRef.current === translator) return
+        serviceTranslatorRef.current = translator
+        setServiceRevision((rev) => rev + 1)
+      },
+    }
+    // serviceRevision ensures memo recomputes when WEB_I18N_SERVICE attaches/detaches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [language, surface, serviceRevision])
+
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
 }
 
@@ -146,8 +106,14 @@ export function useAdminI18n() {
   return value
 }
 
+export function useT(): TranslateFn {
+  return useAdminI18n().t
+}
+
+export { CORE_LOCALE_BUNDLES }
+
 export function LanguageSwitch({ className = '' }: { className?: string }) {
-  const { language, setLanguage } = useAdminI18n()
+  const { language, setLanguage, tr } = useAdminI18n()
   const label = tr('web.hub.language')
   return (
     <Select
@@ -167,14 +133,14 @@ export function LanguageSwitch({ className = '' }: { className?: string }) {
 }
 
 export function AppearanceSwitch() {
-  useAdminI18n()
+  const { t } = useAdminI18n()
   return (
     <ThemeSwitch
       labels={{
-        appearance: t('界面外观'),
-        system: t('跟随系统'),
-        light: t('浅色'),
-        dark: t('深色'),
+        appearance: t('common.appearance'),
+        system: t('common.system'),
+        light: t('common.light'),
+        dark: t('common.dark'),
       }}
     />
   )

@@ -38,6 +38,7 @@ import {
   type WebSessionSnapshot,
 } from '@coworker/web-contracts'
 import { adminApi } from '../api/client'
+import { CORE_LOCALE_BUNDLES } from '../i18n/locales'
 import { formatDateTime } from '../lib/dateTime'
 import type { BrowserPluginHostHandle } from '../runtime/browserHost'
 import { mountPluginCss, mountPluginStylesheet } from '../runtime/styleRegistry'
@@ -89,6 +90,7 @@ export interface WebProviderController {
   readonly plugin: CoworkerPlugin
   readonly configMirror: ConfigMirrorController
   setLanguage(language: WebLanguage): void
+  setTimezone(timezone: string): void
   translate(
     namespace: string,
     key: string,
@@ -111,6 +113,7 @@ export interface WebProviderOptions {
   readonly surface: 'admin' | 'public'
   readonly initialPrincipal: WebPrincipalKind
   readonly initialLanguage: WebLanguage
+  readonly initialTimezone?: string
   readonly initialHref?: string
   readonly navigate: (path: string, opts?: { readonly replace?: boolean }) => void
   readonly publishChrome?: (owner: string, chrome: WebChromePayload | null) => void
@@ -149,8 +152,9 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
     },
   })
   let language: WebLanguage = options.initialLanguage
+  let serverTimezone = options.initialTimezone ?? ''
   const langListeners = new Set<() => void>()
-  const dicts = new Map<string, WebLocaleBundle>()
+  const dicts = new Map<string, WebLocaleBundle>(Object.entries(CORE_LOCALE_BUNDLES))
   const dirtyGuards = new Map<string, () => boolean>()
   const dynamicMounts = new Map<string, Dispose>()
   let providerMountFn: ((plugin: CoworkerPlugin) => Promise<Dispose>) | null = null
@@ -278,8 +282,8 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
       ctx.services.provideBound(
         WEB_FORMAT_SERVICE,
         () => ({
-          dateTime: (value) => formatDateTime(value, language),
-          relative: (value) => formatDateTime(value, language),
+          dateTime: (value) => formatDateTime(value, language, undefined, serverTimezone),
+          relative: (value) => formatDateTime(value, language, undefined, serverTimezone),
           number: (value, opts) => new Intl.NumberFormat(language, opts).format(value),
           currency: (value, currency = 'USD') =>
             new Intl.NumberFormat(language, { style: 'currency', currency }).format(value),
@@ -374,6 +378,9 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
       if (language === next) return
       language = next
       for (const listener of [...langListeners]) listener()
+    },
+    setTimezone(next) {
+      serverTimezone = next
     },
     translate(namespace, key, values, overrideLanguage) {
       const targetLang = overrideLanguage ?? language

@@ -4,7 +4,7 @@ import test from 'node:test'
 import { readAdminStyles } from './helpers/readAdminStyles.mjs'
 
 import { bootstrapTimezoneAdvice } from '../src/admin/bootstrapTimezone.ts'
-import { ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
+import { lookupEnglishByChinese } from './helpers/i18nTestCatalog.mjs'
 
 const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8')
 const bootstrap = await readFile(
@@ -35,15 +35,15 @@ test('keeps browser timezone detection outside bootstrap configuration', () => {
     /configurationBaseline\] = useState<Json>\(\(\) => structuredClone\(configurationDefaults\)\)/,
   )
   assert.match(bootstrap, /data\.server_timezone/)
-  assert.match(adminApp, /setServerTimezone\(result\.server_timezone\)/)
+  assert.match(adminApp, /setServerTimezone\(normalizeServerTimezone\(result\.server_timezone\)\)/)
   assert.doesNotMatch(bootstrap, /changeConfiguration\(\s*'i18n'\s*,\s*'timezone'/)
   assert.doesNotMatch(bootstrap, /configuration\s*\.\s*i18n\s*\?\.\s*timezone/)
 })
 
 test('labels the API dialect selector as provider type', () => {
-  assert.match(bootstrap, /\{t\('供应商类型'\)\}/)
-  assert.doesNotMatch(bootstrap, /\{\s*t\(\s*'服务类型'\s*\)\s*\}/)
-  assert.equal(ENGLISH_PHRASES['供应商类型'], 'Provider type')
+  assert.match(bootstrap, /\{t\("bootstrap\.provider_type"\)\}/)
+  assert.doesNotMatch(bootstrap, /\{\s*t\(\s*['"]服务类型['"]\s*\)\s*\}/)
+  assert.equal(lookupEnglishByChinese('供应商类型'), 'Provider type')
 })
 
 test('renders name examples as non-interactive illustrations', () => {
@@ -54,7 +54,7 @@ test('renders name examples as non-interactive illustrations', () => {
 test('keeps the timezone recommendation visible when translated text wraps', () => {
   assert.match(
     bootstrap,
-    /<span>\s*<span>\{t\('仅提醒 · 建议'\)\}<\/span>\s*<code>\{timezoneAdvice\.recommendation\}<\/code>\s*<\/span>/,
+    /<span>\s*<span>\{t\("bootstrap\.browser_suggestion"\)\}<\/span>\s*<code>\{timezoneAdvice\.recommendation\}<\/code>\s*<\/span>/,
   )
   assert.match(adminCss, /\.bootstrap-timezone-guidance > span \{[^}]*flex-wrap: wrap;/)
   assert.match(adminCss, /\.bootstrap-timezone-guidance code \{[^}]*white-space: nowrap;/)
@@ -78,5 +78,5 @@ test('keeps the translated runtime-timezone heading on one compact line', () => 
     adminCss,
     /\.bootstrap-runtime-default \.bootstrap-runtime-label \{ white-space: nowrap; \}/,
   )
-  assert.equal(ENGLISH_PHRASES['由系统环境决定'], 'System-managed')
+  assert.equal(lookupEnglishByChinese('由系统环境决定'), 'System-managed')
 })

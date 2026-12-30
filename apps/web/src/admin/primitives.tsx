@@ -9,7 +9,7 @@ import { EmptyState, LoadingState, Tabs } from '@coworker/ui/primitives'
 import { Wrench } from 'lucide-react'
 import { adminApi, AdminApiError } from '../api/client'
 import type { Json } from './settings/types'
-import { t } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 import { replaceAdminHistory } from './adminHistory'
 
 export { AdminApiError as ApiError }
@@ -20,6 +20,7 @@ export function api<T = Json>(path: string, init: RequestInit = {}): Promise<T> 
 }
 
 export function useLoad<T>(loader: () => Promise<T>, deps: unknown[] = []) {
+  const { t } = useAdminI18n()
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -34,7 +35,7 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[] = []) {
       if (requestId.current === currentRequest) setData(result)
     } catch (e) {
       if (requestId.current === currentRequest)
-        setError(e instanceof Error ? e.message : t('加载失败'))
+        setError(e instanceof Error ? e.message : t("common.failed_to_load"))
     } finally {
       if (requestId.current === currentRequest) setLoading(false)
     }
@@ -62,6 +63,7 @@ export function Panel({
   children: ReactNode
   className?: string
 }) {
+  const { t } = useAdminI18n()
   return (
     <SectionCard
       className={`admin-panel ${className}`}
@@ -75,6 +77,7 @@ export function Panel({
 }
 
 export function Loading({ error }: { error?: string }) {
+  const { t } = useAdminI18n()
   // Delegates to the shared states; the admin frame classes keep the visuals.
   if (error)
     return (
@@ -92,7 +95,7 @@ export function Loading({ error }: { error?: string }) {
             <i />
             <i />
           </span>
-          <span>{t('正在读取生命迹象…')}</span>
+          <span>{t("common.reading_vitals")}</span>
         </>
       }
     />
@@ -100,6 +103,7 @@ export function Loading({ error }: { error?: string }) {
 }
 
 export function Empty({ text }: { text: string }) {
+  const { t } = useAdminI18n()
   return (
     <EmptyState
       className="empty"
@@ -128,6 +132,7 @@ export function Field({
   hot?: boolean
   className?: string
 }) {
+  const { t } = useAdminI18n()
   return (
     <SettingsRow
       id={id}
@@ -135,7 +140,7 @@ export function Field({
       label={
         <>
           {t(label)}
-          {hot && <em className="effect-badge hot">{t('立即生效')}</em>}
+          {hot && <em className="effect-badge hot">{t("common.applies_now")}</em>}
         </>
       }
       hint={hint ? t(hint) : undefined}
@@ -160,11 +165,12 @@ export function TabBar<T extends string>({
   className?: string
   label?: string
 }) {
+  const { t } = useAdminI18n()
   return (
     <Tabs
       variant="compact"
       className={`tabbar${className ? ` ${className}` : ''}`}
-      label={label ? t(label) : t('视图切换')}
+      label={label ? t(label) : t("common.view_tabs")}
       value={value}
       onChange={onChange}
       options={items.map((item) => {

@@ -3,7 +3,7 @@ import { TriangleAlert, Check } from 'lucide-react'
 import { useNavigationGuard } from './useAdminNavigation'
 import { Tag, Button, EditableCombobox, Select, Switch } from '@coworker/ui/primitives'
 import type { Json } from './settings/types'
-import { t, useAdminI18n } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 import { LineNumberTextarea } from './LineNumberTextarea'
 import { SubjectContextBar, SubjectPill, useAdminSubject } from './SubjectBar'
 import { useLoad, api, Loading, Panel, Field } from './primitives'
@@ -28,14 +28,15 @@ function EffortInline({
   onChange: (value: string) => void
   disabled?: boolean
 }) {
+  const { t } = useAdminI18n()
   return (
     <span className="hub-effort-inline">
-      <span aria-hidden="true">{t('思考强度：')}</span>
+      <span aria-hidden="true">{t("models.thinking_effort")}</span>
       <Select
-        aria-label={t('选择思考强度')}
+        aria-label={t("models.choose_thinking_effort")}
         value={value}
         onChange={onChange}
-        options={thinkingEffortOptions()}
+        options={thinkingEffortOptions(t)}
         disabled={disabled}
       />
     </span>
@@ -43,7 +44,7 @@ function EffortInline({
 }
 
 function MainModelSettings() {
-  const { language } = useAdminI18n()
+  const { language, t } = useAdminI18n()
   const { data, error, loading, reload, setData } = useLoad(() => api<Json>('/api/admin/model'), [])
   const catalog = useLoad(() => api<Json>('/api/admin/model/catalog'), [])
   const [switchDraft, setSwitchDraft] = useState<{ provider: string; model_id: string } | null>(
@@ -86,16 +87,16 @@ function MainModelSettings() {
         .map((provider: Json) => provider.name)
       if (failedProviders.length) {
         setSwitchError(
-          t('模型目录刷新完成，但 {{count}} 个 Provider 拉取失败：{{providers}}', {
+          t("models.model_catalog_refresh_completed_but_count", {
             count: failedProviders.length,
             providers: failedProviders.join(', '),
           }),
         )
       } else {
-        setActionMessage(t('模型目录已刷新。'))
+        setActionMessage(t("models.model_catalog_refreshed"))
       }
     } catch (catalogError) {
-      setSwitchError(catalogError instanceof Error ? catalogError.message : t('模型目录刷新失败'))
+      setSwitchError(catalogError instanceof Error ? catalogError.message : t("models.failed_to_refresh_the_model_catalog"))
     } finally {
       setRefreshingCatalog(false)
     }
@@ -130,9 +131,9 @@ function MainModelSettings() {
       })
       setData(next)
       resetDrafts()
-      setActionMessage(t('模型编排已保存并热更新。'))
+      setActionMessage(t("models.model_orchestration_saved_and_hot_updated"))
     } catch (saveError) {
-      setSwitchError(saveError instanceof Error ? saveError.message : t('模型编排更新失败'))
+      setSwitchError(saveError instanceof Error ? saveError.message : t("models.failed_to_update_model_orchestration"))
     } finally {
       setSaving(false)
     }
@@ -151,13 +152,13 @@ function MainModelSettings() {
       setActionMessage(
         t(
           next.active_changed
-            ? '主线模型已切换至 {{provider}}/{{model}}。'
-            : '主线模型未变化，当前仍为 {{provider}}/{{model}}。',
+            ? "models.main_model_switched_to_provider_model"
+            : "models.main_model_unchanged_it_is_still_provider_model",
           { provider: next.active.provider, model: next.active.model },
         ),
       )
     } catch (error) {
-      setSwitchError(error instanceof Error ? error.message : t('切换模型失败'))
+      setSwitchError(error instanceof Error ? error.message : t("models.failed_to_switch_model"))
     } finally {
       setSwitching(false)
     }
@@ -167,7 +168,7 @@ function MainModelSettings() {
   const actions = useMemo(
     () => (
       <Button size="sm" disabled={refreshingCatalog} onClick={() => void refreshRef.current()}>
-        {t(refreshingCatalog ? '正在刷新目录…' : '刷新模型目录')}
+        {t(refreshingCatalog ? "models.refreshing_catalog" : "models.refresh_model_catalog")}
       </Button>
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- t() reads module-level active language; language refreshes the localized button label
@@ -201,11 +202,11 @@ function MainModelSettings() {
     {
       value: '',
       label: draft.active.provider
-        ? t('跟随主线（{{provider}} / {{model}}）', {
+        ? t("models.follow_primary_provider_model", {
             provider: draft.active.provider,
             model: draft.active.model,
           })
-        : t('跟随主线'),
+        : t("common.follow_primary"),
     },
   ]
   const knownMemoryModels = new Set([''])
@@ -224,7 +225,7 @@ function MainModelSettings() {
         ? draft.mem0.model
           ? `${draft.mem0.provider} / ${draft.mem0.model}`
           : draft.mem0.provider
-        : t('{{model}}（跟随主线 Provider）', { model: draft.mem0.model }),
+        : t("models.model_follows_the_primary_provider", { model: draft.mem0.model }),
     })
   }
   const chooseMemoryModel = (value: string) => {
@@ -240,24 +241,24 @@ function MainModelSettings() {
   return (
     <div className="hub-models">
       <Panel
-        title="主线模型"
-        note="切换立即生效，并会中断正在执行的主线调用（可用来解卡）"
-        action={<ModelCardHeader>{t('立即生效')}</ModelCardHeader>}
+        title="models.primary_model"
+        note="models.changes_apply_immediately_and_abort_the_main"
+        action={<ModelCardHeader>{t("common.applies_now")}</ModelCardHeader>}
       >
         <div className="hub-model-active">
           <div>
-            <span>{t('当前生效模型')}</span>
+            <span>{t("models.active_model")}</span>
             <strong>
               {draft.active.provider} / {draft.active.model}
             </strong>
           </div>
           <Tag shape="pill" tone={'success'} dot>
-            {t('已连接')}
+            {t("common.connected_2")}
           </Tag>
         </div>
         <div className="hub-model-main">
           <Select
-            aria-label={t('选择 Provider')}
+            aria-label={t("models.select_provider")}
             value={switchTo.provider}
             onChange={(provider) => {
               setActionMessage('')
@@ -265,7 +266,7 @@ function MainModelSettings() {
               setSwitchDraft({ ...switchTo, provider })
             }}
             options={[
-              { value: '', label: t('选择 Provider') },
+              { value: '', label: t("models.select_provider") },
               ...providerOptions(draft.providers),
             ]}
           />
@@ -278,17 +279,17 @@ function MainModelSettings() {
               setSwitchError('')
               setSwitchDraft({ ...switchTo, model_id: next })
             }}
-            placeholder={t('模型 ID（留空使用默认）')}
-            emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')}
-            toggleLabel={t('展开模型目录')}
+            placeholder={t("models.model_id_leave_empty_for_default")}
+            emptyMessage={t("models.this_provider_has_no_cached_model_catalog_enter")}
+            toggleLabel={t("models.show_model_catalog")}
           />
           <div className="hub-model-effort-field">
-            <span aria-hidden="true">{t('思考强度：')}</span>
+            <span aria-hidden="true">{t("models.thinking_effort")}</span>
             <Select
-              aria-label={t('主线思考强度')}
+              aria-label={t("common.primary_thinking_effort")}
               value={draft.thinking_effort || ''}
               onChange={(effort) => set('thinking_effort', effort)}
-              options={thinkingEffortOptions()}
+              options={thinkingEffortOptions(t)}
             />
           </div>
           <Button
@@ -296,7 +297,7 @@ function MainModelSettings() {
             disabled={!switchTo.provider || switching}
             onClick={() => void switchModel()}
           >
-            {switching ? t('正在切换…') : t('切换模型')}
+            {switching ? t("models.switching") : t("common.switch_model")}
           </Button>
         </div>
         {(switchError || selectedCatalog?.error || catalog.error) && (
@@ -313,18 +314,18 @@ function MainModelSettings() {
         )}
       </Panel>
       <div className="hub-model-columns">
-        <Panel title="摘要与压缩" note="控制上下文压缩与记忆归并时使用的模型">
+        <Panel title="models.summarization_compression" note="models.model_used_for_context_compression_and_memory">
           <ModelPair
             provider={draft.summary.provider}
             onProvider={(provider) => set('summary.provider', provider)}
             providerOptionsList={[
               {
                 value: '',
-                label: t('跟随主线（{{provider}}）', { provider: draft.active.provider }),
+                label: t("models.follow_primary_provider", { provider: draft.active.provider }),
               },
               ...providerOptions(draft.providers),
             ]}
-            providerHint={t('留空跟随主线模型')}
+            providerHint={t("models.leave_empty_to_follow_the_main_lines_model")}
             modelControl={
               <EditableCombobox
                 id="summary-model-input"
@@ -332,18 +333,18 @@ function MainModelSettings() {
                 options={summaryModelOptions}
                 onChange={(next) => set('summary.model', next)}
                 placeholder={draft.active.model}
-                emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')}
-                toggleLabel={t('展开模型目录')}
+                emptyMessage={t("models.this_provider_has_no_cached_model_catalog_enter")}
+                toggleLabel={t("models.show_model_catalog")}
               />
             }
-            modelHint={t('完整显示模型 ID，支持下拉或自定义输入')}
+            modelHint={t("models.shows_the_full_model_id_pick_from_the_catalog")}
           />
           <div className="hub-model-toggles">
             <Switch
               checked={draft.summary.thinking}
               onChange={(e) => set('summary.thinking', e.target.checked)}
             >
-              {t('启用 Thinking')}
+              {t("models.enable_thinking")}
             </Switch>
             <EffortInline
               value={draft.summary.thinking_effort || ''}
@@ -351,28 +352,28 @@ function MainModelSettings() {
             />
           </div>
         </Panel>
-        <Panel title="视觉理解" note="为纯文本主模型提供图片分析与理解能力">
+        <Panel title="models.vision" note="models.adds_image_analysis_and_understanding_to_a_text">
           <ModelPair
             provider={draft.vision.provider}
             onProvider={(provider) => set('vision.provider', provider)}
             providerOptionsList={[
-              { value: '', label: t('已关闭（留空）') },
+              { value: '', label: t("models.off_empty") },
               ...providerOptions(draft.providers),
             ]}
-            providerHint={t('留空时关闭视觉分析')}
+            providerHint={t("models.leave_empty_to_disable_vision_analysis")}
             modelControl={
               <EditableCombobox
                 id="vision-model-input"
                 value={draft.vision.model}
                 options={visionModelOptions}
                 onChange={(next) => set('vision.model', next)}
-                placeholder={t('选择推荐模型或输入模型 ID')}
-                emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')}
-                toggleLabel={t('展开模型目录')}
+                placeholder={t("common.choose_a_recommended_model_or_enter_a_model_id")}
+                emptyMessage={t("models.this_provider_has_no_cached_model_catalog_enter")}
+                toggleLabel={t("models.show_model_catalog")}
                 disabled={!draft.vision.provider}
               />
             }
-            modelHint={t('完整显示模型 ID，支持下拉或自定义输入')}
+            modelHint={t("models.shows_the_full_model_id_pick_from_the_catalog")}
           />
           <div className="hub-model-toggles">
             <Switch
@@ -380,7 +381,7 @@ function MainModelSettings() {
               disabled={!draft.vision.provider}
               onChange={(e) => set('vision.thinking', e.target.checked)}
             >
-              {t('启用 Thinking')}
+              {t("models.enable_thinking")}
             </Switch>
             <EffortInline
               value={draft.vision.thinking_effort || ''}
@@ -392,17 +393,17 @@ function MainModelSettings() {
       </div>
       <div className="hub-model-columns">
         <Panel
-          title="记忆 LLM（mem0 抽取）"
-          note="控制长期记忆抽取与去重推断使用的模型，修改后立即生效"
+          title="models.memory_llm_mem0_extraction"
+          note="models.controls_the_model_for_long_term_memory"
         >
           <div className="hub-memory-field">
             <div className="hub-memory-field-head">
-              <span id="memory-model-label">{t('Provider / 模型')}</span>
+              <span id="memory-model-label">{t("models.provider_model")}</span>
               <Switch
                 checked={draft.mem0.thinking}
                 onChange={(e) => set('mem0.thinking', e.target.checked)}
               >
-                {t('启用 Thinking')}
+                {t("models.enable_thinking")}
               </Switch>
             </div>
             <Select
@@ -411,19 +412,19 @@ function MainModelSettings() {
               onChange={chooseMemoryModel}
               options={memoryModelOptions}
             />
-            <small>{t('留空即跟随当前主线模型')}</small>
+            <small>{t("models.leave_empty_to_follow_the_current_primary_model")}</small>
           </div>
         </Panel>
         <Panel
           className="hub-model-fallback-panel"
-          title="失败降级链"
-          note="主线模型不可用时按从上到下顺序接管，支持后台自动探测恢复"
+          title="models.fallback_chain"
+          note="models.takes_over_top_to_bottom_when_the_primary_model"
         >
           <LineNumberTextarea
             className="code-area"
             wrapperClassName="hub-model-fallbacks"
             showSummary={false}
-            aria-label={t('失败降级链')}
+            aria-label={t("models.fallback_chain")}
             value={fallbackText}
             onChange={(e) => {
               const text = e.target.value
@@ -443,8 +444,8 @@ function MainModelSettings() {
         <span className="hub-save-status">
           <i aria-hidden="true" />
           {modelsDirty
-            ? t('有 {{count}} 项未保存的编排修改（保存后立即热更新）', { count: dirtyItems })
-            : t('当前模型编排已保存')}
+            ? t("models.count_unsaved_orchestration_changes_hot", { count: dirtyItems })
+            : t("models.model_orchestration_is_saved")}
         </span>
         <div className="hub-save-actions">
           <Button
@@ -455,10 +456,10 @@ function MainModelSettings() {
               void reload()
             }}
           >
-            {t('放弃修改')}
+            {t("common.discard_changes")}
           </Button>
           <Button variant="primary" disabled={saving || !modelsDirty} onClick={() => void save()}>
-            {t(saving ? '正在保存…' : '保存并热更新')}
+            {t(saving ? "common.saving" : "models.save_hot_apply")}
           </Button>
         </div>
       </div>
@@ -486,7 +487,7 @@ function ModelPair({
       <Field label="Provider" hint={providerHint}>
         <Select value={provider} onChange={onProvider} options={providerOptionsList} />
       </Field>
-      <Field label="模型" hint={modelHint}>
+      <Field label="common.model" hint={modelHint}>
         {modelControl}
       </Field>
     </div>
@@ -494,6 +495,7 @@ function ModelPair({
 }
 
 export function Models({ hostName }: { hostName: string }) {
+  const { t } = useAdminI18n()
   const subject = useAdminSubject(hostName)
   const status = subject.selectedSprite?.manifest.status || ''
   const guard = useMemo(
@@ -542,7 +544,7 @@ type SpriteModelView = {
 }
 
 function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; spriteName: string }) {
-  const { language } = useAdminI18n()
+  const { language, t } = useAdminI18n()
   const model = useLoad(
     () => api<SpriteModelView>(`/api/admin/model?sprite=${encodeURIComponent(spriteId)}`),
     [spriteId],
@@ -619,16 +621,16 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
         .map((item: Json) => item.name)
       if (failed.length) {
         setError(
-          t('模型目录刷新完成，但 {{count}} 个 Provider 拉取失败：{{providers}}', {
+          t("models.model_catalog_refresh_completed_but_count", {
             count: failed.length,
             providers: failed.join(', '),
           }),
         )
       } else {
-        setMessage(t('模型目录已刷新。'))
+        setMessage(t("models.model_catalog_refreshed"))
       }
     } catch (refreshError) {
-      setError(refreshError instanceof Error ? refreshError.message : t('模型目录刷新失败'))
+      setError(refreshError instanceof Error ? refreshError.message : t("models.failed_to_refresh_the_model_catalog"))
     } finally {
       setRefreshing(false)
     }
@@ -638,7 +640,7 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
   const actions = useMemo(
     () => (
       <Button size="sm" disabled={refreshing} onClick={() => void refreshRef.current()}>
-        {t(refreshing ? '正在刷新目录…' : '刷新模型目录')}
+        {t(refreshing ? "models.refreshing_catalog" : "models.refresh_model_catalog")}
       </Button>
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- t() reads module-level active language; language refreshes the localized button label
@@ -659,19 +661,19 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
       resetDrafts()
       setMessage(
         provider
-          ? t('已把精灵 {{name}} 切换到 {{provider}}/{{model}}。', {
+          ? t("models.switched_sprite_name_to_provider_model", {
               name: currentSpriteName,
               provider: next.active?.provider || provider,
               model: next.active?.model || modelId,
             })
-          : t('已让精灵 {{name}} 跟随主线模型（{{provider}}/{{model}}）。', {
+          : t("models.name_now_follows_the_main_lines_model_provider", {
               name: currentSpriteName,
               provider: next.active?.provider || activeProvider,
               model: next.active?.model || activeModel,
             }),
       )
     } catch (switchError) {
-      setError(switchError instanceof Error ? switchError.message : t('切换精灵模型失败'))
+      setError(switchError instanceof Error ? switchError.message : t("models.failed_to_switch_the_sprites_model"))
     } finally {
       setSwitching(false)
     }
@@ -690,11 +692,11 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
       resetDrafts()
       setMessage(
         effort
-          ? t('已保存精灵 {{name}} 的思考强度。', { name: currentSpriteName })
-          : t('已让精灵 {{name}} 跟随主线的思考强度。', { name: currentSpriteName }),
+          ? t("models.saved_the_thinking_effort_for_sprite_name", { name: currentSpriteName })
+          : t("models.name_now_follows_the_main_lines_thinking_effort", { name: currentSpriteName }),
       )
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : t('保存精灵思考强度失败'))
+      setError(saveError instanceof Error ? saveError.message : t("models.failed_to_save_the_sprites_thinking_effort"))
     } finally {
       setSaving(false)
     }
@@ -706,38 +708,38 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
   return (
     <div className="hub-models">
       <Panel
-        title="精灵模型"
-        note="只覆盖这只精灵的主模型与思考强度；摘录、视觉、记忆 LLM 与失败降级链仍在主线模型设置中统一配置。"
-        action={<ModelCardHeader>{t('仅此精灵')}</ModelCardHeader>}
+        title="models.sprite_model"
+        note="models.overrides_only_this_sprites_primary_model_and"
+        action={<ModelCardHeader>{t("models.this_sprite_only")}</ModelCardHeader>}
       >
         <div className="hub-model-active">
           <div>
-            <span>{t('当前生效模型')}</span>
+            <span>{t("models.active_model")}</span>
             <strong>
               {activeProvider} / {activeModel}
             </strong>
             <small>
               {inheritedModel
-                ? t('继承自主线')
-                : t('精灵显式覆盖（{{provider}}/{{model}}）', {
+                ? t("models.inherited_from_the_main_line")
+                : t("models.explicit_sprite_override_provider_model", {
                     provider: view.configured?.provider || '—',
                     model: view.configured?.model || '—',
                   })}
             </small>
           </div>
           <Tag shape="pill" tone={'success'} dot>
-            {t('已连接')}
+            {t("common.connected_2")}
           </Tag>
         </div>
         {spriteStatus === 'archived' && (
           <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={15} />
-            <span>{t('这只精灵已归档；模型设置会保存，唤醒后生效。')}</span>
+            <span>{t("models.this_sprite_is_archived_model_changes_are_saved")}</span>
           </NoticeBanner>
         )}
         <div className="hub-model-main hub-model-main-sprite">
           <Select
-            aria-label={t('选择 Provider')}
+            aria-label={t("models.select_provider")}
             value={provider}
             onChange={(next) => {
               setMessage('')
@@ -746,7 +748,7 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
               setModelId('')
             }}
             options={[
-              { value: '', label: t('跟随主线（{{provider}}）', { provider: hostProvider }) },
+              { value: '', label: t("models.follow_primary_provider", { provider: hostProvider }) },
               ...providers.map((name) => ({ value: name, label: name })),
             ]}
           />
@@ -759,19 +761,19 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
               setError('')
               setModelId(next)
             }}
-            placeholder={provider ? t('模型 ID（留空使用默认）') : t('留空跟随主线模型')}
-            emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')}
-            toggleLabel={t('展开模型目录')}
+            placeholder={provider ? t("models.model_id_leave_empty_for_default") : t("models.leave_empty_to_follow_the_main_lines_model")}
+            emptyMessage={t("models.this_provider_has_no_cached_model_catalog_enter")}
+            toggleLabel={t("models.show_model_catalog")}
           />
           <Button variant="primary" disabled={switching} onClick={() => void switchSpriteModel()}>
-            {switching ? t('正在切换…') : t('切换模型')}
+            {switching ? t("models.switching") : t("common.switch_model")}
           </Button>
         </div>
         <div className="hub-model-toggles">
           <label className="hub-model-effort">
-            <span>{t('精灵思考强度')}</span>
+            <span>{t("models.sprite_thinking_effort")}</span>
             <Select
-              aria-label={t('选择思考强度')}
+              aria-label={t("models.choose_thinking_effort")}
               value={effort}
               onChange={(next) => {
                 setMessage('')
@@ -782,19 +784,19 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
                 {
                   value: '',
                   label: hostEffort
-                    ? t('跟随主线（{{effort}}）', { effort: hostEffort })
-                    : t('跟随主线'),
+                    ? t("models.follow_the_main_line_effort", { effort: hostEffort })
+                    : t("common.follow_primary"),
                 },
-                ...thinkingEffortOptions().filter((option) => option.value),
+                ...thinkingEffortOptions(t).filter((option) => option.value),
               ]}
             />
           </label>
           <Button variant="primary" disabled={saving} onClick={() => void saveThinkingEffort()}>
-            {saving ? t('正在保存…') : t('保存思考强度')}
+            {saving ? t("common.saving") : t("models.save_thinking_effort")}
           </Button>
         </div>
         <p className="hub-field-hint">
-          {t('留空跟随主线；选择关闭思考即停止思考，其余档位按 Provider 原生能力映射')}
+          {t("models.leave_empty_to_follow_the_main_line_choosing")}
         </p>
         {(error || catalog.error) && (
           <NoticeBanner tone="danger" role="alert">
@@ -810,17 +812,17 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
         )}
       </Panel>
       <Panel
-        title="继承自主线"
-        note="精灵只覆盖自己的主模型；其他模型编排统一跟随主线，避免同一实例内出现两套摘要或记忆模型。"
+        title="models.inherited_from_the_main_line"
+        note="models.a_sprite_overrides_only_its_primary_model_all"
       >
         <div className="sprite-model-inherited-note">
           <p>
             {t(
-              '摘要与压缩、视觉理解、记忆 LLM（mem0 抽取）和失败降级链都继承主线设置。要调整这些，请回到主线模型设置。',
+              "models.summaries_and_compression_vision_the_memory_llm",
             )}
           </p>
           <a className="ghost mini" href="/admin/models">
-            {t('回到主线模型设置')}
+            {t("models.back_to_main_line_model_settings")}
           </a>
         </div>
       </Panel>

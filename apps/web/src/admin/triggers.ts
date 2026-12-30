@@ -51,61 +51,61 @@ export const TRIGGER_MAX_HTTP_HEADER_BYTES = 8192
 export const TRIGGER_MAX_REGEX_LENGTH = 256
 
 export const TRIGGER_KIND_LABEL: Record<TriggerKind, string> = {
-  time: '定时',
-  cron: '日历周期',
-  message: '收到消息',
-  no_reply: '未回复',
-  idle: '静默',
-  lifecycle: '生命周期',
-  file: '文件变更',
+  time: "triggers.scheduled_time",
+  cron: "triggers.calendar_schedule",
+  message: "common.message_received",
+  no_reply: "triggers.no_reply",
+  idle: "triggers.idle",
+  lifecycle: "triggers.lifecycle",
+  file: "triggers.file_change",
   webhook: 'Webhook',
-  http_poll: 'HTTP 轮询',
-  command_probe: '命令探针',
+  http_poll: "triggers.http_poll",
+  command_probe: "triggers.command_probe",
 }
 
 export const TRIGGER_STATUS_LABEL: Record<TriggerStatus, string> = {
-  active: '监听中',
-  paused: '已暂停',
-  fired: '已触发完成',
-  disarmed: '已自动撤防',
-  expired: '已过期',
-  cancelled: '已取消',
-  error: '异常',
+  active: "triggers.listening",
+  paused: "common.paused",
+  fired: "triggers.fired",
+  disarmed: "triggers.disarmed",
+  expired: "triggers.expired",
+  cancelled: "common.cancelled",
+  error: "common.failed_2",
 }
 
 export const TRIGGER_STATUS_FILTER_LABEL: Record<TriggerStatusFilter, string> = {
-  active: '监听中',
-  paused: '已暂停',
-  all: '全部状态',
+  active: "triggers.listening",
+  paused: "common.paused",
+  all: "common.all_statuses",
 }
 
 export const TRIGGER_MATCH_MODE_LABEL: Record<MatchMode, string> = {
-  contains: '包含文本',
-  regex: '正则匹配',
+  contains: "triggers.contains_text",
+  regex: "triggers.regex_match",
 }
 
 export const TRIGGER_LIFECYCLE_EVENT_LABEL: Record<LifecycleTriggerEvent, string> = {
-  startup: '启动完成',
-  task_status: '任务状态变化',
-  bubble_terminal: '泡泡结束',
-  code_job_done: '代码作业完成',
+  startup: "triggers.startup_complete",
+  task_status: "triggers.task_status_change",
+  bubble_terminal: "triggers.bubble_finished",
+  code_job_done: "triggers.code_job_finished",
 }
 
 export const TRIGGER_FILE_EVENT_LABEL: Record<FileTriggerEvent, string> = {
-  create: '新增',
-  modify: '修改',
-  delete: '删除',
+  create: "common.new",
+  modify: "triggers.modified",
+  delete: "common.delete",
 }
 
 export const TRIGGER_HTTP_MODE_LABEL: Record<HttpPollMode, string> = {
-  diff: '结果变化',
-  match: '命中期望',
+  diff: "triggers.result_changed",
+  match: "triggers.matches_expectation",
 }
 
 export const TRIGGER_COMMAND_MODE_LABEL: Record<CommandProbeMode, string> = {
-  exit_code: '退出码匹配',
-  stdout_diff: '标准输出变化',
-  stdout_match: '标准输出匹配',
+  exit_code: "triggers.exit_code_match",
+  stdout_diff: "triggers.stdout_changed",
+  stdout_match: "triggers.stdout_match",
 }
 
 export const TRIGGER_PROBE_LANGUAGE_LABEL: Record<CommandProbeLanguage, string> = {
@@ -115,8 +115,8 @@ export const TRIGGER_PROBE_LANGUAGE_LABEL: Record<CommandProbeLanguage, string> 
 }
 
 export const TRIGGER_OUTSIDE_POLICY_LABEL: Record<ActiveWindow['outside_policy'], string> = {
-  defer: '延后到窗口内',
-  drop: '直接丢弃',
+  defer: "triggers.defer_into_the_window",
+  drop: "triggers.drop",
 }
 
 export const TRIGGER_WEEKDAY_LABEL: readonly string[] = [

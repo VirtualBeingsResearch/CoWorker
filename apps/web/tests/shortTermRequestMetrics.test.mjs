@@ -9,8 +9,8 @@ const adminApp = await readFile(
 
 test('assistant messages show cached tokens and request duration', () => {
   assert.match(adminApp, /message\.usage\.cached_tokens/)
-  assert.match(adminApp, /formatRequestDuration\(message\.duration_ms\)/)
+  assert.match(adminApp, /formatRequestDuration\(message\.duration_ms,\s*t\)/)
   assert.match(adminApp, /duration_ms: event\.duration_ms/)
-  assert.match(adminApp, /输入 \{\{input\}\} \/ 输出 \{\{output\}\} \/ 缓存 \{\{cached\}\} token/)
-  assert.match(adminApp, /耗时 \{\{duration\}\}/)
+  assert.match(adminApp, /memory\.input_input_output_output_cached_cached_tokens/)
+  assert.match(adminApp, /memory\.duration_elapsed/)
 })

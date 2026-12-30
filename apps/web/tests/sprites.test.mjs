@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { lookupCoreValue } from './helpers/i18nTestCatalog.mjs'
 import {
   SPRITE_BUBBLE_STATUS_LABEL,
   SPRITE_ERROR_TEXT,
@@ -277,7 +278,7 @@ test('words every refusal the server names by code', () => {
     assert.ok(SPRITE_ERROR_TEXT[code], `code ${code}`)
   }
   // The parameters the server sends are the ones the wording interpolates.
-  assert.match(SPRITE_ERROR_TEXT['sprite.name_taken'], /\{\{name\}\}/)
-  assert.match(SPRITE_ERROR_TEXT['sprite.name_taken'], /\{\{names\}\}/)
-  assert.match(SPRITE_ERROR_TEXT['sprite.transfer_bubble_owns'], /\{\{bubble\}\}/)
+  assert.match(lookupCoreValue('zh-CN', SPRITE_ERROR_TEXT['sprite.name_taken']) ?? '', /\{\{name\}\}/)
+  assert.match(lookupCoreValue('zh-CN', SPRITE_ERROR_TEXT['sprite.name_taken']) ?? '', /\{\{names\}\}/)
+  assert.match(lookupCoreValue('zh-CN', SPRITE_ERROR_TEXT['sprite.transfer_bubble_owns']) ?? '', /\{\{bubble\}\}/)
 })

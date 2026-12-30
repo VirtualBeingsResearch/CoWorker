@@ -47,7 +47,7 @@ import { PluginErrorBoundary } from '../shell/PluginErrorBoundary'
 import { getChatEventStreamUrl, getChatSprites, postMessage } from '../api/client'
 import type { ChatSpriteSummary } from '../api/types'
 import { useCommunicationToken } from '../hooks/useCommunicationToken'
-import { formatTime } from '../lib/dateTime'
+import { useDateTime } from '../lib/DateTimeContext'
 import {
   COMMUNICATION_CREDENTIAL_USERNAME,
   COMMUNICATION_PASSWORD_AUTOCOMPLETE,
@@ -70,7 +70,7 @@ import {
   unreadBadgeText,
   type InboundChatRoute,
 } from '../lib/chatTargets'
-import { t } from '../i18n/admin'
+import { type TranslateFn, useAdminI18n } from '../i18n/admin'
 import './ChatLauncher.css'
 import './ChatDock.css'
 
@@ -226,11 +226,11 @@ function currentNotificationPermission(): NotificationPermission | 'unsupported'
   return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission
 }
 
-function notificationBody(content: string, attachments: ChatAttachment[]): string {
+function notificationBody(content: string, attachments: ChatAttachment[], t: TranslateFn): string {
   const compactContent = content.replace(/\s+/g, ' ').trim()
   if (compactContent) return compactContent.slice(0, 160)
-  if (attachments.length === 1) return t('收到一张图片。')
-  return t('收到 {{count}} 张图片。', { count: attachments.length })
+  if (attachments.length === 1) return t("chat.received_an_image")
+  return t("chat.received_count_images", { count: attachments.length })
 }
 
 function readBubbleMetadata(value: unknown): BubbleChatMeta | null {
@@ -284,7 +284,7 @@ function createMessage(
 
 // 收发都走同一份附件契约：{filename, media_type, data(base64)}。
 // 图片按缩略图渲染，其它类型按带扩展名/大小的文件卡渲染。
-function wireAttachment(filename: unknown, mediaType: unknown, data: unknown): ChatAttachment[] {
+function wireAttachment(filename: unknown, mediaType: unknown, data: unknown, t: TranslateFn): ChatAttachment[] {
   if (
     typeof mediaType !== 'string' ||
     typeof data !== 'string' ||
@@ -296,7 +296,7 @@ function wireAttachment(filename: unknown, mediaType: unknown, data: unknown): C
     return []
   return [
     {
-      filename: typeof filename === 'string' && filename.trim() ? filename.trim() : t('附件'),
+      filename: typeof filename === 'string' && filename.trim() ? filename.trim() : t("chat.attachment"),
       mediaType,
       data,
       size: Math.floor((data.length * 3) / 4),
@@ -304,25 +304,25 @@ function wireAttachment(filename: unknown, mediaType: unknown, data: unknown): C
   ]
 }
 
-function readWireAttachments(value: unknown): ChatAttachment[] {
+function readWireAttachments(value: unknown, t: TranslateFn): ChatAttachment[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return []
     const attachment = item as Record<string, unknown>
-    return wireAttachment(attachment.filename, attachment.media_type, attachment.data)
+    return wireAttachment(attachment.filename, attachment.media_type, attachment.data, t)
   })
 }
 
-function readStoredAttachments(value: unknown): ChatAttachment[] {
+function readStoredAttachments(value: unknown, t: TranslateFn): ChatAttachment[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return []
     const attachment = item as Record<string, unknown>
-    return wireAttachment(attachment.filename, attachment.mediaType, attachment.data)
+    return wireAttachment(attachment.filename, attachment.mediaType, attachment.data, t)
   })
 }
 
-function loadChatHistory(clientId: string, target: string): ChatMessage[] {
+function loadChatHistory(clientId: string, target: string, t: TranslateFn): ChatMessage[] {
   try {
     const raw = window.localStorage.getItem(chatHistoryKey(clientId, target))
     if (!raw) return []
@@ -341,7 +341,7 @@ function loadChatHistory(clientId: string, target: string): ChatMessage[] {
         ) {
           return []
         }
-        const attachments = readStoredAttachments(message.attachments)
+        const attachments = readStoredAttachments(message.attachments, t)
         if (!message.content.trim() && !attachments.length) return []
 
         return [
@@ -372,7 +372,7 @@ function participantIdFor(profile: ChatProfile): string {
   return `w:${profile.clientId}`
 }
 
-function readOutboundMessage(raw: unknown): {
+function readOutboundMessage(raw: unknown, t: TranslateFn): {
   route: InboundChatRoute
   content: string
   bubble: BubbleChatMeta | null
@@ -411,7 +411,7 @@ function readOutboundMessage(raw: unknown): {
         : null
     const bubble = readBubbleMetadata(extra?.bubble) ?? readSpriteHandoffMetadata(extra?.sprite)
     const connectionStatus = readConnectionStatus(extra?.connection_status)
-    const attachments = readWireAttachments(payload.attachments)
+    const attachments = readWireAttachments(payload.attachments, t)
     const message = payload.message ?? payload.content
     const content = typeof message === 'string' ? message.trim() : ''
     if (content || attachments.length) {
@@ -420,7 +420,7 @@ function readOutboundMessage(raw: unknown): {
     if (Array.isArray(payload.attachments) && payload.attachments.length) {
       return {
         route,
-        content: t('收到了暂不支持预览的附件。'),
+        content: t("chat.received_an_attachment_that_cannot_be_previewed"),
         bubble,
         attachments: [],
         connectionStatus,
@@ -469,15 +469,15 @@ function activeBubbleFromMessages(messages: ChatMessage[]): BubbleChatMeta | nul
   return active
 }
 
-function bubbleHandoffCopy(bubble: BubbleChatMeta): string {
+function bubbleHandoffCopy(bubble: BubbleChatMeta, t: TranslateFn): string {
   const name = bubble.spriteName
   if (name) {
     return bubble.phase === 'end'
-      ? t('{{name}} 已结束接手，主线继续接手', { name })
-      : t('{{name}} 已接管会话', { name })
+      ? t("chat.name_is_done_with_this_conversation_the_main", { name })
+      : t("chat.name_has_taken_over_this_conversation", { name })
   }
-  if (bubble.phase === 'end') return t('泡泡已结束，主线继续接手')
-  return bubble.resumed ? t('泡泡再次接管会话') : t('泡泡已接管会话')
+  if (bubble.phase === 'end') return t("chat.bubble_has_finished_the_main_thread_is_taking")
+  return bubble.resumed ? t("chat.bubble_has_resumed_handling_the_conversation") : t("chat.bubble_is_now_handling_the_conversation")
 }
 
 function connectionCopy(state: ConnectionState): string {
@@ -495,7 +495,7 @@ function connectionCopy(state: ConnectionState): string {
   }
 }
 
-function localizedConnectionDetail(detail: string): string {
+function localizedConnectionDetail(detail: string, t: TranslateFn): string {
   const rejectionPrefix = '连接被拒绝：'
   return detail.startsWith(rejectionPrefix)
     ? t(rejectionPrefix) + detail.slice(rejectionPrefix.length)
@@ -560,6 +560,8 @@ export function ChatDock({
   counterpartName: string
   principal?: WebPrincipalKind
 }) {
+  const { t } = useAdminI18n()
+  const { formatTime } = useDateTime()
   const { guards: guardComposition } = useCompositionGuard()
   const channelMetaMap = useChannelMetaMap()
   const chatToolEntries = useHostSlotEntries(PUBLIC_CHAT_TOOLBAR_EP)
@@ -578,7 +580,7 @@ export function ChatDock({
   const [participantId, setParticipantId] = useState(() => participantIdFor(profile))
   const [activeTarget, setActiveTarget] = useState(initialTarget)
   const [messagesByTarget, setMessagesByTarget] = useState<Record<string, ChatMessage[]>>(() => ({
-    [initialTarget]: loadChatHistory(profile.clientId, initialTarget),
+    [initialTarget]: loadChatHistory(profile.clientId, initialTarget, t),
   }))
   const [pendingByTarget, setPendingByTarget] = useState<Record<string, number>>({})
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({})
@@ -636,8 +638,8 @@ export function ChatDock({
     return [
       {
         char: '@',
-        label: t('提及精灵'),
-        emptyMessage: t('没有匹配的精灵'),
+        label: t("chat.mention_a_sprite"),
+        emptyMessage: t("common.no_matching_sprites"),
         options: chatSprites.map((sprite) => ({
           id: sprite.id,
           kind: 'mention',
@@ -731,7 +733,7 @@ export function ChatDock({
 
     const appendReply = (target: string, message: ChatMessage, bubble: BubbleChatMeta | null) => {
       setMessagesByTarget((current) => {
-        const existing = current[target] ?? loadChatHistory(profileRef.current.clientId, target)
+        const existing = current[target] ?? loadChatHistory(profileRef.current.clientId, target, t)
         return {
           ...current,
           [target]: [...existing, message].slice(-MAX_STORED_MESSAGES),
@@ -751,9 +753,9 @@ export function ChatDock({
       ) {
         try {
           const notification = new Notification(
-            t('{{name}} 发来消息', { name: message.actorName || targetNameRef.current }),
+            t("chat.new_message_from_name", { name: message.actorName || targetNameRef.current }),
             {
-              body: notificationBody(message.content, message.attachments || []),
+              body: notificationBody(message.content, message.attachments || [], t),
               icon: '/favicon.png',
             },
           )
@@ -808,6 +810,7 @@ export function ChatDock({
         if (disposed || eventSourceRef.current !== controller) return
         const { route, content, bubble, attachments, connectionStatus } = readOutboundMessage(
           event.data,
+          t,
         )
         if (!content && !attachments.length) return
 
@@ -939,7 +942,7 @@ export function ChatDock({
   const ensureTargetHistory = (target: string) => {
     setMessagesByTarget((current) => {
       if (current[target]) return current
-      return { ...current, [target]: loadChatHistory(profile.clientId, target) }
+      return { ...current, [target]: loadChatHistory(profile.clientId, target, t) }
     })
   }
 
@@ -1018,7 +1021,7 @@ export function ChatDock({
           return
         }
         resolve({
-          filename: file.name || t('附件'),
+          filename: file.name || t("chat.attachment"),
           mediaType: file.type || 'application/octet-stream',
           data: result.slice(comma + 1),
           size: file.size,
@@ -1034,7 +1037,7 @@ export function ChatDock({
   ) => {
     const outgoing = sharedNameTargets[target]
       ? localMessage.content
-      : t('我叫{{name}}。\n\n{{content}}', { name: userName, content: localMessage.content })
+      : t("chat.my_name_is_name_content", { name: userName, content: localMessage.content })
     setPendingByTarget((current) => markChatReplyPending(current, target))
     setIsSending(true)
     try {
@@ -1101,7 +1104,7 @@ export function ChatDock({
     }
     const localMessage = createMessage('user', content, null, attachments)
     setMessagesByTarget((current) => {
-      const existing = current[target] ?? loadChatHistory(profile.clientId, target)
+      const existing = current[target] ?? loadChatHistory(profile.clientId, target, t)
       return { ...current, [target]: [...existing, localMessage].slice(-MAX_STORED_MESSAGES) }
     })
     messageScroll.setFollowing(true)
@@ -1151,7 +1154,7 @@ export function ChatDock({
       setParticipantId(participantIdFor(nextProfile))
       setPendingByTarget({})
       setSharedNameTargets({})
-      setMessagesByTarget({ [activeTarget]: loadChatHistory(nextProfile.clientId, activeTarget) })
+      setMessagesByTarget({ [activeTarget]: loadChatHistory(nextProfile.clientId, activeTarget, t) })
     }
     setConnectionGeneration((current) => current + 1)
     setShouldConnect(true)
@@ -1210,9 +1213,9 @@ export function ChatDock({
   const clearStoredMessages = () => {
     void (async () => {
       const ok = await requestConfirm({
-        title: t('清除这个浏览器保存的当前对话记录？此操作无法恢复。'),
+        title: t("chat.clear_this_browsers_saved_history_for_this"),
         tone: 'danger',
-        confirmLabel: t('清除'),
+        confirmLabel: t("common.clear_2"),
       })
       if (!ok) return
       setMessagesByTarget((current) => ({ ...current, [activeTarget]: [] }))
@@ -1254,7 +1257,7 @@ export function ChatDock({
 
   const status = t(connectionCopy(connection))
   const connected = connection === 'connected'
-  const visibleConnectionDetail = localizedConnectionDetail(connectionDetail)
+  const visibleConnectionDetail = localizedConnectionDetail(connectionDetail, t)
   const mainUnread = unreadCounts[MAIN_CHAT_TARGET] || 0
   const spriteUnread = chatSprites.reduce(
     (total, sprite) => total + (unreadCounts[spriteChatTarget(sprite.id)] || 0),
@@ -1262,7 +1265,7 @@ export function ChatDock({
   )
   const spriteTriggerLabel =
     chatSprites.length === 1 ? chatSprites[0]!.name : String(chatSprites.length)
-  const activeRole = activeSprite ? activeSprite.role || t('精灵') : t('主线')
+  const activeRole = activeSprite ? activeSprite.role || t("common.sprite") : t("common.primary")
 
   // 顶栏对象标识：主线用品牌徽标，精灵用它自己的首字与配色。
   const objectMark = activeSprite ? (
@@ -1279,7 +1282,7 @@ export function ChatDock({
       mode === 'dock' ? openChatWith(target) : selectTargetAndClose(target)
     const includeMain = mode === 'header'
     return (
-      <div className="chat-picker" role="group" aria-label={t('选择精灵直接对话')}>
+      <div className="chat-picker" role="group" aria-label={t("chat.choose_a_sprite_to_chat_with")}>
         {includeMain && (
           <button
             type="button"
@@ -1315,7 +1318,7 @@ export function ChatDock({
               </span>
               <span className="chat-picker-state" data-active={isActive || undefined}>
                 <i className="chat-state-dot" aria-hidden="true" />
-                {t(isActive ? '活跃' : '休眠')}
+                {t(isActive ? "common.active" : "common.sleeping")}
               </span>
               {unread > 0 && <span className="chat-unread-pill">{unreadBadgeText(unread)}</span>}
             </button>
@@ -1334,7 +1337,7 @@ export function ChatDock({
           <span className="chat-handoff-mark" aria-hidden="true">
             {bubble.spriteName ? '✦' : '🫧'}
           </span>
-          <span>{bubbleHandoffCopy(bubble)}</span>
+          <span>{bubbleHandoffCopy(bubble, t)}</span>
           <code title={bubble.id}>{bubble.spriteName || bubble.id}</code>
         </div>
       )
@@ -1389,28 +1392,28 @@ export function ChatDock({
               surfaceClassName="chat-bubble"
               header={
                 <div className="chat-message-head chat-message-head-user">
-                  <b>{userName || t('我')}</b>
+                  <b>{userName || t("chat.me")}</b>
                   <time className="chat-message-time">{clock}</time>
                 </div>
               }
               text={content}
               mentions={spriteMentions}
               attachments={media}
-              copyLabel={t('复制消息')}
-              copiedLabel={t('已复制')}
-              copyCodeLabel={t('复制代码')}
-              copiedCodeLabel={t('已复制')}
+              copyLabel={t("chat.copy_message")}
+              copiedLabel={t("common.copied")}
+              copyCodeLabel={t("common.copy_code")}
+              copiedCodeLabel={t("common.copied")}
               footer={
                 message.failed ? (
                   <span className="chat-failed-state">
-                    <span>{t('发送失败')}</span>
+                    <span>{t("chat.failed_to_send")}</span>
                     <Button
                       type="button"
                       size="sm"
                       disabled={!streamIsReady || isSending || targetUnavailable}
                       onClick={() => void retryMessage(message)}
                     >
-                      {t('重试发送')}
+                      {t("chat.retry")}
                     </Button>
                   </span>
                 ) : undefined
@@ -1427,10 +1430,10 @@ export function ChatDock({
           className="chat-message"
           text={content}
           mentions={spriteMentions}
-          copyLabel={t('复制消息')}
-          copiedLabel={t('已复制')}
-          copyCodeLabel={t('复制代码')}
-          copiedCodeLabel={t('已复制')}
+          copyLabel={t("chat.copy_message")}
+          copiedLabel={t("common.copied")}
+          copyCodeLabel={t("common.copy_code")}
+          copiedCodeLabel={t("common.copied")}
           header={
             <>
               <div className="chat-message-head">
@@ -1443,11 +1446,11 @@ export function ChatDock({
                   <strong>
                     {(() => {
                       const meta = channelMetaMap.get(message.connectionStatus.channel)
-                      if (meta) return t('{{channel}} 连接', { channel: meta.label })
+                      if (meta) return t("chat.channel_connection", { channel: meta.label })
                       return t(
                         message.connectionStatus.channel === 'weixin'
-                          ? '微信 Claw 连接'
-                          : '信道连接',
+                          ? "chat.weixin_claw_connection"
+                          : "chat.channel_connection_2",
                       )
                     })()}
                   </strong>
@@ -1457,7 +1460,7 @@ export function ChatDock({
               {bubbleReply && (
                 <span className="chat-message-note chat-message-bubble">
                   <span aria-hidden="true">🫧</span>
-                  {t('泡泡直接回复')}
+                  {t("chat.direct_bubble_reply")}
                   <code title={bubble.id}>{bubble.id}</code>
                 </span>
               )}
@@ -1470,12 +1473,12 @@ export function ChatDock({
   }
 
   const sidebar = isFullPage ? (
-    <aside className="chat-sidebar" aria-label={t('对话')}>
+    <aside className="chat-sidebar" aria-label={t("chat.chat")}>
       <div className="chat-sidebar-head">
-        <b>{t('对话')}</b>
+        <b>{t("chat.chat")}</b>
       </div>
-      <div className="chat-sidebar-list" role="tablist" aria-label={t('对话对象')}>
-        <span className="chat-sidebar-group">{t('主线搭档')}</span>
+      <div className="chat-sidebar-list" role="tablist" aria-label={t("chat.conversation_target")}>
+        <span className="chat-sidebar-group">{t("chat.primary_partner")}</span>
         <button
           type="button"
           role="tab"
@@ -1494,7 +1497,7 @@ export function ChatDock({
         </button>
         {chatSprites.length > 0 && (
           <span className="chat-sidebar-group">
-            {t('精灵（{{count}}）', { count: chatSprites.length })}
+            {t("chat.sprites_count", { count: chatSprites.length })}
           </span>
         )}
         {chatSprites.map((sprite) => {
@@ -1523,7 +1526,7 @@ export function ChatDock({
               <i
                 className="chat-state-dot"
                 data-active={sprite.status === 'active' || undefined}
-                title={t(sprite.status === 'active' ? '活跃' : '休眠')}
+                title={t(sprite.status === 'active' ? "common.active" : "common.sleeping")}
                 aria-hidden="true"
               />
               {unread > 0 && <span className="chat-unread-pill">{unreadBadgeText(unread)}</span>}
@@ -1532,7 +1535,7 @@ export function ChatDock({
         })}
       </div>
       <p className="chat-sidebar-note">
-        {t('直接在网页里和精灵一对一对话；主线与精灵的聊天记录各自保存在此浏览器。')}
+        {t("chat.talk_to_sprites_one_to_one_right_in_the_browser")}
       </p>
     </aside>
   ) : null
@@ -1548,12 +1551,12 @@ export function ChatDock({
             aria-expanded={chatSprites.length > 1 ? spritePickerOpen : undefined}
             aria-label={
               chatSprites.length > 1
-                ? t('选择精灵直接对话')
-                : t('与 {{name}} 对话', { name: spriteTriggerLabel })
+                ? t("chat.choose_a_sprite_to_chat_with")
+                : t("chat.chat_with_name", { name: spriteTriggerLabel })
             }
           >
             <Sparkles size={14} aria-hidden="true" />
-            <span>{t('精灵')}</span>
+            <span>{t("common.sprite")}</span>
             <span className="chat-dock-sep" aria-hidden="true">
               ·
             </span>
@@ -1578,17 +1581,17 @@ export function ChatDock({
           onClick={() => openChatWith(MAIN_CHAT_TARGET)}
           aria-label={
             mainUnread
-              ? t('与 {{name}} 对话，{{count}} 条未读消息', {
+              ? t("chat.chat_with_name_count_unread_messages", {
                   name: counterpartName,
                   count: mainUnread,
                 })
-              : t('与 {{name}} 对话', { name: counterpartName })
+              : t("chat.chat_with_name", { name: counterpartName })
           }
           aria-expanded={open}
           aria-controls="coworker-chat"
         >
           <span className="chat-launcher-dot" aria-hidden="true" />
-          <span>{t('与 {{name}} 对话', { name: counterpartName })}</span>
+          <span>{t("chat.chat_with_name", { name: counterpartName })}</span>
           {mainUnread > 0 && (
             <span className="chat-launcher-unread" aria-hidden="true">
               {unreadBadgeText(mainUnread)}
@@ -1610,7 +1613,7 @@ export function ChatDock({
           className={`chat-modal ${userName ? '' : 'chat-modal-name'} ${isFullPage ? 'chat-modal-page' : ''}`}
           role="dialog"
           aria-modal="true"
-          aria-label={t('和 {{name}} 说话', { name: targetName })}
+          aria-label={t("chat.talk_to_name", { name: targetName })}
         >
           {sidebar}
           <div className="chat-panel">
@@ -1622,7 +1625,7 @@ export function ChatDock({
                     className="chat-object-switch"
                     onClick={() => setHeaderPickerOpen((current) => !current)}
                     aria-expanded={headerPickerOpen}
-                    aria-label={t('对话对象')}
+                    aria-label={t("chat.conversation_target")}
                   >
                     {activeSprite ? (
                       <span className="chat-object-mark chat-object-mark-spark" aria-hidden="true">
@@ -1650,8 +1653,8 @@ export function ChatDock({
                   <Tag className="chat-bubble-live" tone="attention" title={activeBubble.id}>
                     <span aria-hidden="true">{activeBubble.spriteName ? '✦ ' : '🫧 '}</span>
                     {activeBubble.spriteName
-                      ? t('{{name}} 接手中', { name: activeBubble.spriteName })
-                      : t('{{id}} 接管中', { id: activeBubble.id })}
+                      ? t("chat.name_has_taken_over", { name: activeBubble.spriteName })
+                      : t("chat.id_active", { id: activeBubble.id })}
                   </Tag>
                 )}
                 {headerPickerOpen && (
@@ -1663,8 +1666,8 @@ export function ChatDock({
                   type="button"
                   className="chat-tool-button"
                   onClick={() => setIsFullPage((current) => !current)}
-                  aria-label={isFullPage ? t('收起') : t('全页面')}
-                  title={isFullPage ? t('收起') : t('全页面')}
+                  aria-label={isFullPage ? t("common.collapse") : t("chat.full_page")}
+                  title={isFullPage ? t("common.collapse") : t("chat.full_page")}
                   aria-pressed={isFullPage}
                 >
                   {isFullPage ? (
@@ -1672,16 +1675,16 @@ export function ChatDock({
                   ) : (
                     <Maximize2 size={13} aria-hidden="true" />
                   )}
-                  <span>{isFullPage ? t('收起') : t('全页面')}</span>
+                  <span>{isFullPage ? t("common.collapse") : t("chat.full_page")}</span>
                 </button>
                 {userName && (
                   <button
                     type="button"
                     className={`chat-icon-button chat-notification-toggle ${desktopNotificationsActive ? 'active' : ''}`}
                     onClick={() => void toggleDesktopNotifications()}
-                    aria-label={t(desktopNotificationsActive ? '关闭桌面通知' : '开启桌面通知')}
+                    aria-label={t(desktopNotificationsActive ? "chat.disable_desktop_notifications" : "chat.enable_desktop_notifications")}
                     aria-pressed={desktopNotificationsActive}
-                    title={t(desktopNotificationsActive ? '关闭桌面通知' : '开启桌面通知')}
+                    title={t(desktopNotificationsActive ? "chat.disable_desktop_notifications" : "chat.enable_desktop_notifications")}
                   >
                     {desktopNotificationsActive ? (
                       <Bell size={13} aria-hidden="true" />
@@ -1695,7 +1698,7 @@ export function ChatDock({
                     type="button"
                     className="chat-user-chip"
                     onClick={openProfileEditor}
-                    aria-label={t('修改名字：{{name}}', { name: userName })}
+                    aria-label={t("chat.edit_name_name", { name: userName })}
                   >
                     <UserRound size={13} aria-hidden="true" />
                     <span title={userName}>{userName}</span>
@@ -1705,7 +1708,7 @@ export function ChatDock({
                   type="button"
                   className="chat-icon-button chat-close"
                   onClick={closeChat}
-                  aria-label={t('关闭对话')}
+                  aria-label={t("chat.close_chat")}
                 >
                   <X size={15} aria-hidden="true" />
                 </button>
@@ -1716,15 +1719,15 @@ export function ChatDock({
               <div className="chat-name-step">
                 <div className="chat-name-mark" aria-hidden="true">
                   <SignalMark />
-                  <span>{t('你的名字，是这段对话的第一个信号')}</span>
+                  <span>{t("chat.your_name_is_the_first_signal_in_this")}</span>
                 </div>
                 <div className="chat-name-copy">
                   <p>
-                    {t('先留一个称呼，{{name}} 就能更自然地和你说话。', { name: counterpartName })}
+                    {t("chat.leave_a_name_first_and_name_can_speak_with_you", { name: counterpartName })}
                   </p>
                 </div>
                 <form className="chat-name-form" onSubmit={handleNameSubmit}>
-                  <label htmlFor="chat-user-name">{t('你的名字')}</label>
+                  <label htmlFor="chat-user-name">{t("chat.your_name")}</label>
                   <Input
                     ref={nameInputRef}
                     id="chat-user-name"
@@ -1734,7 +1737,7 @@ export function ChatDock({
                       setNameDraft(event.target.value)
                       if (nameError) setNameError('')
                     }}
-                    placeholder={t('例如，小林')}
+                    placeholder={t("chat.for_example_lin")}
                     autoComplete="name"
                     maxLength={40}
                   />
@@ -1743,7 +1746,7 @@ export function ChatDock({
                       {t(nameError)}
                     </p>
                   )}
-                  <label htmlFor="chat-user-token">{t('通信令牌（可选）')}</label>
+                  <label htmlFor="chat-user-token">{t("chat.communication_token_optional")}</label>
                   <Input
                     className="credential-username"
                     type="text"
@@ -1760,7 +1763,7 @@ export function ChatDock({
                     name="password"
                     value={tokenDraft}
                     onChange={(event) => setTokenDraft(event.target.value)}
-                    placeholder={t('API__COMMUNICATION_TOKEN 或管理员令牌')}
+                    placeholder={t("common.api_communication_token_or_administrator_token")}
                     autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
                     maxLength={4096}
                   />
@@ -1770,15 +1773,15 @@ export function ChatDock({
                     className="chat-name-start"
                     disabled={!nameDraft.trim()}
                   >
-                    <span>{t('开始对话')}</span>
+                    <span>{t("chat.start_chatting")}</span>
                     <Send size={15} aria-hidden="true" />
                   </Button>
                 </form>
                 <p className="chat-name-note">
-                  {t('名字会用于建立这次连接；资料和界面聊天副本保存在此浏览器。')}
+                  {t("chat.your_name_is_used_to_establish_this_connection")}
                 </p>
                 <p className="chat-name-note">
-                  {t('通信令牌保存在此浏览器，关闭页面后仍然有效；清空并保存后才会移除。')}
+                  {t("common.the_communication_token_stays_in_this_browser")}
                 </p>
               </div>
             ) : isProfileEditorOpen ? (
@@ -1787,10 +1790,10 @@ export function ChatDock({
                   <span>
                     <UserRound size={17} />
                   </span>
-                  <p>{t('这个名字会显示在这里，并作为新 SSE 连接身份的一部分。')}</p>
+                  <p>{t("chat.this_name_appears_here_and_is_part_of_the")}</p>
                 </div>
                 <form className="chat-profile-form" onSubmit={handleNameSubmit}>
-                  <label htmlFor="chat-profile-name">{t('你的名字')}</label>
+                  <label htmlFor="chat-profile-name">{t("chat.your_name")}</label>
                   <Input
                     ref={nameInputRef}
                     id="chat-profile-name"
@@ -1808,7 +1811,7 @@ export function ChatDock({
                       {t(nameError)}
                     </p>
                   )}
-                  <label htmlFor="chat-profile-token">{t('通信令牌（可选）')}</label>
+                  <label htmlFor="chat-profile-token">{t("chat.communication_token_optional")}</label>
                   <Input
                     className="credential-username"
                     type="text"
@@ -1825,7 +1828,7 @@ export function ChatDock({
                     name="password"
                     value={tokenDraft}
                     onChange={(event) => setTokenDraft(event.target.value)}
-                    placeholder={t('API__COMMUNICATION_TOKEN 或管理员令牌')}
+                    placeholder={t("common.api_communication_token_or_administrator_token")}
                     autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
                     maxLength={4096}
                   />
@@ -1836,7 +1839,7 @@ export function ChatDock({
                       className="chat-name-start"
                       disabled={!nameDraft.trim()}
                     >
-                      <span>{t('保存并重新连接')}</span>
+                      <span>{t("chat.save_reconnect")}</span>
                       <Send size={15} aria-hidden="true" />
                     </Button>
                     <Button
@@ -1850,15 +1853,15 @@ export function ChatDock({
                         setIsProfileEditorOpen(false)
                       }}
                     >
-                      {t('取消')}
+                      {t("common.cancel")}
                     </Button>
                   </div>
                 </form>
                 <div className="chat-history-control">
                   <div>
-                    <strong>{t('本机聊天记录')}</strong>
+                    <strong>{t("chat.local_chat_history")}</strong>
                     <p>
-                      {t('当前对话已保存 {{count}} 条；修改名字后仍会保留在这个浏览器。', {
+                      {t("chat.count_messages_saved_for_this_conversation", {
                         count: messages.length,
                       })}
                     </p>
@@ -1870,14 +1873,14 @@ export function ChatDock({
                     onClick={clearStoredMessages}
                   >
                     <Trash2 size={14} aria-hidden="true" />
-                    {t('清除记录')}
+                    {t("chat.clear_history")}
                   </Button>
                 </div>
                 <p className="chat-profile-note">
-                  {t('此界面的聊天副本只保存在当前浏览器，不会同步到其他设备。')}
+                  {t("chat.this_chat_copy_stays_only_in_this_browser_and")}
                 </p>
                 <p className="chat-profile-note">
-                  {t('通信令牌保存在此浏览器，关闭页面后仍然有效；清空并保存后才会移除。')}
+                  {t("common.the_communication_token_stays_in_this_browser")}
                 </p>
               </div>
             ) : (
@@ -1887,20 +1890,20 @@ export function ChatDock({
                     ref={messageScroll.viewport}
                     className="chat-messages"
                     aria-live="polite"
-                    aria-label={t('{{name}} 的对话记录', { name: targetName })}
+                    aria-label={t("chat.names_chat_history", { name: targetName })}
                     onScroll={messageScroll.onScroll}
                   >
                     <div className="chat-messages-column">
                       {targetUnavailable && (
                         <div className="chat-target-unavailable" role="alert">
                           <TriangleAlert size={16} aria-hidden="true" />
-                          <span>{t('这个精灵已归档或不可用，暂时无法继续发送。')}</span>
+                          <span>{t("chat.this_sprite_is_archived_or_unavailable_you")}</span>
                           <button
                             type="button"
                             className="chat-link-button"
                             onClick={() => selectTarget(MAIN_CHAT_TARGET)}
                           >
-                            {t('回到主线')}
+                            {t("common.back_to_main_line")}
                           </button>
                         </div>
                       )}
@@ -1908,7 +1911,7 @@ export function ChatDock({
                         <div className="chat-empty">
                           <SignalMark />
                           <p>
-                            {t('把需要一起想的事、想完成的事，直接告诉 {{name}}。', {
+                            {t("chat.tell_name_what_you_want_to_think_through_or", {
                               name: targetName,
                             })}
                           </p>
@@ -1924,12 +1927,12 @@ export function ChatDock({
                           </span>
                           <span>
                             {activeBubble?.spriteName
-                              ? t('{{name}} 正在处理', { name: activeBubble.spriteName })
+                              ? t("chat.name_is_working_on_it", { name: activeBubble.spriteName })
                               : activeBubble
-                                ? t('泡泡正在处理')
+                                ? t("chat.bubble_is_working")
                                 : activeSpriteId
-                                  ? t('{{name}} 正在处理', { name: targetName })
-                                  : t('{{name}} 正在组织回应…', { name: counterpartName })}
+                                  ? t("chat.name_is_working_on_it", { name: targetName })
+                                  : t("chat.name_is_composing_a_reply", { name: counterpartName })}
                           </span>
                         </div>
                       )}
@@ -1938,7 +1941,7 @@ export function ChatDock({
                   {!messageScroll.atBottom && (
                     <JumpToBottomButton
                       className="chat-jump-bottom"
-                      label={t('回到底部')}
+                      label={t("chat.back_to_bottom")}
                       onClick={messageScroll.scrollToBottom}
                     />
                   )}
@@ -1958,7 +1961,7 @@ export function ChatDock({
                   onSubmit={handleSubmit}
                   label={
                     <label className="sr-only" htmlFor="chat-composer-input">
-                      {t('发送给 {{name}} 的消息', { name: targetName })}
+                      {t("chat.message_to_name", { name: targetName })}
                     </label>
                   }
                   header={
@@ -1968,17 +1971,17 @@ export function ChatDock({
                           className="chat-pending"
                           entries={pendingAttachments}
                           onRemove={removePendingAttachment}
-                          removeLabel={(file) => t('移除附件 {{name}}', { name: file.name })}
+                          removeLabel={(file) => t("chat.remove_attachment_name", { name: file.name })}
                           disabled={!streamIsReady || isSending || targetUnavailable}
                           maxBytes={MAX_CHAT_ATTACHMENT_BYTES}
-                          sizeError={t('单个附件不能超过 {{limit}}', { limit: '20 MB' })}
+                          sizeError={t("chat.each_attachment_must_stay_under_limit", { limit: '20 MB' })}
                         />
                       </div>
                     ) : undefined
                   }
                   drop={{
                     disabled: !streamIsReady || isSending || targetUnavailable,
-                    label: t('松开以添加附件'),
+                    label: t("chat.drop_files_to_attach"),
                     onDropFiles: addPendingFiles,
                   }}
                   tools={
@@ -1987,7 +1990,7 @@ export function ChatDock({
                         label={
                           <>
                             <Plus size={18} aria-hidden="true" />
-                            <span className="sr-only">{t('添加附件')}</span>
+                            <span className="sr-only">{t("chat.add_attachment")}</span>
                           </>
                         }
                         count={pendingAttachments.length}
@@ -2018,20 +2021,20 @@ export function ChatDock({
                     onPasteFiles: addPendingFiles,
                     triggers: spriteTriggers,
                     placeholder: targetUnavailable
-                      ? t('这个精灵已不可用，请回到主线')
+                      ? t("chat.this_sprite_is_no_longer_available_return_to")
                       : streamIsReady
-                        ? t('给 {{name}} 发消息…（支持 Markdown、@精灵、拖放或粘贴附件）', {
+                        ? t("chat.message_name_markdown_sprite_drop_or_paste_files", {
                             name: targetName,
                           })
-                        : t('正在接通 SSE…'),
+                        : t("chat.connecting_to_sse_2"),
                     disabled: !streamIsReady || isSending || targetUnavailable,
-                    'aria-label': t('发送给 {{name}} 的消息', { name: targetName }),
+                    'aria-label': t("chat.message_to_name", { name: targetName }),
                   }}
                   send={{
                     className: 'chat-send',
                     disabled:
                       !streamIsReady || isSending || targetUnavailable || attachmentsBlocked,
-                    'aria-label': t('发送'),
+                    'aria-label': t("chat.send"),
                     children: <ArrowUp size={16} aria-hidden="true" />,
                   }}
                 />

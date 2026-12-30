@@ -3,7 +3,7 @@ import { TimelineFeed } from '@coworker/ui/patterns'
 import type { RuntimeLogEvent } from '../api/types'
 import type { RuntimeLogStatus } from '../hooks/useRuntimeLogStream'
 import { deriveFeedRows, type FeedRow } from '../lib/runtimeFeed'
-import { t, useAdminI18n } from '../i18n/admin'
+import { type TranslateFn, useAdminI18n } from '../i18n/admin'
 import './RuntimeLedger.css'
 
 // 运行日志的数据源形状（useRuntimeLogStream 的返回值）：events 来自后端
@@ -44,21 +44,21 @@ function fmtTime(ts?: string): string {
   return t >= 0 ? ts.slice(t + 1, t + 9) : ts.slice(0, 8)
 }
 
-function fmtDuration(durationMs?: number): string | null {
+function fmtDuration(durationMs: number | undefined, t: TranslateFn): string | null {
   if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) return null
-  if (durationMs < 1_000) return t('{{milliseconds}}毫秒', { milliseconds: Math.round(durationMs) })
+  if (durationMs < 1_000) return t("common.milliseconds_ms", { milliseconds: Math.round(durationMs) })
 
   const seconds = durationMs / 1_000
-  if (seconds < 10) return t('{{seconds}}秒', { seconds: seconds.toFixed(1) })
+  if (seconds < 10) return t("common.seconds_sec", { seconds: seconds.toFixed(1) })
 
   const rounded = Math.round(seconds)
   if (rounded >= 60) {
-    return t('{{minutes}}分 {{seconds}}秒', {
+    return t("common.minutes_min_seconds_sec", {
       minutes: Math.floor(rounded / 60),
       seconds: String(rounded % 60).padStart(2, '0'),
     })
   }
-  return t('{{seconds}}秒', { seconds: rounded })
+  return t("common.seconds_sec", { seconds: rounded })
 }
 
 // 骨架屏：数据到达前的占位行（时间 / 类型胶囊 / 内容，与 .le 完全对齐）
@@ -91,8 +91,9 @@ function isSettled(row: FeedRow): boolean {
 }
 
 function LedgerRow({ row, initial }: { row: FeedRow; initial?: boolean }) {
+  const { t } = useAdminI18n()
   const noAnim = initial && isSettled(row)
-  const duration = fmtDuration(row.durationMs)
+  const duration = fmtDuration(row.durationMs, t)
   return (
     <div className={`${rowClass(row)}${noAnim ? ' no-anim' : ''}`}>
       <span className="le-time">{fmtTime(row.ts)}</span>
@@ -263,9 +264,9 @@ export function RuntimeLedger({
   runtimeLogs: RuntimeLogFeed
   visible?: boolean
 }) {
-  const { language } = useAdminI18n()
+  const { language, t } = useAdminI18n()
   // eslint-disable-next-line react-hooks/exhaustive-deps -- deriveFeedRows localizes labels through t(); language triggers re-derivation after a language switch
-  const rows = useMemo(() => deriveFeedRows(runtimeLogs.events), [language, runtimeLogs.events])
+  const rows = useMemo(() => deriveFeedRows(runtimeLogs.events, t), [language, runtimeLogs.events])
   const rowCount = rows.length
 
   // 首次翻开时逐行插入动画：先展示最新行，再向上依次插入历史行
@@ -350,15 +351,15 @@ export function RuntimeLedger({
           ref={feedRef}
           onScroll={onScroll}
           onTouchStart={releaseAuto}
-          aria-label={t('{{name}} 的运行日志（实时事件流）', { name: t('搭档') })}
+          aria-label={t("status.names_runtime_log_live_event_stream", { name: t("common.coworker") })}
         >
           {runtimeLogs.error ? (
             <div className="ledger-empty">
-              {t('日志流：{{error}}', { error: runtimeLogs.error })}
+              {t("status.log_stream_error", { error: runtimeLogs.error })}
             </div>
           ) : rows.length === 0 ? (
             runtimeLogs.status === 'connected' ? (
-              <div className="ledger-empty">{t('暂无运行日志，等待第一条事件')}</div>
+              <div className="ledger-empty">{t("status.no_runtime_events_yet_waiting_for_the_first_one")}</div>
             ) : (
               <LedgerSkeleton />
             )
@@ -371,10 +372,10 @@ export function RuntimeLedger({
         <button
           className={`jump-btn ${!following && unseen > 0 ? 'show' : ''}`}
           onClick={scrollToLatest}
-          aria-label={t('回到最新日志')}
+          aria-label={t("status.back_to_latest_logs")}
         >
           <span className="dot" />
-          <b>{t('{{count}} 条新日志', { count: unseen > 99 ? '99+' : unseen })}</b>{' '}
+          <b>{t("status.count_new_logs", { count: unseen > 99 ? '99+' : unseen })}</b>{' '}
           <span className="arr">↓</span>
         </button>
 

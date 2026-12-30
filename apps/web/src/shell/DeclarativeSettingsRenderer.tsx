@@ -17,7 +17,7 @@ import type {
   WebConfigPatchPayload,
   WebLanguage,
 } from '@coworker/web-contracts'
-import { t, useAdminI18n } from '../i18n/admin'
+import { type TranslateFn, useAdminI18n } from '../i18n/admin'
 import { isPathHotReloadable } from '../provider/configMirror'
 import { useNavigationGuard } from '../admin/useAdminNavigation'
 import { Loading } from '../admin/primitives'
@@ -98,21 +98,21 @@ function changedDraftFields(
   return diff
 }
 
-function patchSummaryMessage(result: unknown): string {
+function patchSummaryMessage(result: unknown, t: TranslateFn): string {
   const rec = isRecord(result) ? result : {}
   const hotCount = Array.isArray(rec.applied_now) ? rec.applied_now.length : 0
   const restartCount = Array.isArray(rec.requires_restart) ? rec.requires_restart.length : 0
   if (hotCount && restartCount) {
-    return t('已保存：{{hot}} 项立即生效，{{restart}} 项等待重启。', {
+    return t("common.saved_hot_changes_apply_now_restart_are_waiting", {
       hot: hotCount,
       restart: restartCount,
     })
   }
-  if (hotCount) return t('已保存，{{count}} 项修改已立即生效。', { count: hotCount })
+  if (hotCount) return t("common.saved_count_changes_apply_now", { count: hotCount })
   if (restartCount) {
-    return t('已保存，{{count}} 项修改将在安全重启后生效。', { count: restartCount })
+    return t("common.saved_count_changes_apply_after_a_safe_restart", { count: restartCount })
   }
-  return t('配置没有变化。')
+  return t("common.no_configuration_changes")
 }
 
 export function buildDeclarativeSearchTerms(
@@ -145,7 +145,7 @@ export function buildDeclarativeSearchTerms(
 export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManifestPluginEntry }) {
   const configUi = entry.declarativeConfig
   const webHost = useWebPluginHost()
-  const { language } = useAdminI18n()
+  const { language, t } = useAdminI18n()
   const webLang: WebLanguage = toWebLanguage(language)
   const mirror = webHost?.provider.configMirror
 
@@ -352,22 +352,22 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
       : []
 
   const formLabels: SchemaFormLabels = {
-    hotReload: t('热更新生效'),
-    restartRequired: t('修改后需安全重启'),
-    partialHotReload: t('部分修改立即生效'),
-    showSecret: t('显示密钥'),
-    hideSecret: t('隐藏密钥'),
-    clearSecret: t('清除密钥'),
-    secretConfigured: (last4) => t('当前已配置 · 尾号 {{last4}}', { last4 }),
-    secretUnset: t('当前未配置'),
-    secretKeepPlaceholder: (last4) => t('••••••••{{last4}}（留空保留）', { last4 }),
-    addListItem: t('添加规则'),
-    removeListItem: (value) => t('删除匹配规则 {{item}}', { item: value }),
-    emptyList: t('暂无条目'),
-    invalidJson: t('JSON 格式无效；修正后才能保存这个字段。'),
-    enabled: t('已开启'),
-    disabled: t('已关闭'),
-    noFieldsHint: t('该插件当前无需额外配置参数。'),
+    hotReload: t("common.applies_without_restart"),
+    restartRequired: t("common.requires_a_safe_restart"),
+    partialHotReload: t("common.some_changes_apply_immediately"),
+    showSecret: t("common.show_secret"),
+    hideSecret: t("common.hide_secret"),
+    clearSecret: t("common.clear_secret"),
+    secretConfigured: (last4) => t("common.configured_ending_last4", { last4 }),
+    secretUnset: t("common.not_configured"),
+    secretKeepPlaceholder: (last4) => t("common.last4_leave_blank_to_keep", { last4 }),
+    addListItem: t("common.add_rule"),
+    removeListItem: (value) => t("common.remove_match_rule_item", { item: value }),
+    emptyList: t("common.no_items_yet"),
+    invalidJson: t("common.invalid_json_fix_this_field_before_saving"),
+    enabled: t("common.enabled"),
+    disabled: t("common.off_2"),
+    noFieldsHint: t("common.this_plugin_requires_no_extra_configuration"),
   }
 
   const toggleClearOverride = (path: string) => {
@@ -401,7 +401,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
   const handleSave = async () => {
     if (!mirror || !isDirty) return
     if (invalidJsonDrafts.size > 0) {
-      setNotice({ kind: 'error', text: t('请先修正标出的 JSON 格式。') })
+      setNotice({ kind: 'error', text: t("common.fix_the_highlighted_json_before_saving") })
       return
     }
     const validateFields = (): string | null => {
@@ -413,7 +413,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
         if (field.type === 'secret') {
           const configured = Boolean(secretStatusByKey[field.key]?.configured)
           if (field.required && !configured && !(secretInputs[field.key] ?? '').trim()) {
-            return t('{{field}} 不能为空。', { field: label })
+            return t("common.field_is_required", { field: label })
           }
           continue
         }
@@ -425,7 +425,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
             val === undefined ||
             (Array.isArray(val) && val.length === 0)
           ) {
-            return t('{{field}} 不能为空。', { field: label })
+            return t("common.field_is_required", { field: label })
           }
         }
         if (field.type === 'number' || field.type === 'integer') {
@@ -438,16 +438,16 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
             continue
           }
           if (typeof val !== 'number' || !Number.isFinite(val)) {
-            return t('{{field}} 必须是有效数字。', { field: label })
+            return t("common.field_must_be_a_valid_number", { field: label })
           }
           if (field.type === 'integer' && !Number.isInteger(val)) {
-            return t('{{field}} 必须是整数。', { field: label })
+            return t("common.field_must_be_an_integer", { field: label })
           }
           if (field.min !== undefined && val < field.min) {
-            return t('{{field}} 不能小于 {{min}}。', { field: label, min: field.min })
+            return t("common.field_must_be_at_least_min", { field: label, min: field.min })
           }
           if (field.max !== undefined && val > field.max) {
-            return t('{{field}} 不能大于 {{max}}。', { field: label, max: field.max })
+            return t("common.field_must_be_at_most_max", { field: label, max: field.max })
           }
         }
       }
@@ -495,12 +495,12 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
       setSecretInputs({})
       setClearOverridePaths(new Set())
       setInvalidJsonDrafts(new Map())
-      setNotice({ kind: 'success', text: patchSummaryMessage(result) })
+      setNotice({ kind: 'success', text: patchSummaryMessage(result, t) })
     } catch (error) {
       // Preserve draft, secret inputs, and pending clears so the admin can fix and retry.
       setNotice({
         kind: 'error',
-        text: error instanceof Error ? error.message : t('保存失败'),
+        text: error instanceof Error ? error.message : t("common.save_failed"),
       })
     } finally {
       setSaving(false)
@@ -512,19 +512,19 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
       {snapshot.pendingRestart && (
         <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
-          {t('存在等待重启的修改')}
+          {t("common.changes_are_waiting_for_a_restart")}
         </NoticeBanner>
       )}
       {overrideItems.length > 0 && (
         <SettingsOverrideStrip
           items={overrideItems}
-          title={t('管理端覆盖（{{count}} 项已脱离环境变量继承，可随时恢复）', {
+          title={t("common.admin_overrides_count_fields_no_longer_inherit", {
             count: overrideItems.length,
           })}
-          restoreAllLabel={t('全部恢复继承')}
-          undoAllLabel={t('撤销全部恢复')}
-          restoreItemLabel={(label) => `${t('恢复继承')}：${label}`}
-          pendingItemLabel={(label) => `${t('保存后恢复继承')}：${label}`}
+          restoreAllLabel={t("common.restore_all_to_inherited")}
+          undoAllLabel={t("common.undo_all_restores")}
+          restoreItemLabel={(label) => `${t("common.restore_inherited")}：${label}`}
+          pendingItemLabel={(label) => `${t("common.restore_inherited_on_save")}：${label}`}
           onToggle={toggleClearOverride}
           onToggleAll={() => {
             const allPending = overrideItems.every((item) => item.pending)
@@ -564,7 +564,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
       />
       {snapshot.overridePath && hasEditableFields && (
         <p className={css.pageMeta}>
-          {t('有效配置来自 {{env}}{{providers}}，并由 {{override}} 覆盖。', {
+          {t("common.effective_configuration_comes_from_envproviders", {
             env: '.env',
             providers: '',
             override: snapshot.overridePath,
@@ -585,7 +585,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
           sticky
           status={
             <span className={`${css.saveState}${isDirty ? ` ${css.saveStateDirty}` : ''}`}>
-              {t(isDirty ? '有未保存修改' : '当前分组已同步')}
+              {t(isDirty ? "common.unsaved_changes" : "common.current_section_is_in_sync")}
             </span>
           }
           save={{
@@ -594,14 +594,14 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
             children: (
               <>
                 <Save size={15} />
-                {t(saving ? '正在保存…' : '保存覆盖')}
+                {t(saving ? "common.saving" : "common.save_override")}
               </>
             ),
           }}
           cancel={{
             disabled: saving || !isDirty,
             onClick: handleDiscard,
-            children: t('放弃本组修改'),
+            children: t("common.discard_section_changes"),
           }}
         />
       )}

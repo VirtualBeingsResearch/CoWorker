@@ -24,7 +24,7 @@ import { useStatus } from './hooks/useStatus'
 import { useProfile } from './hooks/useProfile'
 import { activityStateFromEvents, deriveFeedRows, type ActivityState } from './lib/runtimeFeed'
 import { formatCacheRate, formatCount, formatTokenUnits } from './lib/usageStats'
-import { LanguageSwitch, t, tr, useAdminI18n } from './i18n/admin'
+import { LanguageSwitch, useAdminI18n } from './i18n/admin'
 import { ThemeSwitch } from './theme/ThemeSwitch'
 import type { FullStatus, ProfileInfo } from './api/types'
 import { createBrowserPluginHost } from './runtime/browserHost'
@@ -164,7 +164,7 @@ function PublicPluginRouteSlot({
 }
 
 function App() {
-  const { language } = useAdminI18n()
+  const { language, t, tr } = useAdminI18n()
   const [page, setPage] = useState<'identity' | 'details'>('identity')
   const [locationHref, setLocationHref] = useState(() => window.location.href)
   const { token: communicationToken, setToken: setCommunicationToken } = useCommunicationToken()
@@ -264,7 +264,7 @@ function App() {
   )
   // 身份正面「实时动态」字幕条读取最新一条运行事件；语言切换后重新派生本地化文案。
   const latestAction = useMemo(() => {
-    const rows = deriveFeedRows(runtimeLogs.events)
+    const rows = deriveFeedRows(runtimeLogs.events, t)
     return rows.length ? rows[rows.length - 1].text : ''
     // eslint-disable-next-line react-hooks/exhaustive-deps -- deriveFeedRows localizes labels through t(); language triggers re-derivation after a language switch
   }, [language, runtimeLogs.events])
@@ -274,7 +274,7 @@ function App() {
   const flipped = page === 'details'
   const parsedUrl = new URL(locationHref)
   const publicPluginPath = parsePublicPluginPath(parsedUrl.pathname)
-  const name = profile.name || status.identity?.name || t('未命名')
+  const name = profile.name || status.identity?.name || t("status.unnamed")
   const activityLabel = error
     ? tr('web.hub.status_unavailable')
     : activity === 'idle'
@@ -300,10 +300,10 @@ function App() {
             <div className="status-preferences">
               <ThemeSwitch
                 labels={{
-                  appearance: t('界面外观'),
+                  appearance: t("common.appearance"),
                   system: tr('web.hub.status_theme_auto'),
-                  light: t('浅色'),
-                  dark: t('深色'),
+                  light: t("common.light"),
+                  dark: t("common.dark"),
                 }}
               />
               <span className="status-preference-divider" aria-hidden="true" />
@@ -379,7 +379,7 @@ function App() {
         )}
       </main>
       <ChatDock
-        counterpartName={profile.name || status.identity?.name || t('搭档')}
+        counterpartName={profile.name || status.identity?.name || t("common.coworker")}
         principal={principal}
       />
     </>
@@ -399,6 +399,7 @@ function StatusTokenControl({
   token: string
   onChange: (token: string) => void
 }) {
+  const { t, tr } = useAdminI18n()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const dialogId = useId()
@@ -428,7 +429,7 @@ function StatusTokenControl({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? dialogId : undefined}
-        aria-label={t(token ? '令牌已设置' : '设置令牌')}
+        aria-label={t(token ? "status.token_set" : "status.set_token")}
       >
         {tr('web.hub.status_token')}
       </button>
@@ -436,8 +437,8 @@ function StatusTokenControl({
         <Dialog
           size="sm"
           dialogProps={{ id: dialogId }}
-          title={t('设置通信令牌')}
-          closeLabel={t('关闭')}
+          title={t("status.set_communication_token")}
+          closeLabel={t("common.off")}
           initialFocus={passwordInput}
           onDismiss={close}
         >
@@ -451,7 +452,7 @@ function StatusTokenControl({
               if (event.key === 'Enter' && guards(event.nativeEvent)) event.preventDefault()
             }}
           >
-            <label htmlFor={inputId}>{t('通信令牌')}</label>
+            <label htmlFor={inputId}>{t("common.communication_token")}</label>
             <input
               className="credential-username"
               type="text"
@@ -468,27 +469,27 @@ function StatusTokenControl({
               name="password"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder={t('API__COMMUNICATION_TOKEN 或管理员令牌')}
+              placeholder={t("common.api_communication_token_or_administrator_token")}
               autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
-              showLabel={t('显示通信令牌')}
-              hideLabel={t('隐藏通信令牌')}
-              clearLabel={t('清除通信令牌')}
+              showLabel={t("status.show_communication_token")}
+              hideLabel={t("status.hide_communication_token")}
+              clearLabel={t("status.clear_communication_token")}
               onClear={() => setDraft('')}
               aria-describedby={noteId}
               maxLength={4096}
             />
             <p id={noteId} className="status-token-note">
-              {t('通信令牌保存在此浏览器，关闭页面后仍然有效；清空并保存后才会移除。')}
+              {t("common.the_communication_token_stays_in_this_browser")}
             </p>
             <div className="status-token-actions">
               <Button size="sm" variant="ghost" onClick={close}>
-                {t('取消')}
+                {t("common.cancel")}
               </Button>
               <Button size="sm" onClick={() => save('')}>
-                {t('清除')}
+                {t("common.clear_2")}
               </Button>
               <Button type="submit" size="sm" variant="primary">
-                {t('保存')}
+                {t("common.save")}
               </Button>
             </div>
           </form>
@@ -517,25 +518,26 @@ function IdentityPage({
   latestAction: string
   onShowLogs: () => void
 }) {
+  const { t, tr } = useAdminI18n()
   const currentState = STATES[activity]
   const identity = data.identity || {}
   // 后端未回填身份时显示「未知」，不再伪造默认值。
-  const name = profile.name || identity.name || t('未命名')
+  const name = profile.name || identity.name || t("status.unnamed")
   const birth = profile.earliest_log_ts
     ? profile.earliest_log_ts.slice(0, 10)
     : identity.birth || null
   const ageDays = birth ? Math.floor((Date.now() - new Date(birth).getTime()) / 86_400_000) : null
-  const ageText = ageDays != null ? t('{{days}} 天', { days: ageDays }) : t('未知')
+  const ageText = ageDays != null ? t("status.days_days", { days: ageDays }) : t("common.unknown")
   const readme = profile.readme
   const readmeRef = useRef<HTMLDivElement | null>(null)
 
   useSmoothWheelScroll(readmeRef)
 
   return (
-    <article className="id-card" aria-label={t('{{name}} 的身份档案', { name })}>
+    <article className="id-card" aria-label={t("status.names_identity_profile", { name })}>
       <div className="id-body">
         <div className="id-left">
-          <div className="avatar-wrap" aria-label={t('虚拟生命颜文字头像')}>
+          <div className="avatar-wrap" aria-label={t("status.virtual_lifeform_kaomoji_avatar")}>
             <KaomojiAvatar stateName={currentState.name} />
           </div>
         </div>
@@ -544,10 +546,10 @@ function IdentityPage({
           <section className="state-card">
             <div className="state-card-head">
               <div className="state-copy" aria-live="polite">
-                <span className="state-kicker">{t('当前状态')}</span>
+                <span className="state-kicker">{t("status.current_state")}</span>
                 <p className="state-name">{activityLabel}</p>
                 <span className="state-desc">
-                  {error ? t('状态接口异常：{{error}}', { error }) : t(currentState.desc)}
+                  {error ? t("status.status_endpoint_error_error", { error }) : t(currentState.desc)}
                 </span>
               </div>
               <span className="state-badge" data-tone={activityBadge.tone}>
@@ -568,7 +570,7 @@ function IdentityPage({
             </div>
             {data.communication_token_configured === true && data.authenticated === false && (
               <p className="status-auth-note">
-                {t('管理员已设置通信令牌。输入令牌后即可查看完整状态与用量。')}
+                {t("status.an_administrator_has_configured_a_communication")}
               </p>
             )}
           </section>
@@ -576,22 +578,22 @@ function IdentityPage({
           <dl className="meta-strip">
             <div className="meta-item">
               <dt>{tr('web.hub.status_birth')}</dt>
-              <dd>{birth ?? t('未知')}</dd>
+              <dd>{birth ?? t("common.unknown")}</dd>
             </div>
             <div className="meta-item">
               <dt>{tr('web.hub.status_age')}</dt>
               <dd>{ageText}</dd>
             </div>
             <div className="meta-item meta-item-wide">
-              <dt>{t('现居地')}</dt>
-              <dd>{profile.current_location ?? t('未知')}</dd>
+              <dt>{t("common.current_location")}</dt>
+              <dd>{profile.current_location ?? t("common.unknown")}</dd>
             </div>
           </dl>
 
           <section className="bio-card">
-            <span className="bio-label">{t('自述')}</span>
+            <span className="bio-label">{t("status.profile")}</span>
             <div ref={readmeRef} className="bio-readme">
-              {readme ? <ProfileMarkdown text={readme} /> : <p>{t('未知')}</p>}
+              {readme ? <ProfileMarkdown text={readme} /> : <p>{t("common.unknown")}</p>}
             </div>
           </section>
         </div>
@@ -601,14 +603,15 @@ function IdentityPage({
 }
 
 function ProfileMarkdown({ text }: { text: string }) {
+  const { t } = useAdminI18n()
   const contentLanguage = /[\u3400-\u9fff]/.test(text) ? 'zh-CN' : 'en'
   return (
     <div className="profile-markdown" lang={contentLanguage}>
       <ChatMessageContent
         text={text}
         breaks={false}
-        copyCodeLabel={t('复制代码')}
-        copiedCodeLabel={t('已复制')}
+        copyCodeLabel={t("common.copy_code")}
+        copiedCodeLabel={t("common.copied")}
       />
     </div>
   )
@@ -672,6 +675,7 @@ function BackFace({
   activityLabel: string
   visible: boolean
 }) {
+  const { t, tr } = useAdminI18n()
   // 日志流三态：接通中 / 已接通 / 断开。接通但没有事件不等于加载，由账本显示空状态。
   const streamState =
     runtimeLogs.error || runtimeLogs.status === 'error'
@@ -690,8 +694,8 @@ function BackFace({
   return (
     <article
       className="back-card"
-      aria-label={t('{{name}} 的运行日志（实时事件流）', {
-        name: data.identity?.name || t('搭档'),
+      aria-label={t("status.names_runtime_log_live_event_stream", {
+        name: data.identity?.name || t("common.coworker"),
       })}
     >
       <UsageStatsPanel data={data} />
@@ -716,10 +720,11 @@ function BackFace({
 }
 
 function UsageStatsPanel({ data }: { data: FullStatus }) {
+  const { t, tr } = useAdminI18n()
   const stats = data.usage_stats
   if (!stats || (!stats.today && !stats.last_7_days))
     return (
-      <section className="usage-panel status-usage-unavailable" aria-label={t('令牌和调用统计')}>
+      <section className="usage-panel status-usage-unavailable" aria-label={t("status.token_call_usage")}>
         <span>{tr('web.hub.status_no_usage')}</span>
         <a href="/admin/usage">{tr('web.hub.front_analysis')}</a>
       </section>
@@ -728,7 +733,7 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
   const today = stats.today
   const week = stats.last_7_days
   return (
-    <section className="usage-panel" aria-label={t('令牌和调用统计')}>
+    <section className="usage-panel" aria-label={t("status.token_call_usage")}>
       <div className="usage-bar">
         <div className="usage-metric">
           <span className="usage-label">{tr('web.hub.status_today_tokens')}</span>
@@ -774,6 +779,7 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
 }
 
 function KaomojiAvatar({ stateName }: { stateName: string }) {
+  const { t } = useAdminI18n()
   const [blinkClosed, setBlinkClosed] = useState(false)
   const [dreamScene, setDreamScene] = useState<(typeof DREAM_SCENES)[number] | null>(null)
   const [dreamShow, setDreamShow] = useState(false)
@@ -854,7 +860,7 @@ function KaomojiAvatar({ stateName }: { stateName: string }) {
   return (
     <div
       className={`kaomoji-av${isSleeping ? ' kaomoji-av-sleep' : ''}`}
-      aria-label={t('数字生命表情：{{state}}', { state: t(stateName) })}
+      aria-label={t("status.digital_life_expression_state", { state: t(stateName) })}
     >
       <pre className="kaomoji-face">{face}</pre>
       {isSleeping &&

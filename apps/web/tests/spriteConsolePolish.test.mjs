@@ -84,7 +84,7 @@ test('counts each lifecycle state instead of calling every unarchived sprite act
   assert.match(spriteAdmin, /spriteStatusCounts\(sprites\)/)
   assert.match(
     spriteAdmin,
-    /className="sprite-filter" role="group" aria-label=\{t\('精灵状态统计'\)\}/,
+    /className="sprite-filter" role="group" aria-label=\{t\("sprites\.sprite_status_counts"\)\}/,
   )
   assert.match(
     spriteAdmin,
@@ -109,21 +109,21 @@ test('previews the prompt overlay in a card linked to its editor', () => {
   assert.match(spriteAdmin, /className="sprite-card sprite-overlay-card"/)
   assert.match(spriteAdmin, /className="sprite-overlay-code">\{manifest\.system_prompt_overlay\}/)
   assert.match(styles, /\.sprite-overlay-code \{[^}]*max-height:[^}]*overflow:\s*auto;/)
-  assert.match(spriteAdmin, /href=\{identityHref\}\s*>\s*\{t\('编辑'\)\}/)
+  assert.match(spriteAdmin, /href=\{identityHref\}\s*>\s*\{t\("common\.edit"\)\}/)
   assert.match(spriteAdmin, /manifest\.name_meaning\.trim\(\)/)
 })
 
 test('explains sleeping and archived sprites in place', () => {
   assert.match(spriteAdmin, /className="sprite-state-strip sleeping"/)
   assert.match(spriteAdmin, /className="sprite-state-strip archived"/)
-  assert.match(spriteAdmin, /已归档：授权会保存，唤醒后才生效。/)
+  assert.match(spriteAdmin, /sprites\.archived_changes_to_authorizations_are_saved/)
 })
 
 test('lets the caretaker continue a passively sleeping sprite from its strip', () => {
   assert.match(spriteAdmin, /className="primary mini sprite-state-action"/)
   assert.match(spriteAdmin, /spriteApiPath\(manifest\.id, 'resume'\)/)
-  assert.match(spriteAdmin, /t\('不用发消息，直接唤醒它开始新一轮'\)/)
-  assert.match(spriteAdmin, /t\(resumeBusy \? '正在继续…' : '继续运行'\)/)
+  assert.match(spriteAdmin, /t\("sprites\.wake_it_for_another_round_without_sending_a"\)/)
+  assert.match(spriteAdmin, /t\(resumeBusy \? "common\.continuing" : "common\.continue"\)/)
   assert.match(styles, /\.sprite-state-strip \.sprite-state-action \{[^}]*margin-left:\s*auto;/)
   assert.match(
     styles,
@@ -138,7 +138,7 @@ test('keeps every sprite header action on the same compact scale', () => {
   )
   assert.match(
     spriteAdmin,
-    /className="ghost mini"[^>]*>\s*<Settings2 size=\{14\} \/>\s*\{t\('身份与提示词'\)\}\s*<\/a>/,
+    /className="ghost mini"[^>]*>\s*<Settings2 size=\{14\} \/>\s*\{t\("sprites\.identity_and_prompt"\)\}\s*<\/a>/,
   )
   assert.match(spriteAdmin, /className=\{archived \? 'primary mini' : 'danger-outline mini'\}/)
   assert.match(styles, /\.sprite-detail-head \.row-actions a \{ text-decoration: none; \}/)
@@ -146,7 +146,7 @@ test('keeps every sprite header action on the same compact scale', () => {
 
 test('offers the new-sprite action from the page chrome', () => {
   assert.match(spriteAdmin, /actions:\s*\(?\s*<Button variant="primary" onClick=\{beginCreate\}>/)
-  assert.match(spriteAdmin, /\{t\('新建精灵'\)\}/)
+  assert.match(spriteAdmin, /\{t\("sprites\.new_sprite"\)\}/)
   assert.match(spriteAdmin, /usePageChrome\(chrome, \[chrome\]\)/)
 })
 

@@ -5,7 +5,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import { loadWebBrowserDeps } from './helpers/browserTest.mjs'
-import { ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
+import { lookupEnglishByChinese } from './helpers/i18nTestCatalog.mjs'
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
 
@@ -42,10 +42,9 @@ test('Admin Plugins page copy and IM disabled fallback have English catalog cove
     '领域工具',
     '其他扩展',
     'IM 插件未启用或暂不可用',
-    '该面板所属插件 {{id}} 当前未启用，相关信道与管理接口已停用。',
     '前往插件管理',
   ]) {
-    assert.ok(Object.hasOwn(ENGLISH_PHRASES, phrase), `missing English catalog entry: ${phrase}`)
+    assert.ok(lookupEnglishByChinese(phrase), `missing English locale entry: ${phrase}`)
   }
 })
 

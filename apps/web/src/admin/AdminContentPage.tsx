@@ -18,7 +18,7 @@ import {
 } from 'lucide-react'
 import { useNavigationGuard } from './useAdminNavigation'
 import type { Json } from './settings/types'
-import { t, useAdminI18n } from '../i18n/admin'
+import { type TranslateFn, useAdminI18n } from '../i18n/admin'
 import { LineNumberTextarea } from './LineNumberTextarea'
 import { usePageChrome, HubTabs, type HubTab } from './pageChrome'
 import { useLoad, api, Loading } from './primitives'
@@ -27,39 +27,39 @@ type ContentKind = 'skills' | 'palaces' | 'subconscious'
 
 const CONTENT_KIND: Record<ContentKind, { label: string; filename: string; description: string }> =
   {
-    skills: { label: 'Skill', filename: 'SKILL.md', description: '可调用的工作方法与操作流程' },
-    palaces: { label: 'Palace', filename: 'PALACE.md', description: '按情境挂载的领域知识入口' },
-    subconscious: { label: '潜意识', filename: 'MODE.md', description: '后台触发的观察与思考模式' },
+    skills: { label: 'Skill', filename: 'SKILL.md', description: "content.callable_working_methods_and_operating" },
+    palaces: { label: 'Palace', filename: 'PALACE.md', description: "content.domain_knowledge_entry_points_attached_by" },
+    subconscious: { label: "common.subconscious", filename: 'MODE.md', description: "content.background_triggered_observation_and_thinking" },
   }
 
 const CONTENT_SOURCE_GUIDE: Record<ContentKind, { required: string; tip: string }> = {
-  skills: { required: 'name · description', tip: '正文写清触发条件、执行步骤和完成标准' },
+  skills: { required: 'name · description', tip: "content.describe_trigger_conditions_execution_steps_and" },
   palaces: {
     required: 'name · when_to_attach',
-    tip: '技能与标签使用 YAML 数组，例如 [product, testing]',
+    tip: "content.use_yaml_arrays_for_skills_and_tags_for_example",
   },
   subconscious: {
     required: 'name · trigger · purpose',
-    tip: 'trigger 可用 periodic、garden、cold_floor 或 manual',
+    tip: "content.trigger_may_be_periodic_garden_cold_floor_or",
   },
 }
 
 const CONTENT_KINDS = Object.keys(CONTENT_KIND) as ContentKind[]
 
-function contentTemplate(kind: ContentKind) {
+function contentTemplate(kind: ContentKind, t: TranslateFn) {
   if (kind === 'palaces')
     return (
       '---\nname: ""\nwhen_to_attach: ""\ncritical_skills: []\nrelated_skills: []\nmemory_tags: []\n---\n\n# ' +
-      t('领域说明') +
+      t("content.domain_overview") +
       '\n\n'
     )
   if (kind === 'subconscious')
     return (
       '---\nname: ""\nenabled: true\ntrigger: periodic\ncontext_builder: short_term\nevery_n_cycles: 40\nevery_seconds: 1800\nevery_n_tool_calls: 0\nmax_cycles: 5\ngoal: ""\npurpose: ""\n---\n\n# ' +
-      t('思考方式') +
+      t("content.thinking_approach") +
       '\n\n'
     )
-  return '---\nname: ""\ndescription: ""\nversion: 1.0.0\n---\n\n# ' + t('使用说明') + '\n\n'
+  return '---\nname: ""\ndescription: ""\nversion: 1.0.0\n---\n\n# ' + t("content.usage") + '\n\n'
 }
 
 /**
@@ -100,7 +100,7 @@ function draftMeta(raw: string) {
 }
 
 export function ContentManager() {
-  const { language } = useAdminI18n()
+  const { language, t } = useAdminI18n()
   const { guards: guardComposition } = useCompositionGuard()
   const [kind, setKind] = useState<ContentKind>('skills')
   const [selected, setSelected] = useState('')
@@ -173,9 +173,9 @@ export function ContentManager() {
   const canLeave = async () =>
     !dirty ||
     (await request({
-      title: t('当前内容尚未保存，确定放弃修改？'),
+      title: t("content.this_content_has_unsaved_changes_discard_them"),
       tone: 'primary',
-      confirmLabel: t('放弃修改'),
+      confirmLabel: t("common.discard_changes"),
     }))
   const showItem = (id: string, item: Json | undefined) => {
     const primary = CONTENT_KIND[kind].filename
@@ -224,7 +224,7 @@ export function ContentManager() {
       setNewId('')
       setActiveFile(CONTENT_KIND[kind].filename)
       setFileList([])
-      setRaw(contentTemplate(kind))
+      setRaw(contentTemplate(kind, t))
       setOriginalRaw('')
       setMessage('')
       setActionError('')
@@ -276,7 +276,7 @@ export function ContentManager() {
       }
       setActiveFile(path)
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : t('文件读取失败'))
+      setActionError(error instanceof Error ? error.message : t("content.could_not_read_file"))
     }
   }
   const save = async () => {
@@ -303,12 +303,12 @@ export function ContentManager() {
       setActiveFile(activeFile || CONTENT_KIND[kind].filename)
       setOriginalRaw(raw)
       setMessage(
-        t(isPrimary ? '已保存并重新加载，新的能力定义现在已生效。' : '文件已保存到能力目录。'),
+        t(isPrimary ? "content.saved_and_reloaded_the_new_capability" : "content.file_saved_to_the_capability_directory"),
       )
       await reload()
       await reloadFiles(id)
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : t('保存失败'))
+      setActionError(error instanceof Error ? error.message : t("common.save_failed"))
     }
   }
   const createFile = async () => {
@@ -331,18 +331,18 @@ export function ContentManager() {
       setActiveFile(path)
       setRaw('')
       setOriginalRaw('')
-      setMessage(t('文件已创建，可以开始编辑。'))
+      setMessage(t("content.file_created_you_can_start_editing"))
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : t('文件创建失败'))
+      setActionError(error instanceof Error ? error.message : t("content.could_not_create_file"))
     }
   }
   const deleteFile = () => {
     if (!selected || !activeFile || activeFile === CONTENT_KIND[kind].filename) return
     void (async () => {
       const ok = await request({
-        title: t('删除 {{path}}？', { path: selected + '/' + activeFile }),
+        title: t("content.delete_path", { path: selected + '/' + activeFile }),
         tone: 'danger',
-        confirmLabel: t('删除'),
+        confirmLabel: t("common.delete"),
       })
       if (!ok) return
       await api(
@@ -360,7 +360,7 @@ export function ContentManager() {
       setActiveFile(primary)
       setRaw(item?.raw || '')
       setOriginalRaw(item?.raw || '')
-      setMessage(t('文件已删除。'))
+      setMessage(t("content.file_deleted"))
     })()
   }
   const deleteAbility = () => {
@@ -368,11 +368,11 @@ export function ContentManager() {
     void (async () => {
       const ok = await request({
         title: t(
-          '删除 {{kind}}/{{id}} 整个能力目录？其中的 scripts、references 和其他附属文件也会一并删除。',
+          "content.delete_the_entire_kind_id_capability_directory",
           { kind, id: selected },
         ),
         tone: 'danger',
-        confirmLabel: t('删除'),
+        confirmLabel: t("common.delete"),
       })
       if (!ok) return
       await api('/api/admin/content/' + kind + '/' + encodeURIComponent(selected), {
@@ -405,30 +405,30 @@ export function ContentManager() {
   const editorTitle = selected
     ? activeItem?.name || selected
     : hasDraft
-      ? t('新建 {{label}}', { label: kindLabel })
+      ? t("content.new_label", { label: kindLabel })
       : itemCount
-        ? t('选择一项能力内容')
-        : t('{{label}} 能力目录', { label: kindLabel })
+        ? t("content.choose_a_capability_item")
+        : t("content.label_capability_directory", { label: kindLabel })
   const editorNote = hasDraft
     ? activeFile && activeFile !== CONTENT_KIND[kind].filename
-      ? t('正在编辑 {{file}}', { file: activeFile })
+      ? t("content.editing_file", { file: activeFile })
       : meta.summary || kindDescription
     : itemCount
-      ? t('从左侧选择现有内容，或创建一项新的能力定义。')
-      : t('创建第一项能力定义后，会显示在这里。')
+      ? t("content.choose_existing_content_on_the_left_or_create_a")
+      : t("content.create_the_first_capability_definition_to_see")
   const primaryFile = CONTENT_KIND[kind].filename
   const isPrimaryFile = !activeFile || activeFile === primaryFile
   const saveDisabled = selected ? !dirty : !newSourceReady || !dirty
-  const saveLabel = selected ? (isPrimaryFile ? t('保存并加载') : t('保存文件')) : t('创建并加载')
+  const saveLabel = selected ? (isPrimaryFile ? t("content.save_load") : t("content.save_file")) : t("content.create_load")
   const saveState = selected
     ? dirty
-      ? t('有未保存修改')
-      : t('内容已同步')
+      ? t("common.unsaved_changes")
+      : t("content.content_is_synced")
     : newSourceReady
-      ? t('定义已就绪')
+      ? t("content.definition_ready")
       : !idValid || idTaken
-        ? t('填写有效的目录 ID')
-        : t('补全源码中的必填字段')
+        ? t("content.enter_a_valid_directory_id")
+        : t("content.complete_the_required_fields_in_the_source")
   const saveStateTone = selected
     ? dirty
       ? 'warning'
@@ -459,7 +459,7 @@ export function ContentManager() {
   const tabs = useMemo(
     () => (
       <HubTabs
-        label={t('能力内容')}
+        label={t("common.capability_content")}
         value={kind}
         onChange={(next) => handlers.current.changeKind(next)}
         items={tabItems}
@@ -475,8 +475,8 @@ export function ContentManager() {
           variant="outline"
           size="sm"
           className="ghost"
-          aria-label={t('刷新能力目录')}
-          title={t('刷新能力目录')}
+          aria-label={t("content.refresh_capability_directory")}
+          title={t("content.refresh_capability_directory")}
           onClick={() => handlers.current.refresh()}
         >
           <RefreshCw size={14} />
@@ -488,7 +488,7 @@ export function ContentManager() {
           onClick={() => handlers.current.create()}
         >
           <Plus size={14} />
-          {t('新建 {{label}}', { label: t(CONTENT_KIND[kind].label) })}
+          {t("content.new_label", { label: t(CONTENT_KIND[kind].label) })}
         </Button>
       </>
     ),
@@ -499,13 +499,13 @@ export function ContentManager() {
 
   return (
     <div className="content-workbench">
-      <aside className="content-rail" aria-label={t('{{label}} 能力目录', { label: kindLabel })}>
+      <aside className="content-rail" aria-label={t("content.label_capability_directory", { label: kindLabel })}>
         <SearchField
           className="content-search"
-          aria-label={t('搜索能力内容')}
+          aria-label={t("content.search_capability_content")}
           value={query}
           onChange={setQuery}
-          placeholder={t('搜索名称或用途')}
+          placeholder={t("content.search_name_or_purpose")}
           decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
         />
         {loading ? (
@@ -528,14 +528,14 @@ export function ContentManager() {
                       />
                       <b>{item.name || item.id}</b>
                     </span>
-                    <small>{item.summary || item.warning || t('尚未填写用途说明')}</small>
+                    <small>{item.summary || item.warning || t("content.purpose_not_filled_in")}</small>
                   </span>
                   {item.metadata?.protected && <ShieldCheck size={13} aria-hidden="true" />}
                 </button>
               ))
             ) : (
               <div className="content-no-result">
-                {query ? t('没有匹配的能力内容') : t('这个分类还是空的')}
+                {query ? t("content.no_matching_capability_content") : t("content.this_category_is_still_empty")}
               </div>
             )}
           </div>
@@ -550,8 +550,8 @@ export function ContentManager() {
             </div>
             <button
               className="icon-btn"
-              title={t('新建文件')}
-              aria-label={t('新建文件')}
+              title={t("content.new_file")}
+              aria-label={t("content.new_file")}
               onClick={() => setAddingFile(!addingFile)}
             >
               <Plus size={14} />
@@ -569,7 +569,7 @@ export function ContentManager() {
                 placeholder="scripts/check.py"
               />
               <button
-                aria-label={t('新建文件')}
+                aria-label={t("content.new_file")}
                 disabled={!newFile.trim()}
                 onClick={() => void createFile()}
               >
@@ -583,20 +583,20 @@ export function ContentManager() {
                 key={file.path}
                 className={activeFile === file.path ? 'active' : ''}
                 disabled={!file.editable}
-                title={file.editable ? file.path : t('该文件不支持在线编辑')}
+                title={file.editable ? file.path : t("content.this_file_cannot_be_edited_online")}
                 onClick={() => void selectFile(file.path)}
               >
                 <span>
                   <b>{file.path}</b>
                   <small>
-                    {file.editable ? Number(file.size_bytes).toLocaleString() + ' B' : t('仅展示')}
+                    {file.editable ? Number(file.size_bytes).toLocaleString() + ' B' : t("content.view_only")}
                   </small>
                 </span>
-                {file.primary && <i>{t('主')}</i>}
+                {file.primary && <i>{t("content.primary")}</i>}
               </button>
             ))}
           </div>
-          <footer>{t('仅编辑 UTF-8 文本，不会执行脚本')}</footer>
+          <footer>{t("content.only_utf_8_text_is_editable_scripts_are_never")}</footer>
         </aside>
       )}
       <section className="content-editor" aria-label={editorTitle}>
@@ -607,27 +607,27 @@ export function ContentManager() {
               <div className="content-editor-path">
                 <span
                   className={'source-status ' + (dirty ? 'dirty' : '')}
-                  title={dirty ? t('有未保存修改') : t('内容已同步')}
+                  title={dirty ? t("common.unsaved_changes") : t("content.content_is_synced")}
                 />
                 <code>
-                  <b>{selected || newId || t('目录-id')}</b>
+                  <b>{selected || newId || t("content.directory_id_2")}</b>
                   <i>/</i>
                   {activeFile || primaryFile}
                 </code>
-                {isPrimaryFile && <Tag tone={'accent'}>{t('主')}</Tag>}
+                {isPrimaryFile && <Tag tone={'accent'}>{t("content.primary")}</Tag>}
               </div>
               <div className="content-editor-facts">
                 <span>YAML + MD</span>
                 <span>UTF-8</span>
-                <b>{t('{{count}} 行', { count: meta.lines })}</b>
-                <b>{t('{{count}} 个空白行', { count: blankLines })}</b>
+                <b>{t("common.count_lines", { count: meta.lines })}</b>
+                <b>{t("content.count_blank_lines", { count: blankLines })}</b>
                 <b>{new Blob([raw]).size.toLocaleString()} B</b>
               </div>
               <button
                 type="button"
                 className="content-editor-close"
-                aria-label={t('关闭')}
-                title={t('关闭')}
+                aria-label={t("common.off")}
+                title={t("common.off")}
                 onClick={closeEditor}
               >
                 <X size={15} />
@@ -639,12 +639,12 @@ export function ContentManager() {
                   <FileCode2 size={20} />
                 </div>
                 <div>
-                  <span>{t('新建源定义')}</span>
-                  <h3>{t('创建 {{label}}', { label: kindLabel })}</h3>
-                  <p>{t('模板已准备好。填写目录 ID，然后直接编辑定义文件。')}</p>
+                  <span>{t("content.new_source_definition")}</span>
+                  <h3>{t("content.create_label", { label: kindLabel })}</h3>
+                  <p>{t("content.the_template_is_ready_set_a_directory_id_then")}</p>
                 </div>
                 <label>
-                  <span>{t('目录 ID')}</span>
+                  <span>{t("content.directory_id")}</span>
                   <input
                     autoFocus
                     className={newId && (!idValid || idTaken) ? 'invalid' : ''}
@@ -663,10 +663,10 @@ export function ContentManager() {
                   />
                   <small>
                     {idTaken
-                      ? t('这个 ID 已存在')
+                      ? t("content.this_id_already_exists")
                       : !newId || idValid
-                        ? t('字母、数字、点、短横线或下划线')
-                        : t('ID 含有不支持的字符')}
+                        ? t("content.letters_numbers_dots_hyphens_or_underscores")
+                        : t("content.the_id_contains_unsupported_characters")}
                   </small>
                 </label>
               </section>
@@ -678,7 +678,7 @@ export function ContentManager() {
               </NoticeBanner>
             )}
             <div className="source-schema">
-              <span>{t('必填字段')}</span>
+              <span>{t("content.required_fields")}</span>
               <code>{CONTENT_SOURCE_GUIDE[kind].required}</code>
               <i aria-hidden="true" />
               <p>{t(CONTENT_SOURCE_GUIDE[kind].tip)}</p>
@@ -702,7 +702,7 @@ export function ContentManager() {
                 }}
                 spellCheck={false}
                 aria-keyshortcuts="Control+S Meta+S"
-                aria-label={t('能力内容源码')}
+                aria-label={t("content.capability_source")}
               />
             </div>
             {actionError && (
@@ -729,7 +729,7 @@ export function ContentManager() {
                     onClick={() => void deleteFile()}
                   >
                     <Trash2 size={14} />
-                    {t('删除文件')}
+                    {t("content.delete_file")}
                   </Button>
                 )}
                 {selected && isPrimaryFile && (
@@ -739,7 +739,7 @@ export function ContentManager() {
                     onClick={() => void deleteAbility()}
                   >
                     <Trash2 size={14} />
-                    {t('删除能力')}
+                    {t("content.delete_capability")}
                   </Button>
                 )}
                 <Button
@@ -765,7 +765,7 @@ export function ContentManager() {
             <p>{editorNote}</p>
             <Button variant="outline" className="ghost" onClick={startNew}>
               <Plus size={14} />
-              {itemCount ? t('新建 {{label}}', { label: kindLabel }) : t('创建第一项内容')}
+              {itemCount ? t("content.new_label", { label: kindLabel }) : t("content.create_the_first_item")}
             </Button>
           </div>
         )}

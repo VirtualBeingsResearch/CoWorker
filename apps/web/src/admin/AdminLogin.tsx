@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { AdminLanguageSwitch, t, tr } from '../i18n/admin'
+import { AdminLanguageSwitch, useAdminI18n } from '../i18n/admin'
 import { Button, SecretInput } from '@coworker/ui/primitives'
 import { clearAdminToken, persistAdminToken } from '../lib/adminToken'
 import {
@@ -31,6 +31,7 @@ export function AdminLoading({ message }: { message: string }) {
 }
 
 export function AdminLogin({ onReady }: { onReady: (identity: AdminIdentity) => void }) {
+  const { t, tr } = useAdminI18n()
   const [token, setToken] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -44,7 +45,7 @@ export function AdminLogin({ onReady }: { onReady: (identity: AdminIdentity) => 
       onReady(result)
     } catch (e) {
       clearAdminToken()
-      setError(e instanceof Error ? e.message : t('验证失败'))
+      setError(e instanceof Error ? e.message : t("shell.verification_failed"))
     } finally {
       setBusy(false)
     }
@@ -70,17 +71,17 @@ export function AdminLogin({ onReady }: { onReady: (identity: AdminIdentity) => 
             aria-hidden="true"
           />
           <label htmlFor="admin-token">
-            <span>{t('管理员令牌')}</span>
+            <span>{t("shell.administrator_token")}</span>
             <SecretInput
               id="admin-token"
               autoFocus
               name="password"
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder={t('输入 ADMIN__TOKEN')}
+              placeholder={t("shell.enter_admin_token")}
               autoComplete={ADMIN_PASSWORD_AUTOCOMPLETE}
-              showLabel={t('显示管理员令牌')}
-              hideLabel={t('隐藏管理员令牌')}
+              showLabel={t("shell.show_admin_token")}
+              hideLabel={t("shell.hide_admin_token")}
             />
           </label>
           {error && (
@@ -94,16 +95,16 @@ export function AdminLogin({ onReady }: { onReady: (identity: AdminIdentity) => 
             variant="primary"
             disabled={!token || busy}
           >
-            {busy ? t('正在确认…') : t('验证并进入')}
+            {busy ? t("shell.confirming") : t("shell.verify_and_enter")}
             <ChevronRight size={14} aria-hidden="true" />
           </Button>
         </form>
         <footer className="login-footnote">
           <span>
             <i aria-hidden="true" />
-            {t('本地值守会话')} · {t('关闭页面后自动休眠')}
+            {t("shell.local_supervision_session")} · {t("shell.sleeps_after_you_close_the_page")}
           </span>
-          <a href="/">{t('返回生命体主页')} ↗</a>
+          <a href="/">{t("shell.back_to_lifeform_home")} ↗</a>
         </footer>
       </section>
     </main>

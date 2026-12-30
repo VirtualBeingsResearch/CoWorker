@@ -11,7 +11,7 @@ import { CopyButton } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
 import { CONFIG_LABELS } from './settings/configLabels'
 import { configFieldPresentation } from './settings/configFieldPresentation'
-import { t, useAdminI18n } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 import { LineNumberTextarea } from './LineNumberTextarea'
 import { api, Field } from './primitives'
 import { LOCALE_OPTIONS } from './providerSettings'
@@ -47,6 +47,7 @@ export function ExtraCommunicationTokens({
   secretStatus: Json
   hot?: boolean
 }) {
+  const { t } = useAdminI18n()
   const [newName, setNewName] = useState('')
   const names = Object.keys(tokens).sort()
   const asSecrets = (): Record<string, string> =>
@@ -60,12 +61,12 @@ export function ExtraCommunicationTokens({
   const nameMessage = !trimmedName
     ? ''
     : RESERVED_EXTRA_TOKEN_NAMES.has(trimmedName)
-      ? t('api 与 control 是保留短名')
+      ? t("settings.api_and_control_are_reserved_short_names")
       : trimmedName in tokens
-        ? t('这个短名已经有一把令牌了')
+        ? t("settings.a_token_with_this_short_name_already_exists")
         : EXTRA_TOKEN_NAME_RE.test(trimmedName)
           ? ''
-          : t('短名会用作 openai:{短名} 地址：以小写字母开头，之后只能用小写字母、数字、- 和 _')
+          : t("settings.short_names_form_the_openai_name_address_start")
   const addToken = () => {
     const name = newName.trim()
     if (!EXTRA_TOKEN_NAME_RE.test(name) || RESERVED_EXTRA_TOKEN_NAMES.has(name) || name in tokens)
@@ -79,12 +80,12 @@ export function ExtraCommunicationTokens({
       <div className="config-section-heading">
         <div>
           <b>
-            {t('OpenAI 额外通信令牌')}
-            {hot && <em className="effect-badge hot">{t('立即生效')}</em>}
+            {t("settings.openai_extra_communication_tokens")}
+            {hot && <em className="effect-badge hot">{t("common.applies_now")}</em>}
           </b>
           <small>
             {t(
-              '由她经 openai:control 签发。这里只做备份：复制或作废。短名对应 openai:{短名}，轮换密钥不改地址。主令牌不能在此改写。',
+              "settings.she_issues_these_through_openai_control_this",
             )}
           </small>
         </div>
@@ -98,8 +99,8 @@ export function ExtraCommunicationTokens({
                 label={name}
                 hint={
                   status.configured
-                    ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
-                    : t('新令牌将在保存后生效')
+                    ? t("common.configured_ending_last4", { last4: status.last4 || '' })
+                    : t("settings.the_new_token_takes_effect_after_save")
                 }
               >
                 <code>openai:{name}</code>
@@ -107,24 +108,24 @@ export function ExtraCommunicationTokens({
               <CopyButton
                 variant="ghost"
                 disabled={!status.configured}
-                title={t('复制通信令牌')}
+                title={t("settings.copy_communication_token")}
                 value={async () => {
                   const result = await api<Json>(
                     `/api/admin/communication-tokens/${encodeURIComponent(name)}`,
                   )
                   const token = String(result.communication_token || '')
-                  if (!token) throw new Error(t('通信令牌未配置'))
+                  if (!token) throw new Error(t("settings.communication_token_is_not_configured"))
                   return token
                 }}
-                label={t('复制令牌')}
-                copyingLabel={t('正在复制…')}
-                copiedLabel={t('通信令牌已复制')}
-                failedLabel={t('通信令牌复制失败')}
+                label={t("settings.copy_token")}
+                copyingLabel={t("settings.copying")}
+                copiedLabel={t("settings.communication_token_copied")}
+                failedLabel={t("settings.failed_to_copy_communication_token")}
               />
               <button
                 type="button"
                 className="danger-icon"
-                title={t('作废额外令牌')}
+                title={t("settings.revoke_extra_token")}
                 onClick={() => {
                   const next = asSecrets()
                   delete next[name]
@@ -143,7 +144,7 @@ export function ExtraCommunicationTokens({
         })
       ) : (
         <div className="provider-empty">
-          {t('还没有额外通信令牌。她可以用 openai:control 签发；管理员也可在此增加一把以免卡住。')}
+          {t("settings.there_are_no_extra_communication_tokens_yet_she")}
         </div>
       )}
       <div className="extra-token-add">
@@ -151,11 +152,11 @@ export function ExtraCommunicationTokens({
           value={newName}
           maxLength={32}
           onChange={(event) => setNewName(event.target.value)}
-          placeholder={t('短名，如 cursor')}
+          placeholder={t("settings.short_name_for_example_cursor")}
         />
         <button type="button" className="ghost mini" onClick={addToken} disabled={!nameValid}>
           <Plus size={14} />
-          {t('增加一把')}
+          {t("settings.add_one")}
         </button>
         {nameMessage && <small className="extra-token-hint">{nameMessage}</small>}
       </div>
@@ -174,6 +175,7 @@ export function ComboboxField({
   hint?: string
   children: ReactNode
 }) {
+  const { t } = useAdminI18n()
   return (
     <div className="field">
       <label className="field-label" htmlFor={id}>
@@ -200,6 +202,7 @@ function StringListEditor({
   onChange: (value: string[]) => void
   placeholder: string
 }) {
+  const { t } = useAdminI18n()
   return (
     <div id={id} className="field string-list-field settings-row-wide">
       <span>{t(label)}</span>
@@ -207,9 +210,9 @@ function StringListEditor({
         className="string-list-editor"
         values={value}
         onChange={onChange}
-        addLabel={t('添加规则')}
-        removeLabel={(item) => t('删除匹配规则 {{item}}', { item })}
-        emptyLabel={t('当前不按 participant 匹配')}
+        addLabel={t("common.add_rule")}
+        removeLabel={(item) => t("common.remove_match_rule_item", { item })}
+        emptyLabel={t("settings.no_participant_matching_is_configured")}
         placeholder={placeholder}
       />
       <small>{t(hint)}</small>
@@ -223,6 +226,7 @@ export function ProviderModelCapabilityEditor({
   value: Json[]
   onChange: (value: Json[]) => void
 }) {
+  const { t } = useAdminI18n()
   const changeCapability = (index: number, key: string, nextValue: string | boolean) => {
     const next = value.map((item, itemIndex) =>
       itemIndex === index ? { ...item, [key]: nextValue } : item,
@@ -235,8 +239,8 @@ export function ProviderModelCapabilityEditor({
     <section className="provider-model-capabilities">
       <header>
         <div>
-          <b>{t('自定义模型能力')}</b>
-          <small>{t('为当前连接声明目录外模型或覆盖内置判断；能力按模型 ID 精确匹配。')}</small>
+          <b>{t("settings.custom_model_capabilities")}</b>
+          <small>{t("settings.declare_models_outside_the_catalog_or_override")}</small>
         </div>
         <button
           type="button"
@@ -249,7 +253,7 @@ export function ProviderModelCapabilityEditor({
           }
         >
           <Plus size={13} />
-          {t('添加模型')}
+          {t("settings.add_model")}
         </button>
       </header>
       {value.length ? (
@@ -257,7 +261,7 @@ export function ProviderModelCapabilityEditor({
           {value.map((capability, index) => (
             <article key={settingsRowKey(capability)}>
               <label className="provider-model-id">
-                <span>{t('模型 ID')}</span>
+                <span>{t("settings.model_id")}</span>
                 <input
                   value={capability.model || ''}
                   onChange={(event) => changeCapability(index, 'model', event.target.value)}
@@ -271,7 +275,7 @@ export function ProviderModelCapabilityEditor({
                     checked={Boolean(capability.tools)}
                     onChange={(event) => changeCapability(index, 'tools', event.target.checked)}
                   />
-                  <span>{t('工具调用')}</span>
+                  <span>{t("common.tool_calls")}</span>
                 </label>
                 <label>
                   <input
@@ -279,7 +283,7 @@ export function ProviderModelCapabilityEditor({
                     checked={Boolean(capability.vision)}
                     onChange={(event) => changeCapability(index, 'vision', event.target.checked)}
                   />
-                  <span>{t('图片理解')}</span>
+                  <span>{t("common.image_understanding")}</span>
                 </label>
                 <label>
                   <input
@@ -287,14 +291,14 @@ export function ProviderModelCapabilityEditor({
                     checked={Boolean(capability.video)}
                     onChange={(event) => changeCapability(index, 'video', event.target.checked)}
                   />
-                  <span>{t('视频理解')}</span>
+                  <span>{t("common.video_understanding")}</span>
                 </label>
               </div>
               <button
                 type="button"
                 className="danger-icon"
-                title={t('移除模型能力')}
-                aria-label={t('移除模型能力')}
+                title={t("settings.remove_model_capabilities")}
+                aria-label={t("settings.remove_model_capabilities")}
                 onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}
               >
                 <Trash2 size={14} />
@@ -303,7 +307,7 @@ export function ProviderModelCapabilityEditor({
           ))}
         </div>
       ) : (
-        <p>{t('尚未声明自定义模型；未列出的模型继续使用接口协议的内置能力目录。')}</p>
+        <p>{t("settings.no_custom_models_are_declared_unlisted_models")}</p>
       )}
     </section>
   )
@@ -318,7 +322,7 @@ export function ProviderModelPriceEditor({
   onChange: (value: Json[]) => void
   providerNames: string[]
 }) {
-  const { language } = useAdminI18n()
+  const { language, t } = useAdminI18n()
   const changePrice = (index: number, key: string, nextValue: unknown) => {
     onChange(
       value.map((item, itemIndex) => (itemIndex === index ? { ...item, [key]: nextValue } : item)),
@@ -329,15 +333,15 @@ export function ProviderModelPriceEditor({
   const validationError = validateModelPrices(value)
   const validationMessage =
     validationError === 'identity'
-      ? t('模型定价必须填写 Provider 和模型 ID。')
+      ? t("settings.every_model_price_requires_a_provider_and_model")
       : validationError === 'currency'
-        ? t('模型定价币种必须是三个英文字母。')
+        ? t("settings.a_model_price_currency_must_contain_three")
         : validationError === 'rates'
-          ? t('输入价和输出价必须是非负数。')
+          ? t("settings.input_and_output_prices_must_be_non_negative")
           : validationError === 'cached_rate'
-            ? t('缓存输入价必须留空或填写非负数。')
+            ? t("settings.cached_input_price_must_be_blank_or_a_non")
             : validationError === 'duplicate'
-              ? t('同一个 Provider 中不能重复配置模型价格。')
+              ? t("settings.a_provider_cannot_define_more_than_one_price")
               : ''
   const providerOptions = providerNames.map((name) => ({ value: name }))
   const currencyOptions = COMMON_MODEL_PRICE_CURRENCIES.map((currency) => {
@@ -352,10 +356,10 @@ export function ProviderModelPriceEditor({
     <section className="provider-model-prices" id="model-pricing">
       <header>
         <div>
-          <b>{t('模型定价')}</b>
+          <b>{t("settings.model_pricing")}</b>
           <small>
             {t(
-              '按 Provider 与模型 ID 精确匹配；价格单位为每百万 Token，修改后立即重算历史消费估算。',
+              "settings.exact_match_provider_and_model_ids_prices_are",
             )}
           </small>
         </div>
@@ -377,7 +381,7 @@ export function ProviderModelPriceEditor({
           }
         >
           <Plus size={13} />
-          {t('添加价格')}
+          {t("settings.add_price")}
         </button>
       </header>
       {value.length ? (
@@ -396,11 +400,11 @@ export function ProviderModelPriceEditor({
                     options={providerOptions}
                     onChange={(next) => changePrice(index, 'provider', next)}
                     placeholder="openai"
-                    emptyMessage={t('没有匹配的 Provider；可继续使用当前输入。')}
-                    toggleLabel={t('展开 Provider 选项')}
+                    emptyMessage={t("settings.no_matching_provider_you_can_keep_the_current")}
+                    toggleLabel={t("settings.show_provider_options")}
                   />
                 </ComboboxField>
-                <Field label="模型 ID" hint="区分大小写并精确匹配">
+                <Field label="settings.model_id" hint="settings.case_sensitive_exact_match">
                   <input
                     value={price.model || ''}
                     onChange={(event) => changePrice(index, 'model', event.target.value)}
@@ -418,8 +422,8 @@ export function ProviderModelPriceEditor({
                     options={currencyOptions}
                     onChange={(next) => changePrice(index, 'currency', next)}
                     placeholder="USD"
-                    emptyMessage={t('没有匹配的常用币种；可继续使用三字母代码。')}
-                    toggleLabel={t('展开币种选项')}
+                    emptyMessage={t("settings.no_matching_common_currency_you_can_keep_the")}
+                    toggleLabel={t("settings.show_currency_options")}
                     maxLength={3}
                     normalize={(next) => next.toUpperCase()}
                   />
@@ -428,19 +432,19 @@ export function ProviderModelPriceEditor({
               <button
                 type="button"
                 className="danger-icon provider-price-remove"
-                title={t('移除模型价格')}
-                aria-label={t('移除模型价格')}
+                title={t("settings.remove_model_price")}
+                aria-label={t("settings.remove_model_price")}
                 onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}
               >
                 <Trash2 size={14} />
               </button>
               <div className="provider-price-rate-block">
                 <div className="provider-price-rate-heading">
-                  <span>{t('Token 单价')}</span>
-                  <small>{t('以下金额均按每百万 Token 计算')}</small>
+                  <span>{t("settings.token_rates")}</span>
+                  <small>{t("settings.all_amounts_below_are_per_million_tokens")}</small>
                 </div>
                 <div className="provider-price-rate-grid">
-                  <Field label="输入">
+                  <Field label="common.input">
                     <input
                       type="number"
                       min="0"
@@ -451,7 +455,7 @@ export function ProviderModelPriceEditor({
                       }
                     />
                   </Field>
-                  <Field label="输出">
+                  <Field label="common.output">
                     <input
                       type="number"
                       min="0"
@@ -462,7 +466,7 @@ export function ProviderModelPriceEditor({
                       }
                     />
                   </Field>
-                  <Field label="缓存输入" hint="留空时使用普通输入价">
+                  <Field label="settings.cached_input" hint="settings.leave_blank_to_use_the_regular_input_price">
                     <input
                       type="number"
                       min="0"
@@ -475,7 +479,7 @@ export function ProviderModelPriceEditor({
                           numberValue(event.target.value, true),
                         )
                       }
-                      placeholder={t('同输入价')}
+                      placeholder={t("settings.same_as_input")}
                     />
                   </Field>
                 </div>
@@ -484,7 +488,7 @@ export function ProviderModelPriceEditor({
           ))}
         </div>
       ) : (
-        <p>{t('尚未配置模型价格；用量仍会统计 Token，但消费估算会标记为未定价。')}</p>
+        <p>{t("settings.no_model_prices_are_configured_tokens_are_still")}</p>
       )}
       {validationMessage && (
         <p className="field-error" role="alert">
@@ -495,7 +499,7 @@ export function ProviderModelPriceEditor({
         <TriangleAlert size={15} />
         <span>
           {t(
-            '消费为本地估算，不含请求费、图片或视频独立计费、缓存写入、阶梯价、折扣与税费；最终以 Provider 账单为准。',
+            "settings.spend_is_a_local_estimate_it_excludes_request",
           )}
         </span>
       </div>
@@ -512,6 +516,7 @@ function TransportListEditor({
   value: string[]
   onChange: (value: string[]) => void
 }) {
+  const { t } = useAdminI18n()
   const options = [
     { value: 'websocket', label: 'WebSocket', hint: '桌面与网页聊天的实时连接' },
     { value: 'sse', label: 'SSE', hint: '基于事件流的实时连接' },
@@ -521,7 +526,7 @@ function TransportListEditor({
   }
   return (
     <div id={id} className="field transport-list-field settings-row-wide">
-      <span>{t('透明接管实时信道')}</span>
+      <span>{t("settings.handoff_live_transports")}</span>
       <div className="transport-list-editor">
         {options.map((option) => (
           <label key={option.value}>
@@ -541,7 +546,7 @@ function TransportListEditor({
         ))}
       </div>
       <small>
-        {t('勾选后，这些实时信道会显示泡泡接手和归还的结构化状态。修改后需要安全重启。')}
+        {t("settings.selected_live_transports_show_structured_bubble")}
       </small>
     </div>
   )
@@ -558,6 +563,7 @@ function JsonEditor({
   invalidText?: string
   onInvalidTextChange: (text: string | undefined) => void
 }) {
+  const { t } = useAdminI18n()
   const [formatted, setFormatted] = useState<{ value: unknown; text: string }>()
   const valid = invalidText === undefined
   const text =
@@ -587,7 +593,7 @@ function JsonEditor({
       />
       {!valid && (
         <small className="field-error" role="alert">
-          {t('JSON 格式无效；修正后才能保存这个字段。')}
+          {t("common.invalid_json_fix_this_field_before_saving")}
         </small>
       )}
     </>
@@ -622,6 +628,7 @@ export function ConfigurationField({
   /** Render the caption in the row's copy column instead of inside a switch. */
   row?: boolean
 }) {
+  const { t } = useAdminI18n()
   const segments = path.split('.')
   const key = segments[segments.length - 1] || path
   const label = CONFIG_LABELS[path] || humanize(key)
@@ -629,7 +636,7 @@ export function ConfigurationField({
   const fetchCommunicationToken = async () => {
     const result = await api<Json>('/api/admin/communication-token')
     const token = String(result.communication_token || '')
-    if (!token) throw new Error(t('通信令牌未配置'))
+    if (!token) throw new Error(t("settings.communication_token_is_not_configured"))
     return token
   }
   const fieldId = `setting-${key}`
@@ -667,8 +674,8 @@ export function ConfigurationField({
         {presentation.editor === 'participant-list' && (
           <div className="config-section-heading">
             <div>
-              <b>{t('泡泡接管提示')}</b>
-              <small>{t('控制哪些对话能看到泡泡接手、代答和归还；修改后需要安全重启。')}</small>
+              <b>{t("settings.bubble_handoff_visibility")}</b>
+              <small>{t("settings.choose_which_conversations_show_bubble_taking")}</small>
             </div>
           </div>
         )}
@@ -695,15 +702,15 @@ export function ConfigurationField({
     const usesAdminToken =
       path === 'api.communication_token' && !status.configured && activeAdminToken?.configured
     const hint = status.configured
-      ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
+      ? t("common.configured_ending_last4", { last4: status.last4 || '' })
       : usesAdminToken
-        ? t('当前使用管理员令牌；可设置独立令牌以隔离权限')
-        : t('当前未配置；请设置以保护 REST 消息、状态与 Desktop 通信')
+        ? t("settings.currently_using_the_administrator_token_set_a")
+        : t("settings.not_configured_set_it_to_protect_rest_messages")
     const placeholder = status.configured
-      ? t('••••••••{{last4}}（留空保留）', { last4: status.last4 || '' })
+      ? t("common.last4_leave_blank_to_keep", { last4: status.last4 || '' })
       : usesAdminToken
-        ? t('留空继续使用管理员令牌')
-        : t('输入新值（建议设置）')
+        ? t("settings.leave_blank_to_keep_using_the_administrator")
+        : t("settings.enter_a_new_value_recommended")
     return (
       <Field id={fieldId} className="settings-row-wide" label={label} hot={hot} hint={hint}>
         <div className="secret-field-row">
@@ -711,31 +718,31 @@ export function ConfigurationField({
             value={secretInputs[path] || ''}
             onChange={(event) => setSecretInputs({ ...secretInputs, [path]: event.target.value })}
             placeholder={placeholder}
-            showLabel={t('显示密钥')}
-            hideLabel={t('隐藏密钥')}
+            showLabel={t("common.show_secret")}
+            hideLabel={t("common.hide_secret")}
           />
           {path === 'api.communication_token' && (
             <>
               <button
                 type="button"
                 className="ghost mini"
-                title={t('生成符合 Relay 要求的通信令牌')}
+                title={t("settings.generate_a_relay_compatible_communication_token")}
                 onClick={() =>
                   setSecretInputs({ ...secretInputs, [path]: generateCommunicationToken() })
                 }
               >
-                {t('生成')}
+                {t("settings.generate")}
               </button>
               <CopyButton
                 variant="outline"
                 size="sm"
                 className="ghost mini"
-                title={t('复制通信令牌')}
+                title={t("settings.copy_communication_token")}
                 value={fetchCommunicationToken}
-                label={t('复制令牌')}
-                copyingLabel={t('正在复制…')}
-                copiedLabel={t('通信令牌已复制')}
-                failedLabel={t('通信令牌复制失败')}
+                label={t("settings.copy_token")}
+                copyingLabel={t("settings.copying")}
+                copiedLabel={t("settings.communication_token_copied")}
+                failedLabel={t("settings.failed_to_copy_communication_token")}
               />
             </>
           )}
@@ -765,7 +772,7 @@ export function ConfigurationField({
           onChange={(event) => change(event.target.checked)}
         >
           {t(label)}
-          {hot && <em className="effect-badge hot">{t('立即生效')}</em>}
+          {hot && <em className="effect-badge hot">{t("common.applies_now")}</em>}
         </Switch>
       </div>
     )
@@ -795,7 +802,7 @@ export function ConfigurationField({
       </Field>
     )
   return (
-    <Field id={fieldId} className="settings-row-wide" label={label} hint="JSON 结构" hot={hot}>
+    <Field id={fieldId} className="settings-row-wide" label={label} hint="settings.json_structure" hot={hot}>
       <JsonEditor
         value={value}
         onChange={change}

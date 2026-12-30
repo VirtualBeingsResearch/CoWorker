@@ -4,11 +4,15 @@
  * can be tested straight from Node.
  */
 import { AdminApiError } from '../api/client'
-import { t } from '../i18n/admin'
+import type { TranslateFn } from '../i18n/admin'
 import { SPRITE_ERROR_TEXT } from './sprites'
 
 /** The label of an enum value in the console's language; an unknown value is shown as it came. */
-export function spriteEnumLabel(labels: Record<string, string>, value: unknown): string {
+export function spriteEnumLabel(
+  labels: Record<string, string>,
+  value: unknown,
+  t: TranslateFn,
+): string {
   const key = String(value ?? '')
   return labels[key] ? t(labels[key]) : key || '—'
 }
@@ -17,7 +21,7 @@ export function spriteEnumLabel(labels: Record<string, string>, value: unknown):
  * The message of a failed request. A refusal the server named by code is worded
  * in the console's language: the server's own message follows the server's.
  */
-export function spriteErrorText(error: unknown, fallback: string): string {
+export function spriteErrorText(error: unknown, fallback: string, t: TranslateFn): string {
   if (error instanceof AdminApiError && error.code) {
     const template = SPRITE_ERROR_TEXT[error.code]
     if (template) {

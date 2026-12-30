@@ -1,6 +1,5 @@
 import type { ChatSpriteSummary, FullStatus, ProfileInfo } from './types'
 import { readAdminToken } from '../lib/adminToken'
-import { t } from '../i18n/admin'
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
@@ -57,7 +56,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       .json()
       .then((body) => describeError(body.detail || body.message))
       .catch(() => response.statusText)
-    throw new Error(detail || `请求失败：${response.status}`)
+    throw new Error(detail || `HTTP ${response.status}`)
   }
   if (response.status === 204) return undefined as T
   const text = await response.text()
@@ -79,7 +78,7 @@ export async function adminApi<T>(path: string, init: RequestInit = {}): Promise
     const body = (await response.json().catch(() => ({}))) as Record<string, unknown>
     const detail =
       describeError(body.detail || body.message) ||
-      t('请求失败 {{status}}', { status: response.status })
+      `HTTP ${response.status}`
     throw new AdminApiError(detail, response.status, readErrorCode(body), readErrorParams(body))
   }
   if (response.status === 204) return undefined as T

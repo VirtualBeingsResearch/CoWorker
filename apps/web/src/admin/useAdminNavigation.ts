@@ -7,8 +7,8 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
-import { t } from '../i18n/admin'
-import { toAbsoluteIso } from '../lib/dateTime'
+import { useAdminI18n } from '../i18n/admin'
+import { useDateTime } from '../lib/DateTimeContext'
 import { useConfirm } from '@coworker/ui/patterns'
 import {
   DEFAULT_SECTION_BY_WORKSPACE,
@@ -43,6 +43,8 @@ const currentLocation = () =>
   `${window.location.pathname}${window.location.search}${window.location.hash}`
 
 export function useAdminNavigation(options?: { readonly isExternalDirty?: () => boolean }) {
+  const { toAbsoluteIso } = useDateTime()
+  const { t } = useAdminI18n()
   const request = useConfirm()
   const [section, setSection] = useState<Section>(sectionFromLocation)
   const [href, setHref] = useState(() => window.location.href)
@@ -74,9 +76,9 @@ export function useAdminNavigation(options?: { readonly isExternalDirty?: () => 
   const confirmNavigation = useCallback(async () => {
     if (!hasDirtyState()) return true
     return request({
-      title: t('当前页面有未保存修改，确定离开？'),
+      title: t("common.this_page_has_unsaved_changes_leave_anyway"),
       tone: 'primary',
-      confirmLabel: t('离开'),
+      confirmLabel: t("common.leave"),
     })
   }, [hasDirtyState, request])
 

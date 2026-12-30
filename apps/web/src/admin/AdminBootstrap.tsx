@@ -27,7 +27,7 @@ import {
 } from '@coworker/ui/primitives'
 import { Dialog } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
-import { t, tr, useAdminI18n, AdminLanguageSwitch } from '../i18n/admin'
+import { useAdminI18n, AdminLanguageSwitch } from '../i18n/admin'
 import {
   type BootstrapAdminTarget,
   resolveBootstrapAdminTarget,
@@ -54,23 +54,23 @@ const BOOTSTRAP_CONFIG_GROUP_ORDER = [
 ]
 
 const BOOTSTRAP_CONFIG_GROUP_LABELS: Record<string, string> = {
-  llm: '模型与 Provider',
-  memory: '记忆系统',
-  agent: 'Agent 循环',
-  i18n: '运行语言',
-  api: 'API 服务',
-  relay: '远程访问',
-  channel_access: '信道访问',
+  llm: "common.models_providers",
+  memory: "bootstrap.memory_system",
+  agent: "bootstrap.agent_loop",
+  i18n: "common.runtime_language",
+  api: "bootstrap.api_service",
+  relay: "common.remote_access",
+  channel_access: "common.channel_access",
 }
 
 const BOOTSTRAP_CONFIG_GROUP_NOTES: Record<string, string> = {
-  llm: '首个 Provider 连接由上方统一生成；这里可以继续设置输出预算、摘要、视觉与降级链。',
-  memory: '短期上下文、压缩树、自动召回、记忆抽取与人物记忆。',
-  agent: '目录、轮询、批处理、Bubble、潜意识和主动运行的全部循环参数。',
-  i18n: '控制系统 Prompt、工具说明和运行时通知所使用的语言。',
-  api: '公开访问地址、内部监听地址、端口、跨域来源与桌面通信凭据。',
-  relay: '自托管 Relay 的连接、实例身份与认证参数。',
-  channel_access: '所有信道的入站和出站 participant 匹配规则。',
+  llm: "bootstrap.the_first_provider_connection_is_created_from",
+  memory: "bootstrap.short_term_context_compression_tree_automatic",
+  agent: "bootstrap.all_loop_settings_for_directories_polling",
+  i18n: "bootstrap.controls_the_language_used_by_system_prompts",
+  api: "bootstrap.public_url_internal_bind_address_port_cors",
+  relay: "bootstrap.connection_instance_identity_and_authentication",
+  channel_access: "bootstrap.inbound_and_outbound_participant_matching_rules",
 }
 
 const BOOTSTRAP_CONFIG_EXCLUSIONS = new Set([
@@ -151,7 +151,7 @@ function BootstrapConfigurationEditor({
   initialGroup?: string
 }) {
   const [group, setGroup] = useState(initialGroup)
-  const { language } = useAdminI18n()
+  const { language, t } = useAdminI18n()
   const webHost = useWebPluginHost()
   const rawSteps = useHostSlotEntries(ADMIN_BOOTSTRAP_STEP_EP)
   const bootstrapSteps = useMemo(
@@ -195,7 +195,7 @@ function BootstrapConfigurationEditor({
   }, [group])
   return (
     <div className="bootstrap-config-workbench">
-      <nav aria-label={t('完整初始化配置组')}>
+      <nav aria-label={t("bootstrap.complete_setup_configuration_groups")}>
         {groups.map((key) => {
           const dirty =
             [...invalidJsonDrafts.keys()].some((path) => path.startsWith(`${key}.`)) ||
@@ -278,16 +278,16 @@ function BootstrapConfigurationEditor({
                 onClick={reset}
               >
                 <RotateCcw size={13} />
-                {t('恢复推荐值')}
+                {t("bootstrap.restore_recommended_values")}
               </Button>
             </header>
             {group === 'llm' && (
               <div className="bootstrap-config-managed">
                 <ShieldCheck size={15} />
                 <span>
-                  <b>{t('首个连接由基础设置管理')}</b>
+                  <b>{t("bootstrap.the_first_connection_is_managed_by_basic_setup")}</b>
                   <small>
-                    {t('Provider、启动模型、API Key 和 Base URL 会以页面上方填写的连接为准。')}
+                    {t("bootstrap.provider_startup_model_api_key_and_base_url_use")}
                   </small>
                 </span>
               </div>
@@ -327,7 +327,7 @@ function BootstrapConfigurationEditor({
             )}
             {groupHasInvalidJson && (
               <p className="field-error" role="alert">
-                {t('请先修正这个配置组中的 JSON 格式。')}
+                {t("bootstrap.fix_the_json_in_this_configuration_group_before")}
               </p>
             )}
           </>
@@ -338,7 +338,7 @@ function BootstrapConfigurationEditor({
 }
 
 export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => void }) {
-  const { language } = useAdminI18n()
+  const { language, t, tr } = useAdminI18n()
   const catalogs = data.providers || []
   const configurationDefaults = data.defaults?.configuration || {}
   const [detectedTimezone] = useState(() => detectBrowserTimezone())
@@ -393,10 +393,10 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
   const serverTimezone =
     typeof data.server_timezone === 'string' && data.server_timezone.trim()
       ? data.server_timezone.trim()
-      : t('未能读取')
+      : t("bootstrap.unavailable")
   const timezoneAdvice = bootstrapTimezoneAdvice(detectedTimezone)
   const timezoneAdviceText = t(
-    '检测到浏览器使用 {{browserTimezone}}。Coworker 不会修改系统时区；若时间显示不一致，建议在容器或启动环境中使用：',
+    "bootstrap.your_browser_uses_browsertimezone_coworker_does",
     {
       browserTimezone: timezoneAdvice.detectedTimezone,
     },
@@ -463,7 +463,7 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
       if (result.error) setDiscoveryError(String(result.error))
     } catch (discoverError) {
       setDiscoveryError(
-        discoverError instanceof Error ? discoverError.message : t('模型目录拉取失败'),
+        discoverError instanceof Error ? discoverError.message : t("bootstrap.failed_to_fetch_the_model_catalog"),
       )
     } finally {
       setDiscovering(false)
@@ -527,8 +527,8 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
         setError(
           t(
             target.originChanged
-              ? '新管理员地址暂时无法访问，请稍后通过下方地址打开。'
-              : '配置已经保存，但服务仍在重启。请稍后刷新页面。',
+              ? "bootstrap.the_new_administrator_address_is_not_reachable"
+              : "bootstrap.configuration_was_saved_but_the_service_is",
           ),
         )
       }
@@ -536,7 +536,7 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
     } catch (e) {
       submitInFlight.current = false
       setSubmitting(false)
-      setError(e instanceof Error ? e.message : t('初始化失败'))
+      setError(e instanceof Error ? e.message : t("bootstrap.initialization_failed"))
     }
   }
 
@@ -548,17 +548,17 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
           <div className="hub-brand-mark">
             <img src="/favicon.png" alt="" />
           </div>
-          <p className="eyebrow">{t('初始设置')}</p>
+          <p className="eyebrow">{t("bootstrap.initial_setup")}</p>
           <h1>{tr('web.hub.title')}</h1>
-          <p>{t('管理员入口已经准备好。再连接一个模型服务，Coworker 就能开始工作。')}</p>
+          <p>{t("bootstrap.administrator_access_is_ready_connect_a_model")}</p>
           <ol className="awakening-circuit">
             <li className="done">
               <span>
                 <KeyRound size={16} />
               </span>
               <div>
-                <b>{t('访问凭证')}</b>
-                <small>{t('已安全生成并保存')}</small>
+                <b>{t("bootstrap.access_credentials")}</b>
+                <small>{t("bootstrap.securely_generated_and_saved")}</small>
               </div>
             </li>
             <li className={phase === 'form' ? 'active' : 'done'}>
@@ -566,8 +566,8 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                 <Brain size={16} />
               </span>
               <div>
-                <b>{t('模型连接')}</b>
-                <small>{phase === 'form' ? t('等待填写') : t('配置已写入')}</small>
+                <b>{t("bootstrap.model_connection")}</b>
+                <small>{phase === 'form' ? t("bootstrap.waiting_for_input") : t("bootstrap.configuration_saved")}</small>
               </div>
             </li>
             <li className={phase === 'restarting' ? 'active' : ''}>
@@ -575,8 +575,8 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                 <RefreshCw size={16} />
               </span>
               <div>
-                <b>{t('唤醒运行')}</b>
-                <small>{phase === 'restarting' ? t('正在安全重启') : t('完成后自动进行')}</small>
+                <b>{t("bootstrap.wake_runtime")}</b>
+                <small>{phase === 'restarting' ? t("bootstrap.restarting_safely") : t("bootstrap.runs_automatically_when_ready")}</small>
               </div>
             </li>
           </ol>
@@ -589,21 +589,21 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                 <i />
                 <i />
               </div>
-              <p className="access-step">{t('设置步骤 03')}</p>
-              <h2>{t('正在带着新配置醒来')}</h2>
+              <p className="access-step">{t("bootstrap.setup_step_03")}</p>
+              <h2>{t("bootstrap.starting_with_the_new_configuration")}</h2>
               <p>
                 {t(
                   restartTarget?.originChanged
-                    ? '管理员访问地址已变更。服务恢复后会自动前往新地址；浏览器会要求你在新地址重新输入管理员令牌。'
-                    : '页面会在服务恢复后自动进入照看室，不需要重复填写。',
+                    ? "bootstrap.the_administrator_address_changed_when_the"
+                    : "bootstrap.the_console_opens_automatically_when_the",
                 )}
               </p>
               {restartTarget?.originChanged && (
                 <div className="bootstrap-reconnect-target">
-                  <span>{t('新的管理员地址')}</span>
+                  <span>{t("bootstrap.new_administrator_address")}</span>
                   <code>{restartTarget.adminUrl}</code>
                   <a className="primary" href={restartTarget.adminUrl}>
-                    {t('立即前往新地址')}
+                    {t("bootstrap.open_new_address_now")}
                     <ChevronRight size={15} />
                   </a>
                 </div>
@@ -617,11 +617,11 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
           ) : (
             <>
               <div className="bootstrap-heading">
-                <p className="access-step">{t('设置步骤 02')}</p>
-                <h2>{t('配置第一个模型连接')}</h2>
+                <p className="access-step">{t("bootstrap.setup_step_02")}</p>
+                <h2>{t("bootstrap.configure_the_first_model_connection")}</h2>
                 <p>
-                  {t('这些值会写入本地管理配置，不需要创建')} <code>.env</code>
-                  {t('。')}
+                  {t("bootstrap.these_values_are_written_to_the_local_admin")} <code>.env</code>
+                  {t("bootstrap.msg")}
                 </p>
               </div>
               <form
@@ -636,22 +636,22 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                     <header className="bootstrap-section-head">
                       <span className="bootstrap-section-index">01</span>
                       <div>
-                        <h3>{t('模型连接')}</h3>
-                        <p>{t('选择一个 Provider，填写 API Key；模型目录可以实时拉取。')}</p>
+                        <h3>{t("bootstrap.model_connection")}</h3>
+                        <p>{t("bootstrap.choose_a_provider_and_enter_its_api_key_the")}</p>
                       </div>
                     </header>
                     <div className="bootstrap-grid">
                       <label>
-                        <span>{t('供应商类型')}</span>
+                        <span>{t("bootstrap.provider_type")}</span>
                         <Select
                           value={providerType}
                           onChange={changeProvider}
-                          options={providerTypeSelectEntries(catalogs, providerType)}
+                          options={providerTypeSelectEntries(catalogs, providerType, t)}
                         />
                       </label>
                       <div className="bootstrap-model-field">
                         <label id="bootstrap-model-label" htmlFor="bootstrap-model-input">
-                          {t('启动模型')}
+                          {t("common.startup_model")}
                         </label>
                         <EditableCombobox
                           id="bootstrap-model-input"
@@ -665,9 +665,9 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                               video: false,
                             })
                           }}
-                          placeholder={t('选择推荐模型或输入模型 ID')}
-                          emptyMessage={t('没有匹配的推荐模型；仍可直接使用当前模型 ID。')}
-                          toggleLabel={t('展开推荐模型')}
+                          placeholder={t("common.choose_a_recommended_model_or_enter_a_model_id")}
+                          emptyMessage={t("bootstrap.no_recommended_model_matches_you_can_still_use")}
+                          toggleLabel={t("bootstrap.show_recommended_models")}
                         />
                       </div>
                       <label>
@@ -677,22 +677,22 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                           required
                           value={apiKey}
                           onChange={(e) => setApiKey(e.target.value)}
-                          placeholder={t('只会保存到本机配置')}
+                          placeholder={t("bootstrap.saved_only_in_local_configuration")}
                           autoComplete="new-password"
-                          showLabel={t('显示 API Key')}
-                          hideLabel={t('隐藏 API Key')}
+                          showLabel={t("common.show_api_key")}
+                          hideLabel={t("common.hide_api_key")}
                         />
                       </label>
                       <label>
                         <span>
-                          {t('自定义 Base URL')} <em>{t('可选')}</em>
+                          {t("bootstrap.custom_base_url")} <em>{t("bootstrap.optional")}</em>
                         </span>
                         <div className="bootstrap-base-url-row">
                           <Input
                             type="url"
                             value={baseUrl}
                             onChange={(e) => setBaseUrl(e.target.value)}
-                            placeholder={t('使用官方地址时留空')}
+                            placeholder={t("bootstrap.leave_empty_to_use_the_official_endpoint")}
                           />
                           <Button
                             variant="outline"
@@ -702,7 +702,7 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                             disabled={!apiKey.trim() || discovering}
                             onClick={() => void discoverModels()}
                           >
-                            {t(discovering ? '正在拉取模型目录…' : '拉取模型目录')}
+                            {t(discovering ? "bootstrap.fetching_model_catalog" : "bootstrap.fetch_model_catalog")}
                           </Button>
                         </div>
                         {discoveryError && (
@@ -716,10 +716,10 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                       <div className="bootstrap-model-warning bootstrap-model-capabilities">
                         <TriangleAlert size={17} />
                         <div>
-                          <b>{t('声明这个自定义模型的能力')}</b>
+                          <b>{t("bootstrap.declare_this_custom_models_capabilities")}</b>
                           <p>
                             {t(
-                              '初始化不会发起可能计费的在线探测。请按当前 API 服务的实际能力选择；主模型必须支持工具调用。',
+                              "bootstrap.setup_does_not_run_a_potentially_billable",
                             )}
                           </p>
                           <div className="model-capability-toggles">
@@ -734,8 +734,8 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                                 }
                               />
                               <span>
-                                {t('工具调用')}
-                                <small>{t('主模型必需')}</small>
+                                {t("common.tool_calls")}
+                                <small>{t("bootstrap.required_for_primary_model")}</small>
                               </span>
                             </label>
                             <label>
@@ -750,8 +750,8 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                                 }
                               />
                               <span>
-                                {t('图片理解')}
-                                <small>{t('接受图片输入')}</small>
+                                {t("common.image_understanding")}
+                                <small>{t("bootstrap.accepts_image_input")}</small>
                               </span>
                             </label>
                             <label>
@@ -766,14 +766,14 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                                 }
                               />
                               <span>
-                                {t('视频理解')}
-                                <small>{t('接受原生视频输入')}</small>
+                                {t("common.video_understanding")}
+                                <small>{t("bootstrap.accepts_native_video_input")}</small>
                               </span>
                             </label>
                           </div>
                           {!customModelCapabilities.tools && (
                             <p className="field-error" role="alert">
-                              {t('当前模型不能作为主模型：请确认它支持工具调用，或选择其他模型。')}
+                              {t("bootstrap.this_model_cannot_be_primary_confirm_tool")}
                             </p>
                           )}
                         </div>
@@ -784,28 +784,28 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                     <header className="bootstrap-section-head">
                       <span className="bootstrap-section-index">02</span>
                       <div>
-                        <h3>{t('伙伴身份')}</h3>
-                        <p>{t('名字可留空，她之后可以自己决定。')}</p>
+                        <h3>{t("bootstrap.companion_identity")}</h3>
+                        <p>{t("bootstrap.the_name_is_optional_she_can_decide_later")}</p>
                       </div>
                     </header>
                     <div className="bootstrap-name-field">
                       <label>
                         <span>
-                          {t('给新伙伴取个名字')} <em>{t('可选')}</em>
+                          {t("bootstrap.name_your_new_companion")} <em>{t("bootstrap.optional")}</em>
                         </span>
                         <Input
                           value={name}
                           onChange={(e) => setName(e.target.value)}
-                          placeholder={t('例如：阿澈、星野、Nova、Mira')}
+                          placeholder={t("bootstrap.for_example_mira_rowan_nova_or_sol")}
                         />
                       </label>
                       <p>
                         {t(
-                          '像给孩子取名一样，选择一个自然的称呼，不需要添加 Coworker、助手或 Bot 等产品后缀。留空时，她以后也可以自己取名。',
+                          "bootstrap.choose_a_natural_name_as_you_would_for_a_child",
                         )}
                       </p>
-                      <div className="bootstrap-name-examples" aria-label={t('名字举例，仅作说明')}>
-                        <small>{t('仅作举例，不是推荐')}</small>
+                      <div className="bootstrap-name-examples" aria-label={t("bootstrap.example_names_for_illustration_only")}>
+                        <small>{t("bootstrap.examples_only_not_recommendations")}</small>
                         {nameExamples.map((example) => (
                           <span key={example}>{example}</span>
                         ))}
@@ -813,7 +813,7 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                       {productStyleName && (
                         <div className="bootstrap-name-warning">
                           <TriangleAlert size={14} />
-                          {t('这个名字更像产品标识。可以试试更自然、能直接呼唤的名字。')}
+                          {t("bootstrap.that_sounds_more_like_a_product_label_try_a")}
                         </div>
                       )}
                     </div>
@@ -822,32 +822,32 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                     <header className="bootstrap-section-head">
                       <span className="bootstrap-section-index">03</span>
                       <div>
-                        <h3>{t('运行偏好')}</h3>
-                        <p>{t('思考强度、运行语言和启动模式会随本次初始化写入。')}</p>
+                        <h3>{t("bootstrap.runtime_preferences")}</h3>
+                        <p>{t("bootstrap.thinking_effort_runtime_language_and_startup")}</p>
                       </div>
                     </header>
                     <div className="bootstrap-grid">
                       <label>
                         <span>
-                          {t('主线思考强度')} <em>{t('可选')}</em>
+                          {t("common.primary_thinking_effort")} <em>{t("bootstrap.optional")}</em>
                         </span>
                         <Select
                           value={configuration.llm?.thinking_effort || ''}
                           onChange={(effort) =>
                             changeConfiguration('llm', 'thinking_effort', effort)
                           }
-                          options={thinkingEffortOptions()}
+                          options={thinkingEffortOptions(t)}
                         />
                       </label>
                       <label>
-                        <span>{t('运行语言')}</span>
+                        <span>{t("common.runtime_language")}</span>
                         <Select
                           value={configuration.i18n?.locale || 'zh-CN'}
                           onChange={(locale) => changeConfiguration('i18n', 'locale', locale)}
                           options={LOCALE_OPTIONS}
                         />
                         <small>
-                          {t('控制系统 Prompt、工具说明和运行时通知；界面语言用右上角切换')}
+                          {t("bootstrap.controls_system_prompts_tool_descriptions_and")}
                         </small>
                       </label>
                     </div>
@@ -856,12 +856,12 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                         <Clock3 size={17} />
                         <span>
                           <small className="bootstrap-runtime-label">
-                            {t('运行时区')}
-                            <em> · {t('由系统环境决定')}</em>
+                            {t("bootstrap.runtime_timezone")}
+                            <em> · {t("bootstrap.system_managed")}</em>
                           </small>
                           <b>
                             <code>
-                              {t('服务器')} · {serverTimezone}
+                              {t("bootstrap.server")} · {serverTimezone}
                             </code>
                           </b>
                           {timezoneAdvice.available && (
@@ -873,7 +873,7 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                             >
                               <TriangleAlert size={10} />
                               <span>
-                                <span>{t('仅提醒 · 建议')}</span>
+                                <span>{t("bootstrap.browser_suggestion")}</span>
                                 <code>{timezoneAdvice.recommendation}</code>
                               </span>
                             </small>
@@ -883,15 +883,15 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                       <div
                         className="bootstrap-mode-inline"
                         role="radiogroup"
-                        aria-label={t('启动模式')}
+                        aria-label={t("bootstrap.startup_mode")}
                       >
                         <span>
-                          <small>{t('启动模式')}</small>
+                          <small>{t("bootstrap.startup_mode")}</small>
                           <b>
                             {t(
                               passiveMode
-                                ? '只响应外部事件 · 面向开发者'
-                                : '会自主继续推进 · 推荐给大多数用户',
+                                ? "bootstrap.external_events_only_for_developers"
+                                : "bootstrap.proactive_for_most_users",
                             )}
                           </b>
                         </span>
@@ -903,7 +903,7 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                             aria-checked={!passiveMode}
                             onClick={() => setPassiveMode(false)}
                           >
-                            {t('主动模式')}
+                            {t("bootstrap.active_mode")}
                           </button>
                           <button
                             type="button"
@@ -912,7 +912,7 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                             aria-checked={passiveMode}
                             onClick={() => setPassiveMode(true)}
                           >
-                            {t('Passive 模式')}
+                            {t("bootstrap.passive_mode")}
                           </button>
                         </div>
                       </div>
@@ -920,10 +920,10 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                         <div className="bootstrap-passive-guidance">
                           <TriangleAlert size={16} />
                           <p>
-                            <b>{t('第一次运行需要由你开始')}</b>
+                            <b>{t("bootstrap.you_must_begin_the_first_run")}</b>
                             <span>
                               {t(
-                                '初始化完成后，请在管理员总览点击“继续运行”。第一次唤醒会参与形成她对这个世界最初的记忆。',
+                                "bootstrap.after_setup_select_continue_running_from_the",
                               )}
                             </span>
                           </p>
@@ -945,8 +945,8 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                   >
                     <SlidersHorizontal size={16} />
                     <span>
-                      <b>{t('高级初始化')}</b>
-                      <small>{t('全部参数')}</small>
+                      <b>{t("bootstrap.advanced_setup")}</b>
+                      <small>{t("bootstrap.all_settings")}</small>
                     </span>
                   </button>
                   <Button
@@ -963,10 +963,10 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                   >
                     {t(
                       submitting
-                        ? '正在保存…'
+                        ? "common.saving"
                         : passiveMode
-                          ? '保存，等待第一次继续'
-                          : '保存并唤醒',
+                          ? "bootstrap.save_and_wait_for_first_run"
+                          : "bootstrap.save_and_wake",
                     )}{' '}
                     <ChevronRight size={16} />
                   </Button>
@@ -977,17 +977,17 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                   size="lg"
                   className="bootstrap-advanced-dialog"
                   bodyClassName="bootstrap-advanced-scroll"
-                  eyebrow={t('高级初始化')}
-                  title={t('高级初始化 · 全部参数')}
+                  eyebrow={t("bootstrap.advanced_setup")}
+                  title={t("bootstrap.advanced_setup_all_settings")}
                   description={t(
-                    '初始化时即可调整运行设置中的完整配置面；未修改的字段继续使用推荐值。',
+                    "bootstrap.adjust_the_complete_runtime_settings",
                   )}
-                  closeLabel={t('关闭高级初始化')}
+                  closeLabel={t("bootstrap.close_advanced_setup")}
                   footer={
                     <>
-                      <span>{t('这些修改会与基础设置一起保存。')}</span>
+                      <span>{t("bootstrap.these_changes_will_be_saved_with_the_basic_setup")}</span>
                       <Button variant="primary" onClick={closeAdvanced}>
-                        {t('完成')}
+                        {t("common.done")}
                       </Button>
                     </>
                   }
@@ -996,10 +996,10 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                   <div className="bootstrap-config-intro">
                     <Database size={17} />
                     <p>
-                      <b>{t('完整配置工作台')}</b>
+                      <b>{t("bootstrap.complete_configuration_workbench")}</b>
                       <span>
                         {t(
-                          '共覆盖模型、记忆、Agent、运行语言、API、Relay、信道与微信。敏感值单独写入且不会回显。',
+                          "bootstrap.covers_models_memory_agent_runtime_language_api",
                         )}
                       </span>
                     </p>
@@ -1020,8 +1020,8 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
               )}
               <p className="bootstrap-footnote">
                 <ShieldCheck size={13} />
-                {t('配置保存在')} <code>data/admin_config.json</code>
-                {t('，API Key 不会回显到页面。')}
+                {t("bootstrap.configuration_is_saved_in")} <code>data/admin_config.json</code>
+                {t("bootstrap.the_api_key_is_never_shown_in_the_page")}
               </p>
             </>
           )}

@@ -38,7 +38,7 @@ import {
   ChevronDown,
 } from 'lucide-react'
 import type { Json } from './settings/types'
-import { t } from '../i18n/admin'
+import { type TranslateFn, useAdminI18n } from '../i18n/admin'
 import { useChannelMetaMap, type ResolvedChannelMeta } from '../runtime/channelMeta'
 import { isTargetBubbleRecord } from './interactionNavigation'
 import { mergeBubbleSnapshot, mergeBubbleEvent, bubbleTokenTotal } from './bubbleEvents'
@@ -48,7 +48,8 @@ import { spriteIsPromotable } from './sprites'
 import { useAdminSubject, SubjectPill, SubjectContextBar, withSpriteQuery } from './SubjectBar'
 import { useUrlTab, TabBar, useLoad, api, Loading, Panel, Empty } from './primitives'
 import { HubTabs, usePageChrome } from './pageChrome'
-import { formatDate, formatDateTime, formatTime, type TimestampValue } from '../lib/dateTime'
+import type { TimestampValue } from '../lib/dateTime'
+import { useDateTime } from '../lib/DateTimeContext'
 import { readAdminToken } from '../lib/adminToken'
 import { DangerAction } from './AdminMaintenance'
 import { safeLocationParam } from './adminPageParams'
@@ -72,6 +73,7 @@ export function MemoryCenter({
   coworkerName: string
   confirmationName: string
 }) {
+  const { t } = useAdminI18n()
   const subject = useAdminSubject(coworkerName)
   const [tab, selectTab] = useUrlTab<'short' | 'long' | 'thoughts'>(
     'memory_tab',
@@ -90,12 +92,12 @@ export function MemoryCenter({
   // sprite guardrail while a sprite (never the main line) is in view.
   const tabs = (
     <HubTabs
-      label={t('记忆中心视图')}
+      label={t("memory.memory_center_views")}
       value={tab}
       onChange={selectTab}
       items={[
-        { id: 'short', label: t('短期记忆') },
-        { id: 'long', label: t('长期记忆') },
+        { id: 'short', label: t("memory.short_term_memory") },
+        { id: 'long', label: t("common.long_term_memory") },
         { id: 'thoughts', label: t('web.hub.bubbles') },
       ]}
     />
@@ -119,7 +121,7 @@ export function MemoryCenter({
   usePageChrome(
     {
       tabs: subject.unavailable ? undefined : tabs,
-      description: t('短期上下文、长期召回与并行思考记录'),
+      description: t("common.short_term_context_long_term_recall_and"),
       subject: guard,
       banner,
     },
@@ -164,10 +166,10 @@ export function MemoryCenter({
 }
 
 const MEMORY_ROLE: Record<string, string> = {
-  user: '消息',
-  assistant: '搭档',
-  system: '系统',
-  tool: '工具结果',
+  user: "memory.messages",
+  assistant: "common.coworker",
+  system: "memory.system",
+  tool: "common.tool_result",
 }
 
 const MESSAGE_FILTERS = [
@@ -208,7 +210,8 @@ const MEMORY_SOURCE: Record<string, string> = {
 
 function memorySourceName(
   source: unknown,
-  channelMetaMap?: ReadonlyMap<string, ResolvedChannelMeta>,
+  channelMetaMap: ReadonlyMap<string, ResolvedChannelMeta> | undefined,
+  t: TranslateFn,
 ) {
   const names = String(source || '')
     .split(' + ')
@@ -219,17 +222,17 @@ function memorySourceName(
       return fallback ? t(fallback) : ''
     })
     .filter(Boolean)
-  return names.length ? names.join(' + ') : t('消息')
+  return names.length ? names.join(' + ') : t("memory.messages")
 }
 
-function memoryContentText(content: unknown) {
+function memoryContentText(content: unknown, t: TranslateFn) {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return String(content ?? '')
   return content
     .map((block) => {
       if (!block || typeof block !== 'object') return String(block)
       const item = block as Json
-      const kind = String(item.type || t('结构化内容'))
+      const kind = String(item.type || t("memory.structured_content"))
       if (['text', 'input_text', 'output_text'].includes(kind)) return String(item.text ?? '')
       const filename = item.filename || item._filename || item.name
       return '[' + kind + (filename ? ' · ' + filename : '') + ']'
@@ -237,8 +240,8 @@ function memoryContentText(content: unknown) {
     .join('\n')
 }
 
-function memoryDetailText(value: unknown) {
-  if (Array.isArray(value)) return memoryContentText(value)
+function memoryDetailText(value: unknown, t: TranslateFn) {
+  if (Array.isArray(value)) return memoryContentText(value, t)
   if (value && typeof value === 'object') return JSON.stringify(value, null, 2)
   return String(value ?? '')
 }
@@ -257,10 +260,11 @@ function memoryImageBlocks(content: unknown): Json[] {
 }
 
 function MemoryImagePreview({ image }: { image: Json }) {
+  const { t } = useAdminI18n()
   const [source, setSource] = useState('')
   const [failed, setFailed] = useState(false)
   const url = String(image.preview_url || '')
-  const filename = String(image.filename || t('图片'))
+  const filename = String(image.filename || t("memory.image"))
   useEffect(() => {
     const controller = new AbortController()
     let objectUrl = ''
@@ -290,7 +294,7 @@ function MemoryImagePreview({ image }: { image: Json }) {
           <img src={source} alt={filename} loading="lazy" />
         </a>
       ) : (
-        <div className={failed ? 'failed' : ''}>{t(failed ? '加载失败' : '正在加载…')}</div>
+        <div className={failed ? 'failed' : ''}>{t(failed ? "memory.failed_to_load" : "memory.loading")}</div>
       )}
       <figcaption>{filename}</figcaption>
     </figure>
@@ -308,25 +312,25 @@ function MemoryImageGallery({ content }: { content: unknown }) {
   ) : null
 }
 
-function memoryPreview(message: Json) {
+function memoryPreview(message: Json, t: TranslateFn) {
   const toolCalls = message.tool_calls || []
   const fallback = toolCalls.length
-    ? t('调用 {{names}}', { names: toolCalls.map((call: Json) => call.name).join(t('、')) })
-    : t('无可预览内容')
+    ? t("memory.calls_names", { names: toolCalls.map((call: Json) => call.name).join(t("common.msg")) })
+    : t("memory.no_preview_available")
   return (
-    memoryContentText(message.content).trim() ||
+    memoryContentText(message.content, t).trim() ||
     String(message.reasoning_content || '').trim() ||
     fallback
   ).replace(/\s+/g, ' ')
 }
 
-function formatRequestDuration(durationMs: unknown) {
+function formatRequestDuration(durationMs: unknown, t: TranslateFn) {
   const milliseconds = Number(durationMs)
   if (!Number.isFinite(milliseconds) || milliseconds < 0) return ''
   if (milliseconds < 1_000)
-    return t('{{milliseconds}}毫秒', { milliseconds: Math.round(milliseconds) })
+    return t("common.milliseconds_ms", { milliseconds: Math.round(milliseconds) })
   const seconds = milliseconds / 1_000
-  return t('{{seconds}}秒', { seconds: seconds < 10 ? seconds.toFixed(1) : Math.round(seconds) })
+  return t("common.seconds_sec", { seconds: seconds < 10 ? seconds.toFixed(1) : Math.round(seconds) })
 }
 
 function MemoryMessage({
@@ -340,36 +344,39 @@ function MemoryMessage({
   defaultOpen?: boolean
   coworkerName?: string
 }) {
+  const dateTime = useDateTime()
+  const { formatDate, formatDateTime, formatTime } = dateTime
+  const { t } = useAdminI18n()
   const channelMetaMap = useChannelMetaMap()
   const [open, setOpen] = useState(defaultOpen)
   const role =
     message.role === 'assistant' && coworkerName && coworkerName.toLowerCase() !== 'coworker'
       ? coworkerName
       : message.role === 'user'
-        ? memorySourceName(message.source, channelMetaMap)
+        ? memorySourceName(message.source, channelMetaMap, t)
         : t(MEMORY_ROLE[message.role] || message.role)
   const requestMetrics =
     message.role === 'assistant' && message.usage
       ? [
-          t('输入 {{input}} / 输出 {{output}} / 缓存 {{cached}} token', {
+          t("memory.input_input_output_output_cached_cached_tokens", {
             input: Number(message.usage.input_tokens || 0).toLocaleString(),
             output: Number(message.usage.output_tokens || 0).toLocaleString(),
             cached: Number(message.usage.cached_tokens || 0).toLocaleString(),
           }),
           message.duration_ms == null
             ? ''
-            : t('耗时 {{duration}}', { duration: formatRequestDuration(message.duration_ms) }),
+            : t("memory.duration_elapsed", { duration: formatRequestDuration(message.duration_ms, t) }),
         ]
           .filter(Boolean)
           .join(' · ')
       : ''
   const summaryState = message.pin_id
-    ? t('固定')
+    ? t("memory.pinned")
     : message.tool_calls?.length
-      ? t('{{count}} 个工具调用', { count: message.tool_calls.length })
+      ? t("memory.count_tool_calls", { count: message.tool_calls.length })
       : message.stop_reason || ''
   const ordinal = message.index == null || message.index === '' ? index + 1 : Number(message.index)
-  const body = memoryContentText(message.content)
+  const body = memoryContentText(message.content, t)
   return (
     <DisclosureRow
       className={'hub-message role-' + message.role}
@@ -393,7 +400,7 @@ function MemoryMessage({
             {requestMetrics && <span className="hub-message-usage">{requestMetrics}</span>}
           </span>
           <ChevronRight className="hub-message-chevron" size={14} aria-hidden="true" />
-          <span className="hub-message-preview">{memoryPreview(message)}</span>
+          <span className="hub-message-preview">{memoryPreview(message, t)}</span>
         </>
       }
     >
@@ -402,7 +409,7 @@ function MemoryMessage({
           <section className="hub-thinking">
             <b>
               <Brain size={12} />
-              {t('思考')}
+              {t("memory.reasoning")}
             </b>
             <pre>{message.reasoning_content}</pre>
           </section>
@@ -411,7 +418,7 @@ function MemoryMessage({
           <section className="hub-tool-section">
             <b>
               <Wrench size={12} />
-              {t('工具调用')}
+              {t("common.tool_calls")}
             </b>
             <div className="hub-tools">
               {message.tool_calls.map((call: Json) => (
@@ -425,17 +432,17 @@ function MemoryMessage({
                         <Wrench size={11} />
                         {call.name}
                       </span>
-                      <small>{'result' in call ? t('已返回') : t('等待结果')}</small>
+                      <small>{'result' in call ? t("memory.returned") : t("memory.awaiting_result")}</small>
                     </>
                   }
                 >
                   <div>
-                    <label>{t('参数')}</label>
-                    <CodeSurface label={t('参数')} text={memoryDetailText(call.arguments)} />
-                    <label>{t('结果')}</label>
+                    <label>{t("memory.arguments")}</label>
+                    <CodeSurface label={t("memory.arguments")} text={memoryDetailText(call.arguments, t)} />
+                    <label>{t("common.result")}</label>
                     <CodeSurface
-                      label={t('结果')}
-                      text={'result' in call ? memoryDetailText(call.result) : t('尚未返回结果')}
+                      label={t("common.result")}
+                      text={'result' in call ? memoryDetailText(call.result, t) : t("memory.no_result_yet")}
                     />
                     {open && <MemoryImageGallery content={call.result} />}
                   </div>
@@ -448,12 +455,12 @@ function MemoryMessage({
         {open && <MemoryImageGallery content={message.content} />}
         {message.recalled_memory_ids?.length > 0 && (
           <p>
-            {t('召回长期记忆：')} {message.recalled_memory_ids.join(' · ')}
+            {t("memory.recalled_long_term_memories")} {message.recalled_memory_ids.join(' · ')}
           </p>
         )}
         {message.tool_call_id && (
           <p>
-            {t('工具调用 ID：')} {message.tool_call_id}
+            {t("memory.tool_call_id")} {message.tool_call_id}
           </p>
         )}
       </div>
@@ -468,7 +475,8 @@ const TREE_SPAN_FORMAT: Intl.DateTimeFormatOptions = {
   minute: '2-digit',
 }
 
-function memorySpan(start: TimestampValue, end: TimestampValue) {
+function memorySpan(start: TimestampValue, end: TimestampValue, dt: ReturnType<typeof useDateTime>) {
+  const { formatDate, formatDateTime, formatTime } = dt
   const startText = formatDateTime(start, [], TREE_SPAN_FORMAT)
   const endText =
     formatDate(start) === formatDate(end)
@@ -478,17 +486,20 @@ function memorySpan(start: TimestampValue, end: TimestampValue) {
 }
 
 function MemoryTreeNode({ node, depth = 0 }: { node: Json; depth?: number }) {
+  const dateTime = useDateTime()
+  const { formatDate, formatDateTime, formatTime } = dateTime
+  const { t } = useAdminI18n()
   const children = node.children || []
   const level = Number(node.level)
   const messageCount = Number(node.msg_count)
   const tokenEstimate = Number(node.token_estimate)
   const meta = [
-    Number.isFinite(messageCount) ? t('{{count}} 条消息', { count: messageCount }) : '',
+    Number.isFinite(messageCount) ? t("common.count_messages", { count: messageCount }) : '',
     Number.isFinite(tokenEstimate) ? `${tokenEstimate.toLocaleString()} token` : '',
     Number.isFinite(tokenEstimate)
       ? node.token_count_source === 'exact'
-        ? t('精确摘要计数')
-        : t('估算摘要计数')
+        ? t("memory.exact_summary_count")
+        : t("memory.estimated_summary_count")
       : '',
   ]
     .filter(Boolean)
@@ -501,12 +512,12 @@ function MemoryTreeNode({ node, depth = 0 }: { node: Json; depth?: number }) {
       <summary>
         <span className="hub-tree-level">L{Number.isFinite(level) && level > 0 ? level : 1}</span>
         <span className="hub-tree-copy">
-          <b>{memorySpan(node.t_start, node.t_end)}</b>
+          <b>{memorySpan(node.t_start, node.t_end, dateTime)}</b>
           {meta && <small>{meta}</small>}
           {node.summary && <p className="hub-tree-preview">{node.summary}</p>}
         </span>
         <Tag shape="pill" tone={node.raw_available ? 'success' : 'neutral'} dot>
-          {node.raw_available ? t('原文可达') : t('仅摘要')}
+          {node.raw_available ? t("memory.raw_text_available") : t("memory.summary_only")}
         </Tag>
       </summary>
       {children.length > 0 && (
@@ -559,6 +570,9 @@ function ShortTermMemoryView({
   spriteId?: string
   archived?: boolean
 }) {
+  const dateTime = useDateTime()
+  const { formatDate, formatDateTime, formatTime } = dateTime
+  const { t } = useAdminI18n()
   const { data, error, loading, reload, setData } = useLoad(
     () => api<Json>(withSpriteQuery('/api/admin/memory/short-term', spriteId)),
     [spriteId],
@@ -596,7 +610,7 @@ function ShortTermMemoryView({
   const water = data.token_watermark
   const ratio = Math.max(0, Number(water.ratio || 0))
   const percent = Math.round(ratio * 100)
-  const measured = water.measured_at ? formatDateTime(water.measured_at) : t('当前读取')
+  const measured = water.measured_at ? formatDateTime(water.measured_at) : t("memory.current_reading")
   const capacity = Math.max(1, Number(water.capacity) || 1)
   const measuredTokens = Math.max(0, Number(water.tokens) || 0)
   const spineTokens = treeTokenEstimate(data.tree.nodes)
@@ -615,11 +629,11 @@ function ShortTermMemoryView({
       ({ message }) =>
         !needle ||
         [
-          memoryContentText(message.content),
+          memoryContentText(message.content, t),
           String(message.reasoning_content || ''),
           String(message.role || ''),
-          memorySourceName(message.source, channelMetaMap),
-          memoryPreview(message),
+          memorySourceName(message.source, channelMetaMap, t),
+          memoryPreview(message, t),
         ]
           .join(' ')
           .toLowerCase()
@@ -636,10 +650,10 @@ function ShortTermMemoryView({
         ),
         { method: 'POST' },
       )
-      setActionMessage(t('记忆树回溯已开始'))
+      setActionMessage(t("memory.memory_tree_backfill_started"))
       await reload()
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : t('回溯启动失败'))
+      setActionError(error instanceof Error ? error.message : t("memory.could_not_start_backfill"))
     }
   }
   const addPin = async (event: FormEvent) => {
@@ -653,10 +667,10 @@ function ShortTermMemoryView({
         body: JSON.stringify(pinDraft),
       })
       setPinDraft({ label: '', content: '' })
-      setPinMessage(t('固定上下文已添加'))
+      setPinMessage(t("memory.pinned_context_added"))
       await reload()
     } catch (error) {
-      setPinError(error instanceof Error ? error.message : t('固定上下文添加失败'))
+      setPinError(error instanceof Error ? error.message : t("memory.could_not_add_pinned_context"))
     } finally {
       setPinSaving(false)
     }
@@ -664,9 +678,9 @@ function ShortTermMemoryView({
   const removePin = (item: Json) => {
     void (async () => {
       const ok = await request({
-        title: t('删除固定上下文“{{label}}”？', { label: item.label }),
+        title: t("memory.delete_pinned_context_label_2", { label: item.label }),
         tone: 'danger',
-        confirmLabel: t('删除'),
+        confirmLabel: t("common.delete"),
       })
       if (!ok) return
       setPinError('')
@@ -676,10 +690,10 @@ function ShortTermMemoryView({
           withSpriteQuery('/api/admin/memory/pinned/' + encodeURIComponent(item.pin_id), spriteId),
           { method: 'DELETE' },
         )
-        setPinMessage(t('固定上下文已删除'))
+        setPinMessage(t("memory.pinned_context_deleted"))
         await reload()
       } catch (error) {
-        setPinError(error instanceof Error ? error.message : t('固定上下文删除失败'))
+        setPinError(error instanceof Error ? error.message : t("memory.could_not_delete_pinned_context"))
       }
     })()
   }
@@ -688,11 +702,11 @@ function ShortTermMemoryView({
       {readOnly && (
         <div className="hub-memory-notice">
           <NoticeBanner tone="info" role="status">
-            <span>{t('该精灵已归档：以下为磁盘快照只读视图，唤醒后可继续编辑与维护。')}</span>
+            <span>{t("memory.this_sprite_is_archived_the_following_is_a_read")}</span>
           </NoticeBanner>
         </div>
       )}
-      <section className="hub-memory-band" aria-label={t('上下文水位')}>
+      <section className="hub-memory-band" aria-label={t("memory.context_level")}>
         <div className="hub-memory-band-head">
           <div className="hub-memory-reading">
             <b className="hub-memory-percent">{percent}%</b>
@@ -702,13 +716,13 @@ function ShortTermMemoryView({
               {Number(water.capacity).toLocaleString()} Token
             </span>
             <Tag shape="pill" tone={water.source === 'provider' ? 'success' : 'neutral'} dot>
-              {water.source === 'provider' ? t('Provider 精确值') : t('本地估算值')}
+              {water.source === 'provider' ? t("memory.exact_provider_value") : t("memory.local_estimate")}
             </Tag>
           </div>
           <div className="hub-memory-facts">
             <span className="hub-memory-model" title={measured}>
-              {t('采样模型')}{' '}
-              <b>{[water.provider, water.model].filter(Boolean).join('/') || t('跟随主线')}</b>
+              {t("memory.sampled_model")}{' '}
+              <b>{[water.provider, water.model].filter(Boolean).join('/') || t("common.follow_primary")}</b>
               {' · '}
               {formatTime(water.measured_at, [], { hour: '2-digit', minute: '2-digit' })}
             </span>
@@ -716,18 +730,18 @@ function ShortTermMemoryView({
               type="button"
               className="hub-icon-button"
               onClick={() => void reload()}
-              title={t('刷新短期记忆')}
-              aria-label={t('刷新短期记忆')}
+              title={t("memory.refresh_short_term_memory")}
+              aria-label={t("memory.refresh_short_term_memory")}
             >
               <RefreshCw size={15} />
             </button>
             {!readOnly && (
               <Popover
-                label={t('记忆维护')}
+                label={t("memory.memory_maintenance")}
                 minWidth={480}
                 content={
                   <div className="memory-maintenance-popover">
-                    <p>{t('压缩会调用模型；回溯在后台从持久日志重建时间脊柱。')}</p>
+                    <p>{t("memory.compression_calls_a_model_backfill_rebuilds_the")}</p>
                     {(actionError || actionMessage) && (
                       <NoticeBanner
                         tone={noticeTone(actionError ? 'error' : 'success')}
@@ -753,19 +767,19 @@ function ShortTermMemoryView({
                       <article className="danger-card mild">
                         <ArchiveRestore size={20} />
                         <div>
-                          <b>{t('回溯记忆树')}</b>
+                          <b>{t("memory.backfill_memory_tree")}</b>
                           <p>
                             {data.backfill.running
-                              ? t('正在重建：{{done}}/{{total}}', {
+                              ? t("memory.rebuilding_done_total", {
                                   done: data.backfill.done,
                                   total: data.backfill.total || '—',
                                 })
-                              : t('从持久日志后台重建多尺度记忆树，不阻塞主循环。')}
+                              : t("memory.rebuild_the_multi_scale_memory_tree_from")}
                           </p>
                         </div>
                         <input
                           className="tiny-input"
-                          aria-label={t('最多回溯叶子数')}
+                          aria-label={t("memory.maximum_leaves_to_backfill")}
                           type="number"
                           min="1"
                           max="512"
@@ -778,7 +792,7 @@ function ShortTermMemoryView({
                           disabled={data.backfill.running}
                           onClick={() => void startBackfill()}
                         >
-                          {data.backfill.running ? t('回溯中…') : t('开始回溯')}
+                          {data.backfill.running ? t("memory.backfilling") : t("memory.start_backfill")}
                         </Button>
                       </article>
                     </div>
@@ -788,7 +802,7 @@ function ShortTermMemoryView({
                 {(trigger) => (
                   <button {...trigger} type="button" className="hub-icon-button">
                     <ArchiveRestore size={14} />
-                    <span>{t('记忆维护')}</span>
+                    <span>{t("memory.memory_maintenance")}</span>
                     <ChevronDown size={13} />
                   </button>
                 )}
@@ -804,18 +818,18 @@ function ShortTermMemoryView({
         <ul className="hub-memory-legend">
           <li>
             <i className="pinned" aria-hidden="true" />
-            {t('固定上下文')} <b>{formatTokenEstimate(pinnedTokens)}</b>{' '}
-            <small>({t('{{count}} 项', { count: pinnedCount })})</small>
+            {t("memory.pinned_context")} <b>{formatTokenEstimate(pinnedTokens)}</b>{' '}
+            <small>({t("memory.count_items", { count: pinnedCount })})</small>
           </li>
           <li>
             <i className="spine" aria-hidden="true" />
-            {t('记忆脊柱')} <b>{formatTokenEstimate(spineTokens)}</b>{' '}
-            <small>({t('{{count}} 节点', { count: treeCount })})</small>
+            {t("memory.memory_spine")} <b>{formatTokenEstimate(spineTokens)}</b>{' '}
+            <small>({t("memory.count_nodes", { count: treeCount })})</small>
           </li>
           <li>
             <i className="recent" aria-hidden="true" />
-            {t('近期消息')} <b>{formatTokenEstimate(recentTokens)}</b>{' '}
-            <small>({t('{{count}} 条', { count: messageCount })})</small>
+            {t("memory.recent_messages")} <b>{formatTokenEstimate(recentTokens)}</b>{' '}
+            <small>({t("memory.count_messages", { count: messageCount })})</small>
           </li>
         </ul>
       </section>
@@ -824,12 +838,12 @@ function ShortTermMemoryView({
         <div className="hub-memory-rail">
           <TabBar
             className="hub-memory-switch"
-            label={t('短期记忆分区')}
+            label={t("memory.short_term_memory_sections")}
             value={rail}
             onChange={setRail}
             items={[
-              { id: 'tree', label: t('记忆脊柱') + ' (' + treeCount + ')' },
-              { id: 'pinned', label: t('固定上下文') + ' (' + pinnedCount + ')' },
+              { id: 'tree', label: t("memory.memory_spine") + ' (' + treeCount + ')' },
+              { id: 'pinned', label: t("memory.pinned_context") + ' (' + pinnedCount + ')' },
             ]}
           />
           {rail === 'tree' ? (
@@ -842,7 +856,7 @@ function ShortTermMemoryView({
                   />
                 ))
               ) : (
-                <Empty text="记忆树还是空的；上下文压缩后会在这里形成时间脊柱。" />
+                <Empty text="memory.the_memory_tree_is_empty_context_compression" />
               )}
             </div>
           ) : (
@@ -860,21 +874,21 @@ function ShortTermMemoryView({
                   <Input
                     required
                     maxLength={80}
-                    aria-label={t('固定项标题')}
+                    aria-label={t("memory.pinned_item_title")}
                     value={pinDraft.label}
                     onChange={(event) => setPinDraft({ ...pinDraft, label: event.target.value })}
-                    placeholder={t('标题，例如：项目约定')}
+                    placeholder={t("memory.title_for_example_project_conventions")}
                   />
                   <Textarea
                     required
-                    aria-label={t('固定项内容')}
+                    aria-label={t("memory.pinned_item_content")}
                     value={pinDraft.content}
                     onChange={(event) => setPinDraft({ ...pinDraft, content: event.target.value })}
-                    placeholder={t('需要始终保留在上下文里的内容')}
+                    placeholder={t("memory.content_that_should_always_stay_in_context")}
                   />
                   <Button variant="primary" type="submit" className="primary" disabled={pinSaving}>
                     <Plus size={14} />
-                    {pinSaving ? t('添加中…') : t('添加固定项')}
+                    {pinSaving ? t("memory.adding") : t("memory.add_pinned_item")}
                   </Button>
                 </form>
               )}
@@ -902,8 +916,8 @@ function ShortTermMemoryView({
                               <button
                                 type="button"
                                 className="hub-icon-button pin-delete"
-                                title={t('删除固定上下文')}
-                                aria-label={t('删除固定上下文 {{label}}', { label: pinLabel })}
+                                title={t("memory.delete_pinned_context")}
+                                aria-label={t("memory.delete_pinned_context_label", { label: pinLabel })}
                                 onClick={(event) => {
                                   event.preventDefault()
                                   void removePin({ ...item, pin_id: pinId, label: pinLabel })
@@ -919,7 +933,7 @@ function ShortTermMemoryView({
                         {item.file_path && (
                           <p>
                             <FileText size={12} />
-                            {t('跟随文件：')} {item.file_path}
+                            {t("memory.linked_file")} {item.file_path}
                           </p>
                         )}
                       </DisclosureRow>
@@ -929,14 +943,14 @@ function ShortTermMemoryView({
                   <Empty
                     text={
                       readOnly
-                        ? '该精灵没有保存固定上下文。'
-                        : '当前没有固定上下文；可以从上方添加。'
+                        ? "memory.this_sprite_has_no_pinned_context"
+                        : "memory.there_is_no_pinned_context_yet_add_one_above"
                     }
                   />
                 )}
               </div>
               <p className="hub-rail-note">
-                {t('固定项会在缺失时重新注入上下文，避免关键资料被压缩带走。')}
+                {t("memory.pinned_items_are_re_injected_into_the_context")}
               </p>
             </div>
           )}
@@ -947,26 +961,26 @@ function ShortTermMemoryView({
             className="hub-stream-head"
             title={
               spriteId
-                ? t('这些消息会按顺序进入该精灵的下一次思考。')
-                : t('这些消息会按顺序直接进入下一次主线思考。')
+                ? t("memory.these_messages_enter_this_sprites_next_turn_in")
+                : t("memory.these_messages_enter_the_next_primary_thought")
             }
           >
             <div className="hub-stream-title">
-              <h2>{t('当前消息尾部')}</h2>
+              <h2>{t("memory.current_message_tail")}</h2>
               <Tag shape="pill" tone={'success'} dot>
-                {t('实时同步')}
+                {t("memory.live_sync")}
               </Tag>
             </div>
             <div className="hub-stream-tools">
               <SearchField
                 className="hub-stream-search"
-                aria-label={t('筛选消息')}
+                aria-label={t("memory.filter_messages")}
                 value={messageQuery}
                 onChange={setMessageQuery}
-                placeholder={t('筛选消息…')}
+                placeholder={t("memory.filter_messages_2")}
                 decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
               />
-              <div className="hub-stream-chips" role="group" aria-label={t('消息类型')}>
+              <div className="hub-stream-chips" role="group" aria-label={t("memory.message_type")}>
                 {MESSAGE_FILTERS.map((filter) => (
                   <button
                     key={filter.id}
@@ -996,8 +1010,8 @@ function ShortTermMemoryView({
               <Empty
                 text={
                   messages.length
-                    ? '没有符合当前筛选条件的短期消息。'
-                    : '当前没有短期消息；新的输入会从这里开始累积。'
+                    ? "memory.no_short_term_messages_match_the_current_filters"
+                    : "memory.there_are_no_short_term_messages_yet_new_input"
                 }
               />
             )}
@@ -1009,26 +1023,26 @@ function ShortTermMemoryView({
 }
 
 const BUBBLE_WORKSPACE_LABELS: Record<string, string> = {
-  shared: '共享工作区',
-  worktree: '独立工作树',
-  tempdir: '临时工作区',
+  shared: "memory.shared_workspace",
+  worktree: "memory.isolated_worktree",
+  tempdir: "memory.temporary_workspace",
 }
 
-function bubbleActivityLabel(activity: unknown): string {
+function bubbleActivityLabel(activity: unknown, t: TranslateFn): string {
   const value = String(activity || 'idle')
-  if (value === 'idle') return t('待命')
-  if (value === 'thinking') return t('思考中')
-  if (value === 'summarizing') return t('压缩上下文')
-  if (value === 'waiting') return t('等待输入')
+  if (value === 'idle') return t("memory.idle")
+  if (value === 'thinking') return t("common.thinking")
+  if (value === 'summarizing') return t("memory.compacting_context")
+  if (value === 'waiting') return t("common.waiting_for_input")
   if (value.startsWith('tool:'))
-    return t('正在使用 {{tool}}', { tool: value.slice('tool:'.length) })
+    return t("memory.using_tool", { tool: value.slice('tool:'.length) })
   return value
 }
 
-function bubbleStreamLabel(status: BubbleStreamStatus): string {
-  if (status === 'live') return t('实时')
-  if (status === 'reconnecting') return t('重连中…')
-  return t('连接中…')
+function bubbleStreamLabel(status: BubbleStreamStatus, t: TranslateFn): string {
+  if (status === 'live') return t("memory.live")
+  if (status === 'reconnecting') return t("memory.reconnecting")
+  return t("memory.connecting")
 }
 
 function Bubbles({
@@ -1040,6 +1054,7 @@ function Bubbles({
   spriteId?: string
   archived?: boolean
 }) {
+  const { t } = useAdminI18n()
   const [scope, setScope] = useState<'bubbles' | 'subconscious'>(thoughtScopeFromLocation)
   const [targetBubbleId, setTargetBubbleId] = useState(bubbleIdFromLocation)
   const basePath = scope === 'bubbles' ? '/api/admin/bubbles' : '/api/admin/subconscious'
@@ -1098,15 +1113,15 @@ function Bubbles({
       )
       setData({ ...next, bubbles: [...data.bubbles, ...(next.bubbles || [])] })
     } catch (error) {
-      setMoreError(error instanceof Error ? error.message : t('更多历史记录加载失败'))
+      setMoreError(error instanceof Error ? error.message : t("memory.could_not_load_more_history"))
     } finally {
       setLoadingMore(false)
     }
   }
   return (
     <Panel
-      title="并行思考记录"
-      note="查看主动 Bubble 和潜意识已落盘的完整思考轨迹，并实时接收状态、活动与 token 更新。"
+      title="memory.parallel_thinking_records"
+      note="memory.inspect_complete_persisted_thought_traces_from"
       className="hub-bubbles"
     >
       <div className="list-toolbar">
@@ -1115,25 +1130,25 @@ function Bubbles({
             className={scope === 'bubbles' ? 'active' : ''}
             onClick={() => selectScope('bubbles')}
           >
-            {t('主动 Bubble')}
+            {t("memory.active_bubbles")}
           </button>
           <button
             className={scope === 'subconscious' ? 'active' : ''}
             onClick={() => selectScope('subconscious')}
           >
-            {t('潜意识')}
+            {t("common.subconscious")}
           </button>
         </div>
         <div className="bubble-toolbar-actions">
-          <span className={'bubble-live ' + streamStatus} title={t('实时事件流')}>
+          <span className={'bubble-live ' + streamStatus} title={t("memory.live_event_stream")}>
             <i aria-hidden="true" />
-            {bubbleStreamLabel(streamStatus)}
+            {bubbleStreamLabel(streamStatus, t)}
           </span>
           <button
             className="icon-btn"
             onClick={() => void reload()}
-            title={t('刷新思考记录')}
-            aria-label={t('刷新思考记录')}
+            title={t("memory.refresh_thinking_records")}
+            aria-label={t("memory.refresh_thinking_records")}
           >
             <RefreshCw size={15} />
           </button>
@@ -1142,7 +1157,7 @@ function Bubbles({
       {targetBubbleId && (
         <NoticeBanner tone="info" role="status" className="bubble-target-notice">
           <Orbit size={15} />
-          {t('已定位思考记录 {{id}}', { id: targetBubbleId })}
+          {t("memory.located_thinking_record_id", { id: targetBubbleId })}
         </NoticeBanner>
       )}
       <div className="bubble-list">
@@ -1167,10 +1182,10 @@ function Bubbles({
           <Empty
             text={
               targetBubbleId
-                ? '没有找到对应的思考记录。'
+                ? "memory.the_linked_thinking_record_could_not_be_found"
                 : scope === 'bubbles'
-                  ? '当前没有 Bubble 记录。'
-                  : '当前没有潜意识记录。'
+                  ? "memory.there_are_no_bubble_records"
+                  : "memory.there_are_no_subconscious_records"
             }
           />
         )}
@@ -1187,11 +1202,11 @@ function Bubbles({
           hasMore={Boolean(data.has_more)}
           loading={loadingMore}
           onLoadMore={() => void loadMore()}
-          loadMoreLabel={t('加载更多（已显示 {{shown}}/{{total}}）', {
+          loadMoreLabel={t("memory.load_more_showing_shown_total", {
             shown: data.bubbles.length,
             total: data.total,
           })}
-          loadingLabel={t('加载中…')}
+          loadingLabel={t("memory.loading")}
         />
       )}
     </Panel>
@@ -1199,16 +1214,16 @@ function Bubbles({
 }
 
 const BUBBLE_STATUS: Record<string, string> = {
-  running: '运行中',
-  waiting: '等待输入',
-  done: '完成',
-  error: '失败',
-  cancelled: '已取消',
-  timeout: '超时',
-  interrupted: '已中断',
+  running: "common.running",
+  waiting: "common.waiting_for_input",
+  done: "common.done",
+  error: "common.failed",
+  cancelled: "common.cancelled",
+  timeout: "common.timed_out",
+  interrupted: "common.interrupted",
 }
 
-function bubbleHistoryMessages(events: Json[]) {
+function bubbleHistoryMessages(events: Json[], t: TranslateFn) {
   const results = new Map(
     events.filter((event) => event.type === 'tool_result').map((event) => [event.id, event]),
   )
@@ -1229,11 +1244,11 @@ function bubbleHistoryMessages(events: Json[]) {
         {
           ...common,
           role: 'system',
-          content: t('第 {{count}} 轮开始{{mode}}', {
+          content: t("memory.round_count_startedmode", {
             count: Number(event.cycle || 0) + 1,
             mode:
               event.thinking === false
-                ? t('（快速模式）')
+                ? t("memory.fast_mode")
                 : event.thinking_effort
                   ? `（${event.thinking_effort}）`
                   : '',
@@ -1262,9 +1277,9 @@ function bubbleHistoryMessages(events: Json[]) {
         {
           ...common,
           role: 'system',
-          content: t('并行思考结束\n状态：{{status}}\n目标：{{goal}}', {
-            status: t(BUBBLE_STATUS[event.status] || event.status || '未知'),
-            goal: event.goal || t('未记录'),
+          content: t("memory.parallel_thinking_ended_status_status_goal_goal", {
+            status: t(BUBBLE_STATUS[event.status] || event.status || "common.unknown"),
+            goal: event.goal || t("memory.not_recorded"),
           }),
         },
       ]
@@ -1274,12 +1289,12 @@ function bubbleHistoryMessages(events: Json[]) {
           ...common,
           role: 'system',
           content: [
-            t('状态：{{status}}', {
-              status: t(BUBBLE_STATUS[event.status] || event.status || '未知'),
+            t("memory.status_status", {
+              status: t(BUBBLE_STATUS[event.status] || event.status || "common.unknown"),
             }),
-            t('目标：{{goal}}', { goal: event.goal || t('未记录') }),
-            event.result && t('结论：{{result}}', { result: event.result }),
-            event.error && t('错误：{{error}}', { error: event.error }),
+            t("memory.goal_goal", { goal: event.goal || t("memory.not_recorded") }),
+            event.result && t("memory.conclusion_result", { result: event.result }),
+            event.error && t("memory.error_error", { error: event.error }),
             event.content,
           ]
             .filter(Boolean)
@@ -1288,7 +1303,7 @@ function bubbleHistoryMessages(events: Json[]) {
       ]
     const { type, ts: _ts, seq: _seq, ...detail } = event
     return [
-      { ...common, role: 'system', source: type || '并行思考', content: memoryDetailText(detail) },
+      { ...common, role: 'system', source: type || '并行思考', content: memoryDetailText(detail, t) },
     ]
   })
 }
@@ -1312,6 +1327,9 @@ function BubbleRecord({
   defaultOpen?: boolean
   targeted?: boolean
 }) {
+  const dateTime = useDateTime()
+  const { formatDate, formatDateTime, formatTime } = dateTime
+  const { t } = useAdminI18n()
   const request = useConfirm()
   const [open, setOpen] = useState(defaultOpen)
   const [events, setEvents] = useState<Json[] | null>(null)
@@ -1329,7 +1347,7 @@ function BubbleRecord({
   const promote = async () => {
     setPromotionError('')
     if (!promotionDraft.name.trim() || !promotionDraft.role.trim()) {
-      setPromotionError(t('名字和一句话职责不能为空。'))
+      setPromotionError(t("memory.name_and_one_line_responsibility_are_required"))
       return
     }
     setPromotionBusy(true)
@@ -1351,7 +1369,7 @@ function BubbleRecord({
         },
       )
       setPromotionNotice(
-        t('已升格为精灵 {{name}}', {
+        t("memory.promoted_to_sprite_name", {
           name: result.sprite?.manifest?.name || promotionDraft.name.trim(),
         }),
       )
@@ -1359,13 +1377,13 @@ function BubbleRecord({
       setPromotionDraft({ name: '', role: '', system_prompt_overlay: '' })
       await reload()
     } catch (error) {
-      setPromotionError(error instanceof Error ? error.message : t('升格失败'))
+      setPromotionError(error instanceof Error ? error.message : t("memory.promotion_failed"))
     } finally {
       setPromotionBusy(false)
     }
   }
   const recordRef = useRef<HTMLElement>(null)
-  const messages = useMemo(() => (events ? bubbleHistoryMessages(events) : null), [events])
+  const messages = useMemo(() => (events ? bubbleHistoryMessages(events, t) : null), [events])
   const fetchHistory = useCallback(async () => {
     if (events) return
     setHistoryError('')
@@ -1378,7 +1396,7 @@ function BubbleRecord({
       )
       setEvents(result.events || [])
     } catch (error) {
-      setHistoryError(error instanceof Error ? error.message : t('历史记录加载失败'))
+      setHistoryError(error instanceof Error ? error.message : t("common.could_not_load_history"))
     }
   }, [bubble.id, bubble.log_id, events, scope, spriteId])
   const loadHistory = async () => {
@@ -1393,9 +1411,9 @@ function BubbleRecord({
     if (!targeted) return
     recordRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [targeted])
-  const model = [bubble.provider, bubble.model].filter(Boolean).join('/') || t('模型未记录')
+  const model = [bubble.provider, bubble.model].filter(Boolean).join('/') || t("memory.model_not_recorded")
   const createdAt = bubble.created_at
-    ? t(' · {{time}}', { time: formatDateTime(bubble.created_at) })
+    ? t("memory.time", { time: formatDateTime(bubble.created_at) })
     : ''
   const depth = Math.max(1, Number(bubble.depth) || 1)
   const workspaceMode = String(bubble.workspace_mode || '')
@@ -1430,26 +1448,26 @@ function BubbleRecord({
             {bubble.handoff_transparency && (
               <span className="bubble-handoff-tag">
                 <ShieldCheck size={11} />
-                {t('透明转交')}
+                {t("memory.transparent_handoff")}
               </span>
             )}
             {workspaceMode && (
               <span
                 className={'bubble-workspace ' + workspaceMode}
-                title={t('工作区模式 {{mode}}', { mode: workspaceMode })}
+                title={t("memory.workspace_mode_mode", { mode: workspaceMode })}
               >
                 {t(BUBBLE_WORKSPACE_LABELS[workspaceMode] || workspaceMode)}
               </span>
             )}
             {depth > 1 && (
-              <span className="bubble-depth" title={t('树层级 {{depth}}', { depth })}>
-                {t('层级 {{depth}}', { depth })}
+              <span className="bubble-depth" title={t("memory.tree_depth_depth", { depth })}>
+                {t("memory.depth_depth", { depth })}
               </span>
             )}
             {activity !== 'idle' && (
               <span className={'bubble-activity ' + (bubble.status || '')}>
                 <Activity size={11} />
-                {bubbleActivityLabel(activity)}
+                {bubbleActivityLabel(activity, t)}
               </span>
             )}
           </div>
@@ -1461,44 +1479,44 @@ function BubbleRecord({
               {bubble.parent_id && (
                 <span title={String(bubble.parent_id)}>
                   <Orbit size={11} />
-                  {t('父级 {{id}}', { id: bubble.parent_id })}
+                  {t("memory.parent_id", { id: bubble.parent_id })}
                 </span>
               )}
               {bubble.participant_id && (
                 <span title={bubble.participant_id}>
                   <MessagesSquare size={11} />
-                  {t('对象')}
+                  {t("memory.participant")}
                   <code>{bubble.participant_id}</code>
                 </span>
               )}
               {bubble.conversation_id && (
                 <span title={bubble.conversation_id}>
-                  {t('会话')}
+                  {t("common.conversation")}
                   <code>{bubble.conversation_id}</code>
                 </span>
               )}
               {bubble.resume_count > 0 && (
                 <span>
                   <RotateCcw size={11} />
-                  {t('续跑 {{count}} 次', { count: bubble.resume_count })}
+                  {t("memory.resumed_count_times", { count: bubble.resume_count })}
                 </span>
               )}
               {tokens > 0 && (
                 <span
-                  title={t('输入 {{input}} · 输出 {{output}} · 缓存 {{cached}}', {
+                  title={t("memory.input_input_output_output_cached_cached", {
                     input: Number(usage.input_tokens || 0),
                     output: Number(usage.output_tokens || 0),
                     cached: Number(usage.cached_tokens || 0),
                   })}
                 >
                   <CircleGauge size={11} />
-                  {t('累计 {{count}} tokens', { count: tokens })}
+                  {t("memory.count_tokens_total", { count: tokens })}
                 </span>
               )}
             </div>
           )}
           <small className="bubble-record-meta">
-            {t('ID {{id}} · {{model}} · 执行 {{cycles}} 轮 · {{seconds}} 秒', {
+            {t("memory.id_id_model_cycles_cycles_seconds_sec", {
               id: bubble.id,
               model,
               cycles: bubble.cycles_used,
@@ -1515,7 +1533,7 @@ function BubbleRecord({
             aria-expanded={open}
             onClick={() => void loadHistory()}
           >
-            {open ? t('收起记录') : t('查看记录')}
+            {open ? t("memory.collapse_record") : t("memory.view_record")}
           </Button>
           {promotable && (
             <Button
@@ -1525,7 +1543,7 @@ function BubbleRecord({
               aria-expanded={promotionOpen}
               onClick={() => setPromotionOpen((value) => !value)}
             >
-              {t('升格为精灵')}
+              {t("memory.promote_to_sprite")}
             </Button>
           )}
           {!archived && scope === 'bubbles' && bubble.status === 'running' && (
@@ -1534,9 +1552,9 @@ function BubbleRecord({
               className="danger-outline"
               onClick={() => {
                 void request({
-                  title: t('取消 Bubble {{id}}？已完成的局部结果会保留。', { id: bubble.id }),
+                  title: t("memory.cancel_bubble_id_completed_partial_results_will", { id: bubble.id }),
                   tone: 'danger',
-                  confirmLabel: t('取消'),
+                  confirmLabel: t("common.cancel"),
                   onConfirm: async () => {
                     await api(
                       withSpriteQuery('/api/admin/bubbles/' + bubble.id + '/cancel', spriteId),
@@ -1547,7 +1565,7 @@ function BubbleRecord({
                 })
               }}
             >
-              {t('取消')}
+              {t("common.cancel")}
             </Button>
           )}
         </div>
@@ -1566,13 +1584,13 @@ function BubbleRecord({
           }}
         >
           <div className="bubble-promote-copy">
-            <b>{t('把这次泡泡的经验沉淀为持久搭档')}</b>
+            <b>{t("memory.turn_this_bubbles_experience_into_a_persistent")}</b>
             <small>
-              {t('精灵会继承泡泡的上下文、宫殿与独立工作区，并拥有自己的记忆和任务板。')}
+              {t("memory.the_sprite_inherits_the_bubbles_context_palaces")}
             </small>
           </div>
           <label className="field">
-            <span>{t('精灵名字')}</span>
+            <span>{t("memory.sprite_name")}</span>
             <Input
               required
               maxLength={80}
@@ -1580,11 +1598,11 @@ function BubbleRecord({
               onChange={(event) =>
                 setPromotionDraft({ ...promotionDraft, name: event.target.value })
               }
-              placeholder={t('例如：Reef Diver')}
+              placeholder={t("memory.e_g_reef_diver")}
             />
           </label>
           <label className="field">
-            <span>{t('一句话职责')}</span>
+            <span>{t("common.one_line_responsibility")}</span>
             <Input
               required
               maxLength={200}
@@ -1592,17 +1610,17 @@ function BubbleRecord({
               onChange={(event) =>
                 setPromotionDraft({ ...promotionDraft, role: event.target.value })
               }
-              placeholder={t('例如：长期跟踪珊瑚礁数据')}
+              placeholder={t("memory.e_g_tracks_reef_data_over_time")}
             />
           </label>
           <label className="field">
-            <span>{t('专属定位与边界')}</span>
+            <span>{t("memory.role_and_boundaries")}</span>
             <Textarea
               value={promotionDraft.system_prompt_overlay}
               onChange={(event) =>
                 setPromotionDraft({ ...promotionDraft, system_prompt_overlay: event.target.value })
               }
-              placeholder={t('可选：工作风格、汇报方式与行为边界')}
+              placeholder={t("memory.optional_working_style_reporting_and_behavioral")}
             />
           </label>
           {promotionError && (
@@ -1617,10 +1635,10 @@ function BubbleRecord({
               className="ghost"
               onClick={() => setPromotionOpen(false)}
             >
-              {t('取消')}
+              {t("common.cancel")}
             </Button>
             <Button variant="primary" type="submit" className="primary" disabled={promotionBusy}>
-              {promotionBusy ? t('升格中…') : t('确认升格')}
+              {promotionBusy ? t("memory.promoting") : t("memory.confirm_promotion")}
             </Button>
           </div>
         </form>
@@ -1644,7 +1662,7 @@ function BubbleRecord({
               ))}
             </div>
           ) : (
-            <div className="bubble-history-loading">{t('正在读取历史记录…')}</div>
+            <div className="bubble-history-loading">{t("memory.reading_history")}</div>
           )}
         </div>
       )}
@@ -1659,6 +1677,7 @@ function Memories({
   spriteId?: string
   subjectName?: string
 }) {
+  const { t } = useAdminI18n()
   const { guards: guardComposition } = useCompositionGuard()
   const request = useConfirm()
   const [q, setQ] = useState('')
@@ -1685,7 +1704,7 @@ function Memories({
       setLastQuery(query)
       setSearched(true)
     } catch (error) {
-      setError(error instanceof Error ? error.message : t('检索失败'))
+      setError(error instanceof Error ? error.message : t("memory.search_failed"))
     } finally {
       setLoading(false)
     }
@@ -1715,19 +1734,19 @@ function Memories({
       setEditText('')
       setEditTags('')
     } catch (error) {
-      setError(error instanceof Error ? error.message : t('保存失败'))
+      setError(error instanceof Error ? error.message : t("common.save_failed"))
     } finally {
       setSaving(false)
     }
   }
-  const examples = [t('最近的重要决定'), t('对我的工作偏好'), t('尚未完成的约定')]
+  const examples = [t("memory.recent_important_decisions"), t("memory.my_work_preferences"), t("memory.unfinished_commitments")]
   return (
     <Panel
-      title="长期记忆"
+      title="common.long_term_memory"
       note={
         spriteId
-          ? '按自然语言检索该精灵自己专属的长期记忆。'
-          : '用一段自然语言，找出 Coworker 可能在未来主动想起的内容。'
+          ? "memory.search_this_sprites_own_long_term_memory_in"
+          : "memory.use_natural_language_to_find_what_coworker_may"
       }
       className="hub-recall-panel"
     >
@@ -1736,30 +1755,30 @@ function Memories({
           <Brain size={20} />
         </div>
         <div className="hub-recall-copy">
-          <span>{t('语义召回')}</span>
+          <span>{t("memory.semantic_recall")}</span>
           <h3>
             {spriteId && subjectName
-              ? t('{{name}} 记得什么？', { name: subjectName })
-              : t('她记得什么？')}
+              ? t("memory.what_does_name_remember", { name: subjectName })
+              : t("memory.what_does_she_remember")}
           </h3>
-          <p>{t('不必输入精确关键词，可以描述一件事、一个人或某次决定。')}</p>
+          <p>{t("memory.you_do_not_need_exact_keywords_describe_an")}</p>
         </div>
         <div className="hub-recall-query">
           <Search size={16} aria-hidden="true" />
           <input
-            aria-label={t('搜索长期记忆')}
+            aria-label={t("memory.search_long_term_memory")}
             value={q}
             onChange={(event) => setQ(event.target.value)}
             onKeyDown={(event) =>
               event.key === 'Enter' && !guardComposition(event.nativeEvent) && void search()
             }
-            placeholder={t('例如：我们对发布节奏做过什么决定？')}
+            placeholder={t("memory.for_example_what_did_we_decide_about_the")}
           />
           {q && (
             <button
               className="hub-recall-clear"
-              aria-label={t('清空搜索')}
-              title={t('清空')}
+              aria-label={t("common.clear_search")}
+              title={t("common.clear")}
               onClick={() => setQ('')}
             >
               <X size={14} />
@@ -1770,12 +1789,12 @@ function Memories({
             disabled={!q.trim() || loading}
             onClick={() => void search()}
           >
-            {loading ? t('正在召回…') : t('召回记忆')}
+            {loading ? t("memory.recalling") : t("memory.recall_memory")}
             <ChevronRight size={15} />
           </button>
         </div>
         <div className="hub-recall-examples">
-          <span>{t('试着搜索')}</span>
+          <span>{t("memory.try_searching")}</span>
           {examples.map((example) => (
             <button key={example} onClick={() => setQ(example)}>
               {example}
@@ -1792,9 +1811,9 @@ function Memories({
         <div className="hub-recall-head">
           <div>
             <SlidersHorizontal size={14} />
-            <span>{t('与“{{query}}”相关的记忆', { query: lastQuery })}</span>
+            <span>{t("memory.memories_related_to_query", { query: lastQuery })}</span>
           </div>
-          <b>{t('{{count}} 条结果', { count: items.length })}</b>
+          <b>{t("memory.count_results", { count: items.length })}</b>
         </div>
       )}
       {loading ? (
@@ -1804,7 +1823,7 @@ function Memories({
             <i />
             <i />
           </span>
-          <span>{t('正在沿着语义线索寻找记忆…')}</span>
+          <span>{t("memory.following_semantic_clues_to_find_memories")}</span>
         </div>
       ) : (
         <div className="hub-recall-results">
@@ -1819,21 +1838,21 @@ function Memories({
                 </div>
                 <div className="hub-recall-body">
                   <header>
-                    <span>{t(item.category || '未分类')}</span>
+                    <span>{t(item.category || "common.uncategorized")}</span>
                     {score != null ? (
                       <div
                         className="hub-recall-score"
-                        title={t('语义相关度 {{score}}%', { score })}
+                        title={t("memory.semantic_relevance_score", { score })}
                       >
                         <ProgressBar
                           className="hub-recall-meter"
                           size="sm"
                           value={score}
                           max={100}
-                          label={t('语义相关度 {{score}}%', { score })}
+                          label={t("memory.semantic_relevance_score", { score })}
                           valueText={`${score}%`}
                         />
-                        <small>{t('{{score}}% 相关', { score })}</small>
+                        <small>{t("memory.score_relevant", { score })}</small>
                       </div>
                     ) : (
                       <small className="hub-recall-id">{item.id}</small>
@@ -1842,7 +1861,7 @@ function Memories({
                   {isEditing ? (
                     <div className="hub-recall-editor">
                       <label>
-                        <span>{t('记忆内容')}</span>
+                        <span>{t("memory.memory_content")}</span>
                         <textarea
                           autoFocus
                           className="hub-recall-edit"
@@ -1851,12 +1870,12 @@ function Memories({
                         />
                       </label>
                       <label>
-                        <span>{t('标签')}</span>
+                        <span>{t("memory.tags")}</span>
                         <input
                           className="hub-recall-tag-edit"
                           value={editTags}
                           onChange={(event) => setEditTags(event.target.value)}
-                          placeholder={t('多个标签用逗号分隔')}
+                          placeholder={t("memory.separate_tags_with_commas")}
                         />
                       </label>
                     </div>
@@ -1868,7 +1887,7 @@ function Memories({
                       {(item.tags || []).map((tag: string) => (
                         <i key={tag}>{tag}</i>
                       ))}
-                      {!(item.tags || []).length && <span>{t('无标签')}</span>}
+                      {!(item.tags || []).length && <span>{t("memory.no_tags")}</span>}
                     </div>
                     <div className="hub-recall-actions">
                       {isEditing ? (
@@ -1883,7 +1902,7 @@ function Memories({
                               setEditTags('')
                             }}
                           >
-                            {t('取消')}
+                            {t("common.cancel")}
                           </Button>
                           <Button
                             variant="primary"
@@ -1892,7 +1911,7 @@ function Memories({
                             disabled={!editText.trim() || saving}
                             onClick={() => void saveMemory(item)}
                           >
-                            {saving ? t('保存中…') : t('保存修改')}
+                            {saving ? t("memory.saving") : t("memory.save_changes")}
                           </Button>
                         </>
                       ) : (
@@ -1907,22 +1926,22 @@ function Memories({
                           }}
                         >
                           <Pencil size={13} />
-                          {t('编辑')}
+                          {t("common.edit")}
                         </Button>
                       )}
                       <button
                         className="danger-icon"
-                        title={t('删除这条记忆')}
-                        aria-label={t('删除记忆：{{content}}', {
+                        title={t("memory.delete_this_memory")}
+                        aria-label={t("memory.delete_memory_content", {
                           content: item.content.slice(0, 40),
                         })}
                         onClick={() => {
                           void request({
-                            title: t('删除这条记忆？\n\n{{content}}', {
+                            title: t("memory.delete_this_memory_content", {
                               content: item.content.slice(0, 100),
                             }),
                             tone: 'danger',
-                            confirmLabel: t('删除'),
+                            confirmLabel: t("common.delete"),
                             onConfirm: async () => {
                               try {
                                 await api(
@@ -1933,7 +1952,7 @@ function Memories({
                                   current.filter((entry) => entry.id !== item.id),
                                 )
                               } catch (error) {
-                                setError(error instanceof Error ? error.message : t('删除失败'))
+                                setError(error instanceof Error ? error.message : t("memory.delete_failed"))
                               }
                             },
                           })
@@ -1952,20 +1971,20 @@ function Memories({
       {!loading && !searched && (
         <div className="hub-recall-empty">
           <Orbit size={24} />
-          <b>{t('从一个模糊线索开始')}</b>
-          <p>{t('长期记忆按含义检索。描述得越具体，排在前面的内容通常越接近你想找的那件事。')}</p>
+          <b>{t("memory.start_with_a_vague_clue")}</b>
+          <p>{t("memory.long_term_memory_is_retrieved_by_meaning_the")}</p>
         </div>
       )}
       {!loading && searched && !items.length && (
         <div className="hub-recall-empty searched">
           <Search size={24} />
-          <b>{t('没有找到相近的记忆')}</b>
-          <p>{t('换一种说法，或加入人物、项目和时间等线索后再试一次。')}</p>
+          <b>{t("memory.no_similar_memories_found")}</b>
+          <p>{t("memory.try_different_wording_or_add_clues_such_as")}</p>
         </div>
       )}
       <p className="hub-recall-footnote">
         <ShieldCheck size={13} />
-        {t('编辑会修正未来的回忆内容；删除后无法从这里恢复。')}
+        {t("memory.edits_correct_future_recalls_deleted_memories")}
       </p>
     </Panel>
   )

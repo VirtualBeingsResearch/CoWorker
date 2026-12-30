@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
-import { ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
+import { hasCoreKey, lookupCoreValue } from './helpers/i18nTestCatalog.mjs'
 
 const providerSettings = await readFile(
   new URL('../src/admin/providerSettings.ts', import.meta.url),
@@ -11,25 +11,26 @@ const providerSettings = await readFile(
 
 // The API keeps provider-native enum values; the menu must not show them raw.
 const labels = [
-  ["''", 'Provider 默认', 'Provider default'],
-  ['none', '关闭思考', 'Thinking off'],
-  ['minimal', '极低', 'Very low'],
-  ['low', '低', 'Low'],
-  ['medium', '中', 'Medium'],
-  ['high', '高', 'High'],
-  ['xhigh', '极高', 'Very high'],
-  ['max', '最高', 'Maximum'],
+  ["''", 'common.provider_default', 'Provider default'],
+  ['none', 'common.thinking_off', 'Thinking off'],
+  ['minimal', 'common.very_low', 'Very low'],
+  ['low', 'common.low', 'Low'],
+  ['medium', 'common.medium', 'Medium'],
+  ['high', 'common.high', 'High'],
+  ['xhigh', 'common.very_high', 'Very high'],
+  ['max', 'common.maximum', 'Maximum'],
 ]
 
 test('thinking effort options read as a localized scale instead of raw enums', () => {
   assert.match(providerSettings, /label: t\(THINKING_EFFORT_LABELS\[level\] \|\| level\)/)
-  for (const [value, label] of labels) {
-    assert.match(providerSettings, new RegExp(`^\\s*${value}: '${label}',`, 'm'))
+  for (const [value, key] of labels) {
+    assert.match(providerSettings, new RegExp(`^\\s*${value}: "${key}",`, 'm'))
   }
 })
 
-test('every thinking effort label has its English catalog entry', () => {
-  for (const [, label, english] of labels) {
-    assert.equal(ENGLISH_PHRASES[label], english, label)
+test('every thinking effort label has its English locale entry', () => {
+  for (const [, key, english] of labels) {
+    assert.ok(hasCoreKey(key), key)
+    assert.equal(lookupCoreValue('en', key), english, key)
   }
 })

@@ -1,7 +1,8 @@
 import React, { Suspense, lazy, type ReactNode } from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
-import { AdminLanguageProvider, StatusLanguageProvider, t, useAdminI18n } from './i18n/admin'
+import { AdminLanguageProvider, StatusLanguageProvider, useAdminI18n } from './i18n/admin'
+import { DateTimeProvider } from './lib/DateTimeContext'
 import { ConfirmProvider } from '@coworker/ui/patterns'
 import { ToastProvider } from '@coworker/ui/primitives'
 import { PortalProvider } from '@coworker/ui/portal'
@@ -24,14 +25,14 @@ const AdminApp = lazy(() => import('./admin/AdminApp'))
 // Inside the language providers and subscribed to I18nContext so defaults
 // re-render immediately when the user switches languages.
 function WebConfirmProvider({ children }: { children: ReactNode }) {
-  useAdminI18n()
+  const { t } = useAdminI18n()
   return (
     <ConfirmProvider
       defaults={{
-        cancelLabel: t('取消'),
-        confirmLabel: t('确认'),
+        cancelLabel: t('common.cancel'),
+        confirmLabel: t('common.confirm'),
         formatError: (error) =>
-          error instanceof Error && error.message ? error.message : t('操作失败'),
+          error instanceof Error && error.message ? error.message : t('common.operation_failed'),
       }}
     >
       {children}
@@ -39,17 +40,20 @@ function WebConfirmProvider({ children }: { children: ReactNode }) {
   )
 }
 
+function AdminLoadingFallback() {
+  const { t } = useAdminI18n()
+  return (
+    <main className="route-loading" role="status">
+      {t('common.loading')}
+    </main>
+  )
+}
+
 function AdminRoot() {
   return (
     <AdminLanguageProvider>
       <WebConfirmProvider>
-        <Suspense
-          fallback={
-            <main className="route-loading" role="status">
-              {t('正在加载')}
-            </main>
-          }
-        >
+        <Suspense fallback={<AdminLoadingFallback />}>
           <AdminApp />
         </Suspense>
       </WebConfirmProvider>
@@ -57,12 +61,21 @@ function AdminRoot() {
   )
 }
 
+function StatusDateTimeBridge({ children }: { children: ReactNode }) {
+  const { language } = useAdminI18n()
+  return (
+    <DateTimeProvider locale={language === 'zh' ? 'zh-CN' : 'en-US'}>{children}</DateTimeProvider>
+  )
+}
+
 function StatusRoot() {
   return (
     <StatusLanguageProvider>
-      <WebConfirmProvider>
-        <App />
-      </WebConfirmProvider>
+      <StatusDateTimeBridge>
+        <WebConfirmProvider>
+          <App />
+        </WebConfirmProvider>
+      </StatusDateTimeBridge>
     </StatusLanguageProvider>
   )
 }

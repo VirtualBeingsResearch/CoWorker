@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { readAdminStyles } from './helpers/readAdminStyles.mjs'
 import { installWebTheme, THEME_STORAGE_KEY } from '../../../packages/ui/src/theme.ts'
-import { ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
+import { lookupEnglishByChinese } from './helpers/i18nTestCatalog.mjs'
 
 function mockBrowser({ dark = false, stored, storageDenied } = {}) {
   const media = new EventTarget()
@@ -167,14 +167,14 @@ test('Web mounts and localizes the appearance control using the first-paint them
   assert.match(main, /<ThemeProvider runtime=\{webTheme\}>\s*<Root\s*\/>/)
   assert.match(preferences, /<ThemeSwitch\s+labels=/)
   assert.match(preferences, /<AppearanceSwitch\s*\/>/)
-  for (const [phrase, translation] of [
-    ['界面外观', 'Appearance'],
-    ['跟随系统', 'System'],
-    ['浅色', 'Light'],
-    ['深色', 'Dark'],
+  for (const [key, translation] of [
+    ['common.appearance', 'Appearance'],
+    ['common.system', 'System'],
+    ['common.light', 'Light'],
+    ['common.dark', 'Dark'],
   ]) {
-    assert.ok(preferences.includes(`t('${phrase}')`))
-    assert.equal(ENGLISH_PHRASES[phrase], translation)
+    assert.ok(preferences.includes(`t('${key}')`))
+    assert.equal(lookupEnglishByChinese(key === 'common.appearance' ? '界面外观' : key === 'common.system' ? '跟随系统' : key === 'common.light' ? '浅色' : '深色'), translation)
   }
   for (const [property, alias] of [
     ['bg', 'bg'],

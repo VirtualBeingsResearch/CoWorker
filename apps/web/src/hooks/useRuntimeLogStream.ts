@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getRuntimeLogStreamUrl } from '../api/client'
 import type { RuntimeLogEvent } from '../api/types'
-import { t } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 
 const MAX_EVENTS = 80
 const RECONNECT_DELAY_MS = 3000
@@ -26,6 +26,7 @@ function parseEvent(data: string): RuntimeLogEvent | null {
  * 按 seq 去重后追加，只保留最近 MAX_EVENTS 条（与表示层的事件流上限一致）。
  */
 export function useRuntimeLogStream(communicationToken = '', communicationTokenRequired = false) {
+  const { t } = useAdminI18n()
   const [events, setEvents] = useState<RuntimeLogEvent[]>([])
   const [error, setError] = useState<string | null>(null)
   // 骨架屏只在「还没接通」时出现；接通后没有事件是一条真实的空状态。
@@ -40,7 +41,7 @@ export function useRuntimeLogStream(communicationToken = '', communicationTokenR
     setStatus('connecting')
 
     if (communicationTokenRequired && !communicationToken) {
-      setError(t('需要通信令牌后查看运行日志'))
+      setError(t("status.enter_a_communication_token_to_view_the_runtime"))
       setStatus('error')
       return () => {
         disposed = true
@@ -67,14 +68,14 @@ export function useRuntimeLogStream(communicationToken = '', communicationTokenR
           setStatus('error')
           setError(
             response.status === 401
-              ? t('通信令牌无效，请重新输入。')
-              : t('请求失败 {{status}}', { status: String(response.status) }),
+              ? t("status.invalid_communication_token_enter_it_again")
+              : t("common.request_failed_status", { status: String(response.status) }),
           )
           return
         }
         if (!response.body) {
           setStatus('error')
-          setError(t('请求失败 {{status}}', { status: 'empty-body' }))
+          setError(t("common.request_failed_status", { status: 'empty-body' }))
           return
         }
 
@@ -104,13 +105,13 @@ export function useRuntimeLogStream(communicationToken = '', communicationTokenR
 
         if (!disposed) {
           setStatus('error')
-          setError(t('日志流连接异常，正在自动重连…'))
+          setError(t("status.log_stream_error_reconnecting"))
           reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS)
         }
       } catch {
         if (!disposed) {
           setStatus('error')
-          setError(t('日志流连接异常，正在自动重连…'))
+          setError(t("status.log_stream_error_reconnecting"))
           reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS)
         }
       }

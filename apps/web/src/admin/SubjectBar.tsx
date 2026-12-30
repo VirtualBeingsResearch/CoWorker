@@ -8,7 +8,7 @@ import { Sparkles } from 'lucide-react'
 import { Select, type SelectEntry } from '@coworker/ui/primitives'
 import { api, useLoad, useUrlParam } from './primitives'
 import { SPRITE_ID_PATTERN, sortSprites, type SpriteListItem } from './sprites'
-import { t } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 import { NoticeBanner } from '@coworker/ui/patterns'
 
 /** Appends `?sprite=<id>` (or `&sprite=<id>`) to an admin API path when scoped to a sprite. */
@@ -33,6 +33,7 @@ export type AdminSubjectState = {
 }
 
 export function useAdminSubject(hostName: string): AdminSubjectState {
+  const { t } = useAdminI18n()
   const [urlSubject, setUrlSubject] = useUrlParam('subject', SPRITE_ID_PATTERN)
   const spritesLoad = useLoad(
     () => api<{ sprites: SpriteListItem[] }>('/api/admin/sprites').catch(() => ({ sprites: [] })),
@@ -51,16 +52,16 @@ export function useAdminSubject(hostName: string): AdminSubjectState {
   const unavailable = Boolean(urlSubject && !spritesLoad.loading && !selectedSprite)
   const options = useMemo<SelectEntry[]>(() => {
     const entries: SelectEntry[] = [
-      { value: '', label: hostName ? t('主线 · {{name}}', { name: hostName }) : t('主线') },
+      { value: '', label: hostName ? t("common.main_line_name", { name: hostName }) : t("common.primary") },
     ]
     if (sprites.length > 0) {
       entries.push({
-        label: t('精灵'),
+        label: t("common.sprite"),
         options: sprites.map((item) => ({
           value: item.manifest.id,
           label:
             item.manifest.status === 'archived'
-              ? t('{{name}}（已归档）', { name: item.manifest.name })
+              ? t("common.name_archived", { name: item.manifest.name })
               : item.manifest.name,
         })),
       })
@@ -91,14 +92,15 @@ export function SubjectBar({
   onChange?: (next: string) => void
   extraLinks?: Array<{ href: string; label: string }>
 }) {
+  const { t } = useAdminI18n()
   const handleChange = onChange ?? subject.setSubjectId
   return (
     <>
       <div className="subject-bar">
         <div className="subject-picker">
-          <span>{t('当前对象')}</span>
+          <span>{t("shell.subject")}</span>
           <Select
-            aria-label={t('选择对象')}
+            aria-label={t("shell.choose_subject")}
             value={subject.subjectId}
             onChange={handleChange}
             options={subject.options}
@@ -118,7 +120,7 @@ export function SubjectBar({
               href={`/admin/sprites?sprite=${encodeURIComponent(subject.subjectId)}`}
             >
               <Sparkles size={13} />
-              {t('打开精灵页')}
+              {t("shell.open_sprite_page")}
             </a>
           )}
         </div>
@@ -138,19 +140,20 @@ export function SubjectBar({
  * view, so pages never show a redundant "current subject" control.
  */
 export function SubjectPill({ subject }: { subject: AdminSubjectState }) {
+  const { t } = useAdminI18n()
   if (!subject.subjectId) return null
   const status = subject.selectedSprite?.manifest.status
   return (
     <>
       <span className="subject-pill">
         <Sparkles size={13} />
-        <span>{t('精灵 · {{name}}', { name: subject.subjectName })}</span>
+        <span>{t("common.sprite_name", { name: subject.subjectName })}</span>
         {status && status !== 'active' ? (
-          <em>{t(status === 'archived' ? '已归档' : '休眠')}</em>
+          <em>{t(status === 'archived' ? "common.archived" : "common.sleeping")}</em>
         ) : null}
       </span>
       <button type="button" className="subject-reset" onClick={() => subject.setSubjectId('')}>
-        {t('回到主线')}
+        {t("common.back_to_main_line")}
       </button>
     </>
   )
@@ -158,17 +161,18 @@ export function SubjectPill({ subject }: { subject: AdminSubjectState }) {
 
 /** The lavender banner that keeps a sprite-scoped page from being mistaken for the main line. */
 export function SubjectContextBar({ subject }: { subject: AdminSubjectState }) {
+  const { t } = useAdminI18n()
   if (!subject.subjectId || subject.unavailable) return null
   return (
     <div className="hub-subject-banner">
       <span>
         {t(
-          '当前正在查看精灵「{{name}}」的独立视角；切换运行中心、记忆中心、身份与模型编排时保持此上下文，防止误改主线。',
+          "shell.you_are_viewing_sprite_name_in_its_own_context",
           { name: subject.subjectName },
         )}
       </span>
       <a href={`/admin/sprites?sprite=${encodeURIComponent(subject.subjectId)}`}>
-        {t('打开精灵工作台')} ↗
+        {t("shell.open_sprite_workbench")} ↗
       </a>
     </div>
   )

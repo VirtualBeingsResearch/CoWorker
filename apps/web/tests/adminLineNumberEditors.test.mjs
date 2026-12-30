@@ -50,7 +50,7 @@ test('the shared line editor marks blank lines and keeps its gutter synchronized
   assert.match(component, /text \? lines\.filter\(\(line\) => !line\.trim\(\)\)\.length : 0/)
   assert.match(component, /data-blank=\{!line\.trim\(\) \|\| undefined\}/)
   assert.match(component, /gutter\.current\.scrollTop = event\.currentTarget\.scrollTop/)
-  assert.match(wrapper, /\{\{lines\}\} 行 · \{\{blank\}\} 个空白行/)
+  assert.match(wrapper, /\{\{lines\}\} 行 · \{\{blank\}\} 个空白行|identity\.lines_lines_blank_blank_lines/)
 })
 
 test('the shared line editor keeps its gutter compact', () => {
@@ -66,11 +66,11 @@ test('line-oriented administration fields use the shared editor', () => {
   assert.match(models, /value=\{fallbackText\}[\s\S]*?setFallbackEdits\(text\)/)
   assert.match(forms, /<LineNumberTextarea\s+className=\{`code-area compact/)
   assert.match(promptEditor, /wrapperClassName="system-prompt-line-number-field"/)
-  assert.match(promptEditor, /aria-label=\{t\('System Prompt 期望模板'\)\}/)
-  assert.match(people, /个性化备注（每行一条）'\)\}\s*>\s*<LineNumberTextarea/)
+  assert.match(promptEditor, /aria-label=\{t\("identity\.desired_system_prompt_template"\)\}/)
+  assert.match(people, /"people\.notes_one_per_line"\)\}\s*>\s*<LineNumberTextarea/)
   assert.match(content, /wrapperClassName="source-line-number-field"/)
-  assert.match(content, /\{\{count\}\} 个空白行/)
-  assert.match(channelAccess, /<LineNumberTextarea\s+aria-label=\{t\('批量添加规则'\)\}/)
+  assert.match(content, /"content\.count_blank_lines"/)
+  assert.match(channelAccess, /<LineNumberTextarea\s+aria-label=\{t\("settings\.add_rules_in_bulk"\)\}/)
 })
 
 test('admin resets do not clobber the shared line editor focus ring or line metrics', () => {

@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { Button } from '@coworker/ui/primitives'
-import { t } from '../i18n/admin'
+import { type TranslateFn, useAdminI18n } from '../i18n/admin'
 import styles from './PluginErrorBoundary.module.css'
 
 export interface PluginErrorBoundaryProps {
@@ -19,8 +19,8 @@ interface PluginErrorBoundaryState {
  * Isolates rendering exceptions inside any dynamically loaded plugin slot so a
  * broken plugin degrades only its own card/route without crashing the host shell.
  */
-export class PluginErrorBoundary extends Component<
-  PluginErrorBoundaryProps,
+class PluginErrorBoundaryInner extends Component<
+  PluginErrorBoundaryProps & { readonly t: TranslateFn },
   PluginErrorBoundaryState
 > {
   state: PluginErrorBoundaryState = { error: null }
@@ -39,17 +39,18 @@ export class PluginErrorBoundary extends Component<
 
   override render(): ReactNode {
     const { error } = this.state
+    const { t } = this.props
     if (!error) return this.props.children
 
     return (
       <section className={styles.boundary} role="alert" data-cw-plugin-error={this.props.pluginId}>
-        <h3 className={styles.title}>{t('插件渲染异常：{{id}}', { id: this.props.pluginId })}</h3>
+        <h3 className={styles.title}>{t("common.plugin_render_error_id", { id: this.props.pluginId })}</h3>
         {!this.props.compact && (
-          <p className={styles.detail}>{error.message || t('未知渲染错误')}</p>
+          <p className={styles.detail}>{error.message || t("common.unknown_render_error")}</p>
         )}
         <div className={styles.actions}>
           <Button size="sm" onClick={this.handleRetry}>
-            {t('重试渲染')}
+            {t("common.retry_render")}
           </Button>
           {this.props.onReloadPlugin && (
             <Button
@@ -60,16 +61,21 @@ export class PluginErrorBoundary extends Component<
                 this.props.onReloadPlugin?.(this.props.pluginId)
               }}
             >
-              {t('重载插件')}
+              {t("common.reload_plugin")}
             </Button>
           )}
           {this.props.onOpenPlugins && (
             <Button size="sm" variant="ghost" onClick={this.props.onOpenPlugins}>
-              {t('前往插件管理')}
+              {t("common.open_plugins")}
             </Button>
           )}
         </div>
       </section>
     )
   }
+}
+
+export function PluginErrorBoundary(props: PluginErrorBoundaryProps) {
+  const { t } = useAdminI18n()
+  return <PluginErrorBoundaryInner {...props} t={t} />
 }

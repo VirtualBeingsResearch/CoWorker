@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
+import { hasCoreKey, lookupEnglishByChinese } from './helpers/i18nTestCatalog.mjs'
 import {
   TRIGGER_COMMAND_MODE_LABEL,
   TRIGGER_FILE_EVENT_LABEL,
@@ -146,7 +146,9 @@ test('names every kind, status, and enum in both catalogs', () => {
   ]
   for (const label of labels) {
     if (/[\u3400-\u9fff]/.test(label)) {
-      assert.ok(ENGLISH_PHRASES[label], `missing English label: ${label}`)
+      assert.ok(lookupEnglishByChinese(label), `missing English label: ${label}`)
+    } else if (/^[a-z][a-z0-9_]*\.[a-z0-9_]+$/.test(label)) {
+      assert.ok(hasCoreKey(label), `missing locale key: ${label}`)
     }
   }
   for (const kind of TRIGGER_KINDS) {
@@ -194,7 +196,7 @@ test('names every kind, status, and enum in both catalogs', () => {
     '正在守候 {{count}} 个触发器',
     '最近错误：{{error}}',
   ]) {
-    assert.ok(ENGLISH_PHRASES[key], `missing English copy: ${key}`)
+    assert.ok(lookupEnglishByChinese(key), `missing English copy: ${key}`)
   }
 })
 
@@ -204,7 +206,7 @@ test('summarizes all ten trigger kinds without secrets or Chinese in English', (
     assert.ok(parts.length > 0, `condition summary for ${kind}`)
     for (const part of parts) {
       if (/[\u3400-\u9fff]/.test(part.text)) {
-        assert.ok(ENGLISH_PHRASES[part.text], `missing English summary: ${part.text}`)
+        assert.ok(lookupEnglishByChinese(part.text), `missing English summary: ${part.text}`)
       }
     }
   }
@@ -683,9 +685,9 @@ test('formats local datetime inputs and every policy fragment', () => {
     '生效星期',
     '周一',
     '周三',
-    '延后到窗口内',
+    'triggers.defer_into_the_window',
   ])
   for (const text of texts) {
-    if (/[\u3400-\u9fff]/.test(text)) assert.ok(ENGLISH_PHRASES[text], `missing English: ${text}`)
+    if (/[\u3400-\u9fff]/.test(text)) assert.ok(lookupEnglishByChinese(text), `missing English: ${text}`)
   }
 })
