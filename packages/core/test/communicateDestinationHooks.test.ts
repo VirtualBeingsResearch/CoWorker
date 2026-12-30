@@ -84,7 +84,10 @@ describe('destination route policy gate', () => {
     const router = makeRouter(route, gate)
 
     await router.send('main', makeRequest('peer:x:1'))
-    expect(gate).toHaveBeenCalledWith(route, expect.objectContaining({ participant_id: 'peer:x:1' }))
+    expect(gate).toHaveBeenCalledWith(
+      route,
+      expect.objectContaining({ participant_id: 'peer:x:1' }),
+    )
   })
 })
 
