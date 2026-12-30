@@ -528,6 +528,8 @@ describe('Four-layer plugin architecture boundary guards', () => {
     )
     const forbiddenWebPackages = [
       '@coworker/server',
+      '@coworker/server-contracts',
+      '@coworker/logging',
       '@coworker/core',
       '@coworker/channels',
       '@coworker/memory',

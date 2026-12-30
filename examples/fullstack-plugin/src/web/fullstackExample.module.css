@@ -21,7 +21,7 @@
 
 .subtitle {
   margin: 0;
-  color: var(--cw-alias-text-muted);
+  color: var(--cw-alias-muted);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -53,7 +53,7 @@
 }
 
 .topbarLink {
-  color: var(--cw-alias-text-muted);
+  color: var(--cw-alias-muted);
   font-size: 12px;
   text-decoration: none;
 }
@@ -80,12 +80,12 @@
 }
 
 .publicCardBody {
-  color: var(--cw-alias-text-muted);
+  color: var(--cw-alias-muted);
   font-size: 12px;
 }
 
 .loading {
   padding: 16px;
-  color: var(--cw-alias-text-muted);
+  color: var(--cw-alias-muted);
   font-size: 13px;
 }

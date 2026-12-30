@@ -30,10 +30,13 @@ function pluginWebCssFiles(): string[] {
   return out.sort()
 }
 
+const exampleWebDir = 'examples/fullstack-plugin/src/web/'
+
 const uiFiles = files(ui)
 const componentCss = uiFiles.filter((file) => file.endsWith('.module.css'))
 const pluginModules = files(plugin).filter((file) => file.endsWith('.module.css'))
-const pluginWebCss = pluginWebCssFiles()
+const exampleWebCss = files(exampleWebDir).filter((file) => file.endsWith('.css'))
+const pluginWebCss = [...pluginWebCssFiles(), ...exampleWebCss].sort()
 const pluginWebModules = pluginWebCss.filter((file) => file.endsWith('.module.css'))
 const webCss = files(web).filter((file) => file.endsWith('.css'))
 const guardedCss = [...componentCss, ...pluginModules, ...pluginWebModules, ...webCss]

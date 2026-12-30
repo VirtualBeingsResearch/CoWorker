@@ -64,12 +64,11 @@ export COWORKER_ALLOW_EXTERNAL_PLUGINS=1
 export PLUGINS__EXTERNAL='["/abs/path/to/examples/fullstack-plugin/dist/index.js"]'
 ```
 
-Or in `admin_config.json`:
+Or set `COWORKER_ALLOW_EXTERNAL_PLUGINS=1` (or `PLUGINS__ALLOW_EXTERNAL=true`) in the environment and list only the allowlisted path in `admin_config.json` (`plugins.allow_external` is controlled exclusively via environment variables):
 
 ```json
 {
   "plugins": {
-    "allow_external": true,
     "external": ["/abs/path/to/examples/fullstack-plugin/dist/index.js"]
   }
 }

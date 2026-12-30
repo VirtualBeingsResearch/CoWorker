@@ -64,12 +64,11 @@ export COWORKER_ALLOW_EXTERNAL_PLUGINS=1
 export PLUGINS__EXTERNAL='["/abs/path/to/examples/fullstack-plugin/dist/index.js"]'
 ```
 
-或在管理员配置 `admin_config.json` 中写入：
+或在环境变量开启 `COWORKER_ALLOW_EXTERNAL_PLUGINS=1`（或 `PLUGINS__ALLOW_EXTERNAL=true`）后，在管理员配置 `admin_config.json` 中仅写入白名单路径（`plugins.allow_external` 仅由环境变量控制）：
 
 ```json
 {
   "plugins": {
-    "allow_external": true,
     "external": ["/abs/path/to/examples/fullstack-plugin/dist/index.js"]
   }
 }
