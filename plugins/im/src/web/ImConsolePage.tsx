@@ -136,7 +136,7 @@ export function ImConsolePage({ ctx }: { readonly ctx: PluginHostContext }) {
             <Button
               size="sm"
               variant="primary"
-              onClick={() => router.navigate('/admin?section=plugins')}
+              onClick={() => router.navigate('/admin/plugins')}
             >
               {t('前往插件管理')}
             </Button>

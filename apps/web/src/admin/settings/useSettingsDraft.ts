@@ -19,6 +19,11 @@ type SettingsDraftOptions = {
 
 const RETIRED_SETTINGS_GROUPS = new Set(['desktop_updates'])
 
+function isSettingsLocation(): boolean {
+  if (/^\/admin\/settings\/?$/.test(window.location.pathname)) return true
+  return new URLSearchParams(window.location.search).get('section') === 'settings'
+}
+
 function selectedSettingsGroup() {
   const requested = new URLSearchParams(window.location.search).get('group') || 'llm'
   return RETIRED_SETTINGS_GROUPS.has(requested) ? 'llm' : requested
@@ -79,7 +84,7 @@ export function useSettingsDraft({ serverData, updateServerData, request }: Sett
 
   useEffect(() => {
     const syncGroupFromLocation = () => {
-      if (new URLSearchParams(window.location.search).get('section') !== 'settings') return
+      if (!isSettingsLocation()) return
       setGroup(selectedSettingsGroup())
       setInvalidJsonDrafts(new Map())
       setMessage(null)
@@ -111,9 +116,12 @@ export function useSettingsDraft({ serverData, updateServerData, request }: Sett
     setInvalidJsonDrafts(new Map())
     setMessage(null)
     const params = new URLSearchParams(window.location.search)
-    params.set('section', 'settings')
+    params.delete('section')
     params.set('group', nextGroup)
-    pushAdminHistory(`?${params.toString()}`)
+    const nextPath = window.location.pathname.startsWith('/admin')
+      ? '/admin/settings'
+      : window.location.pathname
+    pushAdminHistory(`${nextPath}?${params.toString()}`)
   }, [])
 
   const changeProvider = useCallback(

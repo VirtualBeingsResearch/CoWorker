@@ -130,7 +130,8 @@ const LLM_STARTUP_FIELDS = [
 
 function channelTabHref(targetGroup: string) {
   const url = new URL(window.location.href)
-  url.searchParams.set('section', 'settings')
+  url.pathname = '/admin/settings'
+  url.searchParams.delete('section')
   url.searchParams.set('group', targetGroup)
   url.searchParams.delete('source')
   url.hash = ''

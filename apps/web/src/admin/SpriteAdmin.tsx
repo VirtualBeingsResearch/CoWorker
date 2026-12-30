@@ -934,7 +934,7 @@ function SpriteDetailBody({
     }
   }
 
-  const identityHref = `?section=identity&subject=${encodeURIComponent(manifest.id)}`
+  const identityHref = `/admin/identity?subject=${encodeURIComponent(manifest.id)}`
 
   return (
     <>
@@ -1201,7 +1201,7 @@ function SpriteOverview({
   }
 
   const subjectParam = encodeURIComponent(manifest.id)
-  const identityHref = `?section=identity&subject=${subjectParam}`
+  const identityHref = `/admin/identity?subject=${subjectParam}`
   const overlay = manifest.system_prompt_overlay.trim()
   const grantSummary = archived
     ? t('已归档：授权会保存，唤醒后才生效。')
@@ -1217,7 +1217,7 @@ function SpriteOverview({
   return (
     <div className="sprite-overview">
       <div className="sprite-jump-grid">
-        <a className="sprite-jump-card" href={`?section=identity&subject=${subjectParam}`}>
+        <a className="sprite-jump-card" href={`/admin/identity?subject=${subjectParam}`}>
           <div>
             <b>{t('身份与提示词')}</b>
             <small>
@@ -1228,7 +1228,7 @@ function SpriteOverview({
           </div>
           <ArrowUpRight size={15} aria-hidden="true" />
         </a>
-        <a className="sprite-jump-card" href={`?section=runtime&subject=${subjectParam}`}>
+        <a className="sprite-jump-card" href={`/admin/runtime?subject=${subjectParam}`}>
           <div>
             <b>{t('运行中心')}</b>
             <small>
@@ -1240,7 +1240,7 @@ function SpriteOverview({
           </div>
           <ArrowUpRight size={15} aria-hidden="true" />
         </a>
-        <a className="sprite-jump-card" href={`?section=memory&subject=${subjectParam}`}>
+        <a className="sprite-jump-card" href={`/admin/memory?subject=${subjectParam}`}>
           <div>
             <b>{t('记忆中心')}</b>
             <small>
@@ -1253,7 +1253,7 @@ function SpriteOverview({
           </div>
           <ArrowUpRight size={15} aria-hidden="true" />
         </a>
-        <a className="sprite-jump-card" href={`?section=models&subject=${subjectParam}`}>
+        <a className="sprite-jump-card" href={`/admin/models?subject=${subjectParam}`}>
           <div>
             <b>{t('模型设置')}</b>
             <small>

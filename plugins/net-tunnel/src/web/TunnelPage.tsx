@@ -441,7 +441,7 @@ export function TunnelPage({ ctx }: { readonly ctx: PluginHostContext }) {
               <TriangleAlert size={18} />
               <span>{t(headlineKey)}</span>
               {!tokenReady && setupReady && (
-                <a className={styles.linkButton} href="/admin?section=settings&group=api">
+                <a className={styles.linkButton} href="/admin/settings?group=api">
                   {t('action.configure_token')}
                 </a>
               )}

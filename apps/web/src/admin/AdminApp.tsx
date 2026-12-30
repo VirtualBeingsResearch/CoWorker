@@ -124,7 +124,7 @@ function LegacyNetworkOutlet({
   useEffect(() => {
     if (!targetGroup || redirectedRef.current) return
     redirectedRef.current = true
-    onRedirect(`/admin?section=settings&group=${encodeURIComponent(targetGroup)}`)
+    onRedirect(`/admin/settings?group=${encodeURIComponent(targetGroup)}`)
   }, [targetGroup, onRedirect])
 
   if (pending || targetGroup) {

@@ -905,7 +905,8 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
   }
   const bubbleHref = (bubble: Json) => {
     const url = new URL(window.location.href)
-    url.searchParams.set('section', 'memory')
+    url.pathname = '/admin/memory'
+    url.searchParams.delete('section')
     url.searchParams.set('memory_tab', 'thoughts')
     if (spriteId) url.searchParams.set('subject', spriteId)
     else url.searchParams.delete('subject')

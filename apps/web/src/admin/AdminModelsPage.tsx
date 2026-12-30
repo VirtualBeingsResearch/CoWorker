@@ -819,7 +819,7 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
               '摘要与压缩、视觉理解、记忆 LLM（mem0 抽取）和失败降级链都继承主线设置。要调整这些，请回到主线模型设置。',
             )}
           </p>
-          <a className="ghost mini" href="?section=models">
+          <a className="ghost mini" href="/admin/models">
             {t('回到主线模型设置')}
           </a>
         </div>

@@ -133,7 +133,7 @@ test(
       // Legacy ?section=relay redirects into the first active network panel (net-relay).
       await page.goto(`${baseUrl}/admin?section=relay`)
       await page.locator('[data-cw-plugin-panel="builtin:net-relay"]').waitFor()
-      await page.waitForURL('**/admin?section=settings&group=relay')
+      await page.waitForURL('**/admin/settings?group=relay')
       await page
         .locator('.admin-sidebar [data-cw-plugin-setting="builtin:net-relay:relay"]')
         .waitFor()
@@ -175,7 +175,7 @@ test(
 
       await page.goto(`${baseUrl}/admin?section=relay`)
       await page.locator('[data-cw-plugin-panel="builtin:net-tunnel"]').waitFor()
-      await page.waitForURL('**/admin?section=settings&group=tunnel')
+      await page.waitForURL('**/admin/settings?group=tunnel')
 
       // Disable net-tunnel -> legacy ?section=relay shows clean fallback and capability URL returns 404.
       const disableTunnel = await fetch(

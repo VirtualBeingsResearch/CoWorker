@@ -96,9 +96,8 @@ const SETTINGS_GROUP_LABEL_KEY = {
 
 function settingsPanelGroupHref(group: string, field?: string): string {
   const params = new URLSearchParams()
-  params.set('section', 'settings')
   params.set('group', group)
-  return `/admin?${params.toString()}${field ? `#setting-${field}` : ''}`
+  return `/admin/settings?${params.toString()}${field ? `#setting-${field}` : ''}`
 }
 
 function followLink(event: MouseEvent<HTMLAnchorElement>, navigate: (href: string) => void) {

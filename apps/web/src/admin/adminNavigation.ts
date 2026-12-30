@@ -409,9 +409,36 @@ export function contentLayout(section: Section, params: URLSearchParams): Conten
   return 'page'
 }
 
+export function sectionPath(next: Section): string {
+  return `/admin/${next}`
+}
+
+/**
+ * Resolves a legacy `/admin?section=<coreSection>[&...]` bookmark to its
+ * canonical `/admin/<section>[?...]` path, returning `null` if no redirect applies.
+ */
+export function resolveLegacySectionRedirect(location = window.location.href): string | null {
+  const url = new URL(location, 'http://hub.local')
+  if (url.pathname !== '/admin' && url.pathname !== '/admin/') return null
+  const requested = url.searchParams.get('section')
+  if (!requested || !NAV.some((item) => item.id === requested)) return null
+  url.pathname = sectionPath(requested as Section)
+  url.searchParams.delete('section')
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
 export function sectionFromLocation(location = window.location.href): Section {
-  const requested = new URL(location).searchParams.get('section')
-  return NAV.some((item) => item.id === requested) ? (requested as Section) : 'overview'
+  const url = new URL(location, 'http://hub.local')
+  const pathMatch = /^\/admin\/([^/]+)\/?$/.exec(url.pathname)
+  if (pathMatch) {
+    const candidate = pathMatch[1]
+    if (NAV.some((item) => item.id === candidate)) return candidate as Section
+  }
+  if (url.pathname === '/admin' || url.pathname === '/admin/') {
+    const requested = url.searchParams.get('section')
+    if (NAV.some((item) => item.id === requested)) return requested as Section
+  }
+  return 'overview'
 }
 
 export function workspaceForSection(section: Section) {
@@ -420,60 +447,24 @@ export function workspaceForSection(section: Section) {
 }
 
 export function sectionHref(next: Section, location = window.location.href) {
-  const url = new URL(location)
-  const current = sectionFromLocation(location)
-  // Core sections always live under `/admin`; leaving a plugin route (`/admin/p/<slug>`)
-  // must reset the pathname back to `/admin`.
-  if (url.pathname.startsWith('/admin/p/')) {
-    url.pathname = '/admin'
+  const path = sectionPath(next)
+  const url = new URL(location, 'http://hub.local')
+  const rawSubject = url.searchParams.get('subject') || ''
+  if (rawSubject && rawSubject !== 'all' && rawSubject !== 'main') {
+    return `${path}?subject=${encodeURIComponent(rawSubject)}`
   }
-  if (next === 'overview') url.searchParams.delete('section')
-  else url.searchParams.set('section', next)
-  if (next !== 'settings' || current !== 'settings') {
-    url.searchParams.delete('group')
-    url.searchParams.delete('source')
-  }
-  if (next !== 'runtime' || current !== 'runtime') {
-    url.searchParams.delete('runtime_tab')
-    url.searchParams.delete('log_start')
-    url.searchParams.delete('log_end')
-    url.searchParams.delete('log_type')
-    url.searchParams.delete('log_seq')
-    url.searchParams.delete('log_q')
-    url.searchParams.delete('log_seq_start')
-    url.searchParams.delete('log_seq_end')
-    url.searchParams.delete('log_cursor')
-  }
-  if (next === 'runtime' && url.searchParams.get('runtime_tab') === 'maintenance') {
-    url.searchParams.delete('runtime_tab')
-  }
-  if (next !== 'memory' || current !== 'memory') {
-    url.searchParams.delete('memory_tab')
-    url.searchParams.delete('thought_scope')
-    url.searchParams.delete('bubble_id')
-  }
-  if (next !== 'usage') {
-    const rawSubject = url.searchParams.get('subject') || ''
-    if (rawSubject === 'all' || rawSubject === 'main') {
-      url.searchParams.delete('subject')
-    }
-  }
-  url.hash = ''
-  return `${url.pathname}${url.search}${url.hash}`
+  return path
 }
 
-export function settingsItemHref(item: SettingsNavItem, location = window.location.href) {
-  const url = new URL(sectionHref(item.section, location), 'http://hub.local')
-  if (item.runtimeTab) url.searchParams.set('runtime_tab', item.runtimeTab)
-  else if (item.group) url.searchParams.set('group', item.group)
-  return `${url.pathname}${url.search}${url.hash}`
+export function settingsItemHref(item: SettingsNavItem) {
+  const params = new URLSearchParams()
+  if (item.runtimeTab) params.set('runtime_tab', item.runtimeTab)
+  else if (item.group) params.set('group', item.group)
+  const query = params.toString()
+  const path = sectionPath(item.section)
+  return query ? `${path}?${query}` : path
 }
 
-export function modelPricingHref(location = window.location.href) {
-  const url = new URL(location)
-  url.searchParams.set('section', 'settings')
-  url.searchParams.set('group', 'llm')
-  url.searchParams.delete('source')
-  url.hash = 'model-pricing'
-  return `${url.pathname}${url.search}${url.hash}`
+export function modelPricingHref() {
+  return `${sectionPath('settings')}?group=llm#model-pricing`
 }

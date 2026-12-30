@@ -134,7 +134,9 @@ test(
         const url = new URL(route.request().url())
         requests.push(url.pathname + url.search)
         const path =
-          url.pathname === '/' || url.pathname === '/admin' ? 'index.html' : url.pathname.slice(1)
+          url.pathname === '/' || url.pathname === '/admin' || url.pathname.startsWith('/admin/')
+            ? 'index.html'
+            : url.pathname.slice(1)
         if (assets.has(path))
           return route.fulfill({
             body: assets.get(path),
@@ -202,7 +204,7 @@ test(
       await commandSearch.fill('运行语言')
       await page.keyboard.press('ArrowDown')
       await page.keyboard.press('Enter')
-      await page.waitForURL('**/admin?section=settings&group=i18n')
+      await page.waitForURL('**/admin/settings?group=i18n')
       const settingsSearch = sidebar.getByRole('searchbox')
       await settingsSearch.fill('服务商')
       assert.equal(await sidebar.getByRole('link').count(), 1)
@@ -211,11 +213,11 @@ test(
       assert.equal(await sidebar.getByRole('link').count(), 0)
       await settingsSearch.fill('')
       await sidebar.getByRole('link', { name: '服务商与定价' }).click()
-      await page.waitForURL('**/admin?section=settings&group=llm')
+      await page.waitForURL('**/admin/settings?group=llm')
       await page.goBack()
-      await page.waitForURL('**/admin?section=settings&group=i18n')
+      await page.waitForURL('**/admin/settings?group=i18n')
       await page.goForward()
-      await page.waitForURL('**/admin?section=settings&group=llm')
+      await page.waitForURL('**/admin/settings?group=llm')
       const budget = page.locator('input[type="number"]').first()
       await budget.fill('2048')
       await page.getByText('有未保存修改', { exact: true }).waitFor()
@@ -234,16 +236,16 @@ test(
       )
       await guardDialog.getByRole('button', { name: '取消' }).click()
       await guardDialog.waitFor({ state: 'detached' })
-      await page.waitForURL('**/admin?section=settings&group=llm')
+      await page.waitForURL('**/admin/settings?group=llm')
       assert.equal(await budget.inputValue(), '2048')
       await page.evaluate(() => history.back())
       await guardDialog.waitFor()
       await guardDialog.getByRole('button', { name: '离开' }).click()
-      await page.waitForURL('**/admin?section=settings&group=i18n')
+      await page.waitForURL('**/admin/settings?group=i18n')
       await page.evaluate(() => history.forward())
       await guardDialog.waitFor()
       await guardDialog.getByRole('button', { name: '离开' }).click()
-      await page.waitForURL('**/admin?section=settings&group=llm')
+      await page.waitForURL('**/admin/settings?group=llm')
       await guardDialog.waitFor({ state: 'detached' })
 
       await page.setViewportSize({ width: 390, height: 812 })
@@ -530,7 +532,9 @@ test(
       await page.route('http://all-pages.test/**', (route) => {
         const url = new URL(route.request().url())
         const path =
-          url.pathname === '/' || url.pathname === '/admin' ? 'index.html' : url.pathname.slice(1)
+          url.pathname === '/' || url.pathname === '/admin' || url.pathname.startsWith('/admin/')
+            ? 'index.html'
+            : url.pathname.slice(1)
         if (assets.has(path))
           return route.fulfill({
             body: assets.get(path),
@@ -863,7 +867,7 @@ test(
       await page.goto('http://all-pages.test/admin?section=memory&subject=spr_fixture')
       await page.getByText('当前正在查看精灵', { exact: false }).waitFor()
       await page.getByRole('button', { name: '回到主线' }).click()
-      await page.waitForURL('**/admin?section=memory')
+      await page.waitForURL('**/admin/memory')
       await page.getByRole('button', { name: '回到主线' }).waitFor({ state: 'detached' })
       assert.deepEqual(pageErrors, [])
     } finally {

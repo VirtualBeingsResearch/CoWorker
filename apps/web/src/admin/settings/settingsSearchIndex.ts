@@ -42,9 +42,8 @@ const EXTRA_INDEX_GROUPS: Array<{ group: string; cardTitle: string; fields: stri
 
 function settingsFieldHref(group: string, field: string) {
   const params = new URLSearchParams()
-  params.set('section', 'settings')
   params.set('group', group)
-  return `/admin?${params.toString()}#setting-${field}`
+  return `/admin/settings?${params.toString()}#setting-${field}`
 }
 
 function buildSettingsFieldIndex(): SettingsFieldIndexEntry[] {

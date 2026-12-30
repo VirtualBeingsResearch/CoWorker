@@ -115,7 +115,7 @@ export function SubjectBar({
           {subject.subjectId && !subject.unavailable && (
             <a
               className="ghost mini"
-              href={`?section=sprites&sprite=${encodeURIComponent(subject.subjectId)}`}
+              href={`/admin/sprites?sprite=${encodeURIComponent(subject.subjectId)}`}
             >
               <Sparkles size={13} />
               {t('打开精灵页')}
@@ -167,7 +167,7 @@ export function SubjectContextBar({ subject }: { subject: AdminSubjectState }) {
           { name: subject.subjectName },
         )}
       </span>
-      <a href={`?section=sprites&sprite=${encodeURIComponent(subject.subjectId)}`}>
+      <a href={`/admin/sprites?sprite=${encodeURIComponent(subject.subjectId)}`}>
         {t('打开精灵工作台')} ↗
       </a>
     </div>

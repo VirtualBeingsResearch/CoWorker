@@ -707,7 +707,7 @@ function BackFace({
               {activityLabel}
             </span>
           </div>
-          <a href="/admin?section=runtime&runtime_tab=logs">{tr('web.hub.front_life_log')}</a>
+          <a href="/admin/runtime?runtime_tab=logs">{tr('web.hub.front_life_log')}</a>
         </header>
         <RuntimeLedger runtimeLogs={runtimeLogs} visible={visible} />
       </section>
@@ -721,7 +721,7 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
     return (
       <section className="usage-panel status-usage-unavailable" aria-label={t('令牌和调用统计')}>
         <span>{tr('web.hub.status_no_usage')}</span>
-        <a href="/admin?section=usage">{tr('web.hub.front_analysis')}</a>
+        <a href="/admin/usage">{tr('web.hub.front_analysis')}</a>
       </section>
     )
 
@@ -765,7 +765,7 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
           </span>
           <span className="usage-note">{data.vitals?.provider || '—'}</span>
         </div>
-        <a className="status-analysis-link" href="/admin?section=usage">
+        <a className="status-analysis-link" href="/admin/usage">
           {tr('web.hub.front_analysis')}
         </a>
       </div>

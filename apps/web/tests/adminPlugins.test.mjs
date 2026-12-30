@@ -266,7 +266,9 @@ test(
       await page.route('http://hub-plugins.test/**', async (route) => {
         const url = new URL(route.request().url())
         const assetPath =
-          url.pathname === '/' || url.pathname === '/admin' ? 'index.html' : url.pathname.slice(1)
+          url.pathname === '/' || url.pathname === '/admin' || url.pathname.startsWith('/admin/')
+            ? 'index.html'
+            : url.pathname.slice(1)
         if (assets.has(assetPath)) {
           return route.fulfill({
             body: assets.get(assetPath),

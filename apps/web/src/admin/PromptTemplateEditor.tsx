@@ -256,7 +256,7 @@ export function PromptTemplateEditor({
           <span>
             {t('当前运行仍使用旧模板；安全重启后，主 Agent、Bubble 和潜意识会统一使用新模板。')}
           </span>
-          <a className="ghost mini" href="?section=runtime&runtime_tab=maintenance">
+          <a className="ghost mini" href="/admin/runtime?runtime_tab=maintenance">
             {t('前往安全重启')}
           </a>
         </NoticeBanner>

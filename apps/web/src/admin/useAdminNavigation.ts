@@ -12,8 +12,10 @@ import { toAbsoluteIso } from '../lib/dateTime'
 import { useConfirm } from '@coworker/ui/patterns'
 import {
   DEFAULT_SECTION_BY_WORKSPACE,
+  resolveLegacySectionRedirect,
   sectionFromLocation,
   sectionHref,
+  sectionPath,
   workspaceForSection,
   type Section,
   type Workspace,
@@ -79,8 +81,18 @@ export function useAdminNavigation(options?: { readonly isExternalDirty?: () => 
   }, [hasDirtyState, request])
 
   useEffect(() => {
+    const legacyTarget = resolveLegacySectionRedirect(window.location.href)
+    if (legacyTarget) {
+      replaceAdminHistory(legacyTarget)
+      acceptedLocation.current = legacyTarget
+      setHref(window.location.href)
+    }
     acceptedIdxRef.current = ensureAdminHistoryIndex()
     const syncSection = (event: PopStateEvent) => {
+      const legacyRedirect = resolveLegacySectionRedirect(window.location.href)
+      if (legacyRedirect) {
+        replaceAdminHistory(legacyRedirect)
+      }
       const current = currentLocation()
       if (revertingRef.current) {
         // A bounce produced this popstate; absorb it silently.
@@ -197,7 +209,7 @@ export function useAdminNavigation(options?: { readonly isExternalDirty?: () => 
   )
   const navigate = useCallback(
     (next: Section) => {
-      if (next === sectionRef.current && !window.location.pathname.startsWith('/admin/p/')) return
+      if (next === sectionRef.current && window.location.pathname === sectionPath(next)) return
       navigateHref(sectionHref(next))
     },
     [navigateHref],
@@ -205,8 +217,8 @@ export function useAdminNavigation(options?: { readonly isExternalDirty?: () => 
   const openRuntimeLogs = useCallback(
     (startTime = '', endTime = '', eventType = '') => {
       const url = new URL(window.location.href)
-      if (url.pathname.startsWith('/admin/p/')) url.pathname = '/admin'
-      url.searchParams.set('section', 'runtime')
+      url.pathname = sectionPath('runtime')
+      url.searchParams.delete('section')
       url.searchParams.set('runtime_tab', 'logs')
       if (startTime && endTime) {
         url.searchParams.set('log_start', toAbsoluteIso(startTime))
