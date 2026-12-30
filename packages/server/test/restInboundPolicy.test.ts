@@ -258,15 +258,10 @@ describe('setup-mode redirect is always wired', () => {
     const harness = await createHarness({ setupMode: true, adminToken: 'adm-setup' })
     cleanups.push(() => harness.close())
     // No `enforceSetupRedirect` style opt-in: production wiring is the default.
-    const app = createApp({
-      config: harness.config,
-      runtime: harness.runtime,
-      tokens: harness.tokens,
-      streamHub: harness.streamHub,
-      channels: harness.channels,
-      trafficStore: harness.traffic,
-      adminToken: 'adm-setup',
-    })
+    // `/v1` is plugin-owned: the dispatcher carries `allowBeforeSetup` and the
+    // OpenAI-style `503 setup_required` gate, so it must be mounted for the
+    // plugin-owned behavior to show.
+    const app = mountApp(harness, { adminToken: 'adm-setup' })
     const auth = { authorization: 'Bearer comm-tok' }
 
     for (const [method, pathname] of [

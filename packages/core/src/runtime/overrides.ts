@@ -3,8 +3,34 @@ import path from 'node:path'
 
 export type JsonObject = Record<string, unknown>
 
-const LEGACY_WECOM_FLAT_FIELDS = ['enabled', 'bot_id', 'secret', 'ws_url'] as const
-const ATOMIC_BOT_MAP_PATHS = new Set(['wecom.bots', 'telegram.bots', 'api.communication_tokens'])
+/**
+ * Core-fixed map paths whose whole value is replaced instead of deep-merged
+ * when an admin patch lands. Legacy channel maps and plugin atomic tables are
+ * added dynamically by the assembly layer (see `ConfigLayerOptions`).
+ */
+export const CORE_ATOMIC_MAP_PATHS: ReadonlySet<string> = new Set([
+  'api.communication_tokens',
+  'channel_access',
+])
+
+/**
+ * One legacy section reconciler, run after a merge when the override layer
+ * touched the section. The channel-specific reconcilers live with the legacy
+ * config bridges (`LegacyConfigBridge`), not in core.
+ */
+export interface ConfigLayerReconciler {
+  /** Top-level config section the reconciler owns (e.g. `wecom`). */
+  readonly section: string
+  readonly reconcile: (mergedSection: JsonObject, overridesSection: JsonObject) => JsonObject
+}
+
+/** Dynamic knobs of a config-layer merge (`mergeConfigLayers`). */
+export interface ConfigLayerOptions {
+  /** Map paths replaced as whole tables instead of deep-merged. */
+  readonly atomicMapPaths?: ReadonlySet<string>
+  /** Legacy reconcilers appended after the plain merge. */
+  readonly reconcilers?: readonly ConfigLayerReconciler[]
+}
 
 function isPlainObject(v: unknown): v is JsonObject {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -39,49 +65,23 @@ export function deepMerge(base: JsonObject, patch: JsonObject): JsonObject {
   return out
 }
 
-function mergeLegacyDefaultWecom(flat: JsonObject, entry: JsonObject): JsonObject {
-  const merged: JsonObject = { ...flat }
-  for (const [k, v] of Object.entries(entry)) {
-    if (
-      (LEGACY_WECOM_FLAT_FIELDS as readonly string[]).includes(k) &&
-      (v === '' || v === null || v === undefined)
-    ) {
-      continue
-    }
-    merged[k] = v
-  }
-  return merged
-}
-
-function reconcileWecomLayers(merged: JsonObject, overrides: JsonObject): JsonObject {
-  const mergedBots = merged['bots']
-  const overrideBots = overrides['bots']
-  if (!isPlainObject(mergedBots) || !isPlainObject(overrideBots)) {
-    return merged
-  }
-  const flat: JsonObject = {}
-  for (const key of LEGACY_WECOM_FLAT_FIELDS) {
-    if (key in merged) {
-      flat[key] = merged[key]
-      delete merged[key]
-    }
-  }
-  if (!('default' in overrideBots)) {
-    delete mergedBots['default']
-  } else if (Object.keys(flat).length > 0 && isPlainObject(mergedBots['default'])) {
-    mergedBots['default'] = mergeLegacyDefaultWecom(flat, mergedBots['default'])
-  }
-  return merged
-}
-
 /**
- * Deep-merge a base config dict with an admin override layer, reconciling legacy
- * flat WeCom fields when explicit `wecom.bots` are managed (matching Python's `merge_config_layers`).
+ * Deep-merge a base config dict with an admin override layer. Legacy sections
+ * registered through `options.reconcilers` are reconciled when the override
+ * layer touches them (matching Python's `merge_config_layers`).
  */
-export function mergeConfigLayers(base: JsonObject, overrides: JsonObject): JsonObject {
+export function mergeConfigLayers(
+  base: JsonObject,
+  overrides: JsonObject,
+  options?: ConfigLayerOptions,
+): JsonObject {
   const merged = deepMerge(base, overrides)
-  if (isPlainObject(merged['wecom']) && isPlainObject(overrides['wecom'])) {
-    merged['wecom'] = reconcileWecomLayers(merged['wecom'], overrides['wecom'])
+  for (const reconciler of options?.reconcilers ?? []) {
+    const mergedSection = merged[reconciler.section]
+    const overridesSection = overrides[reconciler.section]
+    if (isPlainObject(mergedSection) && isPlainObject(overridesSection)) {
+      merged[reconciler.section] = reconciler.reconcile(mergedSection, overridesSection)
+    }
   }
   return merged
 }
@@ -89,18 +89,15 @@ export function mergeConfigLayers(base: JsonObject, overrides: JsonObject): Json
 function removeInheritedValues(
   overrides: JsonObject,
   inherited: JsonObject,
+  atomicMapPaths: ReadonlySet<string>,
   prefix = '',
 ): JsonObject {
   const sparse: JsonObject = {}
   for (const [key, value] of Object.entries(overrides)) {
     const dotPath = prefix ? `${prefix}.${key}` : key
     const inheritedValue = inherited[key]
-    if (
-      isPlainObject(value) &&
-      isPlainObject(inheritedValue) &&
-      !ATOMIC_BOT_MAP_PATHS.has(dotPath)
-    ) {
-      const nested = removeInheritedValues(value, inheritedValue, dotPath)
+    if (isPlainObject(value) && isPlainObject(inheritedValue) && !atomicMapPaths.has(dotPath)) {
+      const nested = removeInheritedValues(value, inheritedValue, atomicMapPaths, dotPath)
       if (Object.keys(nested).length > 0) {
         sparse[key] = nested
       }
@@ -112,11 +109,16 @@ function removeInheritedValues(
 }
 
 /**
- * Strip keys whose value equals the inherited config (except whole-map bot/token tables),
+ * Strip keys whose value equals the inherited config, keeping whole-map tables
+ * (`atomicMapPaths`, defaulting to the core-fixed set) so deletions survive,
  * matching Python's `sparse_admin_overrides`.
  */
-export function sparseAdminOverrides(overrides: JsonObject, inherited: JsonObject): JsonObject {
-  return removeInheritedValues(overrides, inherited)
+export function sparseAdminOverrides(
+  overrides: JsonObject,
+  inherited: JsonObject,
+  atomicMapPaths: ReadonlySet<string> = CORE_ATOMIC_MAP_PATHS,
+): JsonObject {
+  return removeInheritedValues(overrides, inherited, atomicMapPaths)
 }
 
 export function writeFileAtomic(filePath: string, content: string): void {

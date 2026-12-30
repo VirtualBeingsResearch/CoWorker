@@ -59,6 +59,13 @@ export interface ServerRuntimeInfo {
   identityName(): string
   listActiveSpriteIds(): string[]
   publicEndpoints(): string[]
+  /**
+   * Whether the instance is still in first-run setup. Public plugin routes
+   * marked `allowBeforeSetup` consult this to answer for themselves — e.g. the
+   * OpenAI-compatible endpoint returns a `503 setup_required` JSON error
+   * instead of the host's console redirect.
+   */
+  isSetupMode(): boolean
 }
 
 export type StatusVisibility = 'public_unauthenticated' | 'public_authenticated' | 'no_token'

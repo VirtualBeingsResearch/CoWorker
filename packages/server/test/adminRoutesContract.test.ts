@@ -325,6 +325,7 @@ describe('admin router shared-state contracts', () => {
         serverInfo: {
           identityName: () => 'test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),

@@ -1,3 +1,4 @@
+import os from 'node:os'
 import path from 'node:path'
 import { getLogger } from '@coworker/core'
 import type { PluginLogger } from '@coworker/plugin-sdk'
@@ -56,7 +57,9 @@ export function createInMemoryChannelContext(
     deniedReplyMessage: () => 'inbound denied',
   }
   const activity = new ChannelActivityStore()
-  const dataDir = options.dataDir ?? path.join(process.cwd(), '.tmp-channel-test-data')
+  // Attachment fallback outside the repository: the OS temporary directory,
+  // so a test that forgets `dataDir` never litters the working tree.
+  const dataDir = options.dataDir ?? path.join(os.tmpdir(), 'cw-inmem-channel-attachments')
   const signal = options.signal ?? new AbortController().signal
   return {
     trafficRows,

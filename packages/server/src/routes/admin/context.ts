@@ -122,6 +122,8 @@ export interface AdminRouterOptions {
   webSearchPluginId?: string
   /** Legacy section -> plugin config bridges applied on hot patches. */
   pluginSectionBridges?: readonly PluginSectionBridge[]
+  /** Top-level config groups the legacy bridges manage (bootstrap payload). */
+  legacyManagedConfigGroups?: readonly string[]
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
 
@@ -233,6 +235,10 @@ export function createAdminContext(options: AdminRouterOptions) {
       options.webUiRegistry?.emitConfigPatched(groups)
     },
     pluginSecretDescriptors: pluginHost?.listSecretConfigDescriptors(),
+    // Whole-map plugin tables (`plugins.config.<id>.<path>`) replaced atomically.
+    pluginAtomicConfigDescriptors: pluginHost?.listAtomicConfigDescriptors(),
+    // Registered plugin ids: `clear_overrides` may target plugin config paths.
+    pluginConfigIds: new Set(pluginHost?.listStatuses().map((s) => s.id) ?? []),
     // Reasons accumulate across patches: a path that still differs from the
     // running process keeps requiring a restart until the process restarts,
     // even when a later patch only touches hot-reloadable values.
@@ -1043,6 +1049,8 @@ export function createAdminContext(options: AdminRouterOptions) {
     pluginHost,
     pluginDispatchers,
     webUiRegistry: options.webUiRegistry,
+    pluginSectionBridges: options.pluginSectionBridges,
+    legacyManagedConfigGroups: options.legacyManagedConfigGroups ?? [],
     inheritedConfig,
     alarms,
     bubbles,

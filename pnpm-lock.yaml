@@ -159,6 +159,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@coworker/channel-contracts':
+        specifier: workspace:*
+        version: link:../channel-contracts
       '@coworker/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -310,6 +313,9 @@ importers:
 
   packages/server:
     dependencies:
+      '@coworker/channel-contracts':
+        specifier: workspace:*
+        version: link:../channel-contracts
       '@coworker/channels':
         specifier: workspace:*
         version: link:../channels

@@ -113,6 +113,8 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       pluginHost: booted.pluginHost,
       pluginDispatchers: booted.pluginDispatchers,
       pluginSectionBridges: createPluginSectionBridges(config),
+      // `node_id` keeps its public semantics exclusively for the IM owner.
+      statusFieldReservedKeyOwners: { node_id: IM_PLUGIN_ID },
       auditStore: booted.auditStore,
       trafficStore: booted.trafficStore,
       interactionLogStore: booted.interactionLogStore,

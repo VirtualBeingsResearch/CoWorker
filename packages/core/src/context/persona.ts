@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import { tr } from '@coworker/i18n'
 import { getLogger } from '../logger.js'
 import { writeFileAtomic } from '../runtime/overrides.js'
+import { isHostControlParticipant } from '../sprite/spriteMessaging.js'
 import type { Tool } from '../tools/registry.js'
 
 const log = getLogger('core.persona')
@@ -24,23 +26,29 @@ export interface PersonRecord {
   updated_at: string
 }
 
-export function inferChannelFromParticipantId(participantId: string): string {
+/**
+ * Channel owning a participant address: the live channel metadata decides;
+ * runtimes without it fall back to the generic colon-prefix inference.
+ */
+export function inferChannelFromParticipantId(
+  participantId: string,
+  channelMeta?: ChannelMetadataQuery,
+): string {
   const id = participantId.trim()
-  if (id.startsWith('tg:') || id.startsWith('telegram:')) return 'telegram'
-  if (id.startsWith('wecom:')) return 'wecom'
-  if (id.startsWith('weixin:')) return 'weixin'
-  if (id.startsWith('openai:')) return 'openai'
-  if (id.startsWith('coworker-desktop:')) return 'coworker_desktop'
+  const inferred = channelMeta?.inferChannelFromParticipant(id) ?? null
+  if (inferred) return inferred
   const idx = id.indexOf(':')
   return idx > 0 ? id.slice(0, idx) : ''
 }
 
 function normalizeAlias(
   raw: Partial<PersonAlias> & { participant_id?: string },
+  channelMeta?: ChannelMetadataQuery,
 ): PersonAlias | null {
   const participantId = String(raw.participant_id ?? '').trim()
   if (!participantId) return null
-  const channel = String(raw.channel ?? '').trim() || inferChannelFromParticipantId(participantId)
+  const channel =
+    String(raw.channel ?? '').trim() || inferChannelFromParticipantId(participantId, channelMeta)
   const notes = Array.isArray(raw.notes)
     ? raw.notes.map((n) => String(n).trim()).filter(Boolean)
     : []
@@ -52,13 +60,18 @@ function normalizeAlias(
   }
 }
 
-function normalizePerson(raw: Record<string, unknown>): PersonRecord | null {
+function normalizePerson(
+  raw: Record<string, unknown>,
+  channelMeta?: ChannelMetadataQuery,
+): PersonRecord | null {
   const personId = String(raw['person_id'] ?? '').trim()
   if (!personId) return null
   const displayName = String(raw['display_name'] ?? raw['name'] ?? '').trim()
   const rawAliases = Array.isArray(raw['aliases']) ? raw['aliases'] : []
   const aliases = rawAliases
-    .map((a) => (a && typeof a === 'object' ? normalizeAlias(a as Partial<PersonAlias>) : null))
+    .map((a) =>
+      a && typeof a === 'object' ? normalizeAlias(a as Partial<PersonAlias>, channelMeta) : null,
+    )
     .filter((a): a is PersonAlias => a !== null)
   const notes = Array.isArray(raw['notes'])
     ? raw['notes'].map((n) => String(n).trim()).filter(Boolean)
@@ -80,10 +93,12 @@ function normalizePerson(raw: Record<string, unknown>): PersonRecord | null {
  */
 export class PersonStore {
   private readonly filePath: string | null
+  private readonly channelMeta: ChannelMetadataQuery | undefined
   private persons = new Map<string, PersonRecord>()
 
-  constructor(filePath?: string | null) {
+  constructor(filePath?: string | null, channelMeta?: ChannelMetadataQuery) {
     this.filePath = filePath ? path.resolve(filePath) : null
+    this.channelMeta = channelMeta
     this.load()
   }
 
@@ -100,7 +115,7 @@ export class PersonStore {
           : []
       for (const item of list) {
         if (!item || typeof item !== 'object') continue
-        const normalized = normalizePerson(item as Record<string, unknown>)
+        const normalized = normalizePerson(item as Record<string, unknown>, this.channelMeta)
         if (normalized) this.persons.set(normalized.person_id, normalized)
       }
     } catch (err) {
@@ -131,7 +146,7 @@ export class PersonStore {
     const now = new Date().toISOString()
     const id = `person_${randomBytes(4).toString('hex')}`
     const aliases = (options.aliases ?? [])
-      .map((a) => normalizeAlias(a))
+      .map((a) => normalizeAlias(a, this.channelMeta))
       .filter((a): a is PersonAlias => a !== null)
     const notes = (options.notes ?? []).map((n) => n.trim()).filter(Boolean)
     const person: PersonRecord = {
@@ -165,7 +180,7 @@ export class PersonStore {
     }
     if (patch.aliases !== undefined && patch.aliases !== null) {
       person.aliases = patch.aliases
-        .map((a) => normalizeAlias(a))
+        .map((a) => normalizeAlias(a, this.channelMeta))
         .filter((a): a is PersonAlias => a !== null)
     }
     person.updated_at = new Date().toISOString()
@@ -255,7 +270,9 @@ export class PersonStore {
       person.aliases.push({
         participant_id: options.participantId,
         conversation_id: options.conversationId ?? null,
-        channel: options.channel?.trim() || inferChannelFromParticipantId(options.participantId),
+        channel:
+          options.channel?.trim() ||
+          inferChannelFromParticipantId(options.participantId, this.channelMeta),
         notes: [],
       })
     }
@@ -372,7 +389,7 @@ export class PersonStore {
   }
 }
 
-export function createPersonaTools(store: PersonStore): Tool[] {
+export function createPersonaTools(store: PersonStore, channelMeta?: ChannelMetadataQuery): Tool[] {
   const strArg = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 
   /** A note is one line by design: the card renders one note per line. */
@@ -429,7 +446,12 @@ export function createPersonaTools(store: PersonStore): Tool[] {
       }
       if (action === 'bind') {
         if (!participantId) throw new Error(tr('tool_result.persona.bind_needs_participant'))
-        if (participantId === 'openai:control') {
+        // Host control addresses are never bindable: the channel metadata
+        // names them, bare runtimes fall back to the `*:control` suffix rule.
+        const isControl = channelMeta
+          ? channelMeta.isControlParticipant(participantId)
+          : isHostControlParticipant(participantId)
+        if (isControl) {
           throw new Error(tr('tool_result.persona.control_not_bindable'))
         }
         const note = strArg(args['note'])

@@ -16,6 +16,8 @@ import {
   type ChannelAdapter,
   type ChannelDescriptor,
   type ChannelHealthReport,
+  type ChannelLocalizedText,
+  type ChannelMetadataQuery,
   type ChannelRuntimeContext,
   type ChannelStatusSnapshot,
   type ChannelTrafficDraft,
@@ -52,6 +54,11 @@ const log = getLogger('channels.registry')
 const progressLog = log.child('progress')
 
 const PARTICIPANT_SUGGESTION_DISTANCE = 4
+
+/** Renders a descriptor's localized display text in the requested locale. */
+function localizeChannelText(text: ChannelLocalizedText, locale: 'zh-CN' | 'en'): string {
+  return typeof text === 'string' ? text : (text[locale] ?? text.en)
+}
 
 /** Trust-tier metadata every descriptor-based registration must carry. */
 export interface ChannelRegistrationMeta {
@@ -509,6 +516,145 @@ export class ChannelRegistry {
     }
   }
 
+  /**
+   * The channel metadata surface the base consumes (`ChannelMetadataQuery`):
+   * localized source labels, participant channel inference, control-address
+   * recognition, and default handoff transparency — all descriptor-driven, so
+   * no module outside the channel layer needs to know channel names.
+   */
+  metadataQuery(): ChannelMetadataQuery {
+    const resolveEntry = (participantId: string): ChannelEntry | null => {
+      try {
+        const { channelId } = this.resolveParticipant(participantId)
+        return channelId ? (this.entries.get(channelId) ?? null) : null
+      } catch {
+        return null
+      }
+    }
+    return {
+      resolveSourceLabel: (source, locale) => {
+        const entry = this.entries.get(source)
+        return entry ? localizeChannelText(entry.descriptor.displayName, locale) : null
+      },
+      inferChannelFromParticipant: (participantId) => {
+        try {
+          return this.resolveParticipant(participantId).channelId
+        } catch {
+          return null
+        }
+      },
+      isControlParticipant: (participantId) => {
+        // Generic host rule: any `*:control` address is host-controlled.
+        if (participantId.trim().toLowerCase().endsWith(':control')) return true
+        const entry = resolveEntry(participantId)
+        if (!entry) return false
+        const control = entry.descriptor.controlParticipants
+        if (!control) return false
+        return typeof control === 'function'
+          ? control(participantId)
+          : control.includes(participantId)
+      },
+      hasDefaultHandoffTransparency: (participantId) =>
+        resolveEntry(participantId)?.descriptor.defaultHandoffTransparency === true,
+      listDescriptors: () => this.listChannelDescriptors(),
+    }
+  }
+
+  /** Resolves the id of the channel an inbound message belongs to. */
+  private resolveInboundChannelId(participantId: string, explicit?: string): string | null {
+    if (explicit && this.entries.has(explicit)) return explicit
+    try {
+      const { channelId } = this.resolveParticipant(participantId)
+      if (channelId) return channelId
+    } catch {
+      // An ambiguous shorthand falls back to the fallback channel.
+    }
+    return this.fallbackEntry()?.descriptor.id ?? null
+  }
+
+  /**
+   * The policy channel gating `participantId`'s inbound traffic
+   * (`descriptor.accessChannelFor` or the channel id).
+   */
+  inboundAccessChannel(participantId: string, options?: { channelId?: string }): string {
+    const channelId = this.resolveInboundChannelId(participantId, options?.channelId)
+    const entry = channelId ? this.entries.get(channelId) : undefined
+    if (!entry) {
+      throw new PluginHostError(
+        'channel_not_available',
+        `No channel available for inbound traffic from "${participantId}"`,
+      )
+    }
+    return entry.descriptor.accessChannelFor?.(participantId) ?? entry.descriptor.id
+  }
+
+  /**
+   * Access gate for host-owned transports that preprocess frames before
+   * submitting them (desktop dedup, REST rendering). Throws
+   * `ChannelAccessDeniedError` — after recording the denied traffic row — when
+   * the inbound policy refuses the sender.
+   */
+  checkInboundAccess(
+    participantId: string,
+    options?: { channelId?: string; source?: string },
+  ): string {
+    const accessChannel = this.inboundAccessChannel(participantId, options)
+    if (!this.access.allows(accessChannel, 'inbound', participantId)) {
+      this.traffic.record({
+        direction: 'inbound',
+        channel: accessChannel,
+        participant_id: participantId,
+        status: 'denied',
+        source: options?.source ?? accessChannel,
+        reason: 'policy',
+      })
+      log.info(
+        tr('channel.access.inbound_denied', {
+          channel: accessChannel,
+          participant: participantId,
+        }),
+      )
+      throw new ChannelAccessDeniedError(accessChannel, participantId)
+    }
+    return accessChannel
+  }
+
+  /**
+   * External inbound submission for host-owned transports (the stream
+   * fallback's WebSocket and REST frames): the same gate, traffic accounting,
+   * and activity bookkeeping as channel-published messages.
+   */
+  async submitInbound(
+    msg: Omit<InboundChannelMessage, 'channel'> & { channel?: string },
+    options?: { channelId?: string },
+  ): Promise<{ status: 'delivered' | 'denied' | 'empty'; accessChannel: string }> {
+    const onInbound = this.inboundHandler
+    if (!onInbound) {
+      throw new PluginHostError(
+        'channels_not_started',
+        'Cannot submit inbound before the registry started',
+      )
+    }
+    const channelId = this.resolveInboundChannelId(msg.participant_id, options?.channelId)
+    if (!channelId) {
+      throw new PluginHostError(
+        'channel_not_available',
+        `No channel available for inbound traffic from "${msg.participant_id}"`,
+      )
+    }
+    const entry = this.entries.get(channelId)
+    const accessChannel = entry
+      ? (entry.descriptor.accessChannelFor?.(msg.participant_id) ?? entry.descriptor.id)
+      : msg.channel || channelId
+    const normalized: InboundChannelMessage = { ...msg, channel: accessChannel }
+    try {
+      return { status: await this.deliverInbound(channelId, onInbound, normalized), accessChannel }
+    } catch (err) {
+      if (err instanceof ChannelAccessDeniedError) return { status: 'denied', accessChannel }
+      throw err
+    }
+  }
+
   async listConnections(actor?: string): Promise<ConnectionSummary[]> {
     const out: ConnectionSummary[] = []
     for (const entry of this.entries.values()) {
@@ -839,7 +985,12 @@ export class ChannelRegistry {
           `Cannot publish inbound for channel "${channelId}" before the registry started`,
         )
       }
-      await this.deliverInbound(channelId, onInbound, msg)
+      // The descriptor owns the policy namespace: an adapter publishing a
+      // desktop participant under the stream channel is gated as `desktop`.
+      await this.deliverInbound(channelId, onInbound, {
+        ...msg,
+        channel: accessChannelFor(msg.participant_id),
+      })
     }
     const access: ChannelAccessGate = {
       allows: (direction, participantId, channelOverride) =>
@@ -924,18 +1075,19 @@ export class ChannelRegistry {
    * A sender the inbound policy rejects surfaces as a typed
    * `ChannelAccessDeniedError`, so the channel that delivered the message can
    * answer with the localized rejection notice. Channel event entries always
-   * catch it, so a denial never becomes an unhandled rejection.
+   * catch it, so a denial never becomes an unhandled rejection. Returns
+   * whether the message was delivered or dropped as empty.
    */
   private async deliverInbound(
     channelId: string,
     onInbound: InboundHandler,
     msg: InboundChannelMessage,
-  ): Promise<void> {
+  ): Promise<'delivered' | 'empty'> {
     const entry = this.entries.get(channelId)
     const inboundSource = msg.source ?? msg.channel
     if (inboundSource === CHANNEL_UPLOAD_SOURCE) {
       await onInbound(msg)
-      return
+      return 'delivered'
     }
     if (!this.access.allows(msg.channel, 'inbound', msg.participant_id)) {
       this.traffic.record({
@@ -967,7 +1119,7 @@ export class ChannelRegistry {
         reason: 'empty',
       })
       log.debug(`Dropped empty inbound message from ${msg.participant_id} via ${msg.channel}`)
-      return
+      return 'empty'
     }
     if (this.progressCoordinator) {
       void this.progressCoordinator.onInbound(msg).catch((err) => {
@@ -997,6 +1149,7 @@ export class ChannelRegistry {
     })
     this.activity.recordReceived(msg.participant_id)
     entry?.legacy?.recordReceived?.(msg.participant_id)
+    return 'delivered'
   }
 
   async send(channelName: string, message: OutboundChannelMessage): Promise<string | void> {

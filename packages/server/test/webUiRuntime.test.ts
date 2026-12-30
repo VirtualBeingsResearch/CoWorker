@@ -55,6 +55,7 @@ async function setupServer(plugins: readonly CoworkerPlugin[]) {
       serverInfo: {
         identityName: () => 'Test',
         listActiveSpriteIds: () => [],
+        isSetupMode: () => false,
         publicEndpoints: () => [],
       },
     }),

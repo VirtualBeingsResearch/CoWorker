@@ -29,6 +29,8 @@ import {
 import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { createApp } from '../../src/app.js'
 import { StreamChannelAdapter, StreamHub } from '../../src/streamHub.js'
+import { streamChannelDescriptor } from '../../src/plugins/streamChannelPlugin.js'
+import { tr } from '@coworker/core'
 
 export interface HarnessOptions {
   access?: Record<string, ChannelAccessRule>
@@ -37,6 +39,15 @@ export interface HarnessOptions {
   noProviders?: boolean
   tokens?: CommunicationTokenRegistry
   adminToken?: string
+  /** Observe every gated channel inbound delivery (the unified registry gate). */
+  onChannelInbound?: (message: {
+    channel: string
+    participant_id: string
+    conversation_id: string | null
+    content: string
+    source?: string
+    attachments?: unknown[]
+  }) => void
   /** OpenAI-compat turn timeout; tests that never answer a turn keep this short. */
   openaiTimeoutMs?: number
   /** Extra environment for `loadConfig` (for example an alternate admin config file). */
@@ -86,7 +97,11 @@ export async function createHarness(options: HarnessOptions = {}) {
   const streamHub = new StreamHub({
     registrationsPath: path.join(tmp, 'communicate_registrations.json'),
   })
-  channels.register(new StreamChannelAdapter(streamHub, tmp))
+  // The stream channel registers descriptor-first; its unified inbound gate
+  // (access control, empty-frame filter, traffic, activity) is wired by
+  // `startAll` below, exactly as the `builtin:channel-stream` plugin does.
+  const streamAdapter = new StreamChannelAdapter(streamHub, tmp, undefined, channels)
+  channels.registerDescriptor(streamChannelDescriptor, streamAdapter, { trustTier: 'builtin' })
   const openaiChannel = new OpenAIChannel({
     timeoutMs: options.openaiTimeoutMs ?? 5_000,
   })
@@ -109,12 +124,23 @@ export async function createHarness(options: HarnessOptions = {}) {
     openaiChannel,
     { trustTier: 'builtin' },
   )
+  await channels.startAll(async (msg) => {
+    options.onChannelInbound?.(msg)
+    runtime.enqueue({
+      sender_id: msg.participant_id,
+      content: msg.content,
+      conversation_id: msg.conversation_id,
+      source: msg.source ?? msg.channel,
+      attachments: msg.attachments,
+    })
+  })
   // A fallback token that is not "explicit": generic REST/WS/SSE endpoints stay open,
   // which is the legacy behaviour Python keeps when API__COMMUNICATION_TOKEN is unset.
   const tokens =
     options.tokens ?? new CommunicationTokenRegistry({ primaryToken: 'comm-tok', explicit: false })
 
   const close = async () => {
+    await channels.stopAll({ reason: 'shutdown' })
     streamHub.closeAll()
     runtime.close()
     await memory.close()
@@ -161,7 +187,25 @@ export function mountApp(
       dispatchers.publicHttp.register(OPENAI_COMPAT_PLUGIN_ID, {
         method: 'ALL',
         path: '/v1/*',
-        handler: ({ request }) => service.fetch(request),
+        allowBeforeSetup: true,
+        handler: ({ request }) => {
+          // The plugin owns setup gating (`allowBeforeSetup` +
+          // `SERVER_RUNTIME_INFO_SERVICE.isSetupMode()`); the harness mirrors
+          // it so setup-mode tests see the OpenAI-style 503.
+          if (request.method !== 'OPTIONS' && harness.runtime.state.setup_mode) {
+            return Response.json(
+              {
+                error: {
+                  message: tr('api.openai.setup_required'),
+                  type: 'invalid_request_error',
+                  code: 'setup_required',
+                },
+              },
+              { status: 503 },
+            )
+          }
+          return service.fetch(request)
+        },
       })
       return dispatchers
     })()

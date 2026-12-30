@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { MemoryRecord, WireMessage } from '@coworker/contracts'
+import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import type { MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { MarkdownAsset, MarkdownAssetLoader } from '../runtime/assets.js'
@@ -623,6 +624,8 @@ export interface BubbleToolsOptions {
   findParticipantOwner?: (participantId: string, conversationId: string | null) => string | null
   liveStreamTransport?: (participantId: string) => string | null
   handoffMatcher?: BubbleHandoffMatcher
+  /** Live channel metadata, threaded into bubble loops for source labels. */
+  channelMeta?: ChannelMetadataQuery
   maintainPlaceholders?: () => Promise<void>
   workspaceRoot?: string
   defaultThinking?: boolean | (() => boolean)
@@ -690,6 +693,8 @@ export function startBubbleMiniLoop(
     maintainPlaceholders?: () => Promise<void>
     workspaceRoot?: string
     usageStats?: UsageStatsStore | null
+    /** Live channel metadata, threaded into bubble loops for source labels. */
+    channelMeta?: ChannelMetadataQuery
     toolScopes?: ToolScopeRegistry | null
     imageMaxDimension?: number
     codeHardTimeoutMs?: number
@@ -717,6 +722,7 @@ export function startBubbleMiniLoop(
     maintainPlaceholders: options.maintainPlaceholders,
     workspaceRoot: options.workspaceRoot,
     usageStats: options.usageStats,
+    channelMeta: options.channelMeta,
     toolScopes: options.toolScopes,
     imageMaxDimension: options.imageMaxDimension,
     codeHardTimeoutMs: options.codeHardTimeoutMs,

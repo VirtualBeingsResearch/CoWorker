@@ -145,6 +145,7 @@ invalid_target = "消息目标无效：{{target}}。请使用 main 或 sprite:<i
 sprite_target_desktop = "桌面端信封不能直接投递给精灵；请改用普通的网页聊天消息。"
 invalid_participant = "sender_id 无效：{{participant}}。内部地址、宿主控制地址和空地址都不能发起网页直聊。"
 sprite_manager_unavailable = "精灵运行时尚未就绪。"
+channels_not_started = "信道服务尚未就绪，请稍后重试。"
 
 [api.relay]
 client_not_ready = "Relay 客户端尚未就绪"

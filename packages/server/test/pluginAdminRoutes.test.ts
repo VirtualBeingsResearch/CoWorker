@@ -57,6 +57,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),
@@ -243,6 +244,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),
@@ -392,6 +394,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),
@@ -467,6 +470,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),
@@ -898,6 +902,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         serverInfo: {
           identityName: () => 'ShortcutHost',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),

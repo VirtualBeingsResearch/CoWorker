@@ -190,12 +190,6 @@ export interface RuntimeConfig {
     binary: string
     quickAllowedEmails: string[]
   }
-  weixin: {
-    enabled: boolean
-    maxDownloadMb: number
-    maxUploadMb: number
-    uploadTimeoutSeconds: number
-  }
   plugins: {
     allowExternal: boolean
     disabled: string[]
@@ -319,34 +313,6 @@ export function parseSearchProviders(
     if (!seen.has(name)) names.push(name)
   }
   return names
-}
-
-/**
- * Fold legacy flat WeCom settings (`enabled`, `bot_id`, `secret`, `ws_url`) into
- * `bots.default` when `bots` is empty (matching Python `WeComConfig._fold_legacy_singleton`).
- */
-export function foldLegacyWeComConfig(wecom: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...wecom }
-  const existingBots =
-    out['bots'] && typeof out['bots'] === 'object' && !Array.isArray(out['bots'])
-      ? ({ ...(out['bots'] as Record<string, unknown>) } as Record<string, unknown>)
-      : {}
-  const enabled = Boolean(out['enabled'])
-  const botId = String(out['bot_id'] ?? '').trim()
-  const secret = String(out['secret'] ?? '').trim()
-  const wsUrl = String(out['ws_url'] ?? '').trim()
-
-  if (Object.keys(existingBots).length === 0 && (enabled || botId || secret || wsUrl)) {
-    existingBots['default'] = {
-      enabled,
-      bot_id: botId,
-      secret,
-      ws_url: wsUrl,
-      upload_timeout_seconds: 60,
-    }
-  }
-  out['bots'] = existingBots
-  return out
 }
 
 /**
@@ -747,12 +713,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       protocol: tunnelProto,
       binary: env['TUNNEL__BINARY']?.trim() || '',
       quickAllowedEmails: parseStringList(env['TUNNEL__QUICK_ALLOWED_EMAILS']),
-    },
-    weixin: {
-      enabled: parseOptionalBool(env['WEIXIN__ENABLED'], true),
-      maxDownloadMb: parseOptionalInt(env['WEIXIN__MAX_DOWNLOAD_MB'], 200, 1, 10000),
-      maxUploadMb: parseOptionalInt(env['WEIXIN__MAX_UPLOAD_MB'], 200, 1, 10000),
-      uploadTimeoutSeconds: parseOptionalInt(env['WEIXIN__UPLOAD_TIMEOUT_SECONDS'], 300, 1, 3600),
     },
     plugins: {
       allowExternal: parseOptionalBool(

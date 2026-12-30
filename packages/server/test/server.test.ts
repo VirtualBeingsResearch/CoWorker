@@ -55,6 +55,7 @@ import {
   StreamChannelAdapter,
   StreamHub,
 } from '../src/index.js'
+import { streamChannelDescriptor } from '../src/plugins/streamChannelPlugin.js'
 import { createHarness, mountApp, waitFor } from './helpers/runtimeHarness.js'
 
 describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS)', () => {
@@ -168,6 +169,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
         serverInfo: {
           identityName: () => 'test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),
@@ -357,6 +359,32 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const runtime = new AgentRuntime({ brain, memory, setupMode: true })
     const tokens = new CommunicationTokenRegistry({ primaryToken: 'comm-token-123' })
 
+    // `/v1` is plugin-owned: mount the dispatcher with `allowBeforeSetup` and
+    // the OpenAI-style setup gate, mirroring the production plugin.
+    const dispatchers = new ServerPluginDispatchers({
+      publicReservedOwners: [{ prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID }],
+    })
+    dispatchers.publicHttp.register(OPENAI_COMPAT_PLUGIN_ID, {
+      method: 'ALL',
+      path: '/v1/*',
+      allowBeforeSetup: true,
+      handler: ({ request }) => {
+        if (request.method !== 'OPTIONS' && runtime.state.setup_mode) {
+          return Response.json(
+            {
+              error: {
+                message: tr('api.openai.setup_required'),
+                type: 'invalid_request_error',
+                code: 'setup_required',
+              },
+            },
+            { status: 503 },
+          )
+        }
+        return Response.json({ object: 'list', data: [] })
+      },
+    })
+
     const app = createApp({
       config,
       runtime,
@@ -364,6 +392,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       adminToken: 'admin-secret-xyz',
       webDistDir: webDir,
       pluginSectionBridges: createPluginSectionBridges(config),
+      pluginDispatchers: dispatchers,
     })
 
     const server = await new Promise<Server>((resolve) => {
@@ -1024,6 +1053,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
 
     const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
     const booted = await createRuntimeFromConfig(config)
+    // Production starts channels before the port opens; mirror that here so
+    // the unified registry gate is live for POST /messages.
+    await booted.startChannels()
     // This suite drives an already-configured instance, so leave setup mode (otherwise
     // every non-setup route redirects to /admin) and give it a model: admin operations
     // that persist configuration are refused with 409 while a restart is pending and
@@ -1578,6 +1610,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
         serverInfo: {
           identityName: () => 'test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),
@@ -3068,8 +3101,18 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const desktopDispatcher = new DesktopDispatcher(desktopRegistry)
     streamHub.onConnectionsChange((ids) => desktopRegistry.updateConnections(ids))
     const channels = new ChannelRegistry()
-    const streamAdapter = new StreamChannelAdapter(streamHub, tmp, desktopRegistry)
-    channels.register(streamAdapter)
+    const streamAdapter = new StreamChannelAdapter(streamHub, tmp, desktopRegistry, channels)
+    channels.registerDescriptor(streamChannelDescriptor, streamAdapter, { trustTier: 'builtin' })
+    // The unified registry gate needs the inbound destination wired.
+    await channels.startAll((msg) => {
+      runtime.enqueue({
+        sender_id: msg.participant_id,
+        content: msg.content,
+        conversation_id: msg.conversation_id,
+        source: msg.source ?? msg.channel,
+        attachments: msg.attachments,
+      })
+    })
 
     const app = createApp({
       config: cfg,

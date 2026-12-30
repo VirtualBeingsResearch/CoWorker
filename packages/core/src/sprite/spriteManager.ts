@@ -1,6 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { SupportedLocale, WireMessage } from '@coworker/contracts'
+import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import { tr } from '@coworker/i18n'
 import {
   SHARED_MEMORY_OWNER,
@@ -186,6 +187,8 @@ export interface SpriteManagerOptions {
   bubbleStore?: BubbleStore | null
   /** Decides which participants are told when a conversation changes hands. */
   handoffMatcher?: BubbleHandoffMatcher
+  /** Live channel metadata, threaded into sprite persona tools and matchers. */
+  channelMeta?: ChannelMetadataQuery
   /** The channels' stable instructions, the same the main line's prompt carries. */
   channelInstructions?: () => string[]
   /** Start the passive event loop immediately; tests may turn this off. */
@@ -1456,7 +1459,9 @@ export class SpriteManager {
         onSleepExit: (sleepState, outcome) =>
           runtime.notifySleepExit(sleepState, outcome, 'sleep_tool'),
       }),
-      ...(this.options.persons ? createPersonaTools(this.options.persons) : []),
+      ...(this.options.persons
+        ? createPersonaTools(this.options.persons, this.options.channelMeta)
+        : []),
       ...createMemoryTools(context.memory, {
         shortTerm: runtime.shortTerm,
         brain: context.brain,

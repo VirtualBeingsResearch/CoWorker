@@ -17,6 +17,7 @@ import {
 import {
   NODE_HOST_ENV_SERVICE,
   PUBLIC_HTTP_SERVICE,
+  SERVER_RUNTIME_INFO_SERVICE,
   WEB_UI_EXTENSION_POINT,
 } from '@coworker/server-contracts'
 import {
@@ -116,6 +117,9 @@ export function createOpenAiCompatChannelPlugin(
         // Host data directories; explicit plugin options take precedence and
         // pure unit-test hosts fall back to the process working directory.
         NODE_HOST_ENV_SERVICE.id,
+        // Setup-mode gating of the public `/v1` routes; a bare test host
+        // without the runtime-info service never gates.
+        SERVER_RUNTIME_INFO_SERVICE.id,
       ],
       defaultEnabled: true,
     },
@@ -156,16 +160,35 @@ export function createOpenAiCompatChannelPlugin(
       })
 
       // The `/v1` prefix is reserved for this plugin; the server assembly
-      // grants the ownership rule on the public dispatcher.
+      // grants the ownership rule on the public dispatcher. The routes answer
+      // for themselves during first-run setup (`allowBeforeSetup`): an
+      // OpenAI-style `503 setup_required` JSON error instead of the console
+      // redirect the host middleware would send.
       const service = createOpenAICompatService({
         runtime: options.runtime,
         tokens: options.tokens,
         openaiChannel: channel,
       })
+      const serverInfo = ctx.services.optional(SERVER_RUNTIME_INFO_SERVICE)
       publicHttp.registerRoute({
         method: 'ALL',
         path: '/v1/*',
-        handler: ({ request }) => service.fetch(request),
+        allowBeforeSetup: true,
+        handler: ({ request }) => {
+          if (request.method !== 'OPTIONS' && serverInfo?.isSetupMode() === true) {
+            return Response.json(
+              {
+                error: {
+                  message: tr('api.openai.setup_required'),
+                  type: 'invalid_request_error',
+                  code: 'setup_required',
+                },
+              },
+              { status: 503 },
+            )
+          }
+          return service.fetch(request)
+        },
       })
 
       // `call_client_tool` exists per tool scope; its native-name guard reads

@@ -22,7 +22,6 @@ import {
   createSystemTools,
   DEFAULT_PROVIDER_MODELS,
   defaultModelForType,
-  foldLegacyWeComConfig,
   InteractionLogger,
   InteractionLogStore,
   loadConfig,
@@ -343,8 +342,6 @@ describe('@coworker/core', () => {
       expect(cfg.api.corsOrigins).toEqual(['http://localhost:8000', 'http://127.0.0.1:8000'])
       expect(cfg.memory.shortTermMaxTokens).toBe(64000)
       expect(cfg.agent.idleSleepSeconds).toBe(45)
-      expect(cfg.weixin.enabled).toBe(true)
-      expect(cfg.weixin.maxDownloadMb).toBe(200)
       expect(cfg.memory.compressRatio).toBe(0.3)
       expect(cfg.memory.contextBudgetWarnThreshold).toBe(0.19)
       expect(cfg.llm.visionThinking).toBe(true)
@@ -444,16 +441,44 @@ describe('@coworker/core', () => {
     }
   })
 
-  it('reconciles WeCom legacy layers, sparsifies admin overrides, and loads runtime model config', async () => {
-    const baseWecom = foldLegacyWeComConfig({
-      enabled: true,
-      bot_id: 'bot-1',
-      secret: 'sec-1',
-      ws_url: '',
-      bots: {},
-    })
+  it('reconciles configured legacy layers, sparsifies admin overrides, and loads runtime model config', async () => {
+    // The WeCom reconciler and the channel map paths live with the assembly's
+    // legacy config bridges now; core runs any reconciler it is given and
+    // keeps the whole-map tables it is told are atomic.
+    const LEGACY_WECOM_FLAT_FIELDS = ['enabled', 'bot_id', 'secret', 'ws_url'] as const
+    const isJsonObject = (v: unknown): v is Record<string, unknown> =>
+      typeof v === 'object' && v !== null && !Array.isArray(v)
+    const reconcileWecomLayers = (
+      mergedSection: Record<string, unknown>,
+      overridesSection: Record<string, unknown>,
+    ): Record<string, unknown> => {
+      const mergedBots = mergedSection['bots']
+      const overrideBots = overridesSection['bots']
+      if (!isJsonObject(mergedBots) || !isJsonObject(overrideBots)) return mergedSection
+      const flat: Record<string, unknown> = {}
+      for (const key of LEGACY_WECOM_FLAT_FIELDS) {
+        if (key in mergedSection) {
+          flat[key] = mergedSection[key]
+          delete mergedSection[key]
+        }
+      }
+      if (!('default' in overrideBots)) {
+        delete mergedBots['default']
+      } else if (Object.keys(flat).length > 0 && isJsonObject(mergedBots['default'])) {
+        const target = mergedBots['default']
+        for (const [k, v] of Object.entries(flat)) {
+          if (v === '' || v === null || v === undefined) continue
+          target[k] = v
+        }
+      }
+      return mergedSection
+    }
+
     const merged = mergeConfigLayers(
-      { wecom: baseWecom, agent: { idle_sleep_seconds: 30, passive_mode: false } },
+      {
+        wecom: { enabled: true, bot_id: 'bot-1', secret: 'sec-1', ws_url: '', bots: {} },
+        agent: { idle_sleep_seconds: 30, passive_mode: false },
+      },
       {
         wecom: {
           bots: {
@@ -462,6 +487,9 @@ describe('@coworker/core', () => {
           },
         },
         agent: { idle_sleep_seconds: 30, passive_mode: true },
+      },
+      {
+        reconcilers: [{ section: 'wecom', reconcile: reconcileWecomLayers }],
       },
     )
     const bots = (merged['wecom'] as Record<string, unknown>)['bots'] as Record<
@@ -485,6 +513,7 @@ describe('@coworker/core', () => {
         agent: { idle_sleep_seconds: 30, passive_mode: false },
         telegram: { bots: { default: { enabled: true, bot_token: 'tok-1' } } },
       },
+      new Set(['api.communication_tokens', 'channel_access', 'telegram.bots']),
     )
     expect(sparse['agent']).toEqual({ passive_mode: true })
     // Atomic bot map must keep equal siblings (default) alongside changed ones (extra)

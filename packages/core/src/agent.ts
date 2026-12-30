@@ -1,6 +1,7 @@
 import { getLogger } from './logger.js'
 import path from 'node:path'
 import type { ContentBlock, MemoryRecord } from '@coworker/contracts'
+import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import type { GraphEdge, MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import { ModelCallSuspendedError, type Brain, type LlmUsageEvent } from './brain.js'
@@ -222,6 +223,12 @@ export interface AgentRuntimeOptions {
   alarms?: AlarmStore
   tasks?: TaskStore
   persons?: PersonStore
+  /**
+   * Live channel metadata (implemented by the `ChannelRegistry` and injected by
+   * the server assembly) used to localize external channel source labels.
+   * Bare runtimes fall back to generic source-id inference.
+   */
+  channelMeta?: ChannelMetadataQuery
   usageStats?: UsageStatsStore
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
@@ -361,8 +368,11 @@ export class AgentRuntime {
   readonly startupReason: 'start' | 'restart' | 'bootstrap'
   /** The model the agent runs on came from the restored snapshot. */
   readonly restoredSnapshotModel: boolean
+  /** Live channel metadata used to localize external channel sources. */
+  private readonly channelMeta: ChannelMetadataQuery | undefined
 
   constructor(options: AgentRuntimeOptions) {
+    this.channelMeta = options.channelMeta
     this.brain = options.brain
     this.memory = options.memory
     this.tools = options.tools ?? new ToolRegistry()
@@ -1500,7 +1510,7 @@ export class AgentRuntime {
       const nonTrayEvents = effectiveBatch.filter((evt) => evt.source !== 'attention_tray')
       if (nonTrayEvents.length > 0) {
         this.injectPersonaCards(nonTrayEvents)
-        const content = buildContentBlocks(nonTrayEvents)
+        const content = buildContentBlocks(nonTrayEvents, this.channelMeta)
         const sources = [...new Set(nonTrayEvents.map((e) => e.source))].sort().join(' + ')
         this.shortTerm.append({
           role: 'user',

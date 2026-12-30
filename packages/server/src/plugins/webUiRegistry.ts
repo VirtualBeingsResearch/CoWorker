@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { coworkerVersion } from '@coworker/core'
+import type { ChannelHealthReport } from '@coworker/channel-contracts'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { PluginHostError, type Dispose } from '@coworker/plugin-sdk'
 import {
@@ -58,6 +59,11 @@ export type AdminSseEvent =
   | { readonly type: 'hello'; readonly release: WebReleaseInfo }
   | { readonly type: 'plugin.graph_changed'; readonly pluginId: string; readonly state: string }
   | { readonly type: 'config.patched'; readonly groups: readonly string[] }
+  | {
+      readonly type: 'channel.status_changed'
+      readonly channelId: string
+      readonly health: ChannelHealthReport
+    }
 
 export const DEFAULT_STANDALONE_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'"
@@ -479,6 +485,11 @@ export class WebUiRegistry {
   emitConfigPatched(groups: readonly string[]): void {
     if (groups.length === 0) return
     this.broadcast({ type: 'config.patched', groups: [...groups] })
+  }
+
+  /** Pushes one throttled channel health update to the admin event stream. */
+  emitChannelStatusChanged(channelId: string, health: ChannelHealthReport): void {
+    this.broadcast({ type: 'channel.status_changed', channelId, health })
   }
 
   private broadcast(event: AdminSseEvent): void {
