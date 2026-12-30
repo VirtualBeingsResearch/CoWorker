@@ -14,6 +14,8 @@ import type {
 const log = getLogger('channels.progress')
 
 const OPEN_TIMEOUT_MS = 10_000
+/** Bounded wait for closing one placeholder when its channel is stopping. */
+const CHANNEL_CLOSE_TIMEOUT_MS = 3_000
 const DEFAULT_MAINTENANCE_INTERVAL_MS = 5_000
 const NO_PLACEHOLDER_SOURCES = new Set(['channel_upload', 'progress_reminder', 'progress_expired'])
 const CUT_PREVIEW_LIMIT = 60
@@ -92,10 +94,14 @@ export interface ChannelProgressConfig {
   timeoutSeconds: number
 }
 
-export type ClosePlaceholdersReason = 'shutdown' | 'restart'
+export type ClosePlaceholdersReason = 'shutdown' | 'restart' | 'channel_stopped'
 
 export interface ClosePlaceholdersOptions {
-  /** Why placeholders are closing; `'restart'` uses the restarting notice instead of the generic expiry notice. */
+  /**
+   * Why placeholders are closing; `'restart'` uses the restarting notice,
+   * `'channel_stopped'` the channel-stopped notice, everything else the
+   * generic expiry notice.
+   */
   reason?: ClosePlaceholdersReason
   /** Explicit replacement text; overrides the reason-based default when provided. */
   notice?: string
@@ -567,6 +573,64 @@ export class ChannelProgressCoordinator {
       }),
     )
     this.persistState()
+  }
+
+  /**
+   * Ends every placeholder that belongs to one channel, before its adapter
+   * stops (Python has no equivalent: channels there are process-long). The
+   * records stay: nobody answered yet, so the agent is still on the hook.
+   */
+  async closeChannelPlaceholders(
+    channelId: string,
+    options: ClosePlaceholdersOptions = {},
+  ): Promise<void> {
+    await this.flush()
+    const targets = [...this.placeholders.values()].filter(
+      (placeholder) => this.placeholderChannelId(placeholder) === channelId,
+    )
+    if (targets.length === 0) return
+    // Closing one channel's placeholders is what "this channel stopped" means;
+    // callers may still downgrade to the restart/shutdown wording.
+    const reason = options.reason ?? 'channel_stopped'
+    const notice =
+      options.notice ??
+      tr(
+        reason === 'restart'
+          ? 'channel.progress.restarting'
+          : reason === 'channel_stopped'
+            ? 'channel.progress.channel_stopped'
+            : 'channel.progress.expired',
+      )
+    const adapter = this.registry.get(channelId) ?? null
+    await Promise.allSettled(
+      targets.map(async (placeholder) => {
+        if (!placeholder.transport) return
+        try {
+          if (adapter) {
+            await withTimeout(
+              this.closeTransport(placeholder, adapter, notice),
+              CHANNEL_CLOSE_TIMEOUT_MS,
+            )
+          }
+        } catch (err) {
+          log.warn(`channel close failed participant=${placeholder.participant_id}:`, err)
+        } finally {
+          placeholder.transport = null
+        }
+      }),
+    )
+    this.persistState()
+  }
+
+  /** Which registered channel a placeholder belongs to (`null` when unknown). */
+  private placeholderChannelId(placeholder: ProgressPlaceholder): string | null {
+    try {
+      const { adapter } = this.registry.resolveParticipant(placeholder.participant_id)
+      if (adapter) return adapter.name
+    } catch {
+      // Fall through to the transport's own channel marker.
+    }
+    return placeholder.transport?.channel ?? null
   }
 
   private async closePlaceholder(placeholder: ProgressPlaceholder, text: string): Promise<void> {

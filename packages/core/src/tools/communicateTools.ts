@@ -1,33 +1,12 @@
 import { tr } from '@coworker/i18n'
 import { getLogger } from '@coworker/logging'
+import type { CommunicateDispatchRequest, ConnectionSummary } from '@coworker/contracts'
 import { bubbleParticipantId, parseBubbleParticipantId } from '../sprite/spriteMessaging.js'
 import type { Tool } from './registry.js'
 
 const log = getLogger('core.communicate')
 
-export interface CommunicateDispatchRequest {
-  participant_id: string
-  message: string
-  conversation_id?: string | null
-  attachments?: Array<Record<string, unknown>>
-  extra?: Record<string, unknown>
-  /** Internal provenance for traffic logs (`main`, `sprite:<id>`, `bubble:<id>`); never sent over the channel. */
-  actor?: string
-  /** Optional display name paired with `actor` for traffic logs. */
-  actor_name?: string
-  /** Internal caller workspace root (main or per-sprite) for attachment sandboxing. */
-  workspace_root?: string
-}
-
-export interface ConnectionSummary {
-  participant_id: string
-  channel: string
-  kind?: string
-  display_name?: string
-  active: boolean
-  last_sent_at?: string | null
-  last_received_at?: string | null
-}
+export type { CommunicateDispatchRequest, ConnectionSummary } from '@coworker/contracts'
 
 export interface CommunicateDispatcher {
   send(request: CommunicateDispatchRequest): Promise<string>

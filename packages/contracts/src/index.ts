@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 export * from './triggers.js'
+export * from './channel.js'
 
 /**
  * Deployment profile governing default storage, embedding, and network posture.

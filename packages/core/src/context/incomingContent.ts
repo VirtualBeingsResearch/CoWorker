@@ -1,12 +1,7 @@
-import type { ContentBlock } from '@coworker/contracts'
+import type { ContentBlock, IncomingAttachment } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 
-export interface IncomingAttachment {
-  filename: string
-  media_type: string
-  saved_path: string
-  data?: string | null
-}
+export type { IncomingAttachment } from '@coworker/contracts'
 
 export interface IncomingEvent {
   event_id?: string

@@ -22,6 +22,7 @@ function releaseAllowlist(workflow: string): string[] {
 }
 
 const PACKAGE_MANIFESTS = [
+  'packages/channel-contracts/package.json',
   'packages/channels/package.json',
   'packages/conformance/package.json',
   'packages/contracts/package.json',

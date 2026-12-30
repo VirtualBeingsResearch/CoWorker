@@ -94,8 +94,20 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  packages/channel-contracts:
+    dependencies:
+      '@coworker/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+
   packages/channels:
     dependencies:
+      '@coworker/channel-contracts':
+        specifier: workspace:*
+        version: link:../channel-contracts
       '@coworker/contracts':
         specifier: workspace:*
         version: link:../contracts

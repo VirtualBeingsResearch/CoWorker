@@ -3,11 +3,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { configureLogging, resetLogging, tr } from '@coworker/core'
+import type { ChannelDescriptor, ChannelHealthReport } from '@coworker/channel-contracts'
+import { PluginHostError } from '@coworker/plugin-sdk'
 import {
+  assertChannelRegistration,
   attachmentDisplayName,
   AttachmentValidationError,
   ChannelAccessDeniedError,
   ChannelAccessPolicy,
+  ChannelProgressCoordinator,
   ChannelRegistry,
   ChannelTrafficStore,
   parseContentDispositionFilename,
@@ -249,5 +253,174 @@ describe('@coworker/channels edge cases', () => {
     expect(finished).toBe(true)
     expect(tracker.activeCount).toBe(0)
     await tracker.cancel()
+  })
+
+  it('guards descriptor registrations against duplicate ids, prefixes, and builtin-only capabilities', () => {
+    const registry = new ChannelRegistry()
+    const descriptor = (patch: Partial<ChannelDescriptor> = {}): ChannelDescriptor => ({
+      id: 'probe',
+      displayName: 'Probe',
+      ...patch,
+    })
+    const adapter: ChannelAdapter = {
+      name: 'probe',
+      async start() {},
+      async stop() {},
+      async send() {},
+      status: () => ({ name: 'probe', running: false }),
+    }
+
+    registry.registerDescriptor(descriptor({ isFallback: true }), adapter, {
+      trustTier: 'builtin',
+    })
+    expect(() =>
+      registry.registerDescriptor(descriptor(), adapter, { trustTier: 'builtin' }),
+    ).toThrow(expect.objectContaining({ code: 'duplicate_channel' }))
+
+    // A second builtin fallback, and a non-builtin fallback, are both refused.
+    expect(() =>
+      registry.registerDescriptor(
+        descriptor({ id: 'stream', isFallback: true }),
+        { ...adapter, name: 'stream' },
+        { trustTier: 'builtin' },
+      ),
+    ).toThrow(expect.objectContaining({ code: 'forbidden_channel_capability' }))
+    expect(() =>
+      registry.registerDescriptor(
+        descriptor({ id: 'local-fb', isFallback: true }),
+        { ...adapter, name: 'local-fb' },
+        { trustTier: 'local' },
+      ),
+    ).toThrow(expect.objectContaining({ code: 'forbidden_channel_capability' }))
+    expect(() =>
+      registry.registerDescriptor(
+        descriptor({ id: 'local-managed', spriteAuthorization: 'channel_managed' }),
+        { ...adapter, name: 'local-managed' },
+        { trustTier: 'local' },
+      ),
+    ).toThrow(expect.objectContaining({ code: 'forbidden_channel_capability' }))
+
+    // Malformed ids never register.
+    expect(() =>
+      assertChannelRegistration(descriptor({ id: 'Bad-Id' }), 'builtin', { descriptors: [] }),
+    ).toThrow(PluginHostError)
+
+    // Prefixes collide with both descriptors and legacy adapters.
+    const legacy: ChannelAdapter = {
+      name: 'legacy',
+      participantPrefix: 'taken:',
+      async start() {},
+      async stop() {},
+      async send() {},
+      status: () => ({ name: 'legacy', running: false }),
+    }
+    const legacyRegistry = new ChannelRegistry()
+    legacyRegistry.register(legacy)
+    expect(() =>
+      legacyRegistry.registerDescriptor(descriptor({ prefixes: ['taken:'] }), adapter, {
+        trustTier: 'builtin',
+      }),
+    ).toThrow(expect.objectContaining({ code: 'duplicate_channel_prefix' }))
+    expect(() =>
+      legacyRegistry.registerDescriptor(descriptor({ id: 'legacy' }), adapter, {
+        trustTier: 'builtin',
+      }),
+    ).toThrow(expect.objectContaining({ code: 'duplicate_channel' }))
+
+    // A builtin channel may take over the fallback when none exists yet.
+    const fallbackRegistry = new ChannelRegistry()
+    fallbackRegistry.registerDescriptor(
+      descriptor({ id: 'stream', isFallback: true }),
+      { ...adapter, name: 'stream' },
+      { trustTier: 'builtin' },
+    )
+    expect(fallbackRegistry.listChannelDescriptors().map((d) => d.id)).toEqual(['stream'])
+    expect(fallbackRegistry.getDescriptorEntry('stream')?.trustTier).toBe('builtin')
+    fallbackRegistry.unregisterDescriptor('stream')
+    expect(fallbackRegistry.getDescriptorEntry('stream')).toBeUndefined()
+  })
+
+  it('stores channel health reports and notifies listeners only on change', () => {
+    const registry = new ChannelRegistry()
+    const seen: Array<[string, ChannelHealthReport]> = []
+    const unsubscribe = registry.onHealthChange((id, report) => seen.push([id, report]))
+
+    registry.reportHealth('probe', { state: 'degraded', summary: 'slow' })
+    registry.reportHealth('probe', { state: 'degraded', summary: 'slow' })
+    registry.reportHealth('probe', { state: 'healthy', metrics: { queue: 0 } })
+
+    expect(seen).toEqual([
+      ['probe', { state: 'degraded', summary: 'slow' }],
+      ['probe', { state: 'healthy', metrics: { queue: 0 } }],
+    ])
+    expect(registry.getHealth('probe')).toEqual({ state: 'healthy', metrics: { queue: 0 } })
+    expect(registry.getHealth('missing')).toBeNull()
+
+    unsubscribe()
+    registry.reportHealth('probe', { state: 'error', error: 'boom' })
+    expect(seen).toHaveLength(2)
+  })
+
+  it('closes only the stopped channel placeholders, labeled channel_stopped', async () => {
+    const opened: string[] = []
+    const closed: Array<[string, string]> = []
+    const makeAdapter = (name: string, prefix: string): ChannelAdapter => ({
+      name,
+      participantPrefix: prefix,
+      async start() {},
+      async stop() {},
+      async send() {},
+      status: () => ({ name, running: false }),
+      capabilitiesFor: () => ({
+        conversation_id: false,
+        attachments: false,
+        extra: false,
+        progress: true,
+      }),
+      async openProgress(event) {
+        opened.push(`${name}:${event.participant_id}`)
+        return { channel: name, participant_id: event.participant_id, frame: { text: '' } }
+      },
+      async overwriteProgress() {
+        return { ok: true }
+      },
+      async closeProgress(transport, text) {
+        closed.push([transport.channel, text])
+      },
+    })
+    const registry = new ChannelRegistry(new ChannelAccessPolicy())
+    registry.register(makeAdapter('probe', 'probe:'))
+    registry.register(makeAdapter('other', 'other:'))
+    const coordinator = new ChannelProgressCoordinator({
+      registry,
+      config: { enabled: true, replyReminderSeconds: 60, timeoutSeconds: 600 },
+    })
+    registry.setProgressCoordinator(coordinator)
+
+    await coordinator.onInbound({
+      channel: 'probe',
+      participant_id: 'probe:alice',
+      conversation_id: null,
+      content: 'hi',
+    })
+    await coordinator.onInbound({
+      channel: 'other',
+      participant_id: 'other:bob',
+      conversation_id: null,
+      content: 'hello',
+    })
+    expect(opened).toEqual(['probe:probe:alice', 'other:other:bob'])
+
+    await coordinator.closeChannelPlaceholders('probe')
+    expect(closed).toEqual([['probe', tr('channel.progress.channel_stopped')]])
+    expect(
+      coordinator.livePlaceholders().some((p) => p.participant_id === 'other:bob' && p.transport),
+    ).toBe(true)
+
+    // Stopping a channel through the registry closes its placeholders first.
+    await registry.stopOne('other')
+    expect(closed).toHaveLength(2)
+    expect(closed[1]).toEqual(['other', tr('channel.progress.channel_stopped')])
+    expect(coordinator.livePlaceholders().some((p) => p.transport)).toBe(false)
   })
 })

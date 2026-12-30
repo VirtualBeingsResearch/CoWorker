@@ -59,6 +59,12 @@ export interface PluginManifest {
   readonly critical?: boolean
   /** Dot-separated paths inside this plugin's config that must be redacted in snapshots. */
   readonly secretConfigPaths?: readonly string[]
+  /**
+   * Dot-separated paths inside this plugin's config whose whole map value may
+   * be replaced atomically through `plugins.config.<id>.<path>` (same shape as
+   * `secretConfigPaths`; validated the same way).
+   */
+  readonly atomicConfigPaths?: readonly string[]
 }
 
 export interface PluginStatusError {
@@ -179,6 +185,7 @@ export function validatePluginManifest(
   const providesServices = validateStringArray('providesServices', m.providesServices)
   validateStringArray('definesExtensionPoints', m.definesExtensionPoints)
   validateStringArray('secretConfigPaths', m.secretConfigPaths)
+  validateStringArray('atomicConfigPaths', m.atomicConfigPaths)
 
   if (typeof m.id === 'string' && requires.includes(m.id)) {
     issues.push(`Plugin "${m.id}" cannot depend on itself`)

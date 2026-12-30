@@ -113,6 +113,7 @@ jobs:
             VERSION \
             package.json \
             apps/web/package.json \
+            packages/channel-contracts/package.json \
             packages/channels/package.json \
             packages/conformance/package.json \
             packages/contracts/package.json \

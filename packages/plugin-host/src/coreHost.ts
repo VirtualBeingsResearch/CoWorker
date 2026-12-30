@@ -1089,6 +1089,23 @@ export class CoworkerPluginHost {
     )
   }
 
+  /** Plugin-declared config map paths replaceable atomically as whole tables. */
+  listAtomicConfigDescriptors(): Array<{ pluginId: string; relPath: string }> {
+    const out: Array<{ pluginId: string; relPath: string }> = []
+    for (const record of this.records.values()) {
+      for (const relPath of manifestStringList(record.plugin.manifest?.atomicConfigPaths)) {
+        out.push({ pluginId: record.id, relPath })
+      }
+    }
+    return out
+  }
+
+  listAtomicConfigPaths(): string[] {
+    return this.listAtomicConfigDescriptors().map(
+      ({ pluginId, relPath }) => `plugins.config.${pluginId}.${relPath}`,
+    )
+  }
+
   getStatus(pluginId: string): PluginStatusSnapshot | undefined {
     const record = this.records.get(pluginId)
     if (record) return this.snapshotOf(record)
