@@ -333,7 +333,6 @@ html:not([data-input-modality='pointer']) .transport-list-editor input:focus-vis
 @media (max-width: 980px) {
   .channel-console { grid-template-columns: minmax(0, 1fr); }
   .channel-rule-grid { grid-template-columns: minmax(0, 1fr); }
-  .settings-layout-channels .weixin-limits { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 640px) {

@@ -198,6 +198,7 @@ export async function buildPluginWeb(
   await rm(outDir, { recursive: true, force: true })
   await mkdir(outDir, { recursive: true })
 
+  const cssCollector = new Map<string, string>()
   const result = await build({
     absWorkingDir: root,
     entryPoints: { index: entryPath },
@@ -215,10 +216,21 @@ export async function buildPluginWeb(
     metafile: true,
     legalComments: 'linked',
     external,
-    plugins: [sharedUiExternalPlugin(external), cssModulesPlugin(hashRoot)],
+    plugins: [sharedUiExternalPlugin(external), cssModulesPlugin(hashRoot, cssCollector)],
   })
 
   assertNoBundledSharedModules(result.metafile)
+
+  if (cssCollector.size > 0) {
+    const mergedCss = [...cssCollector.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([, css]) => css.trim())
+      .filter(Boolean)
+      .join('\n\n')
+    if (mergedCss) {
+      await writeFile(path.join(outDir, 'index.css'), `${mergedCss}\n`, 'utf8')
+    }
+  }
 
   const noticesPath = path.join(outDir, 'THIRD_PARTY_NOTICES.md')
   await writeThirdPartyNoticesFromMetafiles([result.metafile], root, noticesPath)

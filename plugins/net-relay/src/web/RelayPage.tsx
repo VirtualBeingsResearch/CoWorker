@@ -18,6 +18,8 @@ type RelaySnapshot = Record<string, unknown>
 
 export function RelayPage({ ctx }: { readonly ctx: PluginHostContext }) {
   const { t } = usePluginI18n(ctx, NET_RELAY_PLUGIN_ID)
+  const tRef = useRef(t)
+  tRef.current = t
   const webApi = useMemo(() => ctx.services.require(WEB_API_SERVICE), [ctx])
   const format = useMemo(() => ctx.services.require(WEB_FORMAT_SERVICE), [ctx])
   const requestConfirm = useConfirm()
@@ -50,11 +52,11 @@ export function RelayPage({ ctx }: { readonly ctx: PluginHostContext }) {
     } catch (error) {
       if (!mountedRef.current) return
       if (error instanceof DOMException && error.name === 'AbortError') return
-      setLoadError(error instanceof Error ? error.message : t('notice.action_failed'))
+      setLoadError(error instanceof Error ? error.message : tRef.current('notice.action_failed'))
     } finally {
       if (mountedRef.current) setLoading(false)
     }
-  }, [t, webApi])
+  }, [webApi])
 
   useEffect(() => {
     mountedRef.current = true

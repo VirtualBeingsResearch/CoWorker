@@ -117,4 +117,33 @@ describe('@coworker/plugin-build', () => {
     expect(entryJs).toMatch(/from\s+["']@coworker\/ui\/primitives["']/)
     expect(entryJs).not.toContain('shared-button')
   })
+
+  it('deduplicates shared CSS Modules into a single index.css without absolute path comments', async () => {
+    const root = makeTempDir('cw-plugin-build-css-dedup-')
+    mkdirSync(path.join(root, 'src/web'), { recursive: true })
+    writeFileSync(
+      path.join(root, 'package.json'),
+      JSON.stringify({ name: 'dedup-plugin', version: '1.0.0' }),
+    )
+    writeFileSync(path.join(root, 'src/web/shared.module.css'), '.box { padding: 4px; }\n')
+    writeFileSync(
+      path.join(root, 'src/web/A.tsx'),
+      `import React from 'react'\nimport styles from './shared.module.css'\nexport default () => React.createElement('div', { className: styles.box }, 'a')\n`,
+    )
+    writeFileSync(
+      path.join(root, 'src/web/B.tsx'),
+      `import React from 'react'\nimport styles from './shared.module.css'\nexport default () => React.createElement('div', { className: styles.box }, 'b')\n`,
+    )
+    writeFileSync(
+      path.join(root, 'src/web/index.tsx'),
+      `import React from 'react'\nimport styles from './shared.module.css'\nexport const A = React.lazy(() => import('./A'))\nexport const B = React.lazy(() => import('./B'))\nexport const cls = styles.box\nexport default { manifest: { id: 'local:dedup' }, apply() {} }\n`,
+    )
+
+    const result = await buildPluginWeb({ root })
+    expect(result.manifest.cssFiles).toEqual(['index.css'])
+    const css = readFileSync(path.join(result.outDir, 'index.css'), 'utf8')
+    expect(css.match(/padding:\s*4px/g)).toHaveLength(1)
+    expect(css).not.toContain(root)
+    expect(css).not.toContain('cw-css-raw:')
+  })
 })

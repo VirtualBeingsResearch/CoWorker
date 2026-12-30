@@ -144,6 +144,8 @@ function formatPatchMessage(
 
 export function WeixinSummaryCard({ ctx }: { readonly ctx: PluginHostContext }) {
   const { t } = usePluginI18n(ctx, WEIXIN_PLUGIN_ID)
+  const tRef = useRef(t)
+  tRef.current = t
   const snapshot = useWebConfig(ctx)
   const section = readSection(snapshot.config)
   const enabled = section.enabled === true
@@ -164,6 +166,8 @@ export function WeixinSummaryCard({ ctx }: { readonly ctx: PluginHostContext }) 
 
 export function WeixinBootstrapStep({ ctx }: { readonly ctx: PluginHostContext }) {
   const { t } = usePluginI18n(ctx, WEIXIN_PLUGIN_ID)
+  const tRef = useRef(t)
+  tRef.current = t
   return (
     <div className={styles.bootstrapCard} data-cw-bootstrap-step="weixin">
       <p className={styles.bootstrapBody}>{t('bootstrap.body')}</p>
@@ -173,6 +177,8 @@ export function WeixinBootstrapStep({ ctx }: { readonly ctx: PluginHostContext }
 
 export function WeixinSettingsPage({ ctx }: { readonly ctx: PluginHostContext }) {
   const { t } = usePluginI18n(ctx, WEIXIN_PLUGIN_ID)
+  const tRef = useRef(t)
+  tRef.current = t
   const configSnapshot = useWebConfig(ctx)
   const webConfig = useMemo(() => ctx.services.require(WEB_CONFIG_SERVICE), [ctx])
   const webApi = useMemo(() => ctx.services.require(WEB_API_SERVICE), [ctx])
@@ -247,9 +253,9 @@ export function WeixinSettingsPage({ ctx }: { readonly ctx: PluginHostContext })
     } catch (error) {
       if (!mountedRef.current) return
       if (error instanceof DOMException && error.name === 'AbortError') return
-      setManagementError(error instanceof Error ? error.message : t('error.load_status'))
+      setManagementError(error instanceof Error ? error.message : tRef.current('error.load_status'))
     }
-  }, [t, webApi])
+  }, [webApi])
 
   const readPairing = useCallback(async () => {
     if (!mountedRef.current || !pairingOpenRef.current) return
@@ -275,7 +281,7 @@ export function WeixinSettingsPage({ ctx }: { readonly ctx: PluginHostContext })
         if (mountedRef.current && pairingOpenRef.current) {
           pairingOpenRef.current = false
           setPairingOpen(false)
-          notify({ message: t('pairing.connected_toast') })
+          notify({ message: tRef.current('pairing.connected_toast') })
         }
         return
       }
@@ -285,9 +291,9 @@ export function WeixinSettingsPage({ ctx }: { readonly ctx: PluginHostContext })
     } catch (error) {
       if (!mountedRef.current || !pairingOpenRef.current) return
       if (error instanceof DOMException && error.name === 'AbortError') return
-      setLoginError(error instanceof Error ? error.message : t('error.load_status'))
+      setLoginError(error instanceof Error ? error.message : tRef.current('error.load_status'))
     }
-  }, [loadConnections, notify, t, webApi])
+  }, [loadConnections, notify, webApi])
 
   // Clear polling timers and abort in-flight requests cleanly on unmount/disable.
   useEffect(() => {

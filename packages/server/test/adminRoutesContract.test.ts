@@ -375,6 +375,21 @@ describe('admin router shared-state contracts', () => {
       // PNG signature.
       expect([...bytes.slice(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
     }
+
+    // JSON data-URL mode used by the net-tunnel dynamic web plugin via WEB_API_SERVICE.
+    for (const [pathname, headers] of [
+      ['/tunnel/qr?format=json', AUTH],
+      ['/tunnel/qr.png', { ...AUTH, accept: 'application/json' }],
+    ] as const) {
+      const res = await app.request(pathname, { headers })
+      expect(res.status, pathname).toBe(200)
+      expect(res.headers.get('content-type')).toContain('application/json')
+      expect(res.headers.get('cache-control')).toBe('no-store')
+      const body = (await res.json()) as { data_url?: string }
+      expect(body.data_url).toMatch(/^data:image\/png;base64,/)
+      const decoded = Buffer.from(body.data_url!.slice('data:image/png;base64,'.length), 'base64')
+      expect([...decoded.slice(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    }
   })
 
   it('/model/catalog/refresh caches remote models and reports remote failures without dropping cached models', async () => {

@@ -119,9 +119,11 @@ function LegacyNetworkOutlet({
   )
   const pending = Boolean(webHost && !snapshot.loaded)
   const targetGroup = pending ? undefined : networkEntries[0]?.contribution.group
+  const redirectedRef = useRef(false)
 
   useEffect(() => {
-    if (!targetGroup) return
+    if (!targetGroup || redirectedRef.current) return
+    redirectedRef.current = true
     onRedirect(`/admin?section=settings&group=${encodeURIComponent(targetGroup)}`)
   }, [targetGroup, onRedirect])
 
@@ -166,9 +168,11 @@ function LegacyImOutlet({
     [routeEntries],
   )
   const pending = Boolean(webHost && !snapshot.loaded)
+  const redirectedRef = useRef(false)
 
   useEffect(() => {
-    if (pending || !hasImRoute) return
+    if (pending || !hasImRoute || redirectedRef.current) return
+    redirectedRef.current = true
     const nextParams = new URLSearchParams(search)
     nextParams.delete('section')
     const query = nextParams.toString()

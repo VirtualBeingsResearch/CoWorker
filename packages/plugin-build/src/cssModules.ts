@@ -224,9 +224,11 @@ export function transformCssModule(
 
 /**
  * esbuild plugin that compiles `*.module.css` files with deterministic scoped
- * class names and feeds the scoped stylesheet back into esbuild's CSS pipeline.
+ * class names. When `collector` is passed, compiled CSS is recorded once per
+ * normalized relative path so `buildPluginWeb()` can emit a single deduplicated
+ * `index.css` without duplicated chunk stylesheets or absolute path comments.
  */
-export function cssModulesPlugin(hashRoot: string): Plugin {
+export function cssModulesPlugin(hashRoot: string, collector?: Map<string, string>): Plugin {
   const compiled = new Map<string, string>()
   return {
     name: 'coworker-css-modules',
@@ -247,6 +249,16 @@ export function cssModulesPlugin(hashRoot: string): Plugin {
       build.onLoad({ filter: /.*/, namespace: 'cw-css-module' }, async (args) => {
         const rawCss = await readFile(args.path, 'utf8')
         const { css, exports } = transformCssModule(rawCss, args.path, hashRoot)
+        if (collector) {
+          const relKey = path.relative(hashRoot, args.path).split(path.sep).join('/')
+          collector.set(relKey, css)
+          return {
+            contents: `export default ${JSON.stringify(exports)};\n`,
+            loader: 'js',
+            resolveDir: path.dirname(args.path),
+            watchFiles: [args.path],
+          }
+        }
         compiled.set(args.path, css)
         const virtualCss = `cw-css-raw:${args.path}`
         return {
