@@ -13,9 +13,12 @@ export { PluginHttpDispatcher, type ReservedRouteOwnerRule } from './dispatchers
 export { PluginUpgradeDispatcher } from './dispatchers/upgradeDispatcher.js'
 export {
   DEFAULT_STANDALONE_CSP,
+  SVG_SANDBOX_CSP,
   WebUiRegistry,
   buildReleaseInfoFromEntry,
+  isReservedStandaloneSlug,
   isValidStandaloneSlug,
+  validateStandaloneCsp,
   validateWebUiContribution,
   type AdminSseEvent,
   type UiManifestPluginEntry,

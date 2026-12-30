@@ -37,7 +37,7 @@ function compareContributions(a: ContributionItem, b: ContributionItem): number 
 function runValidator(
   validate: PluginExtensionPointOptions<unknown>['validate'],
   value: unknown,
-): { ok: true } | { ok: false; reason: string } {
+): { ok: true } | { ok: false; reason: string; error?: PluginHostError } {
   if (!validate) return { ok: true }
   try {
     const res = validate(value)
@@ -49,6 +49,9 @@ function runValidator(
     }
     return { ok: false, reason: 'Invalid validator return value' }
   } catch (error) {
+    if (error instanceof PluginHostError) {
+      return { ok: false, reason: error.message, error }
+    }
     return { ok: false, reason: error instanceof Error ? error.message : String(error) }
   }
 }
@@ -187,6 +190,7 @@ export class ExtensionPointBus {
       const check = runValidator(record.validate, value)
       if (!check.ok) {
         this.recordRejection(pluginId, token.id, key, check.reason)
+        if (check.error) throw check.error
         throw new PluginHostError(
           'invalid_extension_contribution',
           `Contribution from "${pluginId}" rejected for "${token.id}": ${check.reason}`,

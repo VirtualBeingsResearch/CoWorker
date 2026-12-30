@@ -62,6 +62,84 @@ export type AdminSseEvent =
 export const DEFAULT_STANDALONE_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'"
 
+/** Strict sandbox CSP applied to image/svg+xml responses to block same-origin SVG script execution. */
+export const SVG_SANDBOX_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
+const CSP_PRINTABLE_ASCII_RE = /^[\x20-\x7e]+$/
+const CSP_DIRECTIVE_NAME_RE = /^[a-z][a-z0-9-]*$/
+const RESTRICTED_SCRIPT_DIRECTIVES = new Set(['default-src', 'script-src', 'script-src-elem'])
+const FORBIDDEN_SCRIPT_TOKENS = new Set(["'unsafe-inline'", "'unsafe-eval'", '*', 'data:', 'blob:'])
+
+/**
+ * Validates an optional per-plugin Tier 3 Content-Security-Policy override:
+ * rejects malformed/control characters, empty or semicolon-only policies,
+ * unsafe script directives, and weakened `frame-ancestors`.
+ */
+export function validateStandaloneCsp(csp: unknown): { ok: boolean; reason?: string } {
+  if (typeof csp !== 'string') {
+    return { ok: false, reason: 'standalonePage.csp must be a string' }
+  }
+  const trimmed = csp.trim()
+  if (!trimmed) {
+    return { ok: false, reason: 'standalonePage.csp must be a non-empty string' }
+  }
+  if (!CSP_PRINTABLE_ASCII_RE.test(trimmed)) {
+    return {
+      ok: false,
+      reason: 'standalonePage.csp must contain printable ASCII characters only',
+    }
+  }
+  const directives = trimmed
+    .split(';')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  if (directives.length === 0) {
+    return { ok: false, reason: 'standalonePage.csp must declare at least one directive' }
+  }
+  for (const directive of directives) {
+    const tokens = directive.split(/\s+/)
+    const name = tokens[0]!.toLowerCase()
+    const values = tokens.slice(1).map((token) => token.toLowerCase())
+    if (!CSP_DIRECTIVE_NAME_RE.test(name)) {
+      return { ok: false, reason: `Invalid CSP directive name "${tokens[0]}"` }
+    }
+    if (values.includes("'unsafe-eval'")) {
+      return { ok: false, reason: "standalonePage.csp must not allow 'unsafe-eval'" }
+    }
+    if (RESTRICTED_SCRIPT_DIRECTIVES.has(name)) {
+      for (const value of values) {
+        if (FORBIDDEN_SCRIPT_TOKENS.has(value)) {
+          return {
+            ok: false,
+            reason: `standalonePage.csp must not allow "${value}" in ${name}`,
+          }
+        }
+      }
+    }
+    if (name === 'base-uri' && values.includes('*')) {
+      return { ok: false, reason: 'standalonePage.csp must not allow "*" in base-uri' }
+    }
+    if (name === 'frame-ancestors') {
+      if (values.length !== 1 || values[0] !== "'none'") {
+        return {
+          ok: false,
+          reason: "standalonePage.csp frame-ancestors must stay set to 'none'",
+        }
+      }
+    }
+  }
+  return { ok: true }
+}
+
+function normalizeStandaloneCsp(customCsp?: string): string {
+  const trimmed = customCsp?.trim()
+  if (!trimmed) return DEFAULT_STANDALONE_CSP
+  const hasFrameAncestors = trimmed
+    .split(';')
+    .some((part) => part.trim().toLowerCase().startsWith('frame-ancestors'))
+  return hasFrameAncestors ? trimmed : `${trimmed.replace(/;\s*$/, '')}; frame-ancestors 'none'`
+}
+
 const RESERVED_STANDALONE_SLUGS = new Set([
   'admin',
   'api',
@@ -116,6 +194,10 @@ interface AssetGrant {
 interface ResolvedStandaloneEntry {
   readonly pluginId: string
   readonly descriptor: StandalonePageDescriptor
+}
+
+export function isReservedStandaloneSlug(slug: string): boolean {
+  return RESERVED_STANDALONE_SLUGS.has(slug)
 }
 
 export function isValidStandaloneSlug(slug: string): boolean {
@@ -190,6 +272,10 @@ export function validateWebUiContribution(item: WebUiContribution): {
     }
     if (!Array.isArray(page.principals) || page.principals.length === 0) {
       return { ok: false, reason: 'standalonePage requires non-empty principals' }
+    }
+    if (page.csp !== undefined) {
+      const cspCheck = validateStandaloneCsp(page.csp)
+      if (!cspCheck.ok) return cspCheck
     }
   }
   return { ok: true }
@@ -506,6 +592,28 @@ export class WebUiRegistry {
     return pages
   }
 
+  /**
+   * Returns whether at least one active public-surface Tier 2 client bundle is
+   * visible to `principal` (used to decide whether `/p/:slug/*` without a Tier 3
+   * standalone owner should fall through to the host SPA for `PUBLIC_ROUTE_EP`).
+   */
+  hasPublicClientBundle(principal: WebPrincipalKind): boolean {
+    const effectivePrincipal: WebPrincipalKind = principal === 'admin' ? 'anonymous' : principal
+    for (const entry of this.activeEntries()) {
+      const contrib = entry.contribution
+      if (!surfaceMatches(contrib.surface, 'public')) continue
+      const principals = contrib.principals ?? defaultPrincipalsFor(contrib.surface)
+      if (!principals.includes(effectivePrincipal)) continue
+      if (
+        contrib.clientBundle &&
+        contrib.clientBundle.webApiVersion === WEB_CONTRACTS_API_VERSION
+      ) {
+        return true
+      }
+    }
+    return false
+  }
+
   /** Throws `PluginHostError('duplicate_route', ...)` if a slug is already owned by another plugin. */
   assertStandaloneSlugAvailable(pluginId: string, slug: string): void {
     const existing = this.resolveStandalonePages().get(slug)
@@ -657,6 +765,7 @@ export class WebUiRegistry {
         'cache-control': 'private, max-age=31536000, immutable',
         'x-content-type-options': 'nosniff',
         'referrer-policy': 'no-referrer',
+        ...(ext === '.svg' ? { 'content-security-policy': SVG_SANDBOX_CSP } : {}),
       },
     })
   }
@@ -677,7 +786,7 @@ export class WebUiRegistry {
     }
 
     const rootDir = path.resolve(page.rootDir)
-    const csp = page.csp?.trim() || DEFAULT_STANDALONE_CSP
+    const csp = normalizeStandaloneCsp(page.csp)
     const stripped = rawRelativePath.replace(/^\/+/, '')
 
     if (stripped) {
@@ -692,6 +801,7 @@ export class WebUiRegistry {
         if (!contentType) return new Response('Not Found', { status: 404 })
         const bytes = readFileSync(target)
         const isHtml = ext === '.html' || ext === '.htm'
+        const isSvg = ext === '.svg'
         return new Response(new Uint8Array(bytes), {
           status: 200,
           headers: {
@@ -700,7 +810,11 @@ export class WebUiRegistry {
             'cache-control': isHtml ? 'no-cache' : 'private, max-age=3600',
             'x-content-type-options': 'nosniff',
             'referrer-policy': 'no-referrer',
-            ...(isHtml ? { 'content-security-policy': csp } : {}),
+            ...(isHtml
+              ? { 'content-security-policy': csp }
+              : isSvg
+                ? { 'content-security-policy': SVG_SANDBOX_CSP }
+                : {}),
           },
         })
       }

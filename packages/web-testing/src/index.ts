@@ -1,6 +1,7 @@
 import { CoworkerPluginHost } from '@coworker/plugin-host/browser'
 import {
   PLUGIN_API_VERSION,
+  PluginHostError,
   type CoworkerPlugin,
   type Dispose,
   type ExtensionPointToken,
@@ -151,10 +152,72 @@ export function createMockWebHost(options: MockWebHostOptions = {}): MockWebHost
     },
   )
   let language: WebLanguage = options.language ?? 'zh-CN'
+  let i18nRevision = 0
   const langListeners = new Set<() => void>()
+  const notifyI18n = () => {
+    i18nRevision += 1
+    for (const listener of [...langListeners]) listener()
+  }
   const dicts = new Map<string, WebLocaleBundle>()
+  let dirtyGuardSeq = 0
   const dirtyGuards = new Map<string, () => boolean>()
+  let chromeSeq = 0
+  const chromeStacks = new Map<
+    string,
+    Array<{ readonly id: number; readonly chrome: WebChromePayload | null }>
+  >()
   const chromeByPlugin = new Map<string, WebChromePayload>()
+
+  const VALID_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
+  const assertRouteAllowed = (
+    token: ExtensionPointToken<unknown>,
+    pluginId: string,
+    item: unknown,
+  ) => {
+    if (token.id !== ADMIN_ROUTE_EP.id && token.id !== PUBLIC_ROUTE_EP.id) return
+    const expectedPrefix = token.id === ADMIN_ROUTE_EP.id ? '/admin/p/' : '/p/'
+    const pathPattern =
+      item && typeof item === 'object' ? (item as { pathPattern?: unknown }).pathPattern : ''
+    if (typeof pathPattern !== 'string' || !pathPattern.startsWith(expectedPrefix)) {
+      throw new PluginHostError(
+        'invalid_extension_contribution',
+        `Route pattern "${String(pathPattern)}" must start with ${expectedPrefix}`,
+      )
+    }
+    const firstSegment = pathPattern.slice(expectedPrefix.length).split('/')[0] ?? ''
+    const expectedSlug = pluginId.includes(':')
+      ? pluginId
+          .slice(pluginId.lastIndexOf(':') + 1)
+          .trim()
+          .toLowerCase()
+      : pluginId.trim().toLowerCase()
+    if (!VALID_SLUG_RE.test(firstSegment) || (expectedSlug && firstSegment !== expectedSlug)) {
+      throw new PluginHostError(
+        'invalid_extension_contribution',
+        `Plugin "${pluginId}" may only register routes under ${expectedPrefix}${expectedSlug}, not "${pathPattern}"`,
+      )
+    }
+  }
+
+  const formatRelativeTime = (value: string | number | Date | null | undefined): string => {
+    if (value == null || value === '') return '—'
+    const date = value instanceof Date ? value : new Date(value)
+    const timestamp = date.getTime()
+    if (Number.isNaN(timestamp)) return String(value)
+    const diffSeconds = Math.round((timestamp - Date.now()) / 1000)
+    const absSeconds = Math.abs(diffSeconds)
+    const rtf = new Intl.RelativeTimeFormat(language, { numeric: 'auto' })
+    if (absSeconds < 60) return rtf.format(diffSeconds, 'second')
+    const diffMinutes = Math.round(diffSeconds / 60)
+    if (Math.abs(diffMinutes) < 60) return rtf.format(diffMinutes, 'minute')
+    const diffHours = Math.round(diffSeconds / 3600)
+    if (Math.abs(diffHours) < 24) return rtf.format(diffHours, 'hour')
+    const diffDays = Math.round(diffSeconds / 86400)
+    if (Math.abs(diffDays) < 30) return rtf.format(diffDays, 'day')
+    const diffMonths = Math.round(diffSeconds / (86400 * 30))
+    if (Math.abs(diffMonths) < 12) return rtf.format(diffMonths, 'month')
+    return rtf.format(Math.round(diffSeconds / (86400 * 365)), 'year')
+  }
   const mountedStyles: RecordedStyleEntry[] = []
   const apiCalls: Array<{ path: string; init?: RequestInit }> = []
   const navigatedTo: string[] = []
@@ -200,16 +263,20 @@ export function createMockWebHost(options: MockWebHostOptions = {}): MockWebHost
       ctx.services.provideBound(
         WEB_SLOTS_SERVICE,
         (callerCtx) => ({
-          registerList: (token, item, opts) =>
-            callerCtx.effect(
+          registerList: (token, item, opts) => {
+            assertRouteAllowed(token, callerCtx.pluginId, item)
+            return callerCtx.effect(
               () => callerCtx.extensionPoints.contribute(token, item, opts),
               `slot:list:${token.id}:${opts?.key ?? 'anon'}`,
-            ),
-          registerKeyed: (token, item, opts) =>
-            callerCtx.effect(
+            )
+          },
+          registerKeyed: (token, item, opts) => {
+            assertRouteAllowed(token, callerCtx.pluginId, item)
+            return callerCtx.effect(
               () => callerCtx.extensionPoints.contribute(token, item, { ...opts, key: item.key }),
               `slot:keyed:${token.id}:${item.key}`,
-            ),
+            )
+          },
           list: (token) => getSlotRecord(token as ExtensionPointToken<unknown>).snapshot as never,
           listEntries: (token) => callerCtx.extensionPoints.listEntries(token),
           subscribe: (token, listener) => {
@@ -242,7 +309,7 @@ export function createMockWebHost(options: MockWebHostOptions = {}): MockWebHost
             locationStore.set(locationFromPath(nextPath))
           },
           registerDirtyGuard: (label, isDirty) => {
-            const id = `${callerCtx.pluginId}:${label}`
+            const id = `${callerCtx.pluginId}:${label}#${++dirtyGuardSeq}`
             return callerCtx.effect(() => {
               dirtyGuards.set(id, isDirty)
               return () => {
@@ -258,13 +325,31 @@ export function createMockWebHost(options: MockWebHostOptions = {}): MockWebHost
         WEB_CHROME_SERVICE,
         (callerCtx) => ({
           publish: (chrome) =>
-            callerCtx.effect(() => {
-              if (chrome) chromeByPlugin.set(callerCtx.pluginId, chrome)
-              else chromeByPlugin.delete(callerCtx.pluginId)
-              return () => {
-                chromeByPlugin.delete(callerCtx.pluginId)
-              }
-            }, `chrome:${callerCtx.pluginId}`),
+            callerCtx.effect(
+              () => {
+                const entry = { id: ++chromeSeq, chrome }
+                const stack = chromeStacks.get(callerCtx.pluginId) ?? []
+                stack.push(entry)
+                chromeStacks.set(callerCtx.pluginId, stack)
+                if (chrome) chromeByPlugin.set(callerCtx.pluginId, chrome)
+                else chromeByPlugin.delete(callerCtx.pluginId)
+                return () => {
+                  const current = chromeStacks.get(callerCtx.pluginId)
+                  if (!current) return
+                  const idx = current.indexOf(entry)
+                  if (idx >= 0) current.splice(idx, 1)
+                  if (current.length === 0) {
+                    chromeStacks.delete(callerCtx.pluginId)
+                    chromeByPlugin.delete(callerCtx.pluginId)
+                  } else {
+                    const top = current[current.length - 1]!.chrome
+                    if (top) chromeByPlugin.set(callerCtx.pluginId, top)
+                    else chromeByPlugin.delete(callerCtx.pluginId)
+                  }
+                }
+              },
+              `chrome:${callerCtx.pluginId}#${chromeSeq + 1}`,
+            ),
         }),
         { shortcut: 'chrome' },
       )
@@ -275,6 +360,7 @@ export function createMockWebHost(options: MockWebHostOptions = {}): MockWebHost
         WEB_I18N_SERVICE,
         (callerCtx) => ({
           getLanguage: () => language,
+          getRevision: () => i18nRevision,
           subscribe: (listener) => {
             langListeners.add(listener)
             return () => {
@@ -284,10 +370,10 @@ export function createMockWebHost(options: MockWebHostOptions = {}): MockWebHost
           register: (namespace, bundle) =>
             callerCtx.effect(() => {
               dicts.set(namespace, bundle)
-              for (const listener of [...langListeners]) listener()
+              notifyI18n()
               return () => {
                 if (dicts.get(namespace) === bundle) dicts.delete(namespace)
-                for (const listener of [...langListeners]) listener()
+                notifyI18n()
               }
             }, `i18n:${namespace}`),
           t: (namespace, key, values) => {
@@ -304,7 +390,7 @@ export function createMockWebHost(options: MockWebHostOptions = {}): MockWebHost
         WEB_FORMAT_SERVICE,
         () => ({
           dateTime: (value) => (value == null ? '—' : new Date(value).toISOString()),
-          relative: (value) => (value == null ? '—' : String(value)),
+          relative: (value) => formatRelativeTime(value),
           number: (value, opts) => new Intl.NumberFormat(language, opts).format(value),
           currency: (value, currency = 'USD') =>
             new Intl.NumberFormat(language, { style: 'currency', currency }).format(value),
@@ -403,7 +489,7 @@ export function createMockWebHost(options: MockWebHostOptions = {}): MockWebHost
     navigatedTo,
     setLanguage(next) {
       language = next
-      for (const listener of [...langListeners]) listener()
+      notifyI18n()
     },
     setSession(next) {
       sessionStore.set(next)

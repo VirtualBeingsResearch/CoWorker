@@ -101,11 +101,23 @@ function coworkerImportMapPlugin(): Plugin {
       // `import('/__cw_dev_plugins/<slug>')` runs through Vite with full HMR.
       server.middlewares.use('/__cw_dev_plugins/', (req, res, next) => {
         const rawSlug = (req.url ?? '').split('?')[0]?.replace(/^\/+/, '') ?? ''
-        if (!rawSlug || rawSlug.includes('/') || rawSlug.includes('..')) {
+        if (!rawSlug) {
           next()
           return
         }
-        const slug = decodeURIComponent(rawSlug)
+        let slug: string
+        try {
+          slug = decodeURIComponent(rawSlug)
+        } catch {
+          res.statusCode = 400
+          res.end('Invalid dev plugin slug encoding')
+          return
+        }
+        if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug)) {
+          res.statusCode = 404
+          res.end(`Invalid dev plugin slug: ${slug}`)
+          return
+        }
         const entryFile = path.join(repoRoot, 'plugins', slug, 'src', 'web', 'index.tsx')
         if (!existsSync(entryFile)) {
           res.statusCode = 404

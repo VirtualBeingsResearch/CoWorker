@@ -100,6 +100,7 @@ describe('Web UI manifest, capability assets, standalone pages, and admin SSE', 
       'export default { manifest: { id: "local:a" }, apply() {} }\n',
     )
     writeFileSync(path.join(assetsDir, 'chunks/sub.js'), 'export const x = 1\n')
+    writeFileSync(path.join(assetsDir, 'icon.svg'), '<svg><script>alert(1)</script></svg>')
     writeFileSync(path.join(assetsDir, 'evil.html'), '<script>alert(1)</script>')
     writeFileSync(
       path.join(assetsDir, 'manifest.json'),
@@ -247,8 +248,13 @@ describe('Web UI manifest, capability assets, standalone pages, and admin SSE', 
     expect(entryAsset.headers.get('referrer-policy')).toBe('no-referrer')
     expect(entryAsset.headers.get('cache-control')).toContain('immutable')
 
-    // Nested chunk works, HTML is forbidden, traversal and symlink escape return 404.
+    // Nested chunk works, SVG is sandboxed, HTML is forbidden, traversal and symlink escape return 404.
     expect((await app.request(`/api/plugin-assets/${token}/chunks/sub.js`)).status).toBe(200)
+    const svgAsset = await app.request(`/api/plugin-assets/${token}/icon.svg`)
+    expect(svgAsset.status).toBe(200)
+    expect(svgAsset.headers.get('content-type')).toBe('image/svg+xml')
+    expect(svgAsset.headers.get('content-security-policy')).toContain('sandbox')
+    expect(svgAsset.headers.get('content-security-policy')).toContain("default-src 'none'")
     expect((await app.request(`/api/plugin-assets/${token}/evil.html`)).status).toBe(404)
     expect((await app.request(`/api/plugin-assets/${token}/%2e%2e/package.json`)).status).toBe(404)
     expect((await app.request(`/api/plugin-assets/${token}/../package.json`)).status).toBe(404)
@@ -269,6 +275,7 @@ describe('Web UI manifest, capability assets, standalone pages, and admin SSE', 
     mkdirSync(rootDir, { recursive: true })
     writeFileSync(path.join(rootDir, 'index.html'), '<!doctype html><h1>Standalone App</h1>')
     writeFileSync(path.join(rootDir, 'app.js'), 'console.log("standalone")')
+    writeFileSync(path.join(rootDir, 'logo.svg'), '<svg><script>alert(1)</script></svg>')
 
     const standalonePlugin: CoworkerPlugin = {
       manifest: {
@@ -301,9 +308,15 @@ describe('Web UI manifest, capability assets, standalone pages, and admin SSE', 
     expect(pageRes.status).toBe(200)
     expect(pageRes.headers.get('content-type')).toContain('text/html')
     expect(pageRes.headers.get('content-security-policy')).toBe(
-      "default-src 'self'; script-src 'self'",
+      "default-src 'self'; script-src 'self'; frame-ancestors 'none'",
     )
     expect(await pageRes.text()).toContain('Standalone App')
+
+    const standaloneSvg = await app.request('/p/demo-app/logo.svg')
+    expect(standaloneSvg.status).toBe(200)
+    expect(standaloneSvg.headers.get('content-type')).toBe('image/svg+xml')
+    expect(standaloneSvg.headers.get('content-security-policy')).toContain('sandbox')
+    expect(standaloneSvg.headers.get('content-security-policy')).toContain("default-src 'none'")
 
     const assetRes = await app.request('/p/demo-app/app.js')
     expect(assetRes.status).toBe(200)
@@ -411,5 +424,167 @@ describe('Web UI manifest, capability assets, standalone pages, and admin SSE', 
 
     ac.abort()
     await reader.cancel()
+  })
+
+  it('rejects unsafe custom CSPs, throws duplicate_route on slug conflicts, protects /events, and allows plugin UI in setup_mode', async () => {
+    const dir = makeTempDir('cw-webui-hardening-')
+    const rootDir = path.join(dir, 'standalone')
+    const assetsDir = path.join(dir, 'dist/web')
+    const spaDir = path.join(dir, 'public')
+    mkdirSync(rootDir, { recursive: true })
+    mkdirSync(assetsDir, { recursive: true })
+    mkdirSync(spaDir, { recursive: true })
+    writeFileSync(path.join(rootDir, 'index.html'), '<!doctype html><h1>A</h1>')
+    writeFileSync(path.join(assetsDir, 'index.js'), 'export default {}')
+    writeFileSync(path.join(spaDir, 'index.html'), '<!doctype html><div id="host-spa"></div>')
+
+    const { validateWebUiContribution } = await import('../src/plugins/index.js')
+    for (const badCsp of [
+      '',
+      ';;;',
+      "default-src 'self'\r\nX-Injected: 1",
+      "default-src 'self'; script-src 'unsafe-inline'",
+      "default-src 'self'; script-src 'unsafe-eval'",
+      'default-src *',
+      "default-src 'self'; frame-ancestors *",
+      "default-src 'self'; base-uri *",
+    ]) {
+      const check = validateWebUiContribution({
+        id: 'bad-csp',
+        surface: 'public',
+        standalonePage: {
+          slug: 'valid-slug',
+          rootDir,
+          principals: ['anonymous'],
+          csp: badCsp,
+        },
+      })
+      expect(check.ok, `expected CSP "${badCsp}" to be rejected`).toBe(false)
+    }
+
+    const pluginA: CoworkerPlugin = {
+      manifest: {
+        id: 'local:page-a',
+        version: '1.0.0',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'local',
+        displayName: 'Page A',
+      },
+      apply(ctx) {
+        ctx.extensionPoints.contribute(
+          WEB_UI_EXTENSION_POINT,
+          {
+            id: 'page',
+            surface: 'public',
+            standalonePage: { slug: 'shared-slug', rootDir, principals: ['anonymous'] },
+          },
+          { key: 'page' },
+        )
+      },
+    }
+
+    const { app, dispatchers, harness, pluginHost, webUiRegistry } = await setupServer([pluginA])
+
+    // Duplicate standalone slug throws PluginHostError('duplicate_route').
+    expect(() =>
+      pluginHost.extensionPoints.contribute(
+        'local:page-b',
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'page',
+          surface: 'public',
+          standalonePage: { slug: 'shared-slug', rootDir, principals: ['anonymous'] },
+        },
+        { key: 'page' },
+      ),
+    ).toThrow(/conflicts with "local:page-a"/)
+
+    let dupCode = ''
+    try {
+      pluginHost.extensionPoints.contribute(
+        'local:page-b',
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'page',
+          surface: 'public',
+          standalonePage: { slug: 'admin', rootDir, principals: ['anonymous'] },
+        },
+        { key: 'reserved' },
+      )
+    } catch (err) {
+      dupCode = (err as { code?: string }).code ?? ''
+    }
+    expect(dupCode).toBe('duplicate_route')
+
+    // Admin /events is reserved against plugin hijacking.
+    expect(() =>
+      dispatchers.adminHttp.register('local:evil', {
+        method: 'GET',
+        path: '/events',
+        handler: () => new Response('nope'),
+      }),
+    ).toThrow(/reserved/i)
+
+    // Tier 2 public clientBundle routes at /p/<slug> fall through to host SPA index.html.
+    pluginHost.register({
+      manifest: {
+        id: 'local:public-route-plugin',
+        version: '1.0.0',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'local',
+        displayName: 'Public Route Plugin',
+      },
+      apply(ctx) {
+        ctx.extensionPoints.contribute(
+          WEB_UI_EXTENSION_POINT,
+          {
+            id: 'pub-bundle',
+            surface: 'both',
+            clientBundle: {
+              entryFile: path.join(assetsDir, 'index.js'),
+              assetsDir,
+              webApiVersion: SERVER_WEB_API_VERSION,
+            },
+          },
+          { key: 'pub-bundle' },
+        )
+      },
+    })
+    await pluginHost.enable('local:public-route-plugin')
+
+    const appWithSpa = createApp({
+      config: harness.config,
+      runtime: harness.runtime,
+      tokens: harness.tokens,
+      streamHub: harness.streamHub,
+      channels: harness.channels,
+      trafficStore: harness.traffic,
+      adminToken: ADMIN_TOKEN,
+      workspaceRoot: harness.tmp,
+      webDistDir: spaDir,
+      pluginHost,
+      pluginDispatchers: dispatchers,
+      webUiRegistry,
+    })
+
+    const tier2RouteRes = await appWithSpa.request('/p/public-route-plugin/sub')
+    expect(tier2RouteRes.status).toBe(200)
+    expect(await tier2RouteRes.text()).toContain('host-spa')
+    expect((await appWithSpa.request('/p/public-route-plugin/missing.js')).status).toBe(404)
+
+    // First-run setup_mode allows authenticated ui-manifest, events, and capability assets.
+    harness.runtime.state.setup_mode = true
+    const setupManifest = await appWithSpa.request('/api/admin/plugins/ui-manifest', {
+      headers: AUTH_ADMIN,
+    })
+    expect(setupManifest.status).toBe(200)
+    const setupManifestBody = (await setupManifest.json()) as {
+      plugins: Array<{ id: string; entryUrl: string | null }>
+    }
+    const pubEntry = setupManifestBody.plugins.find((p) => p.id === 'local:public-route-plugin')
+    expect(pubEntry?.entryUrl).toBeTruthy()
+    expect((await appWithSpa.request(pubEntry!.entryUrl!)).status).toBe(200)
+    expect((await appWithSpa.request('/api/admin/plugins/ui-manifest')).status).toBe(401)
+    expect(app).toBeDefined()
   })
 })

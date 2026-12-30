@@ -106,21 +106,40 @@ const FORBIDDEN_BUNDLED_PATTERNS: readonly { readonly label: string; readonly pa
     { label: 'react-dom', pattern: /(?:^|\/)node_modules\/react-dom\// },
     {
       label: '@coworker/web-contracts',
-      pattern: /(?:^|\/)packages\/web-contracts\/(?:src|dist)\//,
+      pattern:
+        /(?:^|\/)(?:packages\/web-contracts\/(?:src|dist)|node_modules\/@coworker\/web-contracts)\//,
     },
-    { label: '@coworker/ui/primitives', pattern: /(?:^|\/)packages\/ui\/src\/primitives\// },
-    { label: '@coworker/ui/patterns', pattern: /(?:^|\/)packages\/ui\/src\/patterns\// },
-    { label: '@coworker/ui/icons', pattern: /(?:^|\/)packages\/ui\/src\/icons\// },
-    { label: '@coworker/ui/portal', pattern: /(?:^|\/)packages\/ui\/src\/hooks\/portal\./ },
+    {
+      label: '@coworker/ui/primitives',
+      pattern: /(?:^|\/)(?:packages\/ui|node_modules\/@coworker\/ui)\/(?:src|dist)\/primitives\//,
+    },
+    {
+      label: '@coworker/ui/patterns',
+      pattern: /(?:^|\/)(?:packages\/ui|node_modules\/@coworker\/ui)\/(?:src|dist)\/patterns\//,
+    },
+    {
+      label: '@coworker/ui/icons',
+      pattern: /(?:^|\/)(?:packages\/ui|node_modules\/@coworker\/ui)\/(?:src|dist)\/icons\//,
+    },
+    {
+      label: '@coworker/ui/portal',
+      pattern:
+        /(?:^|\/)(?:packages\/ui|node_modules\/@coworker\/ui)\/(?:src|dist)\/hooks\/portal\./,
+    },
     {
       label: '@coworker/ui/keyboard-composition',
-      pattern: /(?:^|\/)packages\/ui\/src\/hooks\/keyboard-composition\./,
+      pattern:
+        /(?:^|\/)(?:packages\/ui|node_modules\/@coworker\/ui)\/(?:src|dist)\/hooks\/keyboard-composition\./,
     },
     {
       label: '@coworker/ui/input-modality',
-      pattern: /(?:^|\/)packages\/ui\/src\/hooks\/input-modality\./,
+      pattern:
+        /(?:^|\/)(?:packages\/ui|node_modules\/@coworker\/ui)\/(?:src|dist)\/hooks\/input-modality\./,
     },
-    { label: '@coworker/ui/i18n', pattern: /(?:^|\/)packages\/ui\/src\/i18n\./ },
+    {
+      label: '@coworker/ui/i18n',
+      pattern: /(?:^|\/)(?:packages\/ui|node_modules\/@coworker\/ui)\/(?:src|dist)\/i18n\./,
+    },
   ]
 
 /**
@@ -228,7 +247,12 @@ export async function buildPluginWeb(
       .filter(Boolean)
       .join('\n\n')
     if (mergedCss) {
-      await writeFile(path.join(outDir, 'index.css'), `${mergedCss}\n`, 'utf8')
+      const cssOutPath = path.join(outDir, 'index.css')
+      const existingPlainCss = existsSync(cssOutPath)
+        ? (await readFile(cssOutPath, 'utf8')).trim()
+        : ''
+      const combinedCss = existingPlainCss ? `${existingPlainCss}\n\n${mergedCss}` : mergedCss
+      await writeFile(cssOutPath, `${combinedCss}\n`, 'utf8')
     }
   }
 

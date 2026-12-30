@@ -60,11 +60,18 @@ export function usePluginI18n(
 } {
   const i18n = useMemo(() => ctx.services.require(WEB_I18N_SERVICE), [ctx])
   const subscribe = useCallback((listener: () => void) => i18n.subscribe(listener), [i18n])
-  const getLanguage = useCallback(() => i18n.getLanguage(), [i18n])
-  const language = useSyncExternalStore(subscribe, getLanguage, getLanguage)
+  const getSnapshot = useCallback(
+    () => `${i18n.getLanguage()}:${i18n.getRevision?.() ?? 0}`,
+    [i18n],
+  )
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const language = i18n.getLanguage()
   const t = useCallback(
-    (key: string, values?: WebTranslationValues) => i18n.t(namespace, key, values),
-    [i18n, namespace],
+    (key: string, values?: WebTranslationValues) => {
+      void snapshot
+      return i18n.t(namespace, key, values)
+    },
+    [i18n, namespace, snapshot],
   )
   return { language, t }
 }

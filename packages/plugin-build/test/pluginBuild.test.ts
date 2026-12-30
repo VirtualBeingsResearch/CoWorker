@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildPluginWeb, transformCssModule } from '../src/index.js'
+import { assertNoBundledSharedModules, buildPluginWeb, transformCssModule } from '../src/index.js'
 
 const tempDirs: string[] = []
 
@@ -145,5 +145,61 @@ describe('@coworker/plugin-build', () => {
     expect(css.match(/padding:\s*4px/g)).toHaveLength(1)
     expect(css).not.toContain(root)
     expect(css).not.toContain('cw-css-raw:')
+  })
+
+  it('rejects bundled external node_modules/@coworker/{web-contracts,ui} singletons and preserves plain CSS alongside CSS Modules', async () => {
+    expect(() =>
+      assertNoBundledSharedModules({
+        inputs: {},
+        outputs: {
+          'dist/web/index.js': {
+            bytes: 200,
+            inputs: {
+              'node_modules/@coworker/web-contracts/dist/index.js': { bytesInOutput: 120 },
+            },
+            imports: [],
+            exports: [],
+          },
+        },
+      }),
+    ).toThrow(/@coworker\/web-contracts/)
+
+    expect(() =>
+      assertNoBundledSharedModules({
+        inputs: {},
+        outputs: {
+          'dist/web/index.js': {
+            bytes: 200,
+            inputs: {
+              'node_modules/@coworker/ui/dist/primitives/index.js': { bytesInOutput: 120 },
+            },
+            imports: [],
+            exports: [],
+          },
+        },
+      }),
+    ).toThrow(/@coworker\/ui\/primitives/)
+
+    const root = makeTempDir('cw-plugin-build-mixed-css-')
+    mkdirSync(path.join(root, 'src/web'), { recursive: true })
+    writeFileSync(
+      path.join(root, 'package.json'),
+      JSON.stringify({ name: 'test-mixed-css', version: '0.1.0', type: 'module' }),
+    )
+    writeFileSync(path.join(root, 'src/web/plain.css'), '.plain-banner { margin: 8px; }\n')
+    writeFileSync(path.join(root, 'src/web/mod.module.css'), '.card { padding: 6px; }\n')
+    writeFileSync(
+      path.join(root, 'src/web/index.tsx'),
+      `import './plain.css'
+import styles from './mod.module.css'
+export const cls = styles.card
+`,
+    )
+
+    const result = await buildPluginWeb({ root })
+    expect(result.manifest.cssFiles).toEqual(['index.css'])
+    const css = readFileSync(path.join(result.outDir, 'index.css'), 'utf8')
+    expect(css).toContain('.plain-banner')
+    expect(css).toContain('padding: 6px')
   })
 })

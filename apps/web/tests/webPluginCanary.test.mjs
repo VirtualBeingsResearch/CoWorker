@@ -497,7 +497,7 @@ export default canaryPlugin
       assert.equal(standaloneRes.status, 200)
       assert.equal(
         standaloneRes.headers.get('content-security-policy'),
-        "default-src 'self'; script-src 'self'",
+        "default-src 'self'; script-src 'self'; frame-ancestors 'none'",
       )
       assert.match(await standaloneRes.text(), /Tier 3 Canary/)
 

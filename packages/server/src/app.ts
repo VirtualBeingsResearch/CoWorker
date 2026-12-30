@@ -280,6 +280,10 @@ function setupRequestAllowed(
     (method === 'GET' || method === 'HEAD') &&
     (pathname === '/admin' ||
       pathname === '/admin/' ||
+      pathname.startsWith('/admin/') ||
+      pathname === '/api/admin/plugins/ui-manifest' ||
+      pathname === '/api/admin/events' ||
+      pathname.startsWith('/api/plugin-assets/') ||
       pathname === '/favicon.png' ||
       pathname === '/health' ||
       pathname.startsWith('/assets/'))
@@ -1791,7 +1795,7 @@ export function createApp(options: ServerAppOptions): Hono {
     return webUiRegistry.serveAsset(token, relPath)
   })
 
-  const handleStandalonePage = (c: Context) => {
+  const handleStandalonePage = async (c: Context, next: () => Promise<void>) => {
     if (!webUiRegistry) return c.text('Not Found', 404)
     const slug = c.req.param('slug') ?? ''
     const auth = c.req.header('authorization')
@@ -1815,7 +1819,12 @@ export function createApp(options: ServerAppOptions): Hono {
         ? rawPathname.slice(basePrefix.length + 1)
         : ''
     const response = webUiRegistry.serveStandalonePage(slug, relPath, principal)
-    return response ?? c.text('Not Found', 404)
+    if (response) return response
+    if (!path.extname(relPath) && webUiRegistry.hasPublicClientBundle(principal)) {
+      await next()
+      return
+    }
+    return c.text('Not Found', 404)
   }
 
   app.get('/p/:slug', handleStandalonePage)

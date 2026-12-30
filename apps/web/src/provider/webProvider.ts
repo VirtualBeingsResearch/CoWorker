@@ -1,5 +1,6 @@
 import {
   PLUGIN_API_VERSION,
+  PluginHostError,
   type CoworkerPlugin,
   type Dispose,
   type ExtensionPointToken,
@@ -37,11 +38,12 @@ import {
   type WebPrincipalKind,
   type WebSessionSnapshot,
 } from '@coworker/web-contracts'
-import { adminApi } from '../api/client'
+import { adminApi, assertSameOriginApiPath } from '../api/client'
 import { CORE_LOCALE_BUNDLES } from '../i18n/locales'
 import { formatDateTime } from '../lib/dateTime'
 import type { BrowserPluginHostHandle } from '../runtime/browserHost'
 import { mountPluginCss, mountPluginStylesheet } from '../runtime/styleRegistry'
+import { validatePluginRoutePattern } from '../shell/pluginPaths'
 import { createConfigMirror, type ConfigMirrorController } from './configMirror'
 
 export const WEB_PROVIDER_PLUGIN_ID = 'builtin:web-provider'
@@ -86,11 +88,55 @@ function createObservable<T>(initial: T) {
   }
 }
 
+function formatRelativeTime(
+  value: string | number | Date | null | undefined,
+  language: WebLanguage,
+): string {
+  if (value == null || value === '') return '—'
+  const date = value instanceof Date ? value : new Date(value)
+  const timestamp = date.getTime()
+  if (Number.isNaN(timestamp)) return String(value)
+  const diffSeconds = Math.round((timestamp - Date.now()) / 1000)
+  const absSeconds = Math.abs(diffSeconds)
+  const rtf = new Intl.RelativeTimeFormat(language, { numeric: 'auto' })
+  if (absSeconds < 60) return rtf.format(diffSeconds, 'second')
+  const diffMinutes = Math.round(diffSeconds / 60)
+  if (Math.abs(diffMinutes) < 60) return rtf.format(diffMinutes, 'minute')
+  const diffHours = Math.round(diffSeconds / 3600)
+  if (Math.abs(diffHours) < 24) return rtf.format(diffHours, 'hour')
+  const diffDays = Math.round(diffSeconds / 86400)
+  if (Math.abs(diffDays) < 30) return rtf.format(diffDays, 'day')
+  const diffMonths = Math.round(diffSeconds / (86400 * 30))
+  if (Math.abs(diffMonths) < 12) return rtf.format(diffMonths, 'month')
+  return rtf.format(Math.round(diffSeconds / (86400 * 365)), 'year')
+}
+
+function assertRouteContributionAllowed(
+  token: ExtensionPointToken<unknown>,
+  pluginId: string,
+  item: unknown,
+): void {
+  if (token.id !== ADMIN_ROUTE_EP.id && token.id !== PUBLIC_ROUTE_EP.id) return
+  const surface = token.id === ADMIN_ROUTE_EP.id ? 'admin' : 'public'
+  const pathPattern =
+    item && typeof item === 'object' ? (item as { pathPattern?: unknown }).pathPattern : undefined
+  const check = validatePluginRoutePattern(
+    surface,
+    pluginId,
+    typeof pathPattern === 'string' ? pathPattern : '',
+  )
+  if (!check.ok) {
+    throw new PluginHostError('invalid_extension_contribution', check.reason)
+  }
+}
+
 export interface WebProviderController {
   readonly plugin: CoworkerPlugin
   readonly configMirror: ConfigMirrorController
   setLanguage(language: WebLanguage): void
   setTimezone(timezone: string): void
+  getI18nRevision(): number
+  subscribeI18n(listener: () => void): Dispose
   translate(
     namespace: string,
     key: string,
@@ -152,10 +198,21 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
     },
   })
   let language: WebLanguage = options.initialLanguage
+  let i18nRevision = 0
   let serverTimezone = options.initialTimezone ?? ''
   const langListeners = new Set<() => void>()
+  const notifyI18n = () => {
+    i18nRevision += 1
+    for (const listener of [...langListeners]) listener()
+  }
   const dicts = new Map<string, WebLocaleBundle>(Object.entries(CORE_LOCALE_BUNDLES))
+  let dirtyGuardSeq = 0
   const dirtyGuards = new Map<string, () => boolean>()
+  let chromeSeq = 0
+  const chromeStacks = new Map<
+    string,
+    Array<{ readonly id: number; readonly chrome: WebChromePayload | null }>
+  >()
   const dynamicMounts = new Map<string, Dispose>()
   let providerMountFn: ((plugin: CoworkerPlugin) => Promise<Dispose>) | null = null
 
@@ -191,16 +248,20 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
       ctx.services.provideBound(
         WEB_SLOTS_SERVICE,
         (callerCtx) => ({
-          registerList: (token, item, opts) =>
-            callerCtx.effect(
+          registerList: (token, item, opts) => {
+            assertRouteContributionAllowed(token, callerCtx.pluginId, item)
+            return callerCtx.effect(
               () => callerCtx.extensionPoints.contribute(token, item, opts),
               `slot:list:${token.id}:${opts?.key ?? 'anon'}`,
-            ),
-          registerKeyed: (token, item, opts) =>
-            callerCtx.effect(
+            )
+          },
+          registerKeyed: (token, item, opts) => {
+            assertRouteContributionAllowed(token, callerCtx.pluginId, item)
+            return callerCtx.effect(
               () => callerCtx.extensionPoints.contribute(token, item, { ...opts, key: item.key }),
               `slot:keyed:${token.id}:${item.key}`,
-            ),
+            )
+          },
           list: (token) => options.handle.getSlotList(token),
           listEntries: (token) => options.handle.getSlotEntries(token) as never,
           subscribe: (token, listener) => options.handle.subscribeSlot(token, listener),
@@ -221,13 +282,13 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
           subscribe: (listener) => locationStore.subscribe(listener),
           navigate: (nextPath, opts) => options.navigate(nextPath, opts),
           registerDirtyGuard: (label, isDirty) => {
-            const key = `${callerCtx.pluginId}:${label}`
+            const tokenKey = `${callerCtx.pluginId}:${label}#${++dirtyGuardSeq}`
             return callerCtx.effect(() => {
-              dirtyGuards.set(key, isDirty)
+              dirtyGuards.set(tokenKey, isDirty)
               return () => {
-                dirtyGuards.delete(key)
+                dirtyGuards.delete(tokenKey)
               }
-            }, `dirty:${key}`)
+            }, `dirty:${tokenKey}`)
           },
         }),
         { shortcut: 'router' },
@@ -237,13 +298,29 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
         WEB_CHROME_SERVICE,
         (callerCtx) => ({
           publish: (chrome) =>
-            callerCtx.effect(() => {
-              const owner = `plugin:${callerCtx.pluginId}`
-              options.publishChrome?.(owner, chrome)
-              return () => {
-                options.publishChrome?.(owner, null)
-              }
-            }, `chrome:${callerCtx.pluginId}`),
+            callerCtx.effect(
+              () => {
+                const owner = `plugin:${callerCtx.pluginId}`
+                const entry = { id: ++chromeSeq, chrome }
+                const stack = chromeStacks.get(owner) ?? []
+                stack.push(entry)
+                chromeStacks.set(owner, stack)
+                options.publishChrome?.(owner, chrome)
+                return () => {
+                  const current = chromeStacks.get(owner)
+                  if (!current) return
+                  const idx = current.indexOf(entry)
+                  if (idx >= 0) current.splice(idx, 1)
+                  if (current.length === 0) {
+                    chromeStacks.delete(owner)
+                    options.publishChrome?.(owner, null)
+                  } else {
+                    options.publishChrome?.(owner, current[current.length - 1]!.chrome)
+                  }
+                }
+              },
+              `chrome:${callerCtx.pluginId}#${chromeSeq + 1}`,
+            ),
         }),
         { shortcut: 'chrome' },
       )
@@ -254,6 +331,7 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
         WEB_I18N_SERVICE,
         (callerCtx) => ({
           getLanguage: () => language,
+          getRevision: () => i18nRevision,
           subscribe: (listener) => {
             langListeners.add(listener)
             return () => {
@@ -263,10 +341,10 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
           register: (namespace, bundle) =>
             callerCtx.effect(() => {
               dicts.set(namespace, bundle)
-              for (const listener of [...langListeners]) listener()
+              notifyI18n()
               return () => {
                 if (dicts.get(namespace) === bundle) dicts.delete(namespace)
-                for (const listener of [...langListeners]) listener()
+                notifyI18n()
               }
             }, `i18n:${namespace}`),
           t: (namespace, key, values) => {
@@ -283,7 +361,7 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
         WEB_FORMAT_SERVICE,
         () => ({
           dateTime: (value) => formatDateTime(value, language, undefined, serverTimezone),
-          relative: (value) => formatDateTime(value, language, undefined, serverTimezone),
+          relative: (value) => formatRelativeTime(value, language),
           number: (value, opts) => new Intl.NumberFormat(language, opts).format(value),
           currency: (value, currency = 'USD') =>
             new Intl.NumberFormat(language, { style: 'currency', currency }).format(value),
@@ -295,6 +373,7 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
         WEB_API_SERVICE,
         () => ({
           request: async <T = unknown>(reqPath: string, init?: RequestInit): Promise<T> => {
+            assertSameOriginApiPath(reqPath)
             if (options.surface === 'admin') {
               return adminApi<T>(reqPath, init)
             }
@@ -377,10 +456,19 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
     setLanguage(next) {
       if (language === next) return
       language = next
-      for (const listener of [...langListeners]) listener()
+      notifyI18n()
     },
     setTimezone(next) {
       serverTimezone = next
+    },
+    getI18nRevision() {
+      return i18nRevision
+    },
+    subscribeI18n(listener) {
+      langListeners.add(listener)
+      return () => {
+        langListeners.delete(listener)
+      }
     },
     translate(namespace, key, values, overrideLanguage) {
       const targetLang = overrideLanguage ?? language

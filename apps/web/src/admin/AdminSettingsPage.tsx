@@ -159,6 +159,8 @@ function ChannelStatusRow({
   }[]
 }) {
   const { t } = useAdminI18n()
+  const webHost = useWebPluginHost()
+  const navigate = useHubNavigate()
   const localRules =
     accessRuleCount(draft.channel_access, 'stream') +
     accessRuleCount(draft.channel_access, 'desktop')
@@ -181,7 +183,15 @@ function ChannelStatusRow({
         const SummaryCard = entry.contribution.SummaryCard
         if (!SummaryCard) return null
         return (
-          <PluginErrorBoundary key={entry.contribution.channelId} pluginId={entry.pluginId}>
+          <PluginErrorBoundary
+            key={entry.contribution.channelId}
+            pluginId={entry.pluginId}
+            compact
+            onReloadPlugin={(id) => {
+              void webHost?.loader.reloadPlugin(id)
+            }}
+            onOpenPlugins={() => navigate(sectionHref('plugins'))}
+          >
             <SummaryCard pluginId={entry.pluginId} />
           </PluginErrorBoundary>
         )
@@ -916,7 +926,14 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     const SlotPanel = slotSettingsEntry.contribution.Component
     const ownerPluginId = slotSettingsEntry.contribution.namespace || slotSettingsEntry.pluginId
     return (
-      <PluginErrorBoundary key={slotSettingsEntry.contribution.key} pluginId={ownerPluginId}>
+      <PluginErrorBoundary
+        key={slotSettingsEntry.contribution.key}
+        pluginId={ownerPluginId}
+        onReloadPlugin={(id) => {
+          void webHost?.loader.reloadPlugin(id)
+        }}
+        onOpenPlugins={() => navigate(sectionHref('plugins'))}
+      >
         <SlotPanel pluginId={ownerPluginId} />
       </PluginErrorBoundary>
     )
@@ -926,7 +943,14 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     const ChannelPanel = activeChannelEntry.contribution.Panel
     const ownerPluginId = activeChannelEntry.contribution.namespace || activeChannelEntry.pluginId
     return (
-      <PluginErrorBoundary key={activeChannelEntry.contribution.channelId} pluginId={ownerPluginId}>
+      <PluginErrorBoundary
+        key={activeChannelEntry.contribution.channelId}
+        pluginId={ownerPluginId}
+        onReloadPlugin={(id) => {
+          void webHost?.loader.reloadPlugin(id)
+        }}
+        onOpenPlugins={() => navigate(sectionHref('plugins'))}
+      >
         <ChannelPanel pluginId={ownerPluginId} />
       </PluginErrorBoundary>
     )

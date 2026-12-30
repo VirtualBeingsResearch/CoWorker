@@ -1,4 +1,9 @@
-import { PLUGIN_API_VERSION, type CoworkerPlugin, type Dispose } from '@coworker/plugin-sdk'
+import {
+  PLUGIN_API_VERSION,
+  validatePluginManifest,
+  type CoworkerPlugin,
+  type Dispose,
+} from '@coworker/plugin-sdk'
 import {
   ADMIN_SETTINGS_PANEL_EP,
   WEB_CONFIG_PATCHED_EVENT,
@@ -68,6 +73,7 @@ export class WebPluginLoader {
   private readonly mounted = new Map<string, MountedEntry>()
   private readonly mountedDeclarative = new Map<string, string>()
   private readonly runtimeById = new Map<string, WebPluginRuntimeRecord>()
+  private readonly forceReloadIds = new Set<string>()
   private initialRelease: WebReleaseInfo | null = null
   private lastRefreshAt = 0
   private refreshPromise: Promise<void> | null = null
@@ -147,15 +153,18 @@ export class WebPluginLoader {
 
   async reloadPlugin(pluginId: string): Promise<void> {
     if (this.disposed || this.handle.getSnapshot().releaseMismatch) return
-    const entry = this.handle
-      .getSnapshot()
-      .manifestPlugins.find((p) => p.id === pluginId && Boolean(p.entryUrl) && !p.incompatible)
-    if (!entry) {
-      await this.refresh()
+    this.forceReloadIds.add(pluginId)
+    // Wait for any in-flight refresh, then ensure a fresh pass fetches current
+    // capability tokens and force-reimports `pluginId` without racing.
+    if (this.refreshPromise) {
+      this.queuedRefresh = true
+      await this.refreshPromise
+      if (this.forceReloadIds.has(pluginId) && !this.disposed) {
+        await this.refresh()
+      }
       return
     }
-    await this.loadAndSwapPlugin(entry, true)
-    this.commitState(this.handle.getSnapshot().manifestPlugins)
+    await this.refresh()
   }
 
   dispose(): void {
@@ -264,8 +273,14 @@ export class WebPluginLoader {
       bundlePluginsThisPass.add(entry.id)
       activeIds.add(entry.id)
       const current = this.mounted.get(entry.id)
-      if (!current || current.rev !== entry.rev || current.entryUrl !== entry.entryUrl) {
-        await this.loadAndSwapPlugin(entry, false)
+      const forceReload = this.forceReloadIds.delete(entry.id)
+      if (
+        forceReload ||
+        !current ||
+        current.rev !== entry.rev ||
+        current.entryUrl !== entry.entryUrl
+      ) {
+        await this.loadAndSwapPlugin(entry, forceReload)
       }
     }
 
@@ -393,6 +408,34 @@ export class WebPluginLoader {
     }
     if (this.disposed) return
 
+    // Validate manifest before touching the currently running version.
+    const candidateManifest = {
+      ...importedPlugin.manifest,
+      id: entry.id,
+      target: importedPlugin.manifest.target ?? ('browser' as const),
+      defaultEnabled: true,
+    }
+    try {
+      validatePluginManifest(candidateManifest)
+      if (candidateManifest.target !== 'browser' && candidateManifest.target !== 'isomorphic') {
+        throw new Error(
+          `Plugin "${entry.id}" targets "${candidateManifest.target}" and cannot run in browser host`,
+        )
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.runtimeById.set(entry.id, {
+        id: entry.id,
+        rev: entry.rev,
+        phase: previous ? 'active' : 'load_failed',
+        entryUrl: previous?.entryUrl ?? entry.entryUrl,
+        cssUrls: entry.cssUrls,
+        error: message,
+        manifest: entry,
+      })
+      return
+    }
+
     // Step 2: Atomically disable the previous version (if any) and mount the new one.
     if (previous) {
       await this.unmountPlugin(entry.id)
@@ -403,13 +446,7 @@ export class WebPluginLoader {
     const pluginId = entry.id
     const wrappedPlugin: CoworkerPlugin = {
       ...importedPlugin,
-      manifest: {
-        ...importedPlugin.manifest,
-        id: pluginId,
-        target: importedPlugin.manifest.target ?? 'browser',
-        // The server manifest is the single source of truth for active state.
-        defaultEnabled: true,
-      },
+      manifest: candidateManifest,
       async apply(ctx) {
         if (manifestLocales) {
           const i18n = ctx.services.optional(WEB_I18N_SERVICE)

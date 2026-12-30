@@ -918,6 +918,7 @@ export class CoworkerPluginHost {
         status: 'superseded',
       }
     }
+    const before = this.captureStates()
     const revision = ++record.configRevision
     const attempt: UpdateAttemptState = { revision, mode: 'in_place' as ConfigApplyMode }
     record.pendingUpdateAttempts.push(attempt)
@@ -983,6 +984,7 @@ export class CoworkerPluginHost {
         this.savedDesiredConfigs.set(pluginId, { ...nextConfig })
       }
       record.desiredConfigFailed = true
+      this.notifyGraphChanges(before, pluginId)
       return {
         accepted: true,
         applied: false,

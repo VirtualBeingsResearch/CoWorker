@@ -87,6 +87,8 @@ export type WebTranslationValues = Readonly<Record<string, string | number>>
 
 export interface WebI18nService {
   getLanguage(): WebLanguage
+  /** Monotonic revision incremented on language switches and locale registrations. */
+  getRevision?(): number
   subscribe(listener: () => void): Dispose
   register(namespace: string, bundle: WebLocaleBundle): Dispose
   t(namespace: string, key: string, values?: WebTranslationValues): string

@@ -3,7 +3,12 @@ import type { AdminRouteContribution, PublicRouteContribution } from '@coworker/
 import { Button } from '@coworker/ui/primitives'
 import { useAdminI18n } from '../i18n/admin'
 import { PluginErrorBoundary } from './PluginErrorBoundary'
-import { matchPluginRoutePattern } from './pluginPaths'
+import {
+  matchPluginRoutePattern,
+  parseAdminPluginPath,
+  parsePublicPluginPath,
+  validatePluginRoutePattern,
+} from './pluginPaths'
 import styles from './PluginRouteView.module.css'
 
 export interface PluginRouteViewProps {
@@ -28,12 +33,25 @@ export function PluginRouteView({
   showAdminFallbackActions = false,
 }: PluginRouteViewProps) {
   const { t } = useAdminI18n()
+  const surface = pathname.startsWith('/admin/p/') ? 'admin' : 'public'
   for (const entry of entries) {
+    const ownership = validatePluginRoutePattern(
+      surface,
+      entry.pluginId,
+      entry.contribution.pathPattern,
+    )
+    if (!ownership.ok) continue
+    const parsedPattern =
+      surface === 'admin'
+        ? parseAdminPluginPath(entry.contribution.pathPattern)
+        : parsePublicPluginPath(entry.contribution.pathPattern)
+    if (parsedPattern && parsedPattern.slug !== slug) continue
     const params = matchPluginRoutePattern(entry.contribution.pathPattern, pathname)
     if (!params) continue
     const Component = entry.contribution.Component
     return (
       <PluginErrorBoundary
+        key={entry.pluginId}
         pluginId={entry.pluginId}
         onReloadPlugin={onReloadPlugin}
         onOpenPlugins={onOpenPlugins}

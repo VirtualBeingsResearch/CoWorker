@@ -33,7 +33,11 @@ import {
   ADMIN_ROUTE_EP,
   ADMIN_SETTINGS_PANEL_EP,
 } from '@coworker/web-contracts'
-import { useHostSlotEntries, useWebPluginHost } from '../runtime/WebPluginHostContext'
+import {
+  useHostSlotEntries,
+  useWebI18nRevision,
+  useWebPluginHost,
+} from '../runtime/WebPluginHostContext'
 import { matchPluginRoutePattern, parseAdminPluginPath } from '../shell/pluginPaths'
 import { LanguageSwitch, useAdminI18n } from '../i18n/admin'
 import { ThemeCycleButton } from '../theme/ThemeSwitch'
@@ -179,6 +183,7 @@ export function AdminShell({
   }, [])
   const { isPluginActive } = usePluginRuntime()
   const webPluginHost = useWebPluginHost()
+  const webI18nRevision = useWebI18nRevision()
   const pluginNavEntries = useHostSlotEntries(ADMIN_NAV_EP)
   const pluginRouteEntries = useHostSlotEntries(ADMIN_ROUTE_EP)
   const pluginSettingsEntries = useHostSlotEntries(ADMIN_SETTINGS_PANEL_EP)
@@ -189,16 +194,18 @@ export function AdminShell({
     [pluginChannelEntries],
   )
   const translatePlugin = useCallback(
-    (namespace: string, key: string) =>
-      webPluginHost
+    (namespace: string, key: string) => {
+      void webI18nRevision
+      return webPluginHost
         ? webPluginHost.provider.translate(
             namespace,
             key,
             undefined,
             language === 'zh' ? 'zh-CN' : 'en',
           )
-        : key,
-    [webPluginHost, language],
+        : key
+    },
+    [webPluginHost, language, webI18nRevision],
   )
   const sortedPluginNav = useMemo(
     () => [...pluginNavEntries].sort((a, b) => a.contribution.order - b.contribution.order),
@@ -491,9 +498,12 @@ export function AdminShell({
           id: `plugin-cmd:${entry.pluginId}:${entry.contribution.id}`,
           label: translatePlugin(entry.contribution.namespace, entry.contribution.labelKey),
           hint: entry.pluginId,
+          keywords: entry.contribution.keywords,
           run: () => {
             setPaletteOpen(false)
-            void entry.contribution.run()
+            void Promise.resolve()
+              .then(() => entry.contribution.run())
+              .catch(() => undefined)
           },
         })),
       ]

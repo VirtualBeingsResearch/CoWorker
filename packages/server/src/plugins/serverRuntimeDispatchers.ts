@@ -1,7 +1,12 @@
 import { PROMPT_INSTRUCTIONS_EXTENSION_POINT, coworkerVersion } from '@coworker/core'
 import path from 'node:path'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
-import { PLUGIN_API_VERSION, type CoworkerPlugin, type PluginLogger } from '@coworker/plugin-sdk'
+import {
+  PLUGIN_API_VERSION,
+  PluginHostError,
+  type CoworkerPlugin,
+  type PluginLogger,
+} from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
@@ -21,7 +26,7 @@ import {
 } from '@coworker/server-contracts'
 import { PluginHttpDispatcher, type ReservedRouteOwnerRule } from './dispatchers/httpDispatcher.js'
 import { PluginUpgradeDispatcher } from './dispatchers/upgradeDispatcher.js'
-import { validateWebUiContribution } from './webUiRegistry.js'
+import { isReservedStandaloneSlug, validateWebUiContribution } from './webUiRegistry.js'
 
 export const DEFAULT_PUBLIC_RESERVED_PREFIXES = [
   '/',
@@ -85,6 +90,7 @@ export const DEFAULT_ADMIN_RESERVED_PREFIXES = [
   '/tunnel',
   '/migrate',
   '/plugins',
+  '/events',
 ] as const
 
 export interface ServerPluginDispatchersOptions {
@@ -234,7 +240,29 @@ export function createServerProvider(options: ServerProviderOptions): CoworkerPl
       })
       ctx.extensionPoints.define(WEB_UI_EXTENSION_POINT, {
         requireKey: true,
-        validate: (item) => validateWebUiContribution(item),
+        validate: (item) => {
+          const slug = item?.standalonePage?.slug
+          if (typeof slug === 'string' && isReservedStandaloneSlug(slug)) {
+            throw new PluginHostError(
+              'duplicate_route',
+              `Standalone page slug "/p/${slug}" is reserved by the host`,
+            )
+          }
+          const check = validateWebUiContribution(item)
+          if (!check.ok) return check
+          if (slug) {
+            const existing = ctx.extensionPoints
+              .listEntries(WEB_UI_EXTENSION_POINT)
+              .find((entry) => entry.contribution.standalonePage?.slug === slug)
+            if (existing) {
+              throw new PluginHostError(
+                'duplicate_route',
+                `Standalone page slug "/p/${slug}" conflicts with "${existing.pluginId}"`,
+              )
+            }
+          }
+          return check
+        },
       })
 
       ctx.services.provide(SERVER_RUNTIME_INFO_SERVICE, options.serverInfo, {

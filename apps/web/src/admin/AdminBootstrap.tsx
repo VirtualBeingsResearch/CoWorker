@@ -259,6 +259,9 @@ function BootstrapConfigurationEditor({
             <PluginErrorBoundary
               key={activePluginStep.contribution.id}
               pluginId={activePluginStep.pluginId}
+              onReloadPlugin={(id) => {
+                void webHost?.loader.reloadPlugin(id)
+              }}
             >
               <activePluginStep.contribution.Component pluginId={activePluginStep.pluginId} />
             </PluginErrorBoundary>

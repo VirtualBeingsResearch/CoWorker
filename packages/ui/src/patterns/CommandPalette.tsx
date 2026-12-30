@@ -14,6 +14,7 @@ export type PaletteCommand = {
   id: string
   label: string
   hint?: string
+  keywords?: readonly string[]
   icon?: ReactNode
   run: () => void
 }
@@ -80,7 +81,9 @@ export function CommandPalette({
   const typed = query ?? ownQuery
   const normalized = typed.trim().toLocaleLowerCase()
   const matches = commands.filter((command) =>
-    `${command.label} ${command.hint ?? ''}`.toLocaleLowerCase().includes(normalized),
+    `${command.label} ${command.hint ?? ''} ${(command.keywords ?? []).join(' ')}`
+      .toLocaleLowerCase()
+      .includes(normalized),
   )
   const setQuery = (next: string) => {
     if (query === undefined) setOwnQuery(next)

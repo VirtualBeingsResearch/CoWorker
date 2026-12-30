@@ -12,6 +12,7 @@ export {
   type ExternalPluginLoadFailure,
   type ExternalPluginLoadResult,
   type LoadExternalPluginsOptions,
+  type PluginGraphChangedEvent,
   type PluginHostTarget,
   type PluginLoadFailureEntry,
   type PluginToggleState,

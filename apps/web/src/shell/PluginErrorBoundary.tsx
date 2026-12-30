@@ -29,6 +29,14 @@ class PluginErrorBoundaryInner extends Component<
     return { error }
   }
 
+  override componentDidUpdate(
+    prevProps: PluginErrorBoundaryProps & { readonly t: TranslateFn },
+  ): void {
+    if (this.state.error && prevProps.pluginId !== this.props.pluginId) {
+      this.setState({ error: null })
+    }
+  }
+
   override componentDidCatch(_error: Error, _info: ErrorInfo): void {
     // Error is rendered inside the isolated fallback card for immediate diagnosis.
   }
