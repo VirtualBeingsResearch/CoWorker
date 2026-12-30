@@ -41,7 +41,7 @@ test('keeps browser timezone detection outside bootstrap configuration', () => {
 })
 
 test('labels the API dialect selector as provider type', () => {
-  assert.match(bootstrap, /\{t\("bootstrap\.provider_type"\)\}/)
+  assert.match(bootstrap, /\{t\(['"]bootstrap\.provider_type['"]\)\}/)
   assert.doesNotMatch(bootstrap, /\{\s*t\(\s*['"]服务类型['"]\s*\)\s*\}/)
   assert.equal(lookupEnglishByChinese('供应商类型'), 'Provider type')
 })
@@ -54,7 +54,7 @@ test('renders name examples as non-interactive illustrations', () => {
 test('keeps the timezone recommendation visible when translated text wraps', () => {
   assert.match(
     bootstrap,
-    /<span>\s*<span>\{t\("bootstrap\.browser_suggestion"\)\}<\/span>\s*<code>\{timezoneAdvice\.recommendation\}<\/code>\s*<\/span>/,
+    /<span>\s*<span>\{t\(['"]bootstrap\.browser_suggestion['"]\)\}<\/span>\s*<code>\{timezoneAdvice\.recommendation\}<\/code>\s*<\/span>/,
   )
   assert.match(adminCss, /\.bootstrap-timezone-guidance > span \{[^}]*flex-wrap: wrap;/)
   assert.match(adminCss, /\.bootstrap-timezone-guidance code \{[^}]*white-space: nowrap;/)
@@ -73,7 +73,7 @@ test('keeps the translated active-mode recommendation readable', () => {
 })
 
 test('keeps the translated runtime-timezone heading on one compact line', () => {
-  assert.match(bootstrap, /className="bootstrap-runtime-label"/)
+  assert.match(bootstrap, /className=\{ac\(['"]bootstrap-runtime-label['"]\)\}/)
   assert.match(
     adminCss,
     /\.bootstrap-runtime-default \.bootstrap-runtime-label \{ white-space: nowrap; \}/,

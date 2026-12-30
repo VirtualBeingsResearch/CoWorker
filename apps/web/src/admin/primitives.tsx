@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 /**
  * Building blocks shared by the console pages: the API client, the panel
  * frame, the small state pieces, and a tab bar whose choice lives in the URL.
@@ -35,7 +36,7 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[] = []) {
       if (requestId.current === currentRequest) setData(result)
     } catch (e) {
       if (requestId.current === currentRequest)
-        setError(e instanceof Error ? e.message : t("common.failed_to_load"))
+        setError(e instanceof Error ? e.message : t('common.failed_to_load'))
     } finally {
       if (requestId.current === currentRequest) setLoading(false)
     }
@@ -66,7 +67,7 @@ export function Panel({
   const { t } = useAdminI18n()
   return (
     <SectionCard
-      className={`admin-panel ${className}`}
+      className={ac(`admin-panel ${className}`)}
       title={t(title)}
       description={typeof note === 'string' ? t(note) : note}
       action={action}
@@ -81,21 +82,21 @@ export function Loading({ error }: { error?: string }) {
   // Delegates to the shared states; the admin frame classes keep the visuals.
   if (error)
     return (
-      <NoticeBanner tone="danger" role="alert" className="state-box error">
+      <NoticeBanner tone="danger" role="alert" className={ac('state-box error')}>
         <span>{t(error)}</span>
       </NoticeBanner>
     )
   return (
     <LoadingState
-      className="state-box"
+      className={ac('state-box')}
       message={
         <>
-          <span className="state-pulse" aria-hidden="true">
+          <span className={ac('state-pulse')} aria-hidden="true">
             <i />
             <i />
             <i />
           </span>
-          <span>{t("common.reading_vitals")}</span>
+          <span>{t('common.reading_vitals')}</span>
         </>
       }
     />
@@ -106,7 +107,7 @@ export function Empty({ text }: { text: string }) {
   const { t } = useAdminI18n()
   return (
     <EmptyState
-      className="empty"
+      className={ac('empty')}
       message={
         <>
           <Wrench size={23} aria-hidden="true" />
@@ -136,11 +137,11 @@ export function Field({
   return (
     <SettingsRow
       id={id}
-      className={`field${className ? ` ${className}` : ''}`}
+      className={ac(`field${className ? ` ${className}` : ''}`)}
       label={
         <>
           {t(label)}
-          {hot && <em className="effect-badge hot">{t("common.applies_now")}</em>}
+          {hot && <em className={ac('effect-badge hot')}>{t('common.applies_now')}</em>}
         </>
       }
       hint={hint ? t(hint) : undefined}
@@ -169,8 +170,8 @@ export function TabBar<T extends string>({
   return (
     <Tabs
       variant="compact"
-      className={`tabbar${className ? ` ${className}` : ''}`}
-      label={label ? t(label) : t("common.view_tabs")}
+      className={ac(`tabbar${className ? ` ${className}` : ''}`)}
+      label={label ? t(label) : t('common.view_tabs')}
       value={value}
       onChange={onChange}
       options={items.map((item) => {

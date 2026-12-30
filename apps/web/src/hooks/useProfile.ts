@@ -15,7 +15,7 @@ export function useProfile(communicationToken = '', communicationTokenRequired =
     let timer: ReturnType<typeof setTimeout>
 
     if (communicationTokenRequired && !communicationToken) {
-      setError(t("status.enter_a_communication_token_to_view_the"))
+      setError(t('status.enter_a_communication_token_to_view_the'))
       return () => {
         active = false
         clearTimeout(timer)

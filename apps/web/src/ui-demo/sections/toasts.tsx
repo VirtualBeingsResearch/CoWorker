@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useRef } from 'react'
 import { Button, useToast } from '@coworker/ui/primitives'
 import { useText } from '../text'
@@ -30,7 +31,7 @@ export function ToastsSection() {
         >
           {text('再发一条', 'Send another')}
         </Button>
-        <span ref={anchor} className="demo-modality">
+        <span ref={anchor} className={dc('demo-modality')}>
           <Button
             size="sm"
             onClick={() =>

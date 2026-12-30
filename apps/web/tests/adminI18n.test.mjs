@@ -64,7 +64,10 @@ test('selects the English singular override only for one item', () => {
     selectEnglishPhrase(sample.key, sample.en, { count: 1 }),
     ENGLISH_SINGULAR_OVERRIDES[sample.key],
   )
-  assert.equal(selectEnglishPhrase(sample.key, sample.en, { count: '1' }), ENGLISH_SINGULAR_OVERRIDES[sample.key])
+  assert.equal(
+    selectEnglishPhrase(sample.key, sample.en, { count: '1' }),
+    ENGLISH_SINGULAR_OVERRIDES[sample.key],
+  )
   assert.equal(selectEnglishPhrase(sample.key, sample.en, { count: 0 }), sample.en)
   assert.equal(selectEnglishPhrase(sample.key, sample.en, { count: 2 }), sample.en)
   assert.equal(selectEnglishPhrase(sample.key, sample.en), sample.en)
@@ -104,7 +107,10 @@ test('keeps core label maps keyed by valid locale identifiers', () => {
     configLabelsSource.slice(configLabelsSource.indexOf('export const CONFIG_LABELS')),
     settingsSource.slice(
       settingsSource.indexOf('const GROUP_LABELS: Record<string, string> = {'),
-      settingsSource.indexOf('\n}', settingsSource.indexOf('const GROUP_LABELS: Record<string, string> = {')),
+      settingsSource.indexOf(
+        '\n}',
+        settingsSource.indexOf('const GROUP_LABELS: Record<string, string> = {'),
+      ),
     ),
     navigationSource.slice(
       navigationSource.indexOf('export const NAV: Array'),
@@ -115,7 +121,16 @@ test('keeps core label maps keyed by valid locale identifiers', () => {
   for (const block of blocks) {
     for (const match of block.matchAll(/:\s*(['"])([a-z][a-z0-9_]*\.[a-z0-9_]+)\1/g)) {
       const key = match[2]
-      if (key.startsWith('web.hub.') || key.startsWith('llm.') || key.startsWith('memory.') || key.startsWith('agent.') || key.startsWith('api.') || key.startsWith('i18n.') || key.startsWith('relay.')) continue
+      if (
+        key.startsWith('web.hub.') ||
+        key.startsWith('llm.') ||
+        key.startsWith('memory.') ||
+        key.startsWith('agent.') ||
+        key.startsWith('api.') ||
+        key.startsWith('i18n.') ||
+        key.startsWith('relay.')
+      )
+        continue
       if (!hasCoreKey(key)) missing.push(key)
     }
   }

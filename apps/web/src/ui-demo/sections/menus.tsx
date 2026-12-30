@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useRef, useState } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import { usePortalContainer } from '@coworker/ui'
@@ -33,9 +34,9 @@ export function MenusSection() {
           'Without a container it renders inline — the shared surface material behind menus and choice lists.',
         ]}
       >
-        <MenuSurface className="demo-menu-surface">
+        <MenuSurface className={dc('demo-menu-surface')}>
           <strong>{text('就地表面', 'Inline surface')}</strong>
-          <span className="demo-caption">
+          <span className={dc('demo-caption')}>
             {text(
               '适合附着在已有布局中的内容。',
               'Suited to content attached inside an existing layout.',
@@ -51,7 +52,7 @@ export function MenusSection() {
         ]}
       >
         <Row>
-          <span className="demo-menu-anchor">
+          <span className={dc('demo-menu-anchor')}>
             <IconButton
               ref={trigger}
               aria-label={text('会话操作')}
@@ -76,7 +77,7 @@ export function MenusSection() {
               </Menu>
             )}
           </span>
-          <span className="demo-caption">
+          <span className={dc('demo-caption')}>
             {text('菜单在当前行内展开。', 'The menu expands inline beside the trigger.')}
           </span>
         </Row>

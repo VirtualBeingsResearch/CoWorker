@@ -1,3 +1,4 @@
+import { ac } from '../../adminStyles'
 import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, Plus } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { Button, DisclosureRow, Input } from '@coworker/ui/primitives'
@@ -118,39 +119,39 @@ function RuleCard({
     setBulkCandidate('')
   }
   return (
-    <article className="channel-rule-card" data-field={field}>
+    <article className={ac('channel-rule-card')} data-field={field}>
       <header>
-        <div className="channel-rule-title">
+        <div className={ac('channel-rule-title')}>
           <b>{t(meta.label)}</b>
           <code>{field}</code>
         </div>
-        <span className="channel-rule-tag" data-tone={meta.tone}>
+        <span className={ac('channel-rule-tag')} data-tone={meta.tone}>
           <i />
           {t(meta.tag)}
         </span>
       </header>
       <TagInput
-        className="channel-rule-add"
+        className={ac('channel-rule-add')}
         values={value}
         onChange={onChange}
         addLabel={t(meta.label)}
-        removeLabel={(pattern) => t("common.remove_match_rule_item", { item: pattern })}
-        emptyLabel={t("settings.no_rules_configured")}
-        placeholder={t("settings.enter_a_match_pattern_e_g_wecom_t42n")}
+        removeLabel={(pattern) => t('common.remove_match_rule_item', { item: pattern })}
+        emptyLabel={t('settings.no_rules_configured')}
+        placeholder={t('settings.enter_a_match_pattern_e_g_wecom_t42n')}
       />
-      <small className="channel-rule-hint">{t(meta.hint)}</small>
+      <small className={ac('channel-rule-hint')}>{t(meta.hint)}</small>
       <DisclosureRow
-        className="channel-rule-bulk"
+        className={ac('channel-rule-bulk')}
         summary={
           <>
             <ChevronDown size={13} />
-            <span>{t("settings.add_in_bulk")}</span>
+            <span>{t('settings.add_in_bulk')}</span>
           </>
         }
       >
         <div>
           <LineNumberTextarea
-            aria-label={t("settings.add_rules_in_bulk")}
+            aria-label={t('settings.add_rules_in_bulk')}
             value={bulkCandidate}
             onChange={(event) => setBulkCandidate(event.target.value)}
             onKeyDown={(event) => {
@@ -163,7 +164,7 @@ function RuleCard({
                 addBulk()
               }
             }}
-            placeholder={t("settings.one_rule_per_line_duplicates_are_ignored")}
+            placeholder={t('settings.one_rule_per_line_duplicates_are_ignored')}
             rows={3}
           />
           <Button
@@ -174,7 +175,7 @@ function RuleCard({
             onClick={addBulk}
           >
             <Plus size={14} />
-            {t("settings.add_in_bulk")}
+            {t('settings.add_in_bulk')}
           </Button>
         </div>
       </DisclosureRow>
@@ -210,28 +211,30 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
   }
 
   return (
-    <div className="channel-console">
-      <aside className="channel-directory">
-        <p className="channel-directory-title">{t("settings.select_channel")}</p>
-        <div className="channel-directory-list">
+    <div className={ac('channel-console')}>
+      <aside className={ac('channel-directory')}>
+        <p className={ac('channel-directory-title')}>{t('settings.select_channel')}</p>
+        <div className={ac('channel-directory-list')}>
           {channelNames.map((channel) => {
             const count = ruleTotal(rulesFor(value, channel))
             return (
               <button
                 type="button"
-                className={channel === selected ? 'active' : ''}
+                className={ac(channel === selected ? 'active' : '')}
                 onClick={() => setSelected(channel)}
                 key={channel}
               >
                 <b>{channel}</b>
-                <small>{count ? t("settings.count_rules", { count }) : t("settings.unrestricted")}</small>
+                <small>
+                  {count ? t('settings.count_rules', { count }) : t('settings.unrestricted')}
+                </small>
               </button>
             )
           })}
         </div>
-        <div className="channel-directory-add">
+        <div className={ac('channel-directory-add')}>
           <Input
-            aria-label={t("settings.extension_channel_name")}
+            aria-label={t('settings.extension_channel_name')}
             value={newChannel}
             onChange={(event) => setNewChannel(event.target.value)}
             onKeyDown={(event) => {
@@ -240,7 +243,7 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
                 addChannel()
               }
             }}
-            placeholder={t("settings.extension_channel_name")}
+            placeholder={t('settings.extension_channel_name')}
           />
           <Button
             type="button"
@@ -250,19 +253,19 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
             onClick={addChannel}
           >
             <Plus size={13} />
-            {t("settings.add_channel")}
+            {t('settings.add_channel')}
           </Button>
         </div>
-        <p className="channel-directory-note">
+        <p className={ac('channel-directory-note')}>
           <span>
             <ArrowDownToLine size={12} />
-            <b>{t("common.inbound")}</b>
-            {t("settings.control_which_participant_messages_may_enter")}
+            <b>{t('common.inbound')}</b>
+            {t('settings.control_which_participant_messages_may_enter')}
           </span>
           <span>
             <ArrowUpFromLine size={12} />
-            <b>{t("common.outbound")}</b>
-            {t("settings.control_which_participants_the_agent_can")}
+            <b>{t('common.outbound')}</b>
+            {t('settings.control_which_participants_the_agent_can')}
           </span>
         </p>
         {ruleCount > 0 && (
@@ -270,14 +273,14 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
             type="button"
             variant="ghost"
             size="sm"
-            className="channel-directory-clear"
+            className={ac('channel-directory-clear')}
             onClick={() => change(selected, structuredClone(EMPTY_RULES))}
           >
-            {t("settings.clear_rules_for_this_channel")}
+            {t('settings.clear_rules_for_this_channel')}
           </Button>
         )}
       </aside>
-      <div className="channel-rule-grid">
+      <div className={ac('channel-rule-grid')}>
         {RULE_FIELDS.map((field) => (
           <RuleCard
             key={field}

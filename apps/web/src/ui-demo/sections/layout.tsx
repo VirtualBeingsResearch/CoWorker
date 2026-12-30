@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useState } from 'react'
 import { KeyValueList, MasterDetailLayout, MasterDetailPane } from '@coworker/ui/patterns'
 import { useText } from '../text'
@@ -31,13 +32,13 @@ export function LayoutSection() {
       ]}
       flow="col"
     >
-      <MasterDetailLayout as="section" className="demo-master-detail">
-        <MasterDetailPane as="aside" className="demo-master-list">
+      <MasterDetailLayout as="section" className={dc('demo-master-detail')}>
+        <MasterDetailPane as="aside" className={dc('demo-master-list')}>
           {people.map((entry) => (
             <button
               key={entry.id}
               type="button"
-              className={entry.id === selected ? 'demo-master-row active' : 'demo-master-row'}
+              className={dc(entry.id === selected ? 'demo-master-row active' : 'demo-master-row')}
               aria-pressed={entry.id === selected}
               onClick={() => setSelected(entry.id)}
             >
@@ -45,7 +46,7 @@ export function LayoutSection() {
             </button>
           ))}
         </MasterDetailPane>
-        <MasterDetailPane className="demo-detail-body">
+        <MasterDetailPane className={dc('demo-detail-body')}>
           <KeyValueList
             layout="inline"
             entries={[

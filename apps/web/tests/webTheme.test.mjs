@@ -91,8 +91,8 @@ const admin = await readAdminStyles()
 const [palette, status, statusCard, main, bootstrap, preferences] = await Promise.all(
   [
     '../../../packages/ui/src/styles/web.css',
-    '../src/web-foundation.css',
-    '../src/status/identity-card.css',
+    '../../../packages/ui/src/styles/web-foundation.css',
+    '../src/status/StatusApp.module.css',
     '../src/main.tsx',
     '../index.html',
     '../src/i18n/admin.tsx',
@@ -165,8 +165,8 @@ test('status analytics read the shared palette through aliases', () => {
 test('Web mounts and localizes the appearance control using the first-paint theme key', () => {
   assert.ok(bootstrap.includes(`localStorage.getItem('${THEME_STORAGE_KEY}')`))
   assert.match(main, /<ThemeProvider runtime=\{webTheme\}>\s*<Root\s*\/>/)
-  assert.match(preferences, /<ThemeSwitch\s+labels=/)
-  assert.match(preferences, /<AppearanceSwitch\s*\/>/)
+  assert.match(preferences, /<ThemeSwitch\s+className=\{className\}\s+labels=/)
+  assert.match(preferences, /<AppearanceSwitch\s+className=\{switchClassName\}\s*\/>/)
   for (const [key, translation] of [
     ['common.appearance', 'Appearance'],
     ['common.system', 'System'],
@@ -174,7 +174,18 @@ test('Web mounts and localizes the appearance control using the first-paint them
     ['common.dark', 'Dark'],
   ]) {
     assert.ok(preferences.includes(`t('${key}')`))
-    assert.equal(lookupEnglishByChinese(key === 'common.appearance' ? '界面外观' : key === 'common.system' ? '跟随系统' : key === 'common.light' ? '浅色' : '深色'), translation)
+    assert.equal(
+      lookupEnglishByChinese(
+        key === 'common.appearance'
+          ? '界面外观'
+          : key === 'common.system'
+            ? '跟随系统'
+            : key === 'common.light'
+              ? '浅色'
+              : '深色',
+      ),
+      translation,
+    )
   }
   for (const [property, alias] of [
     ['bg', 'bg'],

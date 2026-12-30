@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { Tag, Button, SearchField, ShortcutKeys } from '@coworker/ui/primitives'
 import { NoticeBanner, useConfirm } from '@coworker/ui/patterns'
@@ -27,20 +28,35 @@ type ContentKind = 'skills' | 'palaces' | 'subconscious'
 
 const CONTENT_KIND: Record<ContentKind, { label: string; filename: string; description: string }> =
   {
-    skills: { label: 'Skill', filename: 'SKILL.md', description: "content.callable_working_methods_and_operating" },
-    palaces: { label: 'Palace', filename: 'PALACE.md', description: "content.domain_knowledge_entry_points_attached_by" },
-    subconscious: { label: "common.subconscious", filename: 'MODE.md', description: "content.background_triggered_observation_and_thinking" },
+    skills: {
+      label: 'Skill',
+      filename: 'SKILL.md',
+      description: 'content.callable_working_methods_and_operating',
+    },
+    palaces: {
+      label: 'Palace',
+      filename: 'PALACE.md',
+      description: 'content.domain_knowledge_entry_points_attached_by',
+    },
+    subconscious: {
+      label: 'common.subconscious',
+      filename: 'MODE.md',
+      description: 'content.background_triggered_observation_and_thinking',
+    },
   }
 
 const CONTENT_SOURCE_GUIDE: Record<ContentKind, { required: string; tip: string }> = {
-  skills: { required: 'name · description', tip: "content.describe_trigger_conditions_execution_steps_and" },
+  skills: {
+    required: 'name · description',
+    tip: 'content.describe_trigger_conditions_execution_steps_and',
+  },
   palaces: {
     required: 'name · when_to_attach',
-    tip: "content.use_yaml_arrays_for_skills_and_tags_for_example",
+    tip: 'content.use_yaml_arrays_for_skills_and_tags_for_example',
   },
   subconscious: {
     required: 'name · trigger · purpose',
-    tip: "content.trigger_may_be_periodic_garden_cold_floor_or",
+    tip: 'content.trigger_may_be_periodic_garden_cold_floor_or',
   },
 }
 
@@ -50,16 +66,16 @@ function contentTemplate(kind: ContentKind, t: TranslateFn) {
   if (kind === 'palaces')
     return (
       '---\nname: ""\nwhen_to_attach: ""\ncritical_skills: []\nrelated_skills: []\nmemory_tags: []\n---\n\n# ' +
-      t("content.domain_overview") +
+      t('content.domain_overview') +
       '\n\n'
     )
   if (kind === 'subconscious')
     return (
       '---\nname: ""\nenabled: true\ntrigger: periodic\ncontext_builder: short_term\nevery_n_cycles: 40\nevery_seconds: 1800\nevery_n_tool_calls: 0\nmax_cycles: 5\ngoal: ""\npurpose: ""\n---\n\n# ' +
-      t("content.thinking_approach") +
+      t('content.thinking_approach') +
       '\n\n'
     )
-  return '---\nname: ""\ndescription: ""\nversion: 1.0.0\n---\n\n# ' + t("content.usage") + '\n\n'
+  return '---\nname: ""\ndescription: ""\nversion: 1.0.0\n---\n\n# ' + t('content.usage') + '\n\n'
 }
 
 /**
@@ -173,9 +189,9 @@ export function ContentManager() {
   const canLeave = async () =>
     !dirty ||
     (await request({
-      title: t("content.this_content_has_unsaved_changes_discard_them"),
+      title: t('content.this_content_has_unsaved_changes_discard_them'),
       tone: 'primary',
-      confirmLabel: t("common.discard_changes"),
+      confirmLabel: t('common.discard_changes'),
     }))
   const showItem = (id: string, item: Json | undefined) => {
     const primary = CONTENT_KIND[kind].filename
@@ -276,7 +292,7 @@ export function ContentManager() {
       }
       setActiveFile(path)
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : t("content.could_not_read_file"))
+      setActionError(error instanceof Error ? error.message : t('content.could_not_read_file'))
     }
   }
   const save = async () => {
@@ -303,12 +319,16 @@ export function ContentManager() {
       setActiveFile(activeFile || CONTENT_KIND[kind].filename)
       setOriginalRaw(raw)
       setMessage(
-        t(isPrimary ? "content.saved_and_reloaded_the_new_capability" : "content.file_saved_to_the_capability_directory"),
+        t(
+          isPrimary
+            ? 'content.saved_and_reloaded_the_new_capability'
+            : 'content.file_saved_to_the_capability_directory',
+        ),
       )
       await reload()
       await reloadFiles(id)
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : t("common.save_failed"))
+      setActionError(error instanceof Error ? error.message : t('common.save_failed'))
     }
   }
   const createFile = async () => {
@@ -331,18 +351,18 @@ export function ContentManager() {
       setActiveFile(path)
       setRaw('')
       setOriginalRaw('')
-      setMessage(t("content.file_created_you_can_start_editing"))
+      setMessage(t('content.file_created_you_can_start_editing'))
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : t("content.could_not_create_file"))
+      setActionError(error instanceof Error ? error.message : t('content.could_not_create_file'))
     }
   }
   const deleteFile = () => {
     if (!selected || !activeFile || activeFile === CONTENT_KIND[kind].filename) return
     void (async () => {
       const ok = await request({
-        title: t("content.delete_path", { path: selected + '/' + activeFile }),
+        title: t('content.delete_path', { path: selected + '/' + activeFile }),
         tone: 'danger',
-        confirmLabel: t("common.delete"),
+        confirmLabel: t('common.delete'),
       })
       if (!ok) return
       await api(
@@ -360,19 +380,16 @@ export function ContentManager() {
       setActiveFile(primary)
       setRaw(item?.raw || '')
       setOriginalRaw(item?.raw || '')
-      setMessage(t("content.file_deleted"))
+      setMessage(t('content.file_deleted'))
     })()
   }
   const deleteAbility = () => {
     if (!selected || activeFile !== CONTENT_KIND[kind].filename) return
     void (async () => {
       const ok = await request({
-        title: t(
-          "content.delete_the_entire_kind_id_capability_directory",
-          { kind, id: selected },
-        ),
+        title: t('content.delete_the_entire_kind_id_capability_directory', { kind, id: selected }),
         tone: 'danger',
-        confirmLabel: t("common.delete"),
+        confirmLabel: t('common.delete'),
       })
       if (!ok) return
       await api('/api/admin/content/' + kind + '/' + encodeURIComponent(selected), {
@@ -405,30 +422,34 @@ export function ContentManager() {
   const editorTitle = selected
     ? activeItem?.name || selected
     : hasDraft
-      ? t("content.new_label", { label: kindLabel })
+      ? t('content.new_label', { label: kindLabel })
       : itemCount
-        ? t("content.choose_a_capability_item")
-        : t("content.label_capability_directory", { label: kindLabel })
+        ? t('content.choose_a_capability_item')
+        : t('content.label_capability_directory', { label: kindLabel })
   const editorNote = hasDraft
     ? activeFile && activeFile !== CONTENT_KIND[kind].filename
-      ? t("content.editing_file", { file: activeFile })
+      ? t('content.editing_file', { file: activeFile })
       : meta.summary || kindDescription
     : itemCount
-      ? t("content.choose_existing_content_on_the_left_or_create_a")
-      : t("content.create_the_first_capability_definition_to_see")
+      ? t('content.choose_existing_content_on_the_left_or_create_a')
+      : t('content.create_the_first_capability_definition_to_see')
   const primaryFile = CONTENT_KIND[kind].filename
   const isPrimaryFile = !activeFile || activeFile === primaryFile
   const saveDisabled = selected ? !dirty : !newSourceReady || !dirty
-  const saveLabel = selected ? (isPrimaryFile ? t("content.save_load") : t("content.save_file")) : t("content.create_load")
+  const saveLabel = selected
+    ? isPrimaryFile
+      ? t('content.save_load')
+      : t('content.save_file')
+    : t('content.create_load')
   const saveState = selected
     ? dirty
-      ? t("common.unsaved_changes")
-      : t("content.content_is_synced")
+      ? t('common.unsaved_changes')
+      : t('content.content_is_synced')
     : newSourceReady
-      ? t("content.definition_ready")
+      ? t('content.definition_ready')
       : !idValid || idTaken
-        ? t("content.enter_a_valid_directory_id")
-        : t("content.complete_the_required_fields_in_the_source")
+        ? t('content.enter_a_valid_directory_id')
+        : t('content.complete_the_required_fields_in_the_source')
   const saveStateTone = selected
     ? dirty
       ? 'warning'
@@ -459,7 +480,7 @@ export function ContentManager() {
   const tabs = useMemo(
     () => (
       <HubTabs
-        label={t("common.capability_content")}
+        label={t('common.capability_content')}
         value={kind}
         onChange={(next) => handlers.current.changeKind(next)}
         items={tabItems}
@@ -474,9 +495,9 @@ export function ContentManager() {
         <Button
           variant="outline"
           size="sm"
-          className="ghost"
-          aria-label={t("content.refresh_capability_directory")}
-          title={t("content.refresh_capability_directory")}
+          className={ac('ghost')}
+          aria-label={t('content.refresh_capability_directory')}
+          title={t('content.refresh_capability_directory')}
           onClick={() => handlers.current.refresh()}
         >
           <RefreshCw size={14} />
@@ -484,11 +505,11 @@ export function ContentManager() {
         <Button
           variant="primary"
           size="sm"
-          className="primary"
+          className={ac('primary')}
           onClick={() => handlers.current.create()}
         >
           <Plus size={14} />
-          {t("content.new_label", { label: t(CONTENT_KIND[kind].label) })}
+          {t('content.new_label', { label: t(CONTENT_KIND[kind].label) })}
         </Button>
       </>
     ),
@@ -498,14 +519,17 @@ export function ContentManager() {
   usePageChrome({ description: kindDescription, tabs, actions }, [kindDescription, tabs, actions])
 
   return (
-    <div className="content-workbench">
-      <aside className="content-rail" aria-label={t("content.label_capability_directory", { label: kindLabel })}>
+    <div className={ac('content-workbench')}>
+      <aside
+        className={ac('content-rail')}
+        aria-label={t('content.label_capability_directory', { label: kindLabel })}
+      >
         <SearchField
-          className="content-search"
-          aria-label={t("content.search_capability_content")}
+          className={ac('content-search')}
+          aria-label={t('content.search_capability_content')}
           value={query}
           onChange={setQuery}
-          placeholder={t("content.search_name_or_purpose")}
+          placeholder={t('content.search_name_or_purpose')}
           decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
         />
         {loading ? (
@@ -513,52 +537,58 @@ export function ContentManager() {
         ) : error ? (
           <Loading error={error} />
         ) : (
-          <div className="content-items">
+          <div className={ac('content-items')}>
             {items.length ? (
               items.map((item: Json) => (
                 <button
-                  className={selected === item.id ? 'active' : ''}
+                  className={ac(selected === item.id ? 'active' : '')}
                   key={item.id}
                   onClick={() => choose(item.id)}
                 >
-                  <span className="content-item-copy">
-                    <span className="content-item-title">
+                  <span className={ac('content-item-copy')}>
+                    <span className={ac('content-item-title')}>
                       <span
-                        className={'content-health ' + (item.valid === false ? 'invalid' : 'valid')}
+                        className={ac(
+                          'content-health ' + (item.valid === false ? 'invalid' : 'valid'),
+                        )}
                       />
                       <b>{item.name || item.id}</b>
                     </span>
-                    <small>{item.summary || item.warning || t("content.purpose_not_filled_in")}</small>
+                    <small>
+                      {item.summary || item.warning || t('content.purpose_not_filled_in')}
+                    </small>
                   </span>
                   {item.metadata?.protected && <ShieldCheck size={13} aria-hidden="true" />}
                 </button>
               ))
             ) : (
-              <div className="content-no-result">
-                {query ? t("content.no_matching_capability_content") : t("content.this_category_is_still_empty")}
+              <div className={ac('content-no-result')}>
+                {query
+                  ? t('content.no_matching_capability_content')
+                  : t('content.this_category_is_still_empty')}
               </div>
             )}
           </div>
         )}
       </aside>
       {selected && (
-        <aside className="content-files">
+        <aside className={ac('content-files')}>
           <header>
             <div>
               <FolderOpen size={15} aria-hidden="true" />
               <span>{selected}</span>
             </div>
             <button
-              className="icon-btn"
-              title={t("content.new_file")}
-              aria-label={t("content.new_file")}
+              className={ac('icon-btn')}
+              title={t('content.new_file')}
+              aria-label={t('content.new_file')}
               onClick={() => setAddingFile(!addingFile)}
             >
               <Plus size={14} />
             </button>
           </header>
           {addingFile && (
-            <div className="file-create">
+            <div className={ac('file-create')}>
               <input
                 autoFocus
                 value={newFile}
@@ -569,7 +599,7 @@ export function ContentManager() {
                 placeholder="scripts/check.py"
               />
               <button
-                aria-label={t("content.new_file")}
+                aria-label={t('content.new_file')}
                 disabled={!newFile.trim()}
                 onClick={() => void createFile()}
               >
@@ -577,77 +607,79 @@ export function ContentManager() {
               </button>
             </div>
           )}
-          <div className="file-tree">
+          <div className={ac('file-tree')}>
             {fileList.map((file) => (
               <button
                 key={file.path}
-                className={activeFile === file.path ? 'active' : ''}
+                className={ac(activeFile === file.path ? 'active' : '')}
                 disabled={!file.editable}
-                title={file.editable ? file.path : t("content.this_file_cannot_be_edited_online")}
+                title={file.editable ? file.path : t('content.this_file_cannot_be_edited_online')}
                 onClick={() => void selectFile(file.path)}
               >
                 <span>
                   <b>{file.path}</b>
                   <small>
-                    {file.editable ? Number(file.size_bytes).toLocaleString() + ' B' : t("content.view_only")}
+                    {file.editable
+                      ? Number(file.size_bytes).toLocaleString() + ' B'
+                      : t('content.view_only')}
                   </small>
                 </span>
-                {file.primary && <i>{t("content.primary")}</i>}
+                {file.primary && <i>{t('content.primary')}</i>}
               </button>
             ))}
           </div>
-          <footer>{t("content.only_utf_8_text_is_editable_scripts_are_never")}</footer>
+          <footer>{t('content.only_utf_8_text_is_editable_scripts_are_never')}</footer>
         </aside>
       )}
-      <section className="content-editor" aria-label={editorTitle}>
+      <section className={ac('content-editor')} aria-label={editorTitle}>
         {hasDraft ? (
           <>
-            <h2 className="content-editor-heading">{editorTitle}</h2>
-            <header className="content-editor-head">
-              <div className="content-editor-path">
+            <h2 className={ac('content-editor-heading')}>{editorTitle}</h2>
+            <header className={ac('content-editor-head')}>
+              <div className={ac('content-editor-path')}>
                 <span
-                  className={'source-status ' + (dirty ? 'dirty' : '')}
-                  title={dirty ? t("common.unsaved_changes") : t("content.content_is_synced")}
+                  className={ac('source-status ' + (dirty ? 'dirty' : ''))}
+                  title={dirty ? t('common.unsaved_changes') : t('content.content_is_synced')}
                 />
                 <code>
-                  <b>{selected || newId || t("content.directory_id_2")}</b>
+                  <b>{selected || newId || t('content.directory_id_2')}</b>
                   <i>/</i>
                   {activeFile || primaryFile}
                 </code>
-                {isPrimaryFile && <Tag tone={'accent'}>{t("content.primary")}</Tag>}
+                {isPrimaryFile && <Tag tone={'accent'}>{t('content.primary')}</Tag>}
               </div>
-              <div className="content-editor-facts">
+              <div className={ac('content-editor-facts')}>
                 <span>YAML + MD</span>
                 <span>UTF-8</span>
-                <b>{t("common.count_lines", { count: meta.lines })}</b>
-                <b>{t("content.count_blank_lines", { count: blankLines })}</b>
+                <b>{t('common.count_lines', { count: meta.lines })}</b>
+                <b>{t('content.count_blank_lines', { count: blankLines })}</b>
                 <b>{new Blob([raw]).size.toLocaleString()} B</b>
               </div>
               <button
                 type="button"
-                className="content-editor-close"
-                aria-label={t("common.off")}
-                title={t("common.off")}
+                className={ac('content-editor-close')}
+                aria-label={t('common.off')}
+                title={t('common.off')}
                 onClick={closeEditor}
               >
                 <X size={15} />
               </button>
             </header>
             {!selected && (
-              <section className="source-create-card">
-                <div className="source-create-mark">
+              <section className={ac('source-create-card')}>
+                <div className={ac('source-create-mark')}>
                   <FileCode2 size={20} />
                 </div>
                 <div>
-                  <span>{t("content.new_source_definition")}</span>
-                  <h3>{t("content.create_label", { label: kindLabel })}</h3>
-                  <p>{t("content.the_template_is_ready_set_a_directory_id_then")}</p>
+                  <span>{t('content.new_source_definition')}</span>
+                  <h3>{t('content.create_label', { label: kindLabel })}</h3>
+                  <p>{t('content.the_template_is_ready_set_a_directory_id_then')}</p>
                 </div>
                 <label>
-                  <span>{t("content.directory_id")}</span>
+                  <span>{t('content.directory_id')}</span>
                   <input
                     autoFocus
-                    className={newId && (!idValid || idTaken) ? 'invalid' : ''}
+                    className={ac(newId && (!idValid || idTaken) ? 'invalid' : '')}
                     value={newId}
                     onChange={(event) => {
                       setNewId(event.target.value)
@@ -663,10 +695,10 @@ export function ContentManager() {
                   />
                   <small>
                     {idTaken
-                      ? t("content.this_id_already_exists")
+                      ? t('content.this_id_already_exists')
                       : !newId || idValid
-                        ? t("content.letters_numbers_dots_hyphens_or_underscores")
-                        : t("content.the_id_contains_unsupported_characters")}
+                        ? t('content.letters_numbers_dots_hyphens_or_underscores')
+                        : t('content.the_id_contains_unsupported_characters')}
                   </small>
                 </label>
               </section>
@@ -677,18 +709,18 @@ export function ContentManager() {
                 {activeItem.warning}
               </NoticeBanner>
             )}
-            <div className="source-schema">
-              <span>{t("content.required_fields")}</span>
+            <div className={ac('source-schema')}>
+              <span>{t('content.required_fields')}</span>
               <code>{CONTENT_SOURCE_GUIDE[kind].required}</code>
               <i aria-hidden="true" />
               <p>{t(CONTENT_SOURCE_GUIDE[kind].tip)}</p>
               <ShortcutKeys>Ctrl S</ShortcutKeys>
             </div>
-            <div className="content-editor-body">
+            <div className={ac('content-editor-body')}>
               <LineNumberTextarea
-                wrapperClassName="source-line-number-field"
+                wrapperClassName={ac('source-line-number-field')}
                 showSummary={false}
-                className="source-editor"
+                className={ac('source-editor')}
                 value={raw}
                 onChange={(event) => {
                   setRaw(event.target.value)
@@ -702,7 +734,7 @@ export function ContentManager() {
                 }}
                 spellCheck={false}
                 aria-keyshortcuts="Control+S Meta+S"
-                aria-label={t("content.capability_source")}
+                aria-label={t('content.capability_source')}
               />
             </div>
             {actionError && (
@@ -717,34 +749,34 @@ export function ContentManager() {
                 {message}
               </NoticeBanner>
             )}
-            <footer className="content-editor-foot">
+            <footer className={ac('content-editor-foot')}>
               <Tag shape="pill" tone={saveStateTone} dot>
                 {saveState}
               </Tag>
-              <div className="content-editor-actions">
+              <div className={ac('content-editor-actions')}>
                 {selected && !isPrimaryFile && (
                   <Button
                     variant="danger"
-                    className="danger-outline"
+                    className={ac('danger-outline')}
                     onClick={() => void deleteFile()}
                   >
                     <Trash2 size={14} />
-                    {t("content.delete_file")}
+                    {t('content.delete_file')}
                   </Button>
                 )}
                 {selected && isPrimaryFile && (
                   <Button
                     variant="danger"
-                    className="danger-outline"
+                    className={ac('danger-outline')}
                     onClick={() => void deleteAbility()}
                   >
                     <Trash2 size={14} />
-                    {t("content.delete_capability")}
+                    {t('content.delete_capability')}
                   </Button>
                 )}
                 <Button
                   variant="primary"
-                  className="primary"
+                  className={ac('primary')}
                   disabled={saveDisabled}
                   onClick={() => void save()}
                 >
@@ -755,17 +787,19 @@ export function ContentManager() {
             </footer>
           </>
         ) : (
-          <div className="content-welcome">
-            <div className="welcome-orbit">
+          <div className={ac('content-welcome')}>
+            <div className={ac('welcome-orbit')}>
               <Sparkles size={28} />
               <i />
               <i />
             </div>
             <h3>{editorTitle}</h3>
             <p>{editorNote}</p>
-            <Button variant="outline" className="ghost" onClick={startNew}>
+            <Button variant="outline" className={ac('ghost')} onClick={startNew}>
               <Plus size={14} />
-              {itemCount ? t("content.new_label", { label: kindLabel }) : t("content.create_the_first_item")}
+              {itemCount
+                ? t('content.new_label', { label: kindLabel })
+                : t('content.create_the_first_item')}
             </Button>
           </div>
         )}

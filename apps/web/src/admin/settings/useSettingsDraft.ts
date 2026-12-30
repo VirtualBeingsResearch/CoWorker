@@ -184,7 +184,7 @@ export function useSettingsDraft({ serverData, updateServerData, request }: Sett
     } catch (saveError) {
       setMessage({
         kind: 'error',
-        text: saveError instanceof Error ? saveError.message : t("common.save_failed"),
+        text: saveError instanceof Error ? saveError.message : t('common.save_failed'),
       })
       return false
     } finally {
@@ -259,26 +259,31 @@ function settingsValidationMessage(
   invalidJsonDrafts: ReadonlyMap<string, string>,
   t: TranslateFn,
 ) {
-  if (invalidJsonDrafts.size > 0) return t("common.fix_the_highlighted_json_before_saving")
+  if (invalidJsonDrafts.size > 0) return t('common.fix_the_highlighted_json_before_saving')
   const maxTokens = Number(draft.llm?.max_tokens)
   if (group === 'llm' && (!Number.isInteger(maxTokens) || maxTokens <= 0)) {
-    return t("settings.maximum_output_tokens_must_be_a_positive_integer")
+    return t('settings.maximum_output_tokens_must_be_a_positive_integer')
   }
   if (group === 'llm') {
     for (const provider of draft.llm?.managed_providers || []) {
       const models = Array.isArray(provider.model_capabilities) ? provider.model_capabilities : []
       const ids = models.map((item: Json) => String(item.model || '').trim())
-      if (ids.some((model: string) => !model)) return t("settings.every_model_capability_declaration_requires_a")
-      if (new Set(ids).size !== ids.length) return t("settings.a_provider_cannot_declare_capabilities_for_the")
+      if (ids.some((model: string) => !model))
+        return t('settings.every_model_capability_declaration_requires_a')
+      if (new Set(ids).size !== ids.length)
+        return t('settings.a_provider_cannot_declare_capabilities_for_the')
       if (models.some((item: Json) => item.video && !item.vision))
-        return t("settings.a_video_capable_model_must_also_support_image")
+        return t('settings.a_video_capable_model_must_also_support_image')
     }
     const pricingError = validateModelPrices(draft.llm?.model_prices)
-    if (pricingError === 'identity') return t("settings.every_model_price_requires_a_provider_and_model")
-    if (pricingError === 'currency') return t("settings.a_model_price_currency_must_contain_three")
-    if (pricingError === 'rates') return t("settings.input_and_output_prices_must_be_non_negative")
-    if (pricingError === 'cached_rate') return t("settings.cached_input_price_must_be_blank_or_a_non")
-    if (pricingError === 'duplicate') return t("settings.a_provider_cannot_define_more_than_one_price")
+    if (pricingError === 'identity')
+      return t('settings.every_model_price_requires_a_provider_and_model')
+    if (pricingError === 'currency') return t('settings.a_model_price_currency_must_contain_three')
+    if (pricingError === 'rates') return t('settings.input_and_output_prices_must_be_non_negative')
+    if (pricingError === 'cached_rate')
+      return t('settings.cached_input_price_must_be_blank_or_a_non')
+    if (pricingError === 'duplicate')
+      return t('settings.a_provider_cannot_define_more_than_one_price')
   }
   return ''
 }
@@ -306,18 +311,18 @@ function configSavedMessage(result: Json, t: TranslateFn) {
   const hotCount = result.applied_now?.length || 0
   const restartCount = result.requires_restart?.length || 0
   if (hotCount && restartCount) {
-    return t("common.saved_hot_changes_apply_now_restart_are_waiting", {
+    return t('common.saved_hot_changes_apply_now_restart_are_waiting', {
       hot: hotCount,
       restart: restartCount,
     })
   }
-  if (hotCount) return t("common.saved_count_changes_apply_now", { count: hotCount })
+  if (hotCount) return t('common.saved_count_changes_apply_now', { count: hotCount })
   if (restartCount) {
-    return t("common.saved_count_changes_apply_after_a_safe_restart", {
+    return t('common.saved_count_changes_apply_after_a_safe_restart', {
       count: restartCount,
     })
   }
-  return t("common.no_configuration_changes")
+  return t('common.no_configuration_changes')
 }
 
 function changedConfigFields(before: Json, after: Json): Json {

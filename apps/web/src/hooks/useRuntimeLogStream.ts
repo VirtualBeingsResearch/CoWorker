@@ -41,7 +41,7 @@ export function useRuntimeLogStream(communicationToken = '', communicationTokenR
     setStatus('connecting')
 
     if (communicationTokenRequired && !communicationToken) {
-      setError(t("status.enter_a_communication_token_to_view_the_runtime"))
+      setError(t('status.enter_a_communication_token_to_view_the_runtime'))
       setStatus('error')
       return () => {
         disposed = true
@@ -68,14 +68,14 @@ export function useRuntimeLogStream(communicationToken = '', communicationTokenR
           setStatus('error')
           setError(
             response.status === 401
-              ? t("status.invalid_communication_token_enter_it_again")
-              : t("common.request_failed_status", { status: String(response.status) }),
+              ? t('status.invalid_communication_token_enter_it_again')
+              : t('common.request_failed_status', { status: String(response.status) }),
           )
           return
         }
         if (!response.body) {
           setStatus('error')
-          setError(t("common.request_failed_status", { status: 'empty-body' }))
+          setError(t('common.request_failed_status', { status: 'empty-body' }))
           return
         }
 
@@ -105,13 +105,13 @@ export function useRuntimeLogStream(communicationToken = '', communicationTokenR
 
         if (!disposed) {
           setStatus('error')
-          setError(t("status.log_stream_error_reconnecting"))
+          setError(t('status.log_stream_error_reconnecting'))
           reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS)
         }
       } catch {
         if (!disposed) {
           setStatus('error')
-          setError(t("status.log_stream_error_reconnecting"))
+          setError(t('status.log_stream_error_reconnecting'))
           reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS)
         }
       }

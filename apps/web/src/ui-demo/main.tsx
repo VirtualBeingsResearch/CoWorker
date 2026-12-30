@@ -7,8 +7,7 @@ import { TextProvider, useText } from './text'
 import { DemoApp } from './DemoApp'
 import '@coworker/ui/theme/web.css'
 import '@coworker/ui/theme/dsh-host.css'
-import '../web-foundation.css'
-import './demo.css'
+import '@coworker/ui/theme/web-foundation.css'
 
 const disposeInputModality = installInputModality(window)
 import.meta.hot?.dispose(disposeInputModality)

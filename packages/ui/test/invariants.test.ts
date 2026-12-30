@@ -286,18 +286,17 @@ function violations(file: string, source: string) {
 // Color literals belong in the shared palette (packages/ui/src/styles/web.css),
 // so no color exceptions are registered for page or component styles.
 const exceptions = [
-  // CSS @property initial values must be computationally independent of tokens.
   // Thick accent rails encode hierarchy or severity even when their fallback is neutral.
-  `hairline: ${web}admin/styles/runtime.css > .bubble-record.child > border-left: 2px solid color-mix(in oklch, var(--admin-sky) 42%, var(--admin-line))`,
-  `hairline: ${web}admin/styles/usage-analytics.css > .usage-attention article > border-left: 3px solid var(--admin-line)`,
+  `hairline: ${web}admin/admin.module.css > .bubble-record.child > border-left: 2px solid color-mix(in oklch, var(--admin-sky) 42%, var(--admin-line))`,
+  `hairline: ${web}admin/admin.module.css > .usage-attention article > border-left: 3px solid var(--admin-line)`,
   // Decorative asymmetry in the animated orbit and watermark artwork.
   ...[
-    ['access.css', '.bootstrap-rail::after', '45% 55% 52% 48%'],
-    ['access.css', '.restart-orbit i', '45% 55%'],
-    ['overview.css', '.overview-first-cycle-mark i', '46% 54%'],
+    ['.bootstrap-rail::after', '45% 55% 52% 48%'],
+    ['.restart-orbit i', '45% 55%'],
+    ['.overview-first-cycle-mark i', '46% 54%'],
   ].map(
-    ([file, selector, value]) =>
-      `radius: ${web}admin/styles/${file} > ${selector} > border-radius: ${value}`,
+    ([selector, value]) =>
+      `radius: ${web}admin/admin.module.css > ${selector} > border-radius: ${value}`,
   ),
 ]
 
@@ -312,20 +311,29 @@ function resolveExceptions(issues: string[], allowed: string[]) {
   return { unexpected, unused }
 }
 
-it('discovers Web stylesheets beyond the shared controls', () => {
+it('discovers Web stylesheets and keeps apps/web/src strictly CSS Modules', () => {
   expect(webCss).toEqual(
     expect.arrayContaining([
-      `${web}web-foundation.css`,
-      `${web}status/identity-card.css`,
-      `${web}components/ChatDock.css`,
-      `${web}admin/styles/usage-analytics.css`,
+      `${web}shared.module.css`,
+      `${web}status/StatusApp.module.css`,
+      `${web}components/ChatDock.module.css`,
+      `${web}components/RuntimeLedger.module.css`,
+      `${web}admin/admin.module.css`,
+      `${web}ui-demo/demo.module.css`,
     ]),
   )
+  // Every stylesheet inside apps/web/src must be a CSS Module; shared theme/foundation lives in @coworker/ui/styles/.
+  expect(webCss.filter((file) => !file.endsWith('.module.css'))).toEqual([])
   for (const retired of [
     'styles.css',
+    'web-foundation.css',
     'admin/admin.css',
+    'admin/styles/usage-analytics.css',
     'admin/attention/attention.css',
     'admin/attention/room-audit.css',
+    'components/ChatDock.css',
+    'status/identity-card.css',
+    'ui-demo/demo.css',
   ])
     expect(webCss).not.toContain(`${web}${retired}`)
   expect(componentCss.length).toBeGreaterThan(0)
@@ -431,7 +439,7 @@ it('rejects literals, off-scale declarations, touch hover, and excessive shortha
 })
 
 it('binds exceptions to the exact selector, property, value, context, and occurrence', () => {
-  const file = `${web}admin/styles/access.css`
+  const file = `${web}admin/admin.module.css`
   const rule = '.bootstrap-rail::after { border-radius: 45% 55% 52% 48%; }'
   const allowed = exceptions.filter((entry) => entry.includes(' > .bootstrap-rail::after > '))
   expect(allowed).toHaveLength(1)

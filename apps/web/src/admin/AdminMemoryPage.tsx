@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 import { useFollowTail } from '../hooks/useFollowTail'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import {
@@ -92,12 +93,12 @@ export function MemoryCenter({
   // sprite guardrail while a sprite (never the main line) is in view.
   const tabs = (
     <HubTabs
-      label={t("memory.memory_center_views")}
+      label={t('memory.memory_center_views')}
       value={tab}
       onChange={selectTab}
       items={[
-        { id: 'short', label: t("memory.short_term_memory") },
-        { id: 'long', label: t("common.long_term_memory") },
+        { id: 'short', label: t('memory.short_term_memory') },
+        { id: 'long', label: t('common.long_term_memory') },
         { id: 'thoughts', label: t('web.hub.bubbles') },
       ]}
     />
@@ -121,7 +122,7 @@ export function MemoryCenter({
   usePageChrome(
     {
       tabs: subject.unavailable ? undefined : tabs,
-      description: t("common.short_term_context_long_term_recall_and"),
+      description: t('common.short_term_context_long_term_recall_and'),
       subject: guard,
       banner,
     },
@@ -144,7 +145,7 @@ export function MemoryCenter({
             archived={subject.archived}
           />
         ) : tab === 'long' ? (
-          <div className="page-stack memory-standalone">
+          <div className={ac('page-stack memory-standalone')}>
             <Memories
               key={subject.subjectId || 'main'}
               spriteId={subject.subjectId}
@@ -152,7 +153,7 @@ export function MemoryCenter({
             />
           </div>
         ) : (
-          <div className="page-stack memory-standalone">
+          <div className={ac('page-stack memory-standalone')}>
             <Bubbles
               key={subject.subjectId || 'main'}
               coworkerName={activeName}
@@ -166,10 +167,10 @@ export function MemoryCenter({
 }
 
 const MEMORY_ROLE: Record<string, string> = {
-  user: "memory.messages",
-  assistant: "common.coworker",
-  system: "memory.system",
-  tool: "common.tool_result",
+  user: 'memory.messages',
+  assistant: 'common.coworker',
+  system: 'memory.system',
+  tool: 'common.tool_result',
 }
 
 const MESSAGE_FILTERS = [
@@ -222,7 +223,7 @@ function memorySourceName(
       return fallback ? t(fallback) : ''
     })
     .filter(Boolean)
-  return names.length ? names.join(' + ') : t("memory.messages")
+  return names.length ? names.join(' + ') : t('memory.messages')
 }
 
 function memoryContentText(content: unknown, t: TranslateFn) {
@@ -232,7 +233,7 @@ function memoryContentText(content: unknown, t: TranslateFn) {
     .map((block) => {
       if (!block || typeof block !== 'object') return String(block)
       const item = block as Json
-      const kind = String(item.type || t("memory.structured_content"))
+      const kind = String(item.type || t('memory.structured_content'))
       if (['text', 'input_text', 'output_text'].includes(kind)) return String(item.text ?? '')
       const filename = item.filename || item._filename || item.name
       return '[' + kind + (filename ? ' · ' + filename : '') + ']'
@@ -264,7 +265,7 @@ function MemoryImagePreview({ image }: { image: Json }) {
   const [source, setSource] = useState('')
   const [failed, setFailed] = useState(false)
   const url = String(image.preview_url || '')
-  const filename = String(image.filename || t("memory.image"))
+  const filename = String(image.filename || t('memory.image'))
   useEffect(() => {
     const controller = new AbortController()
     let objectUrl = ''
@@ -288,13 +289,15 @@ function MemoryImagePreview({ image }: { image: Json }) {
     }
   }, [url])
   return (
-    <figure className="memory-image-preview">
+    <figure className={ac('memory-image-preview')}>
       {source ? (
         <a href={source} target="_blank" rel="noreferrer">
           <img src={source} alt={filename} loading="lazy" />
         </a>
       ) : (
-        <div className={failed ? 'failed' : ''}>{t(failed ? "memory.failed_to_load" : "memory.loading")}</div>
+        <div className={ac(failed ? 'failed' : '')}>
+          {t(failed ? 'memory.failed_to_load' : 'memory.loading')}
+        </div>
       )}
       <figcaption>{filename}</figcaption>
     </figure>
@@ -304,7 +307,7 @@ function MemoryImagePreview({ image }: { image: Json }) {
 function MemoryImageGallery({ content }: { content: unknown }) {
   const images = memoryImageBlocks(content)
   return images.length ? (
-    <div className="memory-image-gallery">
+    <div className={ac('memory-image-gallery')}>
       {images.map((image, index) => (
         <MemoryImagePreview image={image} key={String(image.preview_url) + '-' + index} />
       ))}
@@ -315,8 +318,10 @@ function MemoryImageGallery({ content }: { content: unknown }) {
 function memoryPreview(message: Json, t: TranslateFn) {
   const toolCalls = message.tool_calls || []
   const fallback = toolCalls.length
-    ? t("memory.calls_names", { names: toolCalls.map((call: Json) => call.name).join(t("common.msg")) })
-    : t("memory.no_preview_available")
+    ? t('memory.calls_names', {
+        names: toolCalls.map((call: Json) => call.name).join(t('common.msg')),
+      })
+    : t('memory.no_preview_available')
   return (
     memoryContentText(message.content, t).trim() ||
     String(message.reasoning_content || '').trim() ||
@@ -328,9 +333,11 @@ function formatRequestDuration(durationMs: unknown, t: TranslateFn) {
   const milliseconds = Number(durationMs)
   if (!Number.isFinite(milliseconds) || milliseconds < 0) return ''
   if (milliseconds < 1_000)
-    return t("common.milliseconds_ms", { milliseconds: Math.round(milliseconds) })
+    return t('common.milliseconds_ms', { milliseconds: Math.round(milliseconds) })
   const seconds = milliseconds / 1_000
-  return t("common.seconds_sec", { seconds: seconds < 10 ? seconds.toFixed(1) : Math.round(seconds) })
+  return t('common.seconds_sec', {
+    seconds: seconds < 10 ? seconds.toFixed(1) : Math.round(seconds),
+  })
 }
 
 function MemoryMessage({
@@ -345,7 +352,7 @@ function MemoryMessage({
   coworkerName?: string
 }) {
   const dateTime = useDateTime()
-  const { formatDate, formatDateTime, formatTime } = dateTime
+  const { formatDateTime, formatTime } = dateTime
   const { t } = useAdminI18n()
   const channelMetaMap = useChannelMetaMap()
   const [open, setOpen] = useState(defaultOpen)
@@ -358,72 +365,74 @@ function MemoryMessage({
   const requestMetrics =
     message.role === 'assistant' && message.usage
       ? [
-          t("memory.input_input_output_output_cached_cached_tokens", {
+          t('memory.input_input_output_output_cached_cached_tokens', {
             input: Number(message.usage.input_tokens || 0).toLocaleString(),
             output: Number(message.usage.output_tokens || 0).toLocaleString(),
             cached: Number(message.usage.cached_tokens || 0).toLocaleString(),
           }),
           message.duration_ms == null
             ? ''
-            : t("memory.duration_elapsed", { duration: formatRequestDuration(message.duration_ms, t) }),
+            : t('memory.duration_elapsed', {
+                duration: formatRequestDuration(message.duration_ms, t),
+              }),
         ]
           .filter(Boolean)
           .join(' · ')
       : ''
   const summaryState = message.pin_id
-    ? t("memory.pinned")
+    ? t('memory.pinned')
     : message.tool_calls?.length
-      ? t("memory.count_tool_calls", { count: message.tool_calls.length })
+      ? t('memory.count_tool_calls', { count: message.tool_calls.length })
       : message.stop_reason || ''
   const ordinal = message.index == null || message.index === '' ? index + 1 : Number(message.index)
   const body = memoryContentText(message.content, t)
   return (
     <DisclosureRow
-      className={'hub-message role-' + message.role}
+      className={ac('hub-message role-' + message.role)}
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
       summary={
         <>
-          <span className="hub-message-seq">
+          <span className={ac('hub-message-seq')}>
             #{String(Number.isFinite(ordinal) ? ordinal : index + 1).padStart(3, '0')}
           </span>
-          <span className={'hub-message-channel ' + message.role}>{role}</span>
-          <time className="hub-message-time" title={formatDateTime(message.timestamp)}>
+          <span className={ac('hub-message-channel ' + message.role)}>{role}</span>
+          <time className={ac('hub-message-time')} title={formatDateTime(message.timestamp)}>
             {formatTime(message.timestamp, [], {
               hour: '2-digit',
               minute: '2-digit',
               second: '2-digit',
             })}
           </time>
-          <span className="hub-message-meta">
+          <span className={ac('hub-message-meta')}>
             {summaryState && <em>{summaryState}</em>}
-            {requestMetrics && <span className="hub-message-usage">{requestMetrics}</span>}
+            {requestMetrics && <span className={ac('hub-message-usage')}>{requestMetrics}</span>}
           </span>
-          <ChevronRight className="hub-message-chevron" size={14} aria-hidden="true" />
-          <span className="hub-message-preview">{memoryPreview(message, t)}</span>
+          <ChevronRight className={ac('hub-message-chevron')} size={14} aria-hidden="true" />
+          <span className={ac('hub-message-preview')}>{memoryPreview(message, t)}</span>
         </>
       }
     >
-      <div className="hub-message-body">
+      <div className={ac('hub-message-body')}>
         {message.reasoning_content && (
-          <section className="hub-thinking">
+          <section className={ac('hub-thinking')}>
             <b>
               <Brain size={12} />
-              {t("memory.reasoning")}
+              {t('memory.reasoning')}
             </b>
             <pre>{message.reasoning_content}</pre>
           </section>
         )}
         {message.tool_calls?.length > 0 && (
-          <section className="hub-tool-section">
+          <section className={ac('hub-tool-section')}>
             <b>
               <Wrench size={12} />
-              {t("common.tool_calls")}
+              {t('common.tool_calls')}
             </b>
-            <div className="hub-tools">
+            <div className={ac('hub-tools')}>
               {message.tool_calls.map((call: Json) => (
                 <DisclosureRow
-                  className="tool-exchange"
+                  className={ac('tool-exchange')}
                   key={call.id || call.name}
                   open
                   summary={
@@ -432,17 +441,26 @@ function MemoryMessage({
                         <Wrench size={11} />
                         {call.name}
                       </span>
-                      <small>{'result' in call ? t("memory.returned") : t("memory.awaiting_result")}</small>
+                      <small>
+                        {'result' in call ? t('memory.returned') : t('memory.awaiting_result')}
+                      </small>
                     </>
                   }
                 >
                   <div>
-                    <label>{t("memory.arguments")}</label>
-                    <CodeSurface label={t("memory.arguments")} text={memoryDetailText(call.arguments, t)} />
-                    <label>{t("common.result")}</label>
+                    <label>{t('memory.arguments')}</label>
                     <CodeSurface
-                      label={t("common.result")}
-                      text={'result' in call ? memoryDetailText(call.result, t) : t("memory.no_result_yet")}
+                      label={t('memory.arguments')}
+                      text={memoryDetailText(call.arguments, t)}
+                    />
+                    <label>{t('common.result')}</label>
+                    <CodeSurface
+                      label={t('common.result')}
+                      text={
+                        'result' in call
+                          ? memoryDetailText(call.result, t)
+                          : t('memory.no_result_yet')
+                      }
                     />
                     {open && <MemoryImageGallery content={call.result} />}
                   </div>
@@ -451,16 +469,16 @@ function MemoryMessage({
             </div>
           </section>
         )}
-        {body.trim() && <pre className="hub-message-content">{body}</pre>}
+        {body.trim() && <pre className={ac('hub-message-content')}>{body}</pre>}
         {open && <MemoryImageGallery content={message.content} />}
         {message.recalled_memory_ids?.length > 0 && (
           <p>
-            {t("memory.recalled_long_term_memories")} {message.recalled_memory_ids.join(' · ')}
+            {t('memory.recalled_long_term_memories')} {message.recalled_memory_ids.join(' · ')}
           </p>
         )}
         {message.tool_call_id && (
           <p>
-            {t("memory.tool_call_id")} {message.tool_call_id}
+            {t('memory.tool_call_id')} {message.tool_call_id}
           </p>
         )}
       </div>
@@ -475,7 +493,11 @@ const TREE_SPAN_FORMAT: Intl.DateTimeFormatOptions = {
   minute: '2-digit',
 }
 
-function memorySpan(start: TimestampValue, end: TimestampValue, dt: ReturnType<typeof useDateTime>) {
+function memorySpan(
+  start: TimestampValue,
+  end: TimestampValue,
+  dt: ReturnType<typeof useDateTime>,
+) {
   const { formatDate, formatDateTime, formatTime } = dt
   const startText = formatDateTime(start, [], TREE_SPAN_FORMAT)
   const endText =
@@ -487,42 +509,43 @@ function memorySpan(start: TimestampValue, end: TimestampValue, dt: ReturnType<t
 
 function MemoryTreeNode({ node, depth = 0 }: { node: Json; depth?: number }) {
   const dateTime = useDateTime()
-  const { formatDate, formatDateTime, formatTime } = dateTime
   const { t } = useAdminI18n()
   const children = node.children || []
   const level = Number(node.level)
   const messageCount = Number(node.msg_count)
   const tokenEstimate = Number(node.token_estimate)
   const meta = [
-    Number.isFinite(messageCount) ? t("common.count_messages", { count: messageCount }) : '',
+    Number.isFinite(messageCount) ? t('common.count_messages', { count: messageCount }) : '',
     Number.isFinite(tokenEstimate) ? `${tokenEstimate.toLocaleString()} token` : '',
     Number.isFinite(tokenEstimate)
       ? node.token_count_source === 'exact'
-        ? t("memory.exact_summary_count")
-        : t("memory.estimated_summary_count")
+        ? t('memory.exact_summary_count')
+        : t('memory.estimated_summary_count')
       : '',
   ]
     .filter(Boolean)
     .join(' · ')
   return (
     <details
-      className="hub-tree-node"
+      className={ac('hub-tree-node')}
       style={{ '--indent': Math.min(depth, 3) * 14 + 'px' } as React.CSSProperties}
     >
       <summary>
-        <span className="hub-tree-level">L{Number.isFinite(level) && level > 0 ? level : 1}</span>
-        <span className="hub-tree-copy">
+        <span className={ac('hub-tree-level')}>
+          L{Number.isFinite(level) && level > 0 ? level : 1}
+        </span>
+        <span className={ac('hub-tree-copy')}>
           <b>{memorySpan(node.t_start, node.t_end, dateTime)}</b>
           {meta && <small>{meta}</small>}
-          {node.summary && <p className="hub-tree-preview">{node.summary}</p>}
+          {node.summary && <p className={ac('hub-tree-preview')}>{node.summary}</p>}
         </span>
         <Tag shape="pill" tone={node.raw_available ? 'success' : 'neutral'} dot>
-          {node.raw_available ? t("memory.raw_text_available") : t("memory.summary_only")}
+          {node.raw_available ? t('memory.raw_text_available') : t('memory.summary_only')}
         </Tag>
       </summary>
       {children.length > 0 && (
-        <div className="hub-tree-detail">
-          <div className="hub-tree-children">
+        <div className={ac('hub-tree-detail')}>
+          <div className={ac('hub-tree-children')}>
             {children.map((child: Json, childIndex: number) => (
               <MemoryTreeNode
                 node={child}
@@ -571,7 +594,7 @@ function ShortTermMemoryView({
   archived?: boolean
 }) {
   const dateTime = useDateTime()
-  const { formatDate, formatDateTime, formatTime } = dateTime
+  const { formatDateTime, formatTime } = dateTime
   const { t } = useAdminI18n()
   const { data, error, loading, reload, setData } = useLoad(
     () => api<Json>(withSpriteQuery('/api/admin/memory/short-term', spriteId)),
@@ -610,7 +633,9 @@ function ShortTermMemoryView({
   const water = data.token_watermark
   const ratio = Math.max(0, Number(water.ratio || 0))
   const percent = Math.round(ratio * 100)
-  const measured = water.measured_at ? formatDateTime(water.measured_at) : t("memory.current_reading")
+  const measured = water.measured_at
+    ? formatDateTime(water.measured_at)
+    : t('memory.current_reading')
   const capacity = Math.max(1, Number(water.capacity) || 1)
   const measuredTokens = Math.max(0, Number(water.tokens) || 0)
   const spineTokens = treeTokenEstimate(data.tree.nodes)
@@ -650,10 +675,10 @@ function ShortTermMemoryView({
         ),
         { method: 'POST' },
       )
-      setActionMessage(t("memory.memory_tree_backfill_started"))
+      setActionMessage(t('memory.memory_tree_backfill_started'))
       await reload()
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : t("memory.could_not_start_backfill"))
+      setActionError(error instanceof Error ? error.message : t('memory.could_not_start_backfill'))
     }
   }
   const addPin = async (event: FormEvent) => {
@@ -667,10 +692,10 @@ function ShortTermMemoryView({
         body: JSON.stringify(pinDraft),
       })
       setPinDraft({ label: '', content: '' })
-      setPinMessage(t("memory.pinned_context_added"))
+      setPinMessage(t('memory.pinned_context_added'))
       await reload()
     } catch (error) {
-      setPinError(error instanceof Error ? error.message : t("memory.could_not_add_pinned_context"))
+      setPinError(error instanceof Error ? error.message : t('memory.could_not_add_pinned_context'))
     } finally {
       setPinSaving(false)
     }
@@ -678,9 +703,9 @@ function ShortTermMemoryView({
   const removePin = (item: Json) => {
     void (async () => {
       const ok = await request({
-        title: t("memory.delete_pinned_context_label_2", { label: item.label }),
+        title: t('memory.delete_pinned_context_label_2', { label: item.label }),
         tone: 'danger',
-        confirmLabel: t("common.delete"),
+        confirmLabel: t('common.delete'),
       })
       if (!ok) return
       setPinError('')
@@ -690,58 +715,65 @@ function ShortTermMemoryView({
           withSpriteQuery('/api/admin/memory/pinned/' + encodeURIComponent(item.pin_id), spriteId),
           { method: 'DELETE' },
         )
-        setPinMessage(t("memory.pinned_context_deleted"))
+        setPinMessage(t('memory.pinned_context_deleted'))
         await reload()
       } catch (error) {
-        setPinError(error instanceof Error ? error.message : t("memory.could_not_delete_pinned_context"))
+        setPinError(
+          error instanceof Error ? error.message : t('memory.could_not_delete_pinned_context'),
+        )
       }
     })()
   }
   return (
-    <div className="hub-memory">
+    <div className={ac('hub-memory')}>
       {readOnly && (
-        <div className="hub-memory-notice">
+        <div className={ac('hub-memory-notice')}>
           <NoticeBanner tone="info" role="status">
-            <span>{t("memory.this_sprite_is_archived_the_following_is_a_read")}</span>
+            <span>{t('memory.this_sprite_is_archived_the_following_is_a_read')}</span>
           </NoticeBanner>
         </div>
       )}
-      <section className="hub-memory-band" aria-label={t("memory.context_level")}>
-        <div className="hub-memory-band-head">
-          <div className="hub-memory-reading">
-            <b className="hub-memory-percent">{percent}%</b>
-            <span className="hub-memory-tokens">
+      <section className={ac('hub-memory-band')} aria-label={t('memory.context_level')}>
+        <div className={ac('hub-memory-band-head')}>
+          <div className={ac('hub-memory-reading')}>
+            <b className={ac('hub-memory-percent')}>{percent}%</b>
+            <span className={ac('hub-memory-tokens')}>
               <b>{measuredTokens.toLocaleString()}</b>
               {' / '}
               {Number(water.capacity).toLocaleString()} Token
             </span>
             <Tag shape="pill" tone={water.source === 'provider' ? 'success' : 'neutral'} dot>
-              {water.source === 'provider' ? t("memory.exact_provider_value") : t("memory.local_estimate")}
+              {water.source === 'provider'
+                ? t('memory.exact_provider_value')
+                : t('memory.local_estimate')}
             </Tag>
           </div>
-          <div className="hub-memory-facts">
-            <span className="hub-memory-model" title={measured}>
-              {t("memory.sampled_model")}{' '}
-              <b>{[water.provider, water.model].filter(Boolean).join('/') || t("common.follow_primary")}</b>
+          <div className={ac('hub-memory-facts')}>
+            <span className={ac('hub-memory-model')} title={measured}>
+              {t('memory.sampled_model')}{' '}
+              <b>
+                {[water.provider, water.model].filter(Boolean).join('/') ||
+                  t('common.follow_primary')}
+              </b>
               {' · '}
               {formatTime(water.measured_at, [], { hour: '2-digit', minute: '2-digit' })}
             </span>
             <button
               type="button"
-              className="hub-icon-button"
+              className={ac('hub-icon-button')}
               onClick={() => void reload()}
-              title={t("memory.refresh_short_term_memory")}
-              aria-label={t("memory.refresh_short_term_memory")}
+              title={t('memory.refresh_short_term_memory')}
+              aria-label={t('memory.refresh_short_term_memory')}
             >
               <RefreshCw size={15} />
             </button>
             {!readOnly && (
               <Popover
-                label={t("memory.memory_maintenance")}
+                label={t('memory.memory_maintenance')}
                 minWidth={480}
                 content={
-                  <div className="memory-maintenance-popover">
-                    <p>{t("memory.compression_calls_a_model_backfill_rebuilds_the")}</p>
+                  <div className={ac('memory-maintenance-popover')}>
+                    <p>{t('memory.compression_calls_a_model_backfill_rebuilds_the')}</p>
                     {(actionError || actionMessage) && (
                       <NoticeBanner
                         tone={noticeTone(actionError ? 'error' : 'success')}
@@ -750,7 +782,7 @@ function ShortTermMemoryView({
                         {actionError || actionMessage}
                       </NoticeBanner>
                     )}
-                    <div className="danger-list memory-maintenance">
+                    <div className={ac('danger-list memory-maintenance')}>
                       <DangerAction
                         title="全量压缩短期记忆"
                         description="把当前短期消息压缩进记忆树，释放上下文空间。执行期间会产生模型调用。"
@@ -764,22 +796,22 @@ function ShortTermMemoryView({
                           await reload()
                         }}
                       />
-                      <article className="danger-card mild">
+                      <article className={ac('danger-card mild')}>
                         <ArchiveRestore size={20} />
                         <div>
-                          <b>{t("memory.backfill_memory_tree")}</b>
+                          <b>{t('memory.backfill_memory_tree')}</b>
                           <p>
                             {data.backfill.running
-                              ? t("memory.rebuilding_done_total", {
+                              ? t('memory.rebuilding_done_total', {
                                   done: data.backfill.done,
                                   total: data.backfill.total || '—',
                                 })
-                              : t("memory.rebuild_the_multi_scale_memory_tree_from")}
+                              : t('memory.rebuild_the_multi_scale_memory_tree_from')}
                           </p>
                         </div>
                         <input
-                          className="tiny-input"
-                          aria-label={t("memory.maximum_leaves_to_backfill")}
+                          className={ac('tiny-input')}
+                          aria-label={t('memory.maximum_leaves_to_backfill')}
                           type="number"
                           min="1"
                           max="512"
@@ -788,11 +820,13 @@ function ShortTermMemoryView({
                         />
                         <Button
                           variant="outline"
-                          className="ghost"
+                          className={ac('ghost')}
                           disabled={data.backfill.running}
                           onClick={() => void startBackfill()}
                         >
-                          {data.backfill.running ? t("memory.backfilling") : t("memory.start_backfill")}
+                          {data.backfill.running
+                            ? t('memory.backfilling')
+                            : t('memory.start_backfill')}
                         </Button>
                       </article>
                     </div>
@@ -800,9 +834,9 @@ function ShortTermMemoryView({
                 }
               >
                 {(trigger) => (
-                  <button {...trigger} type="button" className="hub-icon-button">
+                  <button {...trigger} type="button" className={ac('hub-icon-button')}>
                     <ArchiveRestore size={14} />
-                    <span>{t("memory.memory_maintenance")}</span>
+                    <span>{t('memory.memory_maintenance')}</span>
                     <ChevronDown size={13} />
                   </button>
                 )}
@@ -810,44 +844,44 @@ function ShortTermMemoryView({
             )}
           </div>
         </div>
-        <div className="hub-memory-bar" aria-hidden="true">
-          <i className="pinned" style={{ width: segment(pinnedTokens) }} />
-          <i className="spine" style={{ width: segment(spineTokens) }} />
-          <i className="recent" style={{ width: segment(recentTokens) }} />
+        <div className={ac('hub-memory-bar')} aria-hidden="true">
+          <i className={ac('pinned')} style={{ width: segment(pinnedTokens) }} />
+          <i className={ac('spine')} style={{ width: segment(spineTokens) }} />
+          <i className={ac('recent')} style={{ width: segment(recentTokens) }} />
         </div>
-        <ul className="hub-memory-legend">
+        <ul className={ac('hub-memory-legend')}>
           <li>
-            <i className="pinned" aria-hidden="true" />
-            {t("memory.pinned_context")} <b>{formatTokenEstimate(pinnedTokens)}</b>{' '}
-            <small>({t("memory.count_items", { count: pinnedCount })})</small>
+            <i className={ac('pinned')} aria-hidden="true" />
+            {t('memory.pinned_context')} <b>{formatTokenEstimate(pinnedTokens)}</b>{' '}
+            <small>({t('memory.count_items', { count: pinnedCount })})</small>
           </li>
           <li>
-            <i className="spine" aria-hidden="true" />
-            {t("memory.memory_spine")} <b>{formatTokenEstimate(spineTokens)}</b>{' '}
-            <small>({t("memory.count_nodes", { count: treeCount })})</small>
+            <i className={ac('spine')} aria-hidden="true" />
+            {t('memory.memory_spine')} <b>{formatTokenEstimate(spineTokens)}</b>{' '}
+            <small>({t('memory.count_nodes', { count: treeCount })})</small>
           </li>
           <li>
-            <i className="recent" aria-hidden="true" />
-            {t("memory.recent_messages")} <b>{formatTokenEstimate(recentTokens)}</b>{' '}
-            <small>({t("memory.count_messages", { count: messageCount })})</small>
+            <i className={ac('recent')} aria-hidden="true" />
+            {t('memory.recent_messages')} <b>{formatTokenEstimate(recentTokens)}</b>{' '}
+            <small>({t('memory.count_messages', { count: messageCount })})</small>
           </li>
         </ul>
       </section>
 
-      <div className="hub-memory-split">
-        <div className="hub-memory-rail">
+      <div className={ac('hub-memory-split')}>
+        <div className={ac('hub-memory-rail')}>
           <TabBar
-            className="hub-memory-switch"
-            label={t("memory.short_term_memory_sections")}
+            className={ac('hub-memory-switch')}
+            label={t('memory.short_term_memory_sections')}
             value={rail}
             onChange={setRail}
             items={[
-              { id: 'tree', label: t("memory.memory_spine") + ' (' + treeCount + ')' },
-              { id: 'pinned', label: t("memory.pinned_context") + ' (' + pinnedCount + ')' },
+              { id: 'tree', label: t('memory.memory_spine') + ' (' + treeCount + ')' },
+              { id: 'pinned', label: t('memory.pinned_context') + ' (' + pinnedCount + ')' },
             ]}
           />
           {rail === 'tree' ? (
-            <div className="hub-tree">
+            <div className={ac('hub-tree')}>
               {data.tree.nodes.length ? (
                 data.tree.nodes.map((node: Json, treeIndex: number) => (
                   <MemoryTreeNode
@@ -860,7 +894,7 @@ function ShortTermMemoryView({
               )}
             </div>
           ) : (
-            <div className="hub-pins">
+            <div className={ac('hub-pins')}>
               {(pinError || pinMessage) && (
                 <NoticeBanner
                   tone={noticeTone(pinError ? 'error' : 'success')}
@@ -870,36 +904,41 @@ function ShortTermMemoryView({
                 </NoticeBanner>
               )}
               {!readOnly && (
-                <form className="hub-pin-form" onSubmit={addPin}>
+                <form className={ac('hub-pin-form')} onSubmit={addPin}>
                   <Input
                     required
                     maxLength={80}
-                    aria-label={t("memory.pinned_item_title")}
+                    aria-label={t('memory.pinned_item_title')}
                     value={pinDraft.label}
                     onChange={(event) => setPinDraft({ ...pinDraft, label: event.target.value })}
-                    placeholder={t("memory.title_for_example_project_conventions")}
+                    placeholder={t('memory.title_for_example_project_conventions')}
                   />
                   <Textarea
                     required
-                    aria-label={t("memory.pinned_item_content")}
+                    aria-label={t('memory.pinned_item_content')}
                     value={pinDraft.content}
                     onChange={(event) => setPinDraft({ ...pinDraft, content: event.target.value })}
-                    placeholder={t("memory.content_that_should_always_stay_in_context")}
+                    placeholder={t('memory.content_that_should_always_stay_in_context')}
                   />
-                  <Button variant="primary" type="submit" className="primary" disabled={pinSaving}>
+                  <Button
+                    variant="primary"
+                    type="submit"
+                    className={ac('primary')}
+                    disabled={pinSaving}
+                  >
                     <Plus size={14} />
-                    {pinSaving ? t("memory.adding") : t("memory.add_pinned_item")}
+                    {pinSaving ? t('memory.adding') : t('memory.add_pinned_item')}
                   </Button>
                 </form>
               )}
-              <div className="hub-pin-list">
+              <div className={ac('hub-pin-list')}>
                 {data.pinned_items.length ? (
                   data.pinned_items.map((item: Json, pinIndex: number) => {
                     const pinId = String(item.pin_id || item.id || pinIndex)
                     const pinLabel = String(item.label || item.title || '')
                     return (
                       <DisclosureRow
-                        className="hub-pin"
+                        className={ac('hub-pin')}
                         key={pinId}
                         summary={
                           <>
@@ -915,9 +954,11 @@ function ShortTermMemoryView({
                             {!readOnly && (
                               <button
                                 type="button"
-                                className="hub-icon-button pin-delete"
-                                title={t("memory.delete_pinned_context")}
-                                aria-label={t("memory.delete_pinned_context_label", { label: pinLabel })}
+                                className={ac('hub-icon-button pin-delete')}
+                                title={t('memory.delete_pinned_context')}
+                                aria-label={t('memory.delete_pinned_context_label', {
+                                  label: pinLabel,
+                                })}
                                 onClick={(event) => {
                                   event.preventDefault()
                                   void removePin({ ...item, pin_id: pinId, label: pinLabel })
@@ -933,7 +974,7 @@ function ShortTermMemoryView({
                         {item.file_path && (
                           <p>
                             <FileText size={12} />
-                            {t("memory.linked_file")} {item.file_path}
+                            {t('memory.linked_file')} {item.file_path}
                           </p>
                         )}
                       </DisclosureRow>
@@ -943,49 +984,53 @@ function ShortTermMemoryView({
                   <Empty
                     text={
                       readOnly
-                        ? "memory.this_sprite_has_no_pinned_context"
-                        : "memory.there_is_no_pinned_context_yet_add_one_above"
+                        ? 'memory.this_sprite_has_no_pinned_context'
+                        : 'memory.there_is_no_pinned_context_yet_add_one_above'
                     }
                   />
                 )}
               </div>
-              <p className="hub-rail-note">
-                {t("memory.pinned_items_are_re_injected_into_the_context")}
+              <p className={ac('hub-rail-note')}>
+                {t('memory.pinned_items_are_re_injected_into_the_context')}
               </p>
             </div>
           )}
         </div>
 
-        <div className="hub-memory-stream">
+        <div className={ac('hub-memory-stream')}>
           <header
-            className="hub-stream-head"
+            className={ac('hub-stream-head')}
             title={
               spriteId
-                ? t("memory.these_messages_enter_this_sprites_next_turn_in")
-                : t("memory.these_messages_enter_the_next_primary_thought")
+                ? t('memory.these_messages_enter_this_sprites_next_turn_in')
+                : t('memory.these_messages_enter_the_next_primary_thought')
             }
           >
-            <div className="hub-stream-title">
-              <h2>{t("memory.current_message_tail")}</h2>
+            <div className={ac('hub-stream-title')}>
+              <h2>{t('memory.current_message_tail')}</h2>
               <Tag shape="pill" tone={'success'} dot>
-                {t("memory.live_sync")}
+                {t('memory.live_sync')}
               </Tag>
             </div>
-            <div className="hub-stream-tools">
+            <div className={ac('hub-stream-tools')}>
               <SearchField
-                className="hub-stream-search"
-                aria-label={t("memory.filter_messages")}
+                className={ac('hub-stream-search')}
+                aria-label={t('memory.filter_messages')}
                 value={messageQuery}
                 onChange={setMessageQuery}
-                placeholder={t("memory.filter_messages_2")}
+                placeholder={t('memory.filter_messages_2')}
                 decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
               />
-              <div className="hub-stream-chips" role="group" aria-label={t("memory.message_type")}>
+              <div
+                className={ac('hub-stream-chips')}
+                role="group"
+                aria-label={t('memory.message_type')}
+              >
                 {MESSAGE_FILTERS.map((filter) => (
                   <button
                     key={filter.id}
                     type="button"
-                    className={messageFilter === filter.id ? 'active' : ''}
+                    className={ac(messageFilter === filter.id ? 'active' : '')}
                     aria-pressed={messageFilter === filter.id}
                     onClick={() => setMessageFilter(filter.id)}
                   >
@@ -995,7 +1040,7 @@ function ShortTermMemoryView({
               </div>
             </div>
           </header>
-          <div className="hub-message-list" ref={tailRef} onScroll={onTailScroll}>
+          <div className={ac('hub-message-list')} ref={tailRef} onScroll={onTailScroll}>
             {visibleMessages.length ? (
               visibleMessages.map(({ message, index }) => (
                 <MemoryMessage
@@ -1010,8 +1055,8 @@ function ShortTermMemoryView({
               <Empty
                 text={
                   messages.length
-                    ? "memory.no_short_term_messages_match_the_current_filters"
-                    : "memory.there_are_no_short_term_messages_yet_new_input"
+                    ? 'memory.no_short_term_messages_match_the_current_filters'
+                    : 'memory.there_are_no_short_term_messages_yet_new_input'
                 }
               />
             )}
@@ -1023,26 +1068,26 @@ function ShortTermMemoryView({
 }
 
 const BUBBLE_WORKSPACE_LABELS: Record<string, string> = {
-  shared: "memory.shared_workspace",
-  worktree: "memory.isolated_worktree",
-  tempdir: "memory.temporary_workspace",
+  shared: 'memory.shared_workspace',
+  worktree: 'memory.isolated_worktree',
+  tempdir: 'memory.temporary_workspace',
 }
 
 function bubbleActivityLabel(activity: unknown, t: TranslateFn): string {
   const value = String(activity || 'idle')
-  if (value === 'idle') return t("memory.idle")
-  if (value === 'thinking') return t("common.thinking")
-  if (value === 'summarizing') return t("memory.compacting_context")
-  if (value === 'waiting') return t("common.waiting_for_input")
+  if (value === 'idle') return t('memory.idle')
+  if (value === 'thinking') return t('common.thinking')
+  if (value === 'summarizing') return t('memory.compacting_context')
+  if (value === 'waiting') return t('common.waiting_for_input')
   if (value.startsWith('tool:'))
-    return t("memory.using_tool", { tool: value.slice('tool:'.length) })
+    return t('memory.using_tool', { tool: value.slice('tool:'.length) })
   return value
 }
 
 function bubbleStreamLabel(status: BubbleStreamStatus, t: TranslateFn): string {
-  if (status === 'live') return t("memory.live")
-  if (status === 'reconnecting') return t("memory.reconnecting")
-  return t("memory.connecting")
+  if (status === 'live') return t('memory.live')
+  if (status === 'reconnecting') return t('memory.reconnecting')
+  return t('memory.connecting')
 }
 
 function Bubbles({
@@ -1113,7 +1158,7 @@ function Bubbles({
       )
       setData({ ...next, bubbles: [...data.bubbles, ...(next.bubbles || [])] })
     } catch (error) {
-      setMoreError(error instanceof Error ? error.message : t("memory.could_not_load_more_history"))
+      setMoreError(error instanceof Error ? error.message : t('memory.could_not_load_more_history'))
     } finally {
       setLoadingMore(false)
     }
@@ -1122,45 +1167,45 @@ function Bubbles({
     <Panel
       title="memory.parallel_thinking_records"
       note="memory.inspect_complete_persisted_thought_traces_from"
-      className="hub-bubbles"
+      className={ac('hub-bubbles')}
     >
-      <div className="list-toolbar">
-        <div className="task-filters">
+      <div className={ac('list-toolbar')}>
+        <div className={ac('task-filters')}>
           <button
-            className={scope === 'bubbles' ? 'active' : ''}
+            className={ac(scope === 'bubbles' ? 'active' : '')}
             onClick={() => selectScope('bubbles')}
           >
-            {t("memory.active_bubbles")}
+            {t('memory.active_bubbles')}
           </button>
           <button
-            className={scope === 'subconscious' ? 'active' : ''}
+            className={ac(scope === 'subconscious' ? 'active' : '')}
             onClick={() => selectScope('subconscious')}
           >
-            {t("common.subconscious")}
+            {t('common.subconscious')}
           </button>
         </div>
-        <div className="bubble-toolbar-actions">
-          <span className={'bubble-live ' + streamStatus} title={t("memory.live_event_stream")}>
+        <div className={ac('bubble-toolbar-actions')}>
+          <span className={ac('bubble-live ' + streamStatus)} title={t('memory.live_event_stream')}>
             <i aria-hidden="true" />
             {bubbleStreamLabel(streamStatus, t)}
           </span>
           <button
-            className="icon-btn"
+            className={ac('icon-btn')}
             onClick={() => void reload()}
-            title={t("memory.refresh_thinking_records")}
-            aria-label={t("memory.refresh_thinking_records")}
+            title={t('memory.refresh_thinking_records')}
+            aria-label={t('memory.refresh_thinking_records')}
           >
             <RefreshCw size={15} />
           </button>
         </div>
       </div>
       {targetBubbleId && (
-        <NoticeBanner tone="info" role="status" className="bubble-target-notice">
+        <NoticeBanner tone="info" role="status" className={ac('bubble-target-notice')}>
           <Orbit size={15} />
-          {t("memory.located_thinking_record_id", { id: targetBubbleId })}
+          {t('memory.located_thinking_record_id', { id: targetBubbleId })}
         </NoticeBanner>
       )}
-      <div className="bubble-list">
+      <div className={ac('bubble-list')}>
         {data.bubbles.length ? (
           data.bubbles.map((bubble: Json) => {
             const targeted = isTargetBubbleRecord(bubble, targetBubbleId)
@@ -1182,10 +1227,10 @@ function Bubbles({
           <Empty
             text={
               targetBubbleId
-                ? "memory.the_linked_thinking_record_could_not_be_found"
+                ? 'memory.the_linked_thinking_record_could_not_be_found'
                 : scope === 'bubbles'
-                  ? "memory.there_are_no_bubble_records"
-                  : "memory.there_are_no_subconscious_records"
+                  ? 'memory.there_are_no_bubble_records'
+                  : 'memory.there_are_no_subconscious_records'
             }
           />
         )}
@@ -1198,15 +1243,15 @@ function Bubbles({
       {data.has_more && (
         <Pagination
           mode="loadMore"
-          className="bubble-load-more-bar"
+          className={ac('bubble-load-more-bar')}
           hasMore={Boolean(data.has_more)}
           loading={loadingMore}
           onLoadMore={() => void loadMore()}
-          loadMoreLabel={t("memory.load_more_showing_shown_total", {
+          loadMoreLabel={t('memory.load_more_showing_shown_total', {
             shown: data.bubbles.length,
             total: data.total,
           })}
-          loadingLabel={t("memory.loading")}
+          loadingLabel={t('memory.loading')}
         />
       )}
     </Panel>
@@ -1214,13 +1259,13 @@ function Bubbles({
 }
 
 const BUBBLE_STATUS: Record<string, string> = {
-  running: "common.running",
-  waiting: "common.waiting_for_input",
-  done: "common.done",
-  error: "common.failed",
-  cancelled: "common.cancelled",
-  timeout: "common.timed_out",
-  interrupted: "common.interrupted",
+  running: 'common.running',
+  waiting: 'common.waiting_for_input',
+  done: 'common.done',
+  error: 'common.failed',
+  cancelled: 'common.cancelled',
+  timeout: 'common.timed_out',
+  interrupted: 'common.interrupted',
 }
 
 function bubbleHistoryMessages(events: Json[], t: TranslateFn) {
@@ -1244,11 +1289,11 @@ function bubbleHistoryMessages(events: Json[], t: TranslateFn) {
         {
           ...common,
           role: 'system',
-          content: t("memory.round_count_startedmode", {
+          content: t('memory.round_count_startedmode', {
             count: Number(event.cycle || 0) + 1,
             mode:
               event.thinking === false
-                ? t("memory.fast_mode")
+                ? t('memory.fast_mode')
                 : event.thinking_effort
                   ? `（${event.thinking_effort}）`
                   : '',
@@ -1277,9 +1322,9 @@ function bubbleHistoryMessages(events: Json[], t: TranslateFn) {
         {
           ...common,
           role: 'system',
-          content: t("memory.parallel_thinking_ended_status_status_goal_goal", {
-            status: t(BUBBLE_STATUS[event.status] || event.status || "common.unknown"),
-            goal: event.goal || t("memory.not_recorded"),
+          content: t('memory.parallel_thinking_ended_status_status_goal_goal', {
+            status: t(BUBBLE_STATUS[event.status] || event.status || 'common.unknown'),
+            goal: event.goal || t('memory.not_recorded'),
           }),
         },
       ]
@@ -1289,12 +1334,12 @@ function bubbleHistoryMessages(events: Json[], t: TranslateFn) {
           ...common,
           role: 'system',
           content: [
-            t("memory.status_status", {
-              status: t(BUBBLE_STATUS[event.status] || event.status || "common.unknown"),
+            t('memory.status_status', {
+              status: t(BUBBLE_STATUS[event.status] || event.status || 'common.unknown'),
             }),
-            t("memory.goal_goal", { goal: event.goal || t("memory.not_recorded") }),
-            event.result && t("memory.conclusion_result", { result: event.result }),
-            event.error && t("memory.error_error", { error: event.error }),
+            t('memory.goal_goal', { goal: event.goal || t('memory.not_recorded') }),
+            event.result && t('memory.conclusion_result', { result: event.result }),
+            event.error && t('memory.error_error', { error: event.error }),
             event.content,
           ]
             .filter(Boolean)
@@ -1303,7 +1348,12 @@ function bubbleHistoryMessages(events: Json[], t: TranslateFn) {
       ]
     const { type, ts: _ts, seq: _seq, ...detail } = event
     return [
-      { ...common, role: 'system', source: type || '并行思考', content: memoryDetailText(detail, t) },
+      {
+        ...common,
+        role: 'system',
+        source: type || '并行思考',
+        content: memoryDetailText(detail, t),
+      },
     ]
   })
 }
@@ -1328,7 +1378,7 @@ function BubbleRecord({
   targeted?: boolean
 }) {
   const dateTime = useDateTime()
-  const { formatDate, formatDateTime, formatTime } = dateTime
+  const { formatDateTime } = dateTime
   const { t } = useAdminI18n()
   const request = useConfirm()
   const [open, setOpen] = useState(defaultOpen)
@@ -1347,7 +1397,7 @@ function BubbleRecord({
   const promote = async () => {
     setPromotionError('')
     if (!promotionDraft.name.trim() || !promotionDraft.role.trim()) {
-      setPromotionError(t("memory.name_and_one_line_responsibility_are_required"))
+      setPromotionError(t('memory.name_and_one_line_responsibility_are_required'))
       return
     }
     setPromotionBusy(true)
@@ -1369,7 +1419,7 @@ function BubbleRecord({
         },
       )
       setPromotionNotice(
-        t("memory.promoted_to_sprite_name", {
+        t('memory.promoted_to_sprite_name', {
           name: result.sprite?.manifest?.name || promotionDraft.name.trim(),
         }),
       )
@@ -1377,7 +1427,7 @@ function BubbleRecord({
       setPromotionDraft({ name: '', role: '', system_prompt_overlay: '' })
       await reload()
     } catch (error) {
-      setPromotionError(error instanceof Error ? error.message : t("memory.promotion_failed"))
+      setPromotionError(error instanceof Error ? error.message : t('memory.promotion_failed'))
     } finally {
       setPromotionBusy(false)
     }
@@ -1396,7 +1446,7 @@ function BubbleRecord({
       )
       setEvents(result.events || [])
     } catch (error) {
-      setHistoryError(error instanceof Error ? error.message : t("common.could_not_load_history"))
+      setHistoryError(error instanceof Error ? error.message : t('common.could_not_load_history'))
     }
   }, [bubble.id, bubble.log_id, events, scope, spriteId])
   const loadHistory = async () => {
@@ -1411,9 +1461,10 @@ function BubbleRecord({
     if (!targeted) return
     recordRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [targeted])
-  const model = [bubble.provider, bubble.model].filter(Boolean).join('/') || t("memory.model_not_recorded")
+  const model =
+    [bubble.provider, bubble.model].filter(Boolean).join('/') || t('memory.model_not_recorded')
   const createdAt = bubble.created_at
-    ? t("memory.time", { time: formatDateTime(bubble.created_at) })
+    ? t('memory.time', { time: formatDateTime(bubble.created_at) })
     : ''
   const depth = Math.max(1, Number(bubble.depth) || 1)
   const workspaceMode = String(bubble.workspace_mode || '')
@@ -1431,92 +1482,92 @@ function BubbleRecord({
     <article
       ref={recordRef}
       style={depth > 1 ? { marginLeft: `${Math.min(depth - 1, 2) * 18}px` } : undefined}
-      className={
+      className={ac(
         'bubble-record ' +
-        (depth > 1 ? 'child ' : '') +
-        (open ? 'open ' : '') +
-        (targeted ? 'targeted' : '')
-      }
+          (depth > 1 ? 'child ' : '') +
+          (open ? 'open ' : '') +
+          (targeted ? 'targeted' : ''),
+      )}
     >
-      <div className="bubble-record-head">
-        <div className="record-main">
-          <div className="bubble-record-tags">
-            <span className={'status-pill ' + bubble.status}>
+      <div className={ac('bubble-record-head')}>
+        <div className={ac('record-main')}>
+          <div className={ac('bubble-record-tags')}>
+            <span className={ac('status-pill ' + bubble.status)}>
               {t(BUBBLE_STATUS[bubble.status] || bubble.status)}
             </span>
-            {bubble.mode && <span className="bubble-mode">{bubble.mode}</span>}
+            {bubble.mode && <span className={ac('bubble-mode')}>{bubble.mode}</span>}
             {bubble.handoff_transparency && (
-              <span className="bubble-handoff-tag">
+              <span className={ac('bubble-handoff-tag')}>
                 <ShieldCheck size={11} />
-                {t("memory.transparent_handoff")}
+                {t('memory.transparent_handoff')}
               </span>
             )}
             {workspaceMode && (
               <span
-                className={'bubble-workspace ' + workspaceMode}
-                title={t("memory.workspace_mode_mode", { mode: workspaceMode })}
+                className={ac('bubble-workspace ' + workspaceMode)}
+                title={t('memory.workspace_mode_mode', { mode: workspaceMode })}
               >
                 {t(BUBBLE_WORKSPACE_LABELS[workspaceMode] || workspaceMode)}
               </span>
             )}
             {depth > 1 && (
-              <span className="bubble-depth" title={t("memory.tree_depth_depth", { depth })}>
-                {t("memory.depth_depth", { depth })}
+              <span className={ac('bubble-depth')} title={t('memory.tree_depth_depth', { depth })}>
+                {t('memory.depth_depth', { depth })}
               </span>
             )}
             {activity !== 'idle' && (
-              <span className={'bubble-activity ' + (bubble.status || '')}>
+              <span className={ac('bubble-activity ' + (bubble.status || ''))}>
                 <Activity size={11} />
                 {bubbleActivityLabel(activity, t)}
               </span>
             )}
           </div>
-          <b className="bubble-record-title" title={bubble.goal}>
+          <b className={ac('bubble-record-title')} title={bubble.goal}>
             {bubble.goal}
           </b>
           {hasRouting && (
-            <div className="bubble-record-routing">
+            <div className={ac('bubble-record-routing')}>
               {bubble.parent_id && (
                 <span title={String(bubble.parent_id)}>
                   <Orbit size={11} />
-                  {t("memory.parent_id", { id: bubble.parent_id })}
+                  {t('memory.parent_id', { id: bubble.parent_id })}
                 </span>
               )}
               {bubble.participant_id && (
                 <span title={bubble.participant_id}>
                   <MessagesSquare size={11} />
-                  {t("memory.participant")}
+                  {t('memory.participant')}
                   <code>{bubble.participant_id}</code>
                 </span>
               )}
               {bubble.conversation_id && (
                 <span title={bubble.conversation_id}>
-                  {t("common.conversation")}
+                  {t('common.conversation')}
                   <code>{bubble.conversation_id}</code>
                 </span>
               )}
               {bubble.resume_count > 0 && (
                 <span>
                   <RotateCcw size={11} />
-                  {t("memory.resumed_count_times", { count: bubble.resume_count })}
+                  {t('memory.resumed_count_times', { count: bubble.resume_count })}
                 </span>
               )}
               {tokens > 0 && (
                 <span
-                  title={t("memory.input_input_output_output_cached_cached", {
+                  title={t('memory.input_input_output_output_cached_cached', {
                     input: Number(usage.input_tokens || 0),
                     output: Number(usage.output_tokens || 0),
                     cached: Number(usage.cached_tokens || 0),
                   })}
                 >
                   <CircleGauge size={11} />
-                  {t("memory.count_tokens_total", { count: tokens })}
+                  {t('memory.count_tokens_total', { count: tokens })}
                 </span>
               )}
             </div>
           )}
-          <small className="bubble-record-meta">
-            {t("memory.id_id_model_cycles_cycles_seconds_sec", {
+          <small className={ac('bubble-record-meta')}>
+            {t('memory.id_id_model_cycles_cycles_seconds_sec', {
               id: bubble.id,
               model,
               cycles: bubble.cycles_used,
@@ -1525,36 +1576,38 @@ function BubbleRecord({
             {createdAt}
           </small>
         </div>
-        <div className="row-actions">
+        <div className={ac('row-actions')}>
           <Button
             variant="outline"
             size="sm"
-            className="ghost mini"
+            className={ac('ghost mini')}
             aria-expanded={open}
             onClick={() => void loadHistory()}
           >
-            {open ? t("memory.collapse_record") : t("memory.view_record")}
+            {open ? t('memory.collapse_record') : t('memory.view_record')}
           </Button>
           {promotable && (
             <Button
               variant="outline"
               size="sm"
-              className="ghost mini"
+              className={ac('ghost mini')}
               aria-expanded={promotionOpen}
               onClick={() => setPromotionOpen((value) => !value)}
             >
-              {t("memory.promote_to_sprite")}
+              {t('memory.promote_to_sprite')}
             </Button>
           )}
           {!archived && scope === 'bubbles' && bubble.status === 'running' && (
             <Button
               variant="danger"
-              className="danger-outline"
+              className={ac('danger-outline')}
               onClick={() => {
                 void request({
-                  title: t("memory.cancel_bubble_id_completed_partial_results_will", { id: bubble.id }),
+                  title: t('memory.cancel_bubble_id_completed_partial_results_will', {
+                    id: bubble.id,
+                  }),
                   tone: 'danger',
-                  confirmLabel: t("common.cancel"),
+                  confirmLabel: t('common.cancel'),
                   onConfirm: async () => {
                     await api(
                       withSpriteQuery('/api/admin/bubbles/' + bubble.id + '/cancel', spriteId),
@@ -1565,32 +1618,30 @@ function BubbleRecord({
                 })
               }}
             >
-              {t("common.cancel")}
+              {t('common.cancel')}
             </Button>
           )}
         </div>
       </div>
       {promotionNotice && (
-        <NoticeBanner tone="success" role="status" className="bubble-promote-notice">
+        <NoticeBanner tone="success" role="status" className={ac('bubble-promote-notice')}>
           {promotionNotice}
         </NoticeBanner>
       )}
       {promotionOpen && (
         <form
-          className="bubble-promote-form"
+          className={ac('bubble-promote-form')}
           onSubmit={(event) => {
             event.preventDefault()
             void promote()
           }}
         >
-          <div className="bubble-promote-copy">
-            <b>{t("memory.turn_this_bubbles_experience_into_a_persistent")}</b>
-            <small>
-              {t("memory.the_sprite_inherits_the_bubbles_context_palaces")}
-            </small>
+          <div className={ac('bubble-promote-copy')}>
+            <b>{t('memory.turn_this_bubbles_experience_into_a_persistent')}</b>
+            <small>{t('memory.the_sprite_inherits_the_bubbles_context_palaces')}</small>
           </div>
-          <label className="field">
-            <span>{t("memory.sprite_name")}</span>
+          <label className={ac('field')}>
+            <span>{t('memory.sprite_name')}</span>
             <Input
               required
               maxLength={80}
@@ -1598,11 +1649,11 @@ function BubbleRecord({
               onChange={(event) =>
                 setPromotionDraft({ ...promotionDraft, name: event.target.value })
               }
-              placeholder={t("memory.e_g_reef_diver")}
+              placeholder={t('memory.e_g_reef_diver')}
             />
           </label>
-          <label className="field">
-            <span>{t("common.one_line_responsibility")}</span>
+          <label className={ac('field')}>
+            <span>{t('common.one_line_responsibility')}</span>
             <Input
               required
               maxLength={200}
@@ -1610,17 +1661,17 @@ function BubbleRecord({
               onChange={(event) =>
                 setPromotionDraft({ ...promotionDraft, role: event.target.value })
               }
-              placeholder={t("memory.e_g_tracks_reef_data_over_time")}
+              placeholder={t('memory.e_g_tracks_reef_data_over_time')}
             />
           </label>
-          <label className="field">
-            <span>{t("memory.role_and_boundaries")}</span>
+          <label className={ac('field')}>
+            <span>{t('memory.role_and_boundaries')}</span>
             <Textarea
               value={promotionDraft.system_prompt_overlay}
               onChange={(event) =>
                 setPromotionDraft({ ...promotionDraft, system_prompt_overlay: event.target.value })
               }
-              placeholder={t("memory.optional_working_style_reporting_and_behavioral")}
+              placeholder={t('memory.optional_working_style_reporting_and_behavioral')}
             />
           </label>
           {promotionError && (
@@ -1628,29 +1679,34 @@ function BubbleRecord({
               {promotionError}
             </NoticeBanner>
           )}
-          <div className="panel-actions">
+          <div className={ac('panel-actions')}>
             <Button
               variant="outline"
               type="button"
-              className="ghost"
+              className={ac('ghost')}
               onClick={() => setPromotionOpen(false)}
             >
-              {t("common.cancel")}
+              {t('common.cancel')}
             </Button>
-            <Button variant="primary" type="submit" className="primary" disabled={promotionBusy}>
-              {promotionBusy ? t("memory.promoting") : t("memory.confirm_promotion")}
+            <Button
+              variant="primary"
+              type="submit"
+              className={ac('primary')}
+              disabled={promotionBusy}
+            >
+              {promotionBusy ? t('memory.promoting') : t('memory.confirm_promotion')}
             </Button>
           </div>
         </form>
       )}
       {open && (
-        <div className="bubble-history">
+        <div className={ac('bubble-history')}>
           {historyError ? (
             <NoticeBanner tone="danger" role="alert">
               {historyError}
             </NoticeBanner>
           ) : messages ? (
-            <div className="hub-message-list bubble-history-messages">
+            <div className={ac('hub-message-list bubble-history-messages')}>
               {messages.map((message, index) => (
                 <MemoryMessage
                   message={message}
@@ -1662,7 +1718,7 @@ function BubbleRecord({
               ))}
             </div>
           ) : (
-            <div className="bubble-history-loading">{t("memory.reading_history")}</div>
+            <div className={ac('bubble-history-loading')}>{t('memory.reading_history')}</div>
           )}
         </div>
       )}
@@ -1704,7 +1760,7 @@ function Memories({
       setLastQuery(query)
       setSearched(true)
     } catch (error) {
-      setError(error instanceof Error ? error.message : t("memory.search_failed"))
+      setError(error instanceof Error ? error.message : t('memory.search_failed'))
     } finally {
       setLoading(false)
     }
@@ -1734,67 +1790,71 @@ function Memories({
       setEditText('')
       setEditTags('')
     } catch (error) {
-      setError(error instanceof Error ? error.message : t("common.save_failed"))
+      setError(error instanceof Error ? error.message : t('common.save_failed'))
     } finally {
       setSaving(false)
     }
   }
-  const examples = [t("memory.recent_important_decisions"), t("memory.my_work_preferences"), t("memory.unfinished_commitments")]
+  const examples = [
+    t('memory.recent_important_decisions'),
+    t('memory.my_work_preferences'),
+    t('memory.unfinished_commitments'),
+  ]
   return (
     <Panel
       title="common.long_term_memory"
       note={
         spriteId
-          ? "memory.search_this_sprites_own_long_term_memory_in"
-          : "memory.use_natural_language_to_find_what_coworker_may"
+          ? 'memory.search_this_sprites_own_long_term_memory_in'
+          : 'memory.use_natural_language_to_find_what_coworker_may'
       }
-      className="hub-recall-panel"
+      className={ac('hub-recall-panel')}
     >
-      <div className="hub-recall-stage">
-        <div className="hub-recall-mark" aria-hidden="true">
+      <div className={ac('hub-recall-stage')}>
+        <div className={ac('hub-recall-mark')} aria-hidden="true">
           <Brain size={20} />
         </div>
-        <div className="hub-recall-copy">
-          <span>{t("memory.semantic_recall")}</span>
+        <div className={ac('hub-recall-copy')}>
+          <span>{t('memory.semantic_recall')}</span>
           <h3>
             {spriteId && subjectName
-              ? t("memory.what_does_name_remember", { name: subjectName })
-              : t("memory.what_does_she_remember")}
+              ? t('memory.what_does_name_remember', { name: subjectName })
+              : t('memory.what_does_she_remember')}
           </h3>
-          <p>{t("memory.you_do_not_need_exact_keywords_describe_an")}</p>
+          <p>{t('memory.you_do_not_need_exact_keywords_describe_an')}</p>
         </div>
-        <div className="hub-recall-query">
+        <div className={ac('hub-recall-query')}>
           <Search size={16} aria-hidden="true" />
           <input
-            aria-label={t("memory.search_long_term_memory")}
+            aria-label={t('memory.search_long_term_memory')}
             value={q}
             onChange={(event) => setQ(event.target.value)}
             onKeyDown={(event) =>
               event.key === 'Enter' && !guardComposition(event.nativeEvent) && void search()
             }
-            placeholder={t("memory.for_example_what_did_we_decide_about_the")}
+            placeholder={t('memory.for_example_what_did_we_decide_about_the')}
           />
           {q && (
             <button
-              className="hub-recall-clear"
-              aria-label={t("common.clear_search")}
-              title={t("common.clear")}
+              className={ac('hub-recall-clear')}
+              aria-label={t('common.clear_search')}
+              title={t('common.clear')}
               onClick={() => setQ('')}
             >
               <X size={14} />
             </button>
           )}
           <button
-            className="hub-recall-submit"
+            className={ac('hub-recall-submit')}
             disabled={!q.trim() || loading}
             onClick={() => void search()}
           >
-            {loading ? t("memory.recalling") : t("memory.recall_memory")}
+            {loading ? t('memory.recalling') : t('memory.recall_memory')}
             <ChevronRight size={15} />
           </button>
         </div>
-        <div className="hub-recall-examples">
-          <span>{t("memory.try_searching")}</span>
+        <div className={ac('hub-recall-examples')}>
+          <span>{t('memory.try_searching')}</span>
           {examples.map((example) => (
             <button key={example} onClick={() => setQ(example)}>
               {example}
@@ -1803,79 +1863,79 @@ function Memories({
         </div>
       </div>
       {error && (
-        <NoticeBanner tone="danger" role="alert" className="hub-recall-notice">
+        <NoticeBanner tone="danger" role="alert" className={ac('hub-recall-notice')}>
           {error}
         </NoticeBanner>
       )}
       {searched && (
-        <div className="hub-recall-head">
+        <div className={ac('hub-recall-head')}>
           <div>
             <SlidersHorizontal size={14} />
-            <span>{t("memory.memories_related_to_query", { query: lastQuery })}</span>
+            <span>{t('memory.memories_related_to_query', { query: lastQuery })}</span>
           </div>
-          <b>{t("memory.count_results", { count: items.length })}</b>
+          <b>{t('memory.count_results', { count: items.length })}</b>
         </div>
       )}
       {loading ? (
-        <div className="hub-recall-loading" role="status">
-          <span className="state-pulse" aria-hidden="true">
+        <div className={ac('hub-recall-loading')} role="status">
+          <span className={ac('state-pulse')} aria-hidden="true">
             <i />
             <i />
             <i />
           </span>
-          <span>{t("memory.following_semantic_clues_to_find_memories")}</span>
+          <span>{t('memory.following_semantic_clues_to_find_memories')}</span>
         </div>
       ) : (
-        <div className="hub-recall-results">
+        <div className={ac('hub-recall-results')}>
           {items.map((item, index) => {
             const score =
               item.score == null ? null : Math.max(0, Math.min(100, Math.round(item.score * 100)))
             const isEditing = editing === item.id
             return (
-              <article key={item.id} className={isEditing ? 'editing' : ''}>
-                <div className="hub-recall-rank" aria-hidden="true">
+              <article key={item.id} className={ac(isEditing ? 'editing' : '')}>
+                <div className={ac('hub-recall-rank')} aria-hidden="true">
                   {String(index + 1).padStart(2, '0')}
                 </div>
-                <div className="hub-recall-body">
+                <div className={ac('hub-recall-body')}>
                   <header>
-                    <span>{t(item.category || "common.uncategorized")}</span>
+                    <span>{t(item.category || 'common.uncategorized')}</span>
                     {score != null ? (
                       <div
-                        className="hub-recall-score"
-                        title={t("memory.semantic_relevance_score", { score })}
+                        className={ac('hub-recall-score')}
+                        title={t('memory.semantic_relevance_score', { score })}
                       >
                         <ProgressBar
-                          className="hub-recall-meter"
+                          className={ac('hub-recall-meter')}
                           size="sm"
                           value={score}
                           max={100}
-                          label={t("memory.semantic_relevance_score", { score })}
+                          label={t('memory.semantic_relevance_score', { score })}
                           valueText={`${score}%`}
                         />
-                        <small>{t("memory.score_relevant", { score })}</small>
+                        <small>{t('memory.score_relevant', { score })}</small>
                       </div>
                     ) : (
-                      <small className="hub-recall-id">{item.id}</small>
+                      <small className={ac('hub-recall-id')}>{item.id}</small>
                     )}
                   </header>
                   {isEditing ? (
-                    <div className="hub-recall-editor">
+                    <div className={ac('hub-recall-editor')}>
                       <label>
-                        <span>{t("memory.memory_content")}</span>
+                        <span>{t('memory.memory_content')}</span>
                         <textarea
                           autoFocus
-                          className="hub-recall-edit"
+                          className={ac('hub-recall-edit')}
                           value={editText}
                           onChange={(event) => setEditText(event.target.value)}
                         />
                       </label>
                       <label>
-                        <span>{t("memory.tags")}</span>
+                        <span>{t('memory.tags')}</span>
                         <input
-                          className="hub-recall-tag-edit"
+                          className={ac('hub-recall-tag-edit')}
                           value={editTags}
                           onChange={(event) => setEditTags(event.target.value)}
-                          placeholder={t("memory.separate_tags_with_commas")}
+                          placeholder={t('memory.separate_tags_with_commas')}
                         />
                       </label>
                     </div>
@@ -1883,42 +1943,42 @@ function Memories({
                     <p>{item.content}</p>
                   )}
                   <footer>
-                    <div className="hub-recall-tags">
+                    <div className={ac('hub-recall-tags')}>
                       {(item.tags || []).map((tag: string) => (
                         <i key={tag}>{tag}</i>
                       ))}
-                      {!(item.tags || []).length && <span>{t("memory.no_tags")}</span>}
+                      {!(item.tags || []).length && <span>{t('memory.no_tags')}</span>}
                     </div>
-                    <div className="hub-recall-actions">
+                    <div className={ac('hub-recall-actions')}>
                       {isEditing ? (
                         <>
                           <Button
                             variant="outline"
                             size="sm"
-                            className="ghost mini"
+                            className={ac('ghost mini')}
                             onClick={() => {
                               setEditing('')
                               setEditText('')
                               setEditTags('')
                             }}
                           >
-                            {t("common.cancel")}
+                            {t('common.cancel')}
                           </Button>
                           <Button
                             variant="primary"
                             size="sm"
-                            className="primary mini"
+                            className={ac('primary mini')}
                             disabled={!editText.trim() || saving}
                             onClick={() => void saveMemory(item)}
                           >
-                            {saving ? t("memory.saving") : t("memory.save_changes")}
+                            {saving ? t('memory.saving') : t('memory.save_changes')}
                           </Button>
                         </>
                       ) : (
                         <Button
                           variant="outline"
                           size="sm"
-                          className="ghost mini"
+                          className={ac('ghost mini')}
                           onClick={() => {
                             setEditing(item.id)
                             setEditText(item.content)
@@ -1926,22 +1986,22 @@ function Memories({
                           }}
                         >
                           <Pencil size={13} />
-                          {t("common.edit")}
+                          {t('common.edit')}
                         </Button>
                       )}
                       <button
-                        className="danger-icon"
-                        title={t("memory.delete_this_memory")}
-                        aria-label={t("memory.delete_memory_content", {
+                        className={ac('danger-icon')}
+                        title={t('memory.delete_this_memory')}
+                        aria-label={t('memory.delete_memory_content', {
                           content: item.content.slice(0, 40),
                         })}
                         onClick={() => {
                           void request({
-                            title: t("memory.delete_this_memory_content", {
+                            title: t('memory.delete_this_memory_content', {
                               content: item.content.slice(0, 100),
                             }),
                             tone: 'danger',
-                            confirmLabel: t("common.delete"),
+                            confirmLabel: t('common.delete'),
                             onConfirm: async () => {
                               try {
                                 await api(
@@ -1952,7 +2012,11 @@ function Memories({
                                   current.filter((entry) => entry.id !== item.id),
                                 )
                               } catch (error) {
-                                setError(error instanceof Error ? error.message : t("memory.delete_failed"))
+                                setError(
+                                  error instanceof Error
+                                    ? error.message
+                                    : t('memory.delete_failed'),
+                                )
                               }
                             },
                           })
@@ -1969,22 +2033,22 @@ function Memories({
         </div>
       )}
       {!loading && !searched && (
-        <div className="hub-recall-empty">
+        <div className={ac('hub-recall-empty')}>
           <Orbit size={24} />
-          <b>{t("memory.start_with_a_vague_clue")}</b>
-          <p>{t("memory.long_term_memory_is_retrieved_by_meaning_the")}</p>
+          <b>{t('memory.start_with_a_vague_clue')}</b>
+          <p>{t('memory.long_term_memory_is_retrieved_by_meaning_the')}</p>
         </div>
       )}
       {!loading && searched && !items.length && (
-        <div className="hub-recall-empty searched">
+        <div className={ac('hub-recall-empty searched')}>
           <Search size={24} />
-          <b>{t("memory.no_similar_memories_found")}</b>
-          <p>{t("memory.try_different_wording_or_add_clues_such_as")}</p>
+          <b>{t('memory.no_similar_memories_found')}</b>
+          <p>{t('memory.try_different_wording_or_add_clues_such_as')}</p>
         </div>
       )}
-      <p className="hub-recall-footnote">
+      <p className={ac('hub-recall-footnote')}>
         <ShieldCheck size={13} />
-        {t("memory.edits_correct_future_recalls_deleted_memories")}
+        {t('memory.edits_correct_future_recalls_deleted_memories')}
       </p>
     </Panel>
   )

@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useState } from 'react'
 import {
   AttachmentItem,
@@ -59,13 +60,13 @@ export function AttachmentsSection() {
           </a>
         </AttachmentItem>
       </AttachmentStrip>
-      <p className="demo-caption">
+      <p className={dc('demo-caption')}>
         {text(
           'AttachmentItem 是通用列表项：例如已发送附件的下载链接。',
           'AttachmentItem is the generic list item, e.g. a download link for a sent attachment.',
         )}
       </p>
-      <p className="demo-caption" data-demo-oversize={oversize}>
+      <p className={dc('demo-caption')} data-demo-oversize={oversize}>
         {oversize
           ? text(
               'hasOversizeAttachments 检测到超出 1 KB 演示上限的附件。',
@@ -73,7 +74,7 @@ export function AttachmentsSection() {
             )
           : text('所有附件都在演示上限之内。', 'Every attachment is within the demo limit.')}
       </p>
-      <p className="demo-caption">
+      <p className={dc('demo-caption')}>
         {text(
           `待发合计 ${formatAttachmentSize(
             entries.reduce((total, entry) => total + entry.file.size, 0),

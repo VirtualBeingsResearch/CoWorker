@@ -128,8 +128,12 @@ test(
         content: bundle.outputFiles.find((file) => file.path.endsWith('.js')).text,
       })
       // Provider connections edit inside a drawer against an isolated draft.
-      await page.locator('.provider-summary').first().getByRole('button', { name: '编辑' }).click()
-      const models = page.locator('.provider-drawer-form').getByPlaceholder('model-id')
+      await page
+        .locator('[class*="provider-summary"]')
+        .first()
+        .getByRole('button', { name: '编辑' })
+        .click()
+      const models = page.locator('[class*="provider-drawer-form"]').getByPlaceholder('model-id')
       const targeted = await models
         .nth(1)
         .elementHandle()
@@ -146,31 +150,39 @@ test(
       await page.keyboard.type('-edited')
       assert.equal(await targeted.evaluate((input) => input.value), 'second-edited')
       const removeEarlier = page
-        .locator('.provider-drawer-form .provider-model-list .danger-icon')
+        .locator(
+          '[class*="provider-drawer-form"] [class*="provider-model-list"] [class*="danger-icon"]',
+        )
         .first()
       await removeEarlier.evaluate((button) => button.click())
       assert.equal(await targeted.evaluate((input) => input === document.activeElement), true)
       await page.getByRole('button', { name: '应用到草稿' }).click()
 
-      const prices = page.locator('.provider-price-list').getByPlaceholder('gpt-5.2')
+      const prices = page.locator('[class*="provider-price-list"]').getByPlaceholder('gpt-5.2')
       const secondPrice = await prices.nth(1).elementHandle()
       await secondPrice.evaluate((input) => input.focus())
       await page.keyboard.press('End')
       await page.keyboard.type('-priced')
       await page
-        .locator('.provider-price-remove')
+        .locator('[class*="provider-price-remove"]')
         .first()
         .evaluate((button) => button.click())
       assert.equal(await secondPrice.evaluate((input) => input === document.activeElement), true)
       // Re-open the drawer so a capability input holds focus across the save.
-      await page.locator('.provider-summary').first().getByRole('button', { name: '编辑' }).click()
-      const retained = page.locator('.provider-drawer-form').getByPlaceholder('model-id')
+      await page
+        .locator('[class*="provider-summary"]')
+        .first()
+        .getByRole('button', { name: '编辑' })
+        .click()
+      const retained = page.locator('[class*="provider-drawer-form"]').getByPlaceholder('model-id')
       const focused = await retained.first().elementHandle()
       await focused.evaluate((input) => input.focus())
       const save = page.getByRole('button', { name: '保存覆盖' })
       await save.evaluate((button) => button.click())
       await page.waitForFunction(() =>
-        (document.querySelectorAll('.provider-summary')[1]?.textContent || '').includes('alpha'),
+        (document.querySelectorAll('[class*="provider-summary"]')[1]?.textContent || '').includes(
+          'alpha',
+        ),
       )
       assert.equal(await focused.evaluate((input) => input === document.activeElement), true)
       assert.equal(await focused.evaluate((input) => input.value), 'second-edited')

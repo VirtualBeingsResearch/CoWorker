@@ -493,9 +493,6 @@ describe('Four-layer plugin architecture boundary guards', () => {
         expect(isConcretePluginSpec(spec), `${rel} must not import concrete plugin ${spec}`).toBe(
           false,
         )
-        expect(spec.includes('/plugins/'), `${rel} must not import from plugins/: ${spec}`).toBe(
-          false,
-        )
         if (spec.startsWith('.')) {
           const resolved = path.resolve(path.dirname(file), spec)
           const relFromPlugins = path.relative(PLUGINS_DIR, resolved)
@@ -503,6 +500,10 @@ describe('Four-layer plugin architecture boundary guards', () => {
             !relFromPlugins.startsWith('..') && !path.isAbsolute(relFromPlugins),
             `${rel} escaped into plugins/ via ${spec}`,
           ).toBe(false)
+        } else {
+          expect(spec.includes('/plugins/'), `${rel} must not import from plugins/: ${spec}`).toBe(
+            false,
+          )
         }
       }
       const codeOnly = stripComments(raw)

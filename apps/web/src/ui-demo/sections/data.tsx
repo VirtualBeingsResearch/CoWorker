@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { Bot, Database, Hammer, Timer } from 'lucide-react'
 import { DataList, KeyValueList, MetricCard, StatGrid } from '@coworker/ui/patterns'
 import { useText } from '../text'
@@ -91,9 +92,9 @@ export function DataSection() {
           ]}
           itemKey={(person) => person.id}
           renderItem={(person) => (
-            <div className="demo-person-row">
+            <div className={dc('demo-person-row')}>
               <strong>{person.name}</strong>
-              <span className="demo-caption">{person.detail}</span>
+              <span className={dc('demo-caption')}>{person.detail}</span>
             </div>
           )}
         />

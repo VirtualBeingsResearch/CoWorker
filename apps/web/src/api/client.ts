@@ -76,9 +76,7 @@ export async function adminApi<T>(path: string, init: RequestInit = {}): Promise
   })
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as Record<string, unknown>
-    const detail =
-      describeError(body.detail || body.message) ||
-      `HTTP ${response.status}`
+    const detail = describeError(body.detail || body.message) || `HTTP ${response.status}`
     throw new AdminApiError(detail, response.status, readErrorCode(body), readErrorParams(body))
   }
   if (response.status === 204) return undefined as T

@@ -139,7 +139,7 @@ test(
         'builtin:net-tailscale',
         'builtin:channel-openai-compat',
       ]) {
-        const card = page.locator('.plugin-card').filter({ hasText: id })
+        const card = page.locator('[class*="_plugin-card_"]').filter({ hasText: id })
         await card.waitFor()
         await card.getByText('Tier 1 声明式').waitFor()
         await card.getByText('admin', { exact: true }).waitFor()
@@ -147,10 +147,10 @@ test(
 
       // 2. Navigate via sidebar search to code_hard_timeout and verify declarative panel renders.
       await page.goto(`${baseUrl}/admin?section=settings&group=i18n`)
-      const searchBox = page.locator('.settings-sidebar-search input')
+      const searchBox = page.locator('[class*="_settings-sidebar-search_"] input')
       await searchBox.fill('code_hard_timeout')
       await page
-        .locator('.settings-sidebar-field-link')
+        .locator('[class*="_settings-sidebar-field-link_"]')
         .filter({ hasText: '代码执行硬超时' })
         .click()
       await page.locator('[data-cw-schema-field="code_hard_timeout"]').waitFor()
@@ -218,7 +218,7 @@ test(
       await codeTimeoutInput.fill('120')
       await page.getByRole('button', { name: '保存覆盖' }).click()
       await page.getByText(/将在安全重启后生效/).waitFor()
-      await page.locator('.admin-sidebar a[href*="group=agent"]').click()
+      await page.locator('[class*="_admin-sidebar_"] a[href*="group=agent"]').click()
       await page.getByText('存在等待重启的修改').waitFor()
 
       // 5. Audit traffic panel resolves channelMeta ('openai' -> 'OpenAI 兼容 API') and searches by localized label.
@@ -226,7 +226,7 @@ test(
       await page.getByRole('tab', { name: /消息流量|流量/ }).click()
       await page.getByRole('searchbox', { name: /搜索信道/ }).fill('OpenAI 兼容')
       await page
-        .locator('.hub-traffic-row')
+        .locator('[class*="_hub-traffic-row_"]')
         .filter({ hasText: 'OpenAI 兼容 API' })
         .first()
         .waitFor()
@@ -235,7 +235,7 @@ test(
       await page.goto(`${baseUrl}/admin?section=plugins`)
       for (const id of ['builtin:tool-code-exec', 'builtin:channel-openai-compat']) {
         await page
-          .locator('.plugin-card')
+          .locator('[class*="_plugin-card_"]')
           .filter({ hasText: id })
           .getByRole('button', { name: '停用' })
           .click()
@@ -256,11 +256,11 @@ test(
           .count(),
         0,
       )
-      const searchAfter = page.locator('.settings-sidebar-search input')
+      const searchAfter = page.locator('[class*="_settings-sidebar-search_"] input')
       await searchAfter.fill('code_hard_timeout')
-      assert.equal(await page.locator('.settings-sidebar-field-link').count(), 0)
+      assert.equal(await page.locator('[class*="_settings-sidebar-field-link_"]').count(), 0)
       await searchAfter.fill('compat_timeout_seconds')
-      assert.equal(await page.locator('.settings-sidebar-field-link').count(), 0)
+      assert.equal(await page.locator('[class*="_settings-sidebar-field-link_"]').count(), 0)
 
       // Core api settings stay clean without plugin-owned fields leaking into "其他设置".
       await page.goto(`${baseUrl}/admin?section=settings&group=api`)
@@ -373,7 +373,9 @@ test(
       })
 
       await page.goto(`${baseUrl}/admin?section=plugins`)
-      const card = page.locator('.plugin-card').filter({ hasText: 'builtin:tool-browser' })
+      const card = page
+        .locator('[class*="_plugin-card_"]')
+        .filter({ hasText: 'builtin:tool-browser' })
       await card.getByText('前端加载失败').waitFor()
       const initialRequests = bundleRequests
       assert.ok(initialRequests >= 1)

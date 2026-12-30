@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 /**
  * Unified trigger panel shared by the main line's runtime center and the sprite
  * runtime tab. It reads `/api/admin/alarms?all` once and filters locally, keeps
@@ -214,10 +215,12 @@ export function TriggerPanel({
           label: message,
         })
       } else {
-        setFeedback({ kind: 'success', text: t("triggers.trigger_created") })
+        setFeedback({ kind: 'success', text: t('triggers.trigger_created') })
       }
     } catch (caught) {
-      setFormError(caught instanceof Error ? caught.message : t("triggers.could_not_create_the_trigger"))
+      setFormError(
+        caught instanceof Error ? caught.message : t('triggers.could_not_create_the_trigger'),
+      )
     } finally {
       setCreating(false)
     }
@@ -234,13 +237,13 @@ export function TriggerPanel({
       await reload()
       setFeedback({
         kind: 'success',
-        text: status === 'paused' ? t("triggers.trigger_paused") : t("triggers.trigger_resumed"),
+        text: status === 'paused' ? t('triggers.trigger_paused') : t('triggers.trigger_resumed'),
       })
     } catch (caught) {
       setFeedback({
         kind: 'error',
-        text: t("triggers.operation_failed_error", {
-          error: caught instanceof Error ? caught.message : t("triggers.unknown_error"),
+        text: t('triggers.operation_failed_error', {
+          error: caught instanceof Error ? caught.message : t('triggers.unknown_error'),
         }),
       })
     } finally {
@@ -254,12 +257,12 @@ export function TriggerPanel({
     try {
       await api(alarmPath(record.id) + '/test', { method: 'POST' })
       await reload()
-      setFeedback({ kind: 'success', text: t("triggers.test_trigger_delivered") })
+      setFeedback({ kind: 'success', text: t('triggers.test_trigger_delivered') })
     } catch (caught) {
       setFeedback({
         kind: 'error',
-        text: t("triggers.operation_failed_error", {
-          error: caught instanceof Error ? caught.message : t("triggers.unknown_error"),
+        text: t('triggers.operation_failed_error', {
+          error: caught instanceof Error ? caught.message : t('triggers.unknown_error'),
         }),
       })
     } finally {
@@ -270,9 +273,11 @@ export function TriggerPanel({
   const deleteTrigger = (record: TriggerRecord) => {
     void (async () => {
       const ok = await request({
-        title: t("triggers.delete_trigger_message_this_cannot_be_undone", { message: record.message }),
+        title: t('triggers.delete_trigger_message_this_cannot_be_undone', {
+          message: record.message,
+        }),
         tone: 'danger',
-        confirmLabel: t("triggers.delete_trigger"),
+        confirmLabel: t('triggers.delete_trigger'),
       })
       if (!ok) return
       setBusyId(record.id)
@@ -280,12 +285,12 @@ export function TriggerPanel({
       try {
         await api(alarmPath(record.id), { method: 'DELETE' })
         await reload()
-        setFeedback({ kind: 'success', text: t("triggers.trigger_deleted") })
+        setFeedback({ kind: 'success', text: t('triggers.trigger_deleted') })
       } catch (caught) {
         setFeedback({
           kind: 'error',
-          text: t("triggers.operation_failed_error", {
-            error: caught instanceof Error ? caught.message : t("triggers.unknown_error"),
+          text: t('triggers.operation_failed_error', {
+            error: caught instanceof Error ? caught.message : t('triggers.unknown_error'),
           }),
         })
       } finally {
@@ -295,22 +300,22 @@ export function TriggerPanel({
   }
 
   const summary = visible.length
-    ? t("triggers.watching_count_triggers", { count: visible.length })
-    : t("triggers.no_triggers_are_waiting_right_now")
+    ? t('triggers.watching_count_triggers', { count: visible.length })
+    : t('triggers.no_triggers_are_waiting_right_now')
 
   return (
     <Panel
-      className="runtime-trigger-panel"
+      className={ac('runtime-trigger-panel')}
       title="triggers.triggers_and_watch"
       note={
         spriteId
-          ? "triggers.a_match_wakes_this_sprite_and_delivers_the"
-          : "triggers.a_match_sends_the_reminder_to_coworkers_inbox"
+          ? 'triggers.a_match_wakes_this_sprite_and_delivers_the'
+          : 'triggers.a_match_sends_the_reminder_to_coworkers_inbox'
       }
     >
       {readOnly && (
         <NoticeBanner tone="info" role="status">
-          <span>{t("triggers.this_sprite_is_archived_triggers_are_read_only")}</span>
+          <span>{t('triggers.this_sprite_is_archived_triggers_are_read_only')}</span>
         </NoticeBanner>
       )}
 
@@ -324,63 +329,63 @@ export function TriggerPanel({
       )}
 
       {reveal && (
-        <section className="trigger-reveal" role="alert" aria-label={t("triggers.webhook_created")}>
+        <section
+          className={ac('trigger-reveal')}
+          role="alert"
+          aria-label={t('triggers.webhook_created')}
+        >
           <header>
-            <span className="trigger-reveal-mark">
+            <span className={ac('trigger-reveal-mark')}>
               <ShieldCheck size={17} />
             </span>
             <div>
-              <b>{t("triggers.webhook_created")}</b>
+              <b>{t('triggers.webhook_created')}</b>
               <p>{reveal.label}</p>
             </div>
           </header>
-          <div className="trigger-reveal-warning">
+          <div className={ac('trigger-reveal-warning')}>
             <TriangleAlert size={15} />
-            <span>
-              {t(
-                "triggers.copy_and_store_this_url_and_token_now_the",
-              )}
-            </span>
+            <span>{t('triggers.copy_and_store_this_url_and_token_now_the')}</span>
           </div>
-          <div className="trigger-reveal-value">
-            <span>{t("triggers.webhook_url")}</span>
+          <div className={ac('trigger-reveal-value')}>
+            <span>{t('triggers.webhook_url')}</span>
             <code>{reveal.url}</code>
             <CopyButton
               variant="outline"
               size="sm"
-              className="ghost mini"
+              className={ac('ghost mini')}
               value={reveal.url}
-              label={t("triggers.copy")}
-              copiedLabel={t("common.copied")}
+              label={t('triggers.copy')}
+              copiedLabel={t('common.copied')}
             />
           </div>
-          <div className="trigger-reveal-value">
-            <span>{t("triggers.webhook_token")}</span>
+          <div className={ac('trigger-reveal-value')}>
+            <span>{t('triggers.webhook_token')}</span>
             <code>{reveal.token}</code>
             <CopyButton
               variant="outline"
               size="sm"
-              className="ghost mini"
+              className={ac('ghost mini')}
               value={reveal.token}
-              label={t("triggers.copy")}
-              copiedLabel={t("common.copied")}
+              label={t('triggers.copy')}
+              copiedLabel={t('common.copied')}
             />
           </div>
           <footer>
             <Button
               variant="primary"
               type="button"
-              className="primary"
+              className={ac('primary')}
               onClick={() => setReveal(null)}
             >
-              {t("triggers.i_have_saved_it_close")}
+              {t('triggers.i_have_saved_it_close')}
             </Button>
           </footer>
         </section>
       )}
 
-      <div className="trigger-toolbar">
-        <div className="trigger-filters">
+      <div className={ac('trigger-toolbar')}>
+        <div className={ac('trigger-filters')}>
           <Field label="triggers.trigger_status">
             <Select
               value={statusFilter}
@@ -402,51 +407,51 @@ export function TriggerPanel({
             />
           </Field>
         </div>
-        <div className="trigger-toolbar-actions">
+        <div className={ac('trigger-toolbar-actions')}>
           <Button
             variant="outline"
             type="button"
-            className="ghost"
+            className={ac('ghost')}
             onClick={() => void reload()}
-            title={t("triggers.refresh_triggers")}
-            aria-label={t("triggers.refresh_triggers")}
+            title={t('triggers.refresh_triggers')}
+            aria-label={t('triggers.refresh_triggers')}
           >
             <RefreshCw size={14} />
-            {t("common.refresh")}
+            {t('common.refresh')}
           </Button>
           {!readOnly && (
             <Button
               variant="primary"
               type="button"
-              className="primary"
+              className={ac('primary')}
               aria-expanded={createOpen}
               onClick={toggleCreate}
             >
               {createOpen ? <X size={15} /> : <Plus size={15} />}
-              {createOpen ? t("common.collapse") : t("triggers.new_trigger")}
+              {createOpen ? t('common.collapse') : t('triggers.new_trigger')}
             </Button>
           )}
         </div>
       </div>
 
       {!readOnly && createOpen && (
-        <form className="trigger-create" onSubmit={(event) => void submit(event)}>
+        <form className={ac('trigger-create')} onSubmit={(event) => void submit(event)}>
           <header>
             <div>
-              <h3>{t("triggers.new_trigger")}</h3>
-              <p>{t("triggers.choose_a_source_then_fill_in_the_condition_and")}</p>
+              <h3>{t('triggers.new_trigger')}</h3>
+              <p>{t('triggers.choose_a_source_then_fill_in_the_condition_and')}</p>
             </div>
             <button
               type="button"
-              className="icon-btn"
+              className={ac('icon-btn')}
               onClick={closeCreate}
-              aria-label={t("triggers.close_the_creation_form")}
+              aria-label={t('triggers.close_the_creation_form')}
             >
               <X size={15} />
             </button>
           </header>
 
-          <div className="trigger-form-grid">
+          <div className={ac('trigger-form-grid')}>
             <Field label="triggers.trigger_kind">
               <Select
                 value={draft.kind}
@@ -459,7 +464,10 @@ export function TriggerPanel({
                 }))}
               />
             </Field>
-            <Field label="triggers.tags_comma_separated" hint="triggers.optional_groups_related_triggers_in_the_list">
+            <Field
+              label="triggers.tags_comma_separated"
+              hint="triggers.optional_groups_related_triggers_in_the_list"
+            >
               <Input
                 value={draft.tags}
                 onChange={(event) => updateDraft({ tags: event.target.value })}
@@ -468,44 +476,50 @@ export function TriggerPanel({
             </Field>
           </div>
 
-          <Field label="triggers.trigger_message" hint="triggers.this_sentence_becomes_part_of_the_wake_up">
+          <Field
+            label="triggers.trigger_message"
+            hint="triggers.this_sentence_becomes_part_of_the_wake_up"
+          >
             <Input
               value={draft.message}
               onChange={(event) => updateDraft({ message: event.target.value })}
-              placeholder={t("triggers.what_should_be_remembered_when_this_fires")}
+              placeholder={t('triggers.what_should_be_remembered_when_this_fires')}
             />
           </Field>
 
-          <div className="trigger-kind-fields">{renderKindFields(draft, updateDraft, t)}</div>
+          <div className={ac('trigger-kind-fields')}>{renderKindFields(draft, updateDraft, t)}</div>
 
           <DisclosureRow
-            className="trigger-policy"
+            className={ac('trigger-policy')}
             summary={
               <>
                 <SlidersHorizontal size={14} />
-                <span>{t("triggers.policy")}</span>
-                <small>{t("triggers.optional_fire_limit_expiry_cooldown_debounce")}</small>
+                <span>{t('triggers.policy')}</span>
+                <small>{t('triggers.optional_fire_limit_expiry_cooldown_debounce')}</small>
                 <ChevronDown size={14} />
               </>
             }
           >
-            <label className="switch trigger-policy-toggle">
+            <label className={ac('switch trigger-policy-toggle')}>
               <input
                 type="checkbox"
                 checked={draft.policy_enabled}
                 onChange={(event) => updateDraft({ policy_enabled: event.target.checked })}
               />
               <i />
-              <span>{t("triggers.override_the_default_policy")}</span>
+              <span>{t('triggers.override_the_default_policy')}</span>
             </label>
             {draft.policy_enabled && (
-              <div className="trigger-policy-grid">
-                <Field label="triggers.maximum_fires" hint="triggers.leave_empty_for_the_source_default_enter">
+              <div className={ac('trigger-policy-grid')}>
+                <Field
+                  label="triggers.maximum_fires"
+                  hint="triggers.leave_empty_for_the_source_default_enter"
+                >
                   <Input
                     inputMode="numeric"
                     value={draft.max_fires}
                     onChange={(event) => updateDraft({ max_fires: event.target.value })}
-                    placeholder={t("triggers.for_example_1_or_unlimited")}
+                    placeholder={t('triggers.for_example_1_or_unlimited')}
                   />
                 </Field>
                 <Field label="triggers.expiry_time_optional">
@@ -522,8 +536,8 @@ export function TriggerPanel({
                       updateDraft({ on_expire: next as TriggerDraft['on_expire'] })
                     }
                     options={[
-                      { value: 'silent', label: t("triggers.expire_silently") },
-                      { value: 'fire', label: t("triggers.fire_once_on_expiry") },
+                      { value: 'silent', label: t('triggers.expire_silently') },
+                      { value: 'fire', label: t('triggers.fire_once_on_expiry') },
                     ]}
                   />
                 </Field>
@@ -543,15 +557,15 @@ export function TriggerPanel({
                     placeholder="0"
                   />
                 </Field>
-                <div className="trigger-form-wide">
-                  <label className="switch">
+                <div className={ac('trigger-form-wide')}>
+                  <label className={ac('switch')}>
                     <input
                       type="checkbox"
                       checked={draft.window_enabled}
                       onChange={(event) => updateDraft({ window_enabled: event.target.checked })}
                     />
                     <i />
-                    <span>{t("triggers.limit_to_an_active_window")}</span>
+                    <span>{t('triggers.limit_to_an_active_window')}</span>
                   </label>
                 </div>
                 {draft.window_enabled && (
@@ -570,7 +584,10 @@ export function TriggerPanel({
                         onChange={(event) => updateDraft({ window_end: event.target.value })}
                       />
                     </Field>
-                    <Field label="triggers.window_timezone_optional" hint="triggers.leave_empty_to_use_the_host_timezone">
+                    <Field
+                      label="triggers.window_timezone_optional"
+                      hint="triggers.leave_empty_to_use_the_host_timezone"
+                    >
                       <Input
                         value={draft.window_timezone}
                         onChange={(event) => updateDraft({ window_timezone: event.target.value })}
@@ -591,9 +608,11 @@ export function TriggerPanel({
                         }))}
                       />
                     </Field>
-                    <div className="trigger-form-wide">
-                      <span className="trigger-check-label">{t("triggers.active_weekdays")}</span>
-                      <div className="trigger-check-row">
+                    <div className={ac('trigger-form-wide')}>
+                      <span className={ac('trigger-check-label')}>
+                        {t('triggers.active_weekdays')}
+                      </span>
+                      <div className={ac('trigger-check-row')}>
                         {TRIGGER_WEEKDAY_LABEL.map((label, day) => (
                           <label key={label}>
                             <input
@@ -613,7 +632,9 @@ export function TriggerPanel({
                           </label>
                         ))}
                       </div>
-                      <small className="trigger-field-hint">{t("triggers.leave_all_unchecked_for_every_day")}</small>
+                      <small className={ac('trigger-field-hint')}>
+                        {t('triggers.leave_all_unchecked_for_every_day')}
+                      </small>
                     </div>
                   </>
                 )}
@@ -628,32 +649,32 @@ export function TriggerPanel({
           )}
 
           <footer>
-            <Button variant="outline" type="button" className="ghost" onClick={closeCreate}>
-              {t("common.cancel")}
+            <Button variant="outline" type="button" className={ac('ghost')} onClick={closeCreate}>
+              {t('common.cancel')}
             </Button>
-            <Button variant="primary" type="submit" className="primary" disabled={creating}>
+            <Button variant="primary" type="submit" className={ac('primary')} disabled={creating}>
               <AlarmClock size={15} />
-              {creating ? t("common.creating") : t("triggers.create_trigger")}
+              {creating ? t('common.creating') : t('triggers.create_trigger')}
             </Button>
           </footer>
         </form>
       )}
 
-      <div className="alarm-summary trigger-summary">
+      <div className={ac('alarm-summary trigger-summary')}>
         <AlarmClock size={16} />
         <span>{summary}</span>
         <button
           type="button"
-          className="icon-btn"
+          className={ac('icon-btn')}
           onClick={() => void reload()}
-          title={t("triggers.refresh_triggers")}
-          aria-label={t("triggers.refresh_triggers")}
+          title={t('triggers.refresh_triggers')}
+          aria-label={t('triggers.refresh_triggers')}
         >
           <RefreshCw size={14} />
         </button>
       </div>
 
-      <div className="record-list trigger-list">
+      <div className={ac('record-list trigger-list')}>
         {visible.length ? (
           visible.map((record) => {
             const kind = triggerKindOf(record)
@@ -664,13 +685,13 @@ export function TriggerPanel({
             const busy = busyId === record.id
             return (
               <article
-                className={`record trigger-record${facts.failing ? ' failing' : ''}`}
+                className={ac(`record trigger-record${facts.failing ? ' failing' : ''}`)}
                 key={record.id}
               >
-                <div className="trigger-record-main">
-                  <div className="trigger-record-line">
-                    <div className="trigger-badges">
-                      <Tag className={`trigger-kind-tag kind-${kind}`}>
+                <div className={ac('trigger-record-main')}>
+                  <div className={ac('trigger-record-line')}>
+                    <div className={ac('trigger-badges')}>
+                      <Tag className={ac(`trigger-kind-tag kind-${kind}`)}>
                         {t(TRIGGER_KIND_LABEL[kind])}
                       </Tag>
                       <Tag
@@ -683,23 +704,23 @@ export function TriggerPanel({
                               : 'neutral'
                         }
                         dot
-                        className="trigger-status-pill"
+                        className={ac('trigger-status-pill')}
                       >
                         {t(TRIGGER_STATUS_LABEL[status])}
                         {status === 'error' && <TriangleAlert size={11} />}
                       </Tag>
                       {(record.tags ?? []).map((tag) => (
-                        <i className="trigger-tag" key={tag}>
+                        <i className={ac('trigger-tag')} key={tag}>
                           {tag}
                         </i>
                       ))}
                     </div>
-                    <b className="trigger-title">{record.message}</b>
+                    <b className={ac('trigger-title')}>{record.message}</b>
                   </div>
-                  <p className="trigger-condition">
+                  <p className={ac('trigger-condition')}>
                     {phrase(triggerConditionParts(record), t, resolveChannel)}
                   </p>
-                  <div className="trigger-facts">
+                  <div className={ac('trigger-facts')}>
                     {triggerRuntimeParts(record).map((part) => (
                       <span key={part.text + JSON.stringify(part.values ?? {})}>
                         {t(part.text, part.values)}
@@ -707,38 +728,38 @@ export function TriggerPanel({
                     ))}
                   </div>
                   {policyParts.length > 0 && (
-                    <div className="trigger-policy-line">
+                    <div className={ac('trigger-policy-line')}>
                       <ShieldCheck size={12} />
                       <span>{phrase(policyParts, t)}</span>
                     </div>
                   )}
                   {facts.lastError && (
                     <div
-                      className={`trigger-probe-error${facts.failing ? ' failing' : ''}`}
+                      className={ac(`trigger-probe-error${facts.failing ? ' failing' : ''}`)}
                       role={facts.failing ? 'alert' : undefined}
                     >
                       <TriangleAlert size={13} />
-                      <span>{t("triggers.last_error_error", { error: facts.lastError })}</span>
+                      <span>{t('triggers.last_error_error', { error: facts.lastError })}</span>
                       {facts.consecutiveErrors > 0 && (
-                        <em>{t("common.count_in_a_row", { count: facts.consecutiveErrors })}</em>
+                        <em>{t('common.count_in_a_row', { count: facts.consecutiveErrors })}</em>
                       )}
                     </div>
                   )}
-                  <small className="trigger-id">{record.id}</small>
+                  <small className={ac('trigger-id')}>{record.id}</small>
                 </div>
-                <div className="trigger-actions">
+                <div className={ac('trigger-actions')}>
                   {actions.pause && (
                     <Button
                       variant="outline"
                       size="sm"
                       type="button"
-                      className="ghost mini"
+                      className={ac('ghost mini')}
                       disabled={actions.disabled || busy}
-                      title={t("triggers.pause_trigger_message", { message: record.message })}
+                      title={t('triggers.pause_trigger_message', { message: record.message })}
                       onClick={() => void patchStatus(record, 'paused')}
                     >
                       <Pause size={13} />
-                      {t("common.pause")}
+                      {t('common.pause')}
                     </Button>
                   )}
                   {actions.resume && (
@@ -746,13 +767,13 @@ export function TriggerPanel({
                       variant="outline"
                       size="sm"
                       type="button"
-                      className="ghost mini"
+                      className={ac('ghost mini')}
                       disabled={actions.disabled || busy}
-                      title={t("triggers.resume_trigger_message", { message: record.message })}
+                      title={t('triggers.resume_trigger_message', { message: record.message })}
                       onClick={() => void patchStatus(record, 'active')}
                     >
                       <Play size={13} />
-                      {t("triggers.resume")}
+                      {t('triggers.resume')}
                     </Button>
                   )}
                   {actions.test && (
@@ -760,22 +781,22 @@ export function TriggerPanel({
                       variant="outline"
                       size="sm"
                       type="button"
-                      className="ghost mini"
+                      className={ac('ghost mini')}
                       disabled={actions.disabled || busy}
-                      title={t("triggers.test_trigger_message", { message: record.message })}
+                      title={t('triggers.test_trigger_message', { message: record.message })}
                       onClick={() => void testTrigger(record)}
                     >
                       <FlaskConical size={13} />
-                      {t("triggers.test")}
+                      {t('triggers.test')}
                     </Button>
                   )}
                   {actions.delete && (
                     <button
                       type="button"
-                      className="danger-icon"
+                      className={ac('danger-icon')}
                       disabled={actions.disabled || busy}
-                      title={t("triggers.delete_trigger_message", { message: record.message })}
-                      aria-label={t("triggers.delete_trigger_message", { message: record.message })}
+                      title={t('triggers.delete_trigger_message', { message: record.message })}
+                      aria-label={t('triggers.delete_trigger_message', { message: record.message })}
                       onClick={() => void deleteTrigger(record)}
                     >
                       <Trash2 size={15} />
@@ -789,8 +810,8 @@ export function TriggerPanel({
           <Empty
             text={
               records.length
-                ? "triggers.no_triggers_match_the_current_filters"
-                : "triggers.no_triggers_yet_set_a_timed_reminder_or_watch"
+                ? 'triggers.no_triggers_match_the_current_filters'
+                : 'triggers.no_triggers_yet_set_a_timed_reminder_or_watch'
             }
           />
         )}
@@ -816,7 +837,10 @@ function renderKindFields(
               onChange={(event) => updateDraft({ at: event.target.value })}
             />
           </Field>
-          <Field label="triggers.repeat_interval_in_seconds_optional" hint="triggers.leave_empty_to_fire_once_86400_repeats_daily">
+          <Field
+            label="triggers.repeat_interval_in_seconds_optional"
+            hint="triggers.leave_empty_to_fire_once_86400_repeats_daily"
+          >
             <Input
               inputMode="numeric"
               value={draft.repeat_seconds}
@@ -829,14 +853,20 @@ function renderKindFields(
     case 'cron':
       return (
         <>
-          <Field label="triggers.cron_expression" hint="triggers.a_standard_five_field_expression_for_example_0">
+          <Field
+            label="triggers.cron_expression"
+            hint="triggers.a_standard_five_field_expression_for_example_0"
+          >
             <Input
               value={draft.cron_expression}
               onChange={(event) => updateDraft({ cron_expression: event.target.value })}
               placeholder="0 9 * * *"
             />
           </Field>
-          <Field label="triggers.iana_timezone_optional" hint="triggers.leave_empty_for_the_host_timezone_for_example">
+          <Field
+            label="triggers.iana_timezone_optional"
+            hint="triggers.leave_empty_for_the_host_timezone_for_example"
+          >
             <Input
               value={draft.cron_timezone}
               onChange={(event) => updateDraft({ cron_timezone: event.target.value })}
@@ -861,7 +891,10 @@ function renderKindFields(
               onChange={(event) => updateDraft({ conversation_id: event.target.value })}
             />
           </Field>
-          <Field label="triggers.source_optional" hint="triggers.for_example_wecom_telegram_or_sprite">
+          <Field
+            label="triggers.source_optional"
+            hint="triggers.for_example_wecom_telegram_or_sprite"
+          >
             <Input
               value={draft.source}
               onChange={(event) => updateDraft({ source: event.target.value })}
@@ -872,7 +905,7 @@ function renderKindFields(
             <Input
               value={draft.pattern}
               onChange={(event) => updateDraft({ pattern: event.target.value })}
-              placeholder={t("triggers.keyword_or_regular_expression")}
+              placeholder={t('triggers.keyword_or_regular_expression')}
             />
           </Field>
           <Field label="triggers.match_mode">
@@ -885,14 +918,14 @@ function renderKindFields(
               }))}
             />
           </Field>
-          <label className="switch">
+          <label className={ac('switch')}>
             <input
               type="checkbox"
               checked={draft.case_insensitive}
               onChange={(event) => updateDraft({ case_insensitive: event.target.checked })}
             />
             <i />
-            <span>{t("triggers.ignore_case")}</span>
+            <span>{t('triggers.ignore_case')}</span>
           </label>
         </>
       )
@@ -912,7 +945,10 @@ function renderKindFields(
               onChange={(event) => updateDraft({ conversation_id: event.target.value })}
             />
           </Field>
-          <Field label="triggers.deadline" hint="triggers.fires_at_the_deadline_unless_the_other_party">
+          <Field
+            label="triggers.deadline"
+            hint="triggers.fires_at_the_deadline_unless_the_other_party"
+          >
             <input
               type="datetime-local"
               value={draft.deadline_at}
@@ -925,7 +961,10 @@ function renderKindFields(
     case 'idle':
       return (
         <>
-          <Field label="triggers.idle_seconds" hint="triggers.fires_after_this_long_without_a_new_message">
+          <Field
+            label="triggers.idle_seconds"
+            hint="triggers.fires_after_this_long_without_a_new_message"
+          >
             <Input
               inputMode="numeric"
               value={draft.idle_seconds}
@@ -937,8 +976,8 @@ function renderKindFields(
               value={draft.idle_scope}
               onChange={(next) => updateDraft({ idle_scope: next as TriggerDraft['idle_scope'] })}
               options={[
-                { value: 'global', label: t("triggers.global") },
-                { value: 'participant', label: t("triggers.specific_participant") },
+                { value: 'global', label: t('triggers.global') },
+                { value: 'participant', label: t('triggers.specific_participant') },
               ]}
             />
           </Field>
@@ -967,13 +1006,19 @@ function renderKindFields(
               }))}
             />
           </Field>
-          <Field label="triggers.target_id_optional" hint="triggers.for_example_a_task_id_bubble_id_or_code_job_id">
+          <Field
+            label="triggers.target_id_optional"
+            hint="triggers.for_example_a_task_id_bubble_id_or_code_job_id"
+          >
             <Input
               value={draft.target_id}
               onChange={(event) => updateDraft({ target_id: event.target.value })}
             />
           </Field>
-          <Field label="triggers.target_statuses_comma_separated_optional" hint="triggers.for_example_completed_cancelled">
+          <Field
+            label="triggers.target_statuses_comma_separated_optional"
+            hint="triggers.for_example_completed_cancelled"
+          >
             <Input
               value={draft.target_statuses}
               onChange={(event) => updateDraft({ target_statuses: event.target.value })}
@@ -985,7 +1030,7 @@ function renderKindFields(
     case 'file':
       return (
         <>
-          <div className="trigger-form-wide">
+          <div className={ac('trigger-form-wide')}>
             <Field
               label="triggers.watched_paths_one_per_line_or_comma_separated"
               hint="triggers.paths_must_stay_inside_the_current_workspace"
@@ -997,9 +1042,9 @@ function renderKindFields(
               />
             </Field>
           </div>
-          <div className="trigger-form-wide">
-            <span className="trigger-check-label">{t("triggers.file_change_types")}</span>
-            <div className="trigger-check-row">
+          <div className={ac('trigger-form-wide')}>
+            <span className={ac('trigger-check-label')}>{t('triggers.file_change_types')}</span>
+            <div className={ac('trigger-check-row')}>
               {(Object.keys(TRIGGER_FILE_EVENT_LABEL) as FileTriggerEvent[]).map((event) => (
                 <label key={event}>
                   <input
@@ -1022,7 +1067,7 @@ function renderKindFields(
             <Input
               value={draft.content_pattern}
               onChange={(event) => updateDraft({ content_pattern: event.target.value })}
-              placeholder={t("triggers.keyword_or_regular_expression")}
+              placeholder={t('triggers.keyword_or_regular_expression')}
             />
           </Field>
           <Field label="triggers.match_mode">
@@ -1040,25 +1085,29 @@ function renderKindFields(
     case 'webhook':
       return (
         <>
-          <Field label="triggers.webhook_label_optional" hint="triggers.for_example_github_ci_identifies_the_caller_in">
+          <Field
+            label="triggers.webhook_label_optional"
+            hint="triggers.for_example_github_ci_identifies_the_caller_in"
+          >
             <Input
               value={draft.webhook_label}
               onChange={(event) => updateDraft({ webhook_label: event.target.value })}
               placeholder="github-ci"
             />
           </Field>
-          <Field label="triggers.payload_match_optional" hint="triggers.fires_only_when_the_request_body_contains_this">
+          <Field
+            label="triggers.payload_match_optional"
+            hint="triggers.fires_only_when_the_request_body_contains_this"
+          >
             <Input
               value={draft.payload_pattern}
               onChange={(event) => updateDraft({ payload_pattern: event.target.value })}
             />
           </Field>
-          <div className="trigger-form-wide">
+          <div className={ac('trigger-form-wide')}>
             <NoticeBanner tone="warning" role="status">
               <ShieldCheck size={15} />
-              <span>
-                {t("triggers.the_call_url_and_token_are_shown_once_after")}
-              </span>
+              <span>{t('triggers.the_call_url_and_token_are_shown_once_after')}</span>
             </NoticeBanner>
           </div>
         </>
@@ -1085,7 +1134,7 @@ function renderKindFields(
               ]}
             />
           </Field>
-          <div className="trigger-form-wide">
+          <div className={ac('trigger-form-wide')}>
             <Field
               label="triggers.request_headers_one_name_value_per_line"
               hint="triggers.supports_env_var_placeholders_sensitive_headers"
@@ -1098,7 +1147,7 @@ function renderKindFields(
             </Field>
           </div>
           {draft.http_method === 'POST' && (
-            <div className="trigger-form-wide">
+            <div className={ac('trigger-form-wide')}>
               <Field label="triggers.request_body_post_only">
                 <Textarea
                   value={draft.http_body}
@@ -1108,7 +1157,10 @@ function renderKindFields(
               </Field>
             </div>
           )}
-          <Field label="triggers.poll_interval_seconds" hint="triggers.minimum_30_seconds_default_300_seconds">
+          <Field
+            label="triggers.poll_interval_seconds"
+            hint="triggers.minimum_30_seconds_default_300_seconds"
+          >
             <Input
               inputMode="numeric"
               value={draft.http_interval_seconds}
@@ -1125,36 +1177,42 @@ function renderKindFields(
               }))}
             />
           </Field>
-          <Field label="triggers.expected_value_required_in_match_mode" hint="triggers.for_example_200_or_text_expected_inside_a_json">
+          <Field
+            label="triggers.expected_value_required_in_match_mode"
+            hint="triggers.for_example_200_or_text_expected_inside_a_json"
+          >
             <Input
               value={draft.http_expect}
               onChange={(event) => updateDraft({ http_expect: event.target.value })}
             />
           </Field>
-          <Field label="triggers.json_path_optional" hint="triggers.for_example_data_status_leave_empty_to_compare">
+          <Field
+            label="triggers.json_path_optional"
+            hint="triggers.for_example_data_status_leave_empty_to_compare"
+          >
             <Input
               value={draft.http_extract_json_path}
               onChange={(event) => updateDraft({ http_extract_json_path: event.target.value })}
               placeholder="data.status"
             />
           </Field>
-          <label className="switch">
+          <label className={ac('switch')}>
             <input
               type="checkbox"
               checked={draft.http_extract_status}
               onChange={(event) => updateDraft({ http_extract_status: event.target.checked })}
             />
             <i />
-            <span>{t("triggers.extract_the_http_status_code")}</span>
+            <span>{t('triggers.extract_the_http_status_code')}</span>
           </label>
-          <label className="switch">
+          <label className={ac('switch')}>
             <input
               type="checkbox"
               checked={draft.http_edge_triggered}
               onChange={(event) => updateDraft({ http_edge_triggered: event.target.checked })}
             />
             <i />
-            <span>{t("triggers.edge_triggered_only")}</span>
+            <span>{t('triggers.edge_triggered_only')}</span>
           </label>
         </>
       )
@@ -1182,8 +1240,11 @@ function renderKindFields(
               onChange={(event) => updateDraft({ probe_interval_seconds: event.target.value })}
             />
           </Field>
-          <div className="trigger-form-wide">
-            <Field label="triggers.command" hint="triggers.runs_in_a_controlled_subprocess_stdout_and_the">
+          <div className={ac('trigger-form-wide')}>
+            <Field
+              label="triggers.command"
+              hint="triggers.runs_in_a_controlled_subprocess_stdout_and_the"
+            >
               <Textarea
                 value={draft.probe_command}
                 onChange={(event) => updateDraft({ probe_command: event.target.value })}
@@ -1218,14 +1279,14 @@ function renderKindFields(
               />
             </Field>
           )}
-          <label className="switch">
+          <label className={ac('switch')}>
             <input
               type="checkbox"
               checked={draft.probe_edge_triggered}
               onChange={(event) => updateDraft({ probe_edge_triggered: event.target.checked })}
             />
             <i />
-            <span>{t("triggers.edge_triggered_only")}</span>
+            <span>{t('triggers.edge_triggered_only')}</span>
           </label>
         </>
       )

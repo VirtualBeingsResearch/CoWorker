@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { Button, Field, Input, Popover, Select } from '@coworker/ui/primitives'
 import { useState } from 'react'
 import { CommandPalette, FloatingCapsule, InspectorHeader } from '@coworker/ui/patterns'
@@ -85,7 +86,7 @@ export function OverlaysSection() {
           minWidth={260}
           content={({ close }) => (
             <form
-              className="demo-stage-col"
+              className={dc('demo-stage-col')}
               onSubmit={(event) => {
                 event.preventDefault()
                 close()

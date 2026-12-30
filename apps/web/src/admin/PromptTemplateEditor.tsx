@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 /**
  * The System Prompt template workbench, shared by the main line's identity page
  * and a sprite's. The main line's template is an override in admin_config.json
@@ -47,23 +48,25 @@ const MAX_TEMPLATE_CHARS = 100000
 function formatIssue(issue: PromptTemplateIssue, t: TranslateFn): string {
   switch (issue.code) {
     case 'too_long':
-      return t("identity.the_template_exceeds_the_100000_character_limit")
+      return t('identity.the_template_exceeds_the_100000_character_limit')
     case 'unknown_variable':
-      return t("identity.contains_the_unknown_variable_variable_saving", { variable: `{{${issue.variable}}}` })
+      return t('identity.contains_the_unknown_variable_variable_saving', {
+        variable: `{{${issue.variable}}}`,
+      })
     case 'standalone_variable':
-      return t("identity.the_variable_variable_must_stand_alone_on_its", {
+      return t('identity.the_variable_variable_must_stand_alone_on_its', {
         variable: `{{${issue.variable}}}`,
       })
     case 'duplicate_variable':
-      return t("identity.the_variable_variable_appears_more_than_once", {
+      return t('identity.the_variable_variable_appears_more_than_once', {
         variable: `{{${issue.variable}}}`,
       })
     case 'conflicting_variable':
-      return t("identity.section_variable_uses_both_the_whole_section", {
+      return t('identity.section_variable_uses_both_the_whole_section', {
         variable: issue.variable,
       })
     case 'missing_mandatory':
-      return t("identity.this_template_lacks_the_required_variables", {
+      return t('identity.this_template_lacks_the_required_variables', {
         variables: issue.variables.map((name) => `{{${name}}}`).join('、'),
       })
   }
@@ -146,7 +149,7 @@ export function PromptTemplateEditor({
 
   const save = async () => {
     if (!isSprite && !draft.trim()) {
-      setMessage({ kind: 'error', text: t("identity.complete_replacement_requires_a_non_empty") })
+      setMessage({ kind: 'error', text: t('identity.complete_replacement_requires_a_non_empty') })
       return
     }
     setSaving(true)
@@ -159,12 +162,15 @@ export function PromptTemplateEditor({
         kind: 'success',
         text: t(
           isSprite
-            ? "identity.template_saved_the_sprite_uses_it_from_its_next"
-            : "identity.template_saved_it_will_be_used_for_all_new",
+            ? 'identity.template_saved_the_sprite_uses_it_from_its_next'
+            : 'identity.template_saved_it_will_be_used_for_all_new',
         ),
       })
     } catch (error) {
-      setMessage({ kind: 'error', text: error instanceof Error ? error.message : t("common.save_failed") })
+      setMessage({
+        kind: 'error',
+        text: error instanceof Error ? error.message : t('common.save_failed'),
+      })
     } finally {
       setSaving(false)
     }
@@ -175,9 +181,15 @@ export function PromptTemplateEditor({
     setMessage(null)
     try {
       await onRestoreInherited()
-      setMessage({ kind: 'success', text: t("identity.the_administrator_template_override_has_been") })
+      setMessage({
+        kind: 'success',
+        text: t('identity.the_administrator_template_override_has_been'),
+      })
     } catch (error) {
-      setMessage({ kind: 'error', text: error instanceof Error ? error.message : t("common.save_failed") })
+      setMessage({
+        kind: 'error',
+        text: error instanceof Error ? error.message : t('common.save_failed'),
+      })
     } finally {
       setSaving(false)
     }
@@ -221,44 +233,42 @@ export function PromptTemplateEditor({
     : ''
   const hasBlockingIssues = preview.issues.length > 0
   return (
-    <div className="system-prompt-template-workbench">
-      <div className="system-prompt-template-status">
+    <div className={ac('system-prompt-template-workbench')}>
+      <div className={ac('system-prompt-template-status')}>
         <span>
           <b>
             {t(
               custom
                 ? isSprite
-                  ? "identity.custom_template"
-                  : "identity.admin_overrides"
+                  ? 'identity.custom_template'
+                  : 'identity.admin_overrides'
                 : isSprite
-                  ? "identity.default_template"
-                  : "identity.inherited_startup_configuration",
+                  ? 'identity.default_template'
+                  : 'identity.inherited_startup_configuration',
             )}
           </b>
           <small>
             {t(
               custom
                 ? isSprite
-                  ? "identity.the_custom_template_is_stored_in_the_sprites"
-                  : "identity.the_desired_template_is_stored_in_admin_config"
+                  ? 'identity.the_custom_template_is_stored_in_the_sprites'
+                  : 'identity.the_desired_template_is_stored_in_admin_config'
                 : isSprite
-                  ? "identity.the_default_layout_is_in_use_the_overlay_first"
-                  : "identity.there_is_no_administrator_template_override",
+                  ? 'identity.the_default_layout_is_in_use_the_overlay_first'
+                  : 'identity.there_is_no_administrator_template_override',
             )}
           </small>
         </span>
-        <em className={pendingRestart ? 'pending' : 'active'}>
-          {t(pendingRestart ? "common.waiting_for_safe_restart" : "identity.currently_active")}
+        <em className={ac(pendingRestart ? 'pending' : 'active')}>
+          {t(pendingRestart ? 'common.waiting_for_safe_restart' : 'identity.currently_active')}
         </em>
       </div>
       {pendingRestart && (
         <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
-          <span>
-            {t("identity.the_running_process_still_uses_the_old_template")}
-          </span>
-          <a className="ghost mini" href="/admin/runtime?runtime_tab=maintenance">
-            {t("identity.go_to_safe_restart")}
+          <span>{t('identity.the_running_process_still_uses_the_old_template')}</span>
+          <a className={ac('ghost mini')} href="/admin/runtime?runtime_tab=maintenance">
+            {t('identity.go_to_safe_restart')}
           </a>
         </NoticeBanner>
       )}
@@ -270,11 +280,7 @@ export function PromptTemplateEditor({
       {!usesBuiltInSections && draft.trim() && mandatory.length === 0 && (
         <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
-          <span>
-            {t(
-              "identity.this_template_references_no_built_in_sections",
-            )}
-          </span>
+          <span>{t('identity.this_template_references_no_built_in_sections')}</span>
         </NoticeBanner>
       )}
       {preview.issues.map((issue) => (
@@ -283,65 +289,69 @@ export function PromptTemplateEditor({
           <span>{formatIssue(issue, t)}</span>
         </NoticeBanner>
       ))}
-      <div className="system-prompt-presets">
-        <span>{t("identity.quick_presets")}</span>
+      <div className={ac('system-prompt-presets')}>
+        <span>{t('identity.quick_presets')}</span>
         <Button
           variant="outline"
           size="sm"
           type="button"
-          className="ghost mini"
+          className={ac('ghost mini')}
           onClick={() => changeDraft(data.default_template || '')}
         >
-          {t(isSprite ? "identity.restore_default_template" : "identity.restore_standard_template")}
+          {t(isSprite ? 'identity.restore_default_template' : 'identity.restore_standard_template')}
         </Button>
         <Button
           variant="outline"
           size="sm"
           type="button"
-          className="ghost mini"
+          className={ac('ghost mini')}
           onClick={() => changeDraft(`${data.default_template}\n\n[CUSTOM]\n`)}
         >
-          {t(isSprite ? "identity.append_to_the_default_template" : "identity.append_to_standard_template")}
+          {t(
+            isSprite
+              ? 'identity.append_to_the_default_template'
+              : 'identity.append_to_standard_template',
+          )}
         </Button>
         <Button
           variant="outline"
           size="sm"
           type="button"
-          className="ghost mini"
+          className={ac('ghost mini')}
           onClick={() => changeDraft(replacePreset)}
         >
-          {t("identity.replace_completely")}
+          {t('identity.replace_completely')}
         </Button>
       </div>
-      <div className="system-prompt-template-grid">
-        <div className="system-prompt-variable-list">
-          <b>{t("identity.available_section_variables")}</b>
-          <small>
-            {t("identity.expand_a_section_to_preview_its_current_runtime")}
-          </small>
+      <div className={ac('system-prompt-template-grid')}>
+        <div className={ac('system-prompt-variable-list')}>
+          <b>{t('identity.available_section_variables')}</b>
+          <small>{t('identity.expand_a_section_to_preview_its_current_runtime')}</small>
           {sectionPreviews.map((section) => (
             <DisclosureRow
-              className="system-prompt-variable-card"
+              className={ac('system-prompt-variable-card')}
               key={section.name}
               summary={
                 <>
                   <span>
                     <code>{`{{${section.variable}}}`}</code>
                     {mandatory.includes(section.variable) && (
-                      <span className="prompt-variable-mandatory">{t("identity.required")}</span>
+                      <span className={ac('prompt-variable-mandatory')}>
+                        {t('identity.required')}
+                      </span>
                     )}
                     <small>{t(descriptions[section.name] || '')}</small>
                   </span>
                   <em>
                     {section.available
-                      ? t("common.count_lines", { count: section.lines })
-                      : t("identity.currently_empty")}
+                      ? t('common.count_lines', { count: section.lines })
+                      : t('identity.currently_empty')}
                   </em>
                 </>
               }
             >
-              <div className="system-prompt-variable-card-body">
-                <div className="system-prompt-variable-actions">
+              <div className={ac('system-prompt-variable-card-body')}>
+                <div className={ac('system-prompt-variable-actions')}>
                   <button
                     type="button"
                     disabled={usedSections.has(section.name)}
@@ -349,7 +359,7 @@ export function PromptTemplateEditor({
                   >
                     <Plus size={12} />
                     <span>
-                      {t("identity.full_section")}
+                      {t('identity.full_section')}
                       <code>{`{{${section.variable}}}`}</code>
                     </span>
                   </button>
@@ -360,18 +370,18 @@ export function PromptTemplateEditor({
                   >
                     <Plus size={12} />
                     <span>
-                      {t("identity.body_only")}
+                      {t('identity.body_only')}
                       <code>{`{{${section.content_variable}}}`}</code>
                     </span>
                   </button>
                 </div>
                 {!section.available ? (
-                  <p>{t("identity.this_optional_section_is_empty_in_the_running")}</p>
+                  <p>{t('identity.this_optional_section_is_empty_in_the_running')}</p>
                 ) : (
-                  <div className="system-prompt-section-previews">
-                    <span>{t("identity.full_section")}</span>
+                  <div className={ac('system-prompt-section-previews')}>
+                    <span>{t('identity.full_section')}</span>
                     <pre>{section.full_text}</pre>
-                    <span>{t("identity.body_only")}</span>
+                    <span>{t('identity.body_only')}</span>
                     <pre>{section.content}</pre>
                   </div>
                 )}
@@ -379,12 +389,12 @@ export function PromptTemplateEditor({
             </DisclosureRow>
           ))}
         </div>
-        <div className="system-prompt-template-editor">
-          <div className="system-prompt-editor-head">
+        <div className={ac('system-prompt-template-editor')}>
+          <div className={ac('system-prompt-editor-head')}>
             <SegmentedTabs
               tabsId={tabsId}
-              className="prompt-mode-switch"
-              label={t("identity.template_editing_and_preview")}
+              className={ac('prompt-mode-switch')}
+              label={t('identity.template_editing_and_preview')}
               value={mode}
               onChange={setMode}
               options={[
@@ -393,7 +403,7 @@ export function PromptTemplateEditor({
                   label: (
                     <>
                       <PencilLine size={13} aria-hidden="true" />
-                      {t("identity.edit_template")}
+                      {t('identity.edit_template')}
                     </>
                   ),
                 },
@@ -402,7 +412,7 @@ export function PromptTemplateEditor({
                   label: (
                     <>
                       <Eye size={13} aria-hidden="true" />
-                      {t("identity.preview_final_prompt")}
+                      {t('identity.preview_final_prompt')}
                     </>
                   ),
                 },
@@ -410,29 +420,29 @@ export function PromptTemplateEditor({
             />
             {mode === 'edit' ? (
               <small>
-                {t("identity.lines_lines_blank_blank_lines_count_100000", {
+                {t('identity.lines_lines_blank_blank_lines_count_100000', {
                   lines: lines.length,
                   blank: blankLines,
                   count: draft.length,
                 })}
               </small>
             ) : (
-              <div className="prompt-preview-meta">
+              <div className={ac('prompt-preview-meta')}>
                 <small>
-                  {t("identity.lines_lines_count_characters", {
+                  {t('identity.lines_lines_count_characters', {
                     lines: preview.lines,
                     count: preview.characters,
                   })}
-                  {dirty ? ` · ${t("identity.draft_preview")}` : ''}
+                  {dirty ? ` · ${t('identity.draft_preview')}` : ''}
                 </small>
                 <CopyButton
                   variant="outline"
                   size="sm"
-                  className="ghost mini"
+                  className={ac('ghost mini')}
                   disabled={!preview.text}
                   value={preview.text}
-                  label={t("identity.copy_preview")}
-                  copiedLabel={t("common.copied")}
+                  label={t('identity.copy_preview')}
+                  copiedLabel={t('common.copied')}
                 />
               </div>
             )}
@@ -440,17 +450,17 @@ export function PromptTemplateEditor({
           <SegmentedTabPanel tabsId={tabsId} value="edit" active={mode === 'edit'}>
             <LineNumberTextarea
               ref={editor}
-              wrapperClassName="system-prompt-line-number-field"
+              wrapperClassName={ac('system-prompt-line-number-field')}
               showSummary={false}
               maxLength={MAX_TEMPLATE_CHARS}
               spellCheck={false}
               value={draft}
-              aria-label={t("identity.desired_system_prompt_template")}
+              aria-label={t('identity.desired_system_prompt_template')}
               onChange={(event) => changeDraft(event.target.value)}
               placeholder={t(
                 isSprite
-                  ? "identity.leave_empty_for_the_default_layout_or_write_a"
-                  : "identity.enter_the_full_system_prompt_or_insert_section",
+                  ? 'identity.leave_empty_for_the_default_layout_or_write_a'
+                  : 'identity.enter_the_full_system_prompt_or_insert_section',
               )}
             />
           </SegmentedTabPanel>
@@ -458,7 +468,7 @@ export function PromptTemplateEditor({
             tabsId={tabsId}
             value="preview"
             active={mode === 'preview'}
-            className="prompt-live-preview"
+            className={ac('prompt-live-preview')}
             focusable={!preview.text}
           >
             {preview.text ? (
@@ -466,18 +476,16 @@ export function PromptTemplateEditor({
                 <code>{preview.text}</code>
               </pre>
             ) : (
-              <div className="prompt-live-preview-empty">{t("identity.this_template_renders_to_nothing")}</div>
+              <div className={ac('prompt-live-preview-empty')}>
+                {t('identity.this_template_renders_to_nothing')}
+              </div>
             )}
           </SegmentedTabPanel>
         </div>
       </div>
-      <div className="system-prompt-template-help">
+      <div className={ac('system-prompt-template-help')}>
         <code>{'\\{{NAME}}'}</code>
-        <span>
-          {t(
-            "identity.outputs_a_literal_name_unknown_duplicate_non",
-          )}
-        </span>
+        <span>{t('identity.outputs_a_literal_name_unknown_duplicate_non')}</span>
       </div>
       {message && (
         <NoticeBanner
@@ -487,31 +495,37 @@ export function PromptTemplateEditor({
           {message.text}
         </NoticeBanner>
       )}
-      <div className="panel-actions">
-        <span className={'save-state ' + (dirty ? 'dirty' : '')}>
-          {t(dirty ? "identity.template_has_unsaved_changes" : isSprite ? "identity.template_is_up_to_date" : "identity.desired_template_is_up_to_date")}
+      <div className={ac('panel-actions')}>
+        <span className={ac('save-state ' + (dirty ? 'dirty' : ''))}>
+          {t(
+            dirty
+              ? 'identity.template_has_unsaved_changes'
+              : isSprite
+                ? 'identity.template_is_up_to_date'
+                : 'identity.desired_template_is_up_to_date',
+          )}
         </span>
         {onRestoreInherited && (
           <Button
             variant="outline"
             type="button"
-            className="ghost"
+            className={ac('ghost')}
             disabled={saving || !data.overridden}
             onClick={() => void restoreInherited()}
           >
             <RotateCcw size={15} />
-            {t("identity.clear_override")}
+            {t('identity.clear_override')}
           </Button>
         )}
         <Button
           variant="primary"
           type="button"
-          className="primary"
+          className={ac('primary')}
           disabled={saving || !dirty || (!isSprite && !draft.trim()) || hasBlockingIssues}
           onClick={() => void save()}
         >
           <Save size={15} />
-          {t(saving ? "common.saving" : "identity.save_template")}
+          {t(saving ? 'common.saving' : 'identity.save_template')}
         </Button>
       </div>
     </div>

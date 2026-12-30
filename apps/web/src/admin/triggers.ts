@@ -51,61 +51,61 @@ export const TRIGGER_MAX_HTTP_HEADER_BYTES = 8192
 export const TRIGGER_MAX_REGEX_LENGTH = 256
 
 export const TRIGGER_KIND_LABEL: Record<TriggerKind, string> = {
-  time: "triggers.scheduled_time",
-  cron: "triggers.calendar_schedule",
-  message: "common.message_received",
-  no_reply: "triggers.no_reply",
-  idle: "triggers.idle",
-  lifecycle: "triggers.lifecycle",
-  file: "triggers.file_change",
+  time: 'triggers.scheduled_time',
+  cron: 'triggers.calendar_schedule',
+  message: 'common.message_received',
+  no_reply: 'triggers.no_reply',
+  idle: 'triggers.idle',
+  lifecycle: 'triggers.lifecycle',
+  file: 'triggers.file_change',
   webhook: 'Webhook',
-  http_poll: "triggers.http_poll",
-  command_probe: "triggers.command_probe",
+  http_poll: 'triggers.http_poll',
+  command_probe: 'triggers.command_probe',
 }
 
 export const TRIGGER_STATUS_LABEL: Record<TriggerStatus, string> = {
-  active: "triggers.listening",
-  paused: "common.paused",
-  fired: "triggers.fired",
-  disarmed: "triggers.disarmed",
-  expired: "triggers.expired",
-  cancelled: "common.cancelled",
-  error: "common.failed_2",
+  active: 'triggers.listening',
+  paused: 'common.paused',
+  fired: 'triggers.fired',
+  disarmed: 'triggers.disarmed',
+  expired: 'triggers.expired',
+  cancelled: 'common.cancelled',
+  error: 'common.failed_2',
 }
 
 export const TRIGGER_STATUS_FILTER_LABEL: Record<TriggerStatusFilter, string> = {
-  active: "triggers.listening",
-  paused: "common.paused",
-  all: "common.all_statuses",
+  active: 'triggers.listening',
+  paused: 'common.paused',
+  all: 'common.all_statuses',
 }
 
 export const TRIGGER_MATCH_MODE_LABEL: Record<MatchMode, string> = {
-  contains: "triggers.contains_text",
-  regex: "triggers.regex_match",
+  contains: 'triggers.contains_text',
+  regex: 'triggers.regex_match',
 }
 
 export const TRIGGER_LIFECYCLE_EVENT_LABEL: Record<LifecycleTriggerEvent, string> = {
-  startup: "triggers.startup_complete",
-  task_status: "triggers.task_status_change",
-  bubble_terminal: "triggers.bubble_finished",
-  code_job_done: "triggers.code_job_finished",
+  startup: 'triggers.startup_complete',
+  task_status: 'triggers.task_status_change',
+  bubble_terminal: 'triggers.bubble_finished',
+  code_job_done: 'triggers.code_job_finished',
 }
 
 export const TRIGGER_FILE_EVENT_LABEL: Record<FileTriggerEvent, string> = {
-  create: "common.new",
-  modify: "triggers.modified",
-  delete: "common.delete",
+  create: 'common.new',
+  modify: 'triggers.modified',
+  delete: 'common.delete',
 }
 
 export const TRIGGER_HTTP_MODE_LABEL: Record<HttpPollMode, string> = {
-  diff: "triggers.result_changed",
-  match: "triggers.matches_expectation",
+  diff: 'triggers.result_changed',
+  match: 'triggers.matches_expectation',
 }
 
 export const TRIGGER_COMMAND_MODE_LABEL: Record<CommandProbeMode, string> = {
-  exit_code: "triggers.exit_code_match",
-  stdout_diff: "triggers.stdout_changed",
-  stdout_match: "triggers.stdout_match",
+  exit_code: 'triggers.exit_code_match',
+  stdout_diff: 'triggers.stdout_changed',
+  stdout_match: 'triggers.stdout_match',
 }
 
 export const TRIGGER_PROBE_LANGUAGE_LABEL: Record<CommandProbeLanguage, string> = {
@@ -115,8 +115,8 @@ export const TRIGGER_PROBE_LANGUAGE_LABEL: Record<CommandProbeLanguage, string> 
 }
 
 export const TRIGGER_OUTSIDE_POLICY_LABEL: Record<ActiveWindow['outside_policy'], string> = {
-  defer: "triggers.defer_into_the_window",
-  drop: "triggers.drop",
+  defer: 'triggers.defer_into_the_window',
+  drop: 'triggers.drop',
 }
 
 export const TRIGGER_WEEKDAY_LABEL: readonly string[] = [

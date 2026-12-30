@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { useCallback, useMemo, useState } from 'react'
 import { Check, Plus, RefreshCw, Search, X } from 'lucide-react'
@@ -120,9 +121,7 @@ export function PeopleView() {
 
   const chrome = useMemo<HubChrome>(
     () => ({
-      description: t(
-        "people.a_person_is_a_cross_channel_relationship",
-      ),
+      description: t('people.a_person_is_a_cross_channel_relationship'),
       actions: (
         <>
           <Button
@@ -132,11 +131,11 @@ export function PeopleView() {
             aria-controls="person-create-form"
           >
             <Plus size={14} aria-hidden="true" />
-            {t("people.new_person")}
+            {t('people.new_person')}
           </Button>
           <Button variant="outline" disabled={peopleLoading} onClick={() => void reloadPeople()}>
             <RefreshCw size={14} aria-hidden="true" />
-            {t("common.reload")}
+            {t('common.reload')}
           </Button>
         </>
       ),
@@ -282,35 +281,35 @@ export function PeopleView() {
     ? people.data.persons.filter((person) => person.person_id !== selectedPerson.person_id)
     : []
   const notesChanged = notesDraft !== savedNotes
-  const personName = (person: PersonView) => person.display_name || t("people.unnamed_person")
+  const personName = (person: PersonView) => person.display_name || t('people.unnamed_person')
   const personInitial = (person: PersonView) =>
     Array.from(personName(person))[0]?.toUpperCase() || '?'
   const aliasRows = selectedPerson ? keyedAliases(selectedPerson.aliases) : []
 
   return (
-    <MasterDetailLayout className="people-workbench">
-      <MasterDetailPane as="aside" className="people-directory">
-        <div className="people-directory-tools">
+    <MasterDetailLayout className={ac('people-workbench')}>
+      <MasterDetailPane as="aside" className={ac('people-directory')}>
+        <div className={ac('people-directory-tools')}>
           <SearchField
-            aria-label={t("people.search_people")}
+            aria-label={t('people.search_people')}
             value={personQuery}
             onChange={changeQuery}
-            placeholder={t("people.search_people")}
+            placeholder={t('people.search_people')}
             decoration={{
-              className: 'person-search',
+              className: ac('person-search'),
               icon: <Search size={15} aria-hidden="true" />,
               clear: {
-                label: t("common.clear_search"),
-                title: t("common.clear"),
+                label: t('common.clear_search'),
+                title: t('common.clear'),
                 icon: <X size={13} aria-hidden="true" />,
               },
             }}
           />
         </div>
         {addingPerson && (
-          <div className="person-create" id="person-create-form">
-            <label htmlFor="person-create-name">{t("people.add_person")}</label>
-            <div className="person-create-row">
+          <div className={ac('person-create')} id="person-create-form">
+            <label htmlFor="person-create-name">{t('people.add_person')}</label>
+            <div className={ac('person-create-row')}>
               <Input
                 autoFocus
                 id="person-create-name"
@@ -321,13 +320,13 @@ export function PeopleView() {
                   if (event.key === 'Enter' && draftName.trim()) void create()
                   if (event.key === 'Escape') setAddingPerson(false)
                 }}
-                placeholder={t("people.enter_a_name")}
+                placeholder={t('people.enter_a_name')}
               />
               <Button
                 variant="primary"
-                className="primary"
-                aria-label={t("people.new_person")}
-                title={t("people.new_person")}
+                className={ac('primary')}
+                aria-label={t('people.new_person')}
+                title={t('people.new_person')}
                 disabled={busy || !draftName.trim()}
                 onClick={() => void create()}
               >
@@ -337,18 +336,18 @@ export function PeopleView() {
           </div>
         )}
         {people.data.persons.length === 0 ? (
-          <div className="person-directory-empty">
-            {t("people.no_people_yet_the_agent_creates_them_with_the")}
+          <div className={ac('person-directory-empty')}>
+            {t('people.no_people_yet_the_agent_creates_them_with_the')}
           </div>
         ) : visiblePeople.length === 0 ? (
-          <div className="person-directory-empty searched">
+          <div className={ac('person-directory-empty searched')}>
             <Search size={18} />
-            <span>{t("people.no_matching_people")}</span>
+            <span>{t('people.no_matching_people')}</span>
           </div>
         ) : (
           <DataList
-            className="person-list"
-            aria-label={t("common.people")}
+            className={ac('person-list')}
+            aria-label={t('common.people')}
             items={visiblePeople}
             itemKey={(person) => person.person_id}
             renderItem={(person) => {
@@ -357,20 +356,24 @@ export function PeopleView() {
               return (
                 <button
                   type="button"
-                  className={`person-row${selected ? ' selected' : ''}`}
+                  className={ac(`person-row${selected ? ' selected' : ''}`)}
                   aria-pressed={selected}
                   onClick={() => selectPerson(person.person_id)}
                 >
-                  <span className="person-avatar" aria-hidden="true">
+                  <span className={ac('person-avatar')} aria-hidden="true">
                     {personInitial(person)}
                   </span>
-                  <span className="person-list-copy">
+                  <span className={ac('person-list-copy')}>
                     <b>{personName(person)}</b>
-                    <small>{channels.length ? channels.join(' · ') : t("people.no_contact_addresses_yet")}</small>
+                    <small>
+                      {channels.length
+                        ? channels.join(' · ')
+                        : t('people.no_contact_addresses_yet')}
+                    </small>
                   </span>
-                  <span className="person-channel-count">
+                  <span className={ac('person-channel-count')}>
                     <b>{channels.length}</b>
-                    {t("common.channel")}
+                    {t('common.channel')}
                   </span>
                 </button>
               )
@@ -378,19 +381,19 @@ export function PeopleView() {
           />
         )}
       </MasterDetailPane>
-      <MasterDetailPane as="section" className="person-detail">
+      <MasterDetailPane as="section" className={ac('person-detail')}>
         {selectedPerson ? (
           <>
-            <header className="person-profile-head">
-              <span className="person-avatar large" aria-hidden="true">
+            <header className={ac('person-profile-head')}>
+              <span className={ac('person-avatar large')} aria-hidden="true">
                 {personInitial(selectedPerson)}
               </span>
-              <div className="person-identity-copy">
+              <div className={ac('person-identity-copy')}>
                 {renamingId === selectedPerson.person_id ? (
-                  <div className="person-name-editor">
+                  <div className={ac('person-name-editor')}>
                     <input
                       autoFocus
-                      aria-label={t("people.person_name")}
+                      aria-label={t('people.person_name')}
                       value={nameDraft}
                       onChange={(event) => setNameDraft(event.target.value)}
                       onKeyDown={(event) => {
@@ -399,12 +402,12 @@ export function PeopleView() {
                         if (event.key === 'Escape') setRenamingId(null)
                       }}
                     />
-                    <span className="person-name-editor-actions">
+                    <span className={ac('person-name-editor-actions')}>
                       <button
                         type="button"
-                        className="person-name-confirm"
-                        aria-label={t("common.save")}
-                        title={t("common.save")}
+                        className={ac('person-name-confirm')}
+                        aria-label={t('common.save')}
+                        title={t('common.save')}
                         disabled={busy}
                         onClick={() => void rename(selectedPerson)}
                       >
@@ -412,9 +415,9 @@ export function PeopleView() {
                       </button>
                       <button
                         type="button"
-                        className="person-name-cancel"
-                        aria-label={t("common.cancel")}
-                        title={t("common.cancel")}
+                        className={ac('person-name-cancel')}
+                        aria-label={t('common.cancel')}
+                        title={t('common.cancel')}
                         disabled={busy}
                         onClick={() => setRenamingId(null)}
                       >
@@ -423,53 +426,55 @@ export function PeopleView() {
                     </span>
                   </div>
                 ) : (
-                  <div className="person-name-display">
+                  <div className={ac('person-name-display')}>
                     <h2>{personName(selectedPerson)}</h2>
                   </div>
                 )}
-                <small className="person-meta-line">
+                <small className={ac('person-meta-line')}>
                   <code>{selectedPerson.person_id}</code>
                   <span aria-hidden="true">·</span>
                   <span>
-                    {t("common.updated_time", { time: formatDateTime(selectedPerson.updated_at) })}
+                    {t('common.updated_time', { time: formatDateTime(selectedPerson.updated_at) })}
                   </span>
                 </small>
               </div>
-              <div className="person-head-actions">
+              <div className={ac('person-head-actions')}>
                 <button
                   type="button"
-                  className="ghost mini"
+                  className={ac('ghost mini')}
                   disabled={busy}
                   onClick={() => startRename(selectedPerson)}
                 >
-                  {t("people.rename")}
+                  {t('people.rename')}
                 </button>
                 {others.length > 0 && (
                   <button
                     type="button"
-                    className={merging ? 'ghost mini active' : 'ghost mini'}
+                    className={ac(merging ? 'ghost mini active' : 'ghost mini')}
                     aria-expanded={merging}
                     aria-controls="person-merge-panel"
                     disabled={busy}
                     onClick={() => setMerging((open) => !open)}
                   >
-                    {t("people.merge_persons")}
+                    {t('people.merge_persons')}
                   </button>
                 )}
                 <button
                   type="button"
-                  className={
+                  className={ac(
                     deletingId === selectedPerson.person_id
                       ? 'danger-solid mini'
-                      : 'danger-outline mini'
-                  }
+                      : 'danger-outline mini',
+                  )}
                   disabled={busy}
                   onClick={() => {
                     if (deletingId === selectedPerson.person_id) void remove(selectedPerson)
                     else setDeletingId(selectedPerson.person_id)
                   }}
                 >
-                  {deletingId === selectedPerson.person_id ? t("people.confirm_delete") : t("common.delete")}
+                  {deletingId === selectedPerson.person_id
+                    ? t('people.confirm_delete')
+                    : t('common.delete')}
                 </button>
               </div>
             </header>
@@ -481,15 +486,15 @@ export function PeopleView() {
             )}
 
             {merging && others.length > 0 && (
-              <div className="person-merge-panel" id="person-merge-panel">
-                <div className="person-merge-row">
+              <div className={ac('person-merge-panel')} id="person-merge-panel">
+                <div className={ac('person-merge-row')}>
                   <Select
-                    className="person-merge-select"
-                    aria-label={t("people.merge_a_duplicate_into_this_person")}
+                    className={ac('person-merge-select')}
+                    aria-label={t('people.merge_a_duplicate_into_this_person')}
                     value={mergeTargetId}
                     onChange={setMergeTargetId}
                     options={[
-                      { value: '', label: t("people.choose_a_person_to_merge") },
+                      { value: '', label: t('people.choose_a_person_to_merge') },
                       ...others.map((other) => ({
                         value: other.person_id,
                         label: personName(other),
@@ -498,34 +503,34 @@ export function PeopleView() {
                   />
                   <Button
                     variant="outline"
-                    className="ghost"
+                    className={ac('ghost')}
                     disabled={busy || !mergeTargetId}
                     onClick={() => void merge(selectedPerson)}
                   >
-                    {t("people.merge_data")}
+                    {t('people.merge_data')}
                   </Button>
                 </div>
-                <small>{t("people.the_current_person_id_is_kept_the_other_persons")}</small>
+                <small>{t('people.the_current_person_id_is_kept_the_other_persons')}</small>
               </div>
             )}
 
-            <section className="person-card">
+            <section className={ac('person-card')}>
               <header>
                 <h3>
-                  {t("people.cross_channel_identity_bindings")}{' '}
-                  <span className="person-card-count">({selectedPerson.aliases.length})</span>
+                  {t('people.cross_channel_identity_bindings')}{' '}
+                  <span className={ac('person-card-count')}>({selectedPerson.aliases.length})</span>
                 </h3>
-                <small className="person-card-hint">
-                  {t("people.identities_from_different_channels_that_belong")}
+                <small className={ac('person-card-hint')}>
+                  {t('people.identities_from_different_channels_that_belong')}
                 </small>
               </header>
               {aliasRows.length > 0 ? (
-                <div className="person-alias-rows">
+                <div className={ac('person-alias-rows')}>
                   {aliasRows.map(({ alias, key }) => {
                     const hint = (alias.notes ?? []).join(' · ') || alias.conversation_id || ''
                     return (
                       <div
-                        className="person-alias-row"
+                        className={ac('person-alias-row')}
                         key={key}
                         title={[
                           alias.conversation_id ? `conversation: ${alias.conversation_id}` : '',
@@ -534,65 +539,76 @@ export function PeopleView() {
                           .filter(Boolean)
                           .join('\n')}
                       >
-                        <span className="person-alias-channel">{alias.channel || t("common.channel")}</span>
-                        <code className="person-alias-address">{alias.participant_id}</code>
-                        {hint && <span className="person-alias-hint">{hint}</span>}
+                        <span className={ac('person-alias-channel')}>
+                          {alias.channel || t('common.channel')}
+                        </span>
+                        <code className={ac('person-alias-address')}>{alias.participant_id}</code>
+                        {hint && <span className={ac('person-alias-hint')}>{hint}</span>}
                       </div>
                     )
                   })}
                 </div>
               ) : (
-                <p className="person-section-empty">
-                  {t("people.no_contact_addresses_yet_the_agent_can_bind_one")}
+                <p className={ac('person-section-empty')}>
+                  {t('people.no_contact_addresses_yet_the_agent_can_bind_one')}
                 </p>
               )}
             </section>
 
-            <section className="person-card">
+            <section className={ac('person-card')}>
               <header>
                 <h3>
-                  {t("people.persona_profile_maintained_by_your_partner")} <code className="person-card-file">card.md</code>
+                  {t('people.persona_profile_maintained_by_your_partner')}{' '}
+                  <code className={ac('person-card-file')}>card.md</code>
                 </h3>
-                <small className="person-card-hint">{t("people.updated_automatically_by_your_partner")}</small>
+                <small className={ac('person-card-hint')}>
+                  {t('people.updated_automatically_by_your_partner')}
+                </small>
               </header>
-              <div className={`person-card-preview${cardLoading ? ' loading' : ''}`}>
-                {cardLoading ? <Loading /> : <pre>{currentCard?.content || t("people.nothing_recorded_yet")}</pre>}
+              <div className={ac(`person-card-preview${cardLoading ? ' loading' : ''}`)}>
+                {cardLoading ? (
+                  <Loading />
+                ) : (
+                  <pre>{currentCard?.content || t('people.nothing_recorded_yet')}</pre>
+                )}
               </div>
             </section>
 
-            <section className="person-card person-notes-card">
+            <section className={ac('person-card person-notes-card')}>
               <header>
-                <h3>{t("people.notes")}</h3>
+                <h3>{t('people.notes')}</h3>
                 <button
                   type="button"
-                  className="primary mini"
+                  className={ac('primary mini')}
                   disabled={busy || !notesChanged}
                   onClick={() => void saveNotes()}
                 >
-                  {t("people.save_notes")}
+                  {t('people.save_notes')}
                 </button>
               </header>
-              <div className="person-note-field">
-                <Field label={t("people.notes_one_per_line")}>
+              <div className={ac('person-note-field')}>
+                <Field label={t('people.notes_one_per_line')}>
                   <LineNumberTextarea
                     rows={6}
                     showSummary={false}
-                    wrapperClassName="person-note-editor"
+                    wrapperClassName={ac('person-note-editor')}
                     value={notesDraft}
                     onChange={(event) =>
                       setNotesEdit({ personId: selectedPerson.person_id, text: event.target.value })
                     }
-                    placeholder={t("people.one_note_per_line_name_relationship_background")}
+                    placeholder={t('people.one_note_per_line_name_relationship_background')}
                   />
                 </Field>
               </div>
-              <small className="person-note-hint">{t("people.saving_immediately_updates_the_persona_card")}</small>
+              <small className={ac('person-note-hint')}>
+                {t('people.saving_immediately_updates_the_persona_card')}
+              </small>
             </section>
           </>
         ) : (
-          <div className="person-detail-empty">
-            <b>{t("people.select_a_person")}</b>
-            <p>{t("people.select_a_person_on_the_left_to_see_their_name")}</p>
+          <div className={ac('person-detail-empty')}>
+            <b>{t('people.select_a_person')}</b>
+            <p>{t('people.select_a_person_on_the_left_to_see_their_name')}</p>
           </div>
         )}
       </MasterDetailPane>

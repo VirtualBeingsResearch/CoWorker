@@ -1,3 +1,5 @@
+import { ac } from './adminStyles'
+import sharedStyles from '../shared.module.css'
 import { useState, type FormEvent } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { AdminLanguageSwitch, useAdminI18n } from '../i18n/admin'
@@ -15,10 +17,14 @@ export type AdminIdentity = { name: string; confirmation_name: string }
 export function AdminLoading({ message }: { message: string }) {
   return (
     <>
-      <AdminLanguageSwitch className="admin-language-toggle-floating" />
-      <main className="admin-login">
-        <div className="state-box">
-          <span className="state-pulse">
+      <AdminLanguageSwitch
+        className={ac('admin-local-preferences admin-language-toggle-floating')}
+        switchClassName={ac('web-theme-switch')}
+        languageClassName={ac('admin-language-toggle')}
+      />
+      <main className={ac('admin-login')}>
+        <div className={ac('state-box')}>
+          <span className={ac('state-pulse')}>
             <i />
             <i />
             <i />
@@ -45,23 +51,27 @@ export function AdminLogin({ onReady }: { onReady: (identity: AdminIdentity) => 
       onReady(result)
     } catch (e) {
       clearAdminToken()
-      setError(e instanceof Error ? e.message : t("shell.verification_failed"))
+      setError(e instanceof Error ? e.message : t('shell.verification_failed'))
     } finally {
       setBusy(false)
     }
   }
   return (
-    <main className="admin-login">
-      <AdminLanguageSwitch className="admin-language-toggle-floating" />
-      <section className="login-card" aria-labelledby="admin-login-title">
-        <div className="login-brand-mark">
+    <main className={ac('admin-login')}>
+      <AdminLanguageSwitch
+        className={ac('admin-local-preferences admin-language-toggle-floating')}
+        switchClassName={ac('web-theme-switch')}
+        languageClassName={ac('admin-language-toggle')}
+      />
+      <section className={ac('login-card')} aria-labelledby="admin-login-title">
+        <div className={ac('login-brand-mark')}>
           <img src="/favicon.png" alt="" />
         </div>
         <h1 id="admin-login-title">{tr('web.hub.sign_in')}</h1>
-        <p className="login-copy">{tr('web.hub.login_description')}</p>
+        <p className={ac('login-copy')}>{tr('web.hub.login_description')}</p>
         <form onSubmit={submit}>
           <input
-            className="credential-username"
+            className={sharedStyles['credential-username']}
             type="text"
             name="username"
             value={ADMIN_CREDENTIAL_USERNAME}
@@ -71,40 +81,40 @@ export function AdminLogin({ onReady }: { onReady: (identity: AdminIdentity) => 
             aria-hidden="true"
           />
           <label htmlFor="admin-token">
-            <span>{t("shell.administrator_token")}</span>
+            <span>{t('shell.administrator_token')}</span>
             <SecretInput
               id="admin-token"
               autoFocus
               name="password"
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder={t("shell.enter_admin_token")}
+              placeholder={t('shell.enter_admin_token')}
               autoComplete={ADMIN_PASSWORD_AUTOCOMPLETE}
-              showLabel={t("shell.show_admin_token")}
-              hideLabel={t("shell.hide_admin_token")}
+              showLabel={t('shell.show_admin_token')}
+              hideLabel={t('shell.hide_admin_token')}
             />
           </label>
           {error && (
-            <p className="form-error" role="alert">
+            <p className={ac('form-error')} role="alert">
               {error}
             </p>
           )}
           <Button
-            className="login-submit"
+            className={ac('login-submit')}
             type="submit"
             variant="primary"
             disabled={!token || busy}
           >
-            {busy ? t("shell.confirming") : t("shell.verify_and_enter")}
+            {busy ? t('shell.confirming') : t('shell.verify_and_enter')}
             <ChevronRight size={14} aria-hidden="true" />
           </Button>
         </form>
-        <footer className="login-footnote">
+        <footer className={ac('login-footnote')}>
           <span>
             <i aria-hidden="true" />
-            {t("shell.local_supervision_session")} · {t("shell.sleeps_after_you_close_the_page")}
+            {t('shell.local_supervision_session')} · {t('shell.sleeps_after_you_close_the_page')}
           </span>
-          <a href="/">{t("shell.back_to_lifeform_home")} ↗</a>
+          <a href="/">{t('shell.back_to_lifeform_home')} ↗</a>
         </footer>
       </section>
     </main>

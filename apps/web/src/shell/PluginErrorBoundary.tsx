@@ -44,13 +44,15 @@ class PluginErrorBoundaryInner extends Component<
 
     return (
       <section className={styles.boundary} role="alert" data-cw-plugin-error={this.props.pluginId}>
-        <h3 className={styles.title}>{t("common.plugin_render_error_id", { id: this.props.pluginId })}</h3>
+        <h3 className={styles.title}>
+          {t('common.plugin_render_error_id', { id: this.props.pluginId })}
+        </h3>
         {!this.props.compact && (
-          <p className={styles.detail}>{error.message || t("common.unknown_render_error")}</p>
+          <p className={styles.detail}>{error.message || t('common.unknown_render_error')}</p>
         )}
         <div className={styles.actions}>
           <Button size="sm" onClick={this.handleRetry}>
-            {t("common.retry_render")}
+            {t('common.retry_render')}
           </Button>
           {this.props.onReloadPlugin && (
             <Button
@@ -61,12 +63,12 @@ class PluginErrorBoundaryInner extends Component<
                 this.props.onReloadPlugin?.(this.props.pluginId)
               }}
             >
-              {t("common.reload_plugin")}
+              {t('common.reload_plugin')}
             </Button>
           )}
           {this.props.onOpenPlugins && (
             <Button size="sm" variant="ghost" onClick={this.props.onOpenPlugins}>
-              {t("common.open_plugins")}
+              {t('common.open_plugins')}
             </Button>
           )}
         </div>

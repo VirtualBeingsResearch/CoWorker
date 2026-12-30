@@ -10,7 +10,8 @@ import { installInputModality } from '@coworker/ui'
 import { installWebTheme } from '@coworker/ui/theme'
 import { ThemeProvider } from './theme/ThemeSwitch'
 import '@coworker/ui/theme/web.css'
-import './web-foundation.css'
+import '@coworker/ui/theme/web-foundation.css'
+import sharedStyles from './shared.module.css'
 
 const webTheme = installWebTheme(window)
 const disposeInputModality = installInputModality(window)
@@ -43,7 +44,7 @@ function WebConfirmProvider({ children }: { children: ReactNode }) {
 function AdminLoadingFallback() {
   const { t } = useAdminI18n()
   return (
-    <main className="route-loading" role="status">
+    <main className={sharedStyles['route-loading']} role="status">
       {t('common.loading')}
     </main>
   )

@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 /** The profile fields for a sprite on the shared, subject-scoped identity page. */
 import { Button, Input, Textarea } from '@coworker/ui/primitives'
 import { Save, TriangleAlert } from 'lucide-react'
@@ -41,14 +42,14 @@ export function SpriteIdentitySubject({
       title="common.identity_details"
       note={
         archived
-          ? "sprites.the_sprite_is_archived_changes_are_saved_and"
-          : "sprites.saving_updates_the_sprites_profile_and"
+          ? 'sprites.the_sprite_is_archived_changes_are_saved_and'
+          : 'sprites.saving_updates_the_sprites_profile_and'
       }
     >
       {!draft ? (
         <Loading error={loadError} />
       ) : (
-        <div className="identity-form">
+        <div className={ac('identity-form')}>
           <Field label="sprites.name" hint="sprites.name_it_as_a_real_living_being_unique_not_the">
             <Input
               value={draft.name || ''}
@@ -63,14 +64,11 @@ export function SpriteIdentitySubject({
               onChange={(event) => change('role', event.target.value)}
             />
           </Field>
-          <Field
-            label="sprites.overlay"
-            hint="sprites.placed_first_in_the_default_template_how_it"
-          >
+          <Field label="sprites.overlay" hint="sprites.placed_first_in_the_default_template_how_it">
             <Textarea
               value={draft.system_prompt_overlay || ''}
               maxLength={16000}
-              placeholder={t("sprites.e_g_only_responsible_for_backend_api_monitoring")}
+              placeholder={t('sprites.e_g_only_responsible_for_backend_api_monitoring')}
               onChange={(event) => change('system_prompt_overlay', event.target.value)}
             />
           </Field>
@@ -84,21 +82,21 @@ export function SpriteIdentitySubject({
       )}
       {saved && (
         <NoticeBanner tone="success" role="status">
-          {t("sprites.identity_and_prompt_are_up_to_date")}
+          {t('sprites.identity_and_prompt_are_up_to_date')}
         </NoticeBanner>
       )}
-      <div className="panel-actions">
-        <span className={'save-state ' + (identityDirty ? 'dirty' : '')}>
-          {t(identityDirty ? "common.unsaved_changes" : "common.identity_profile_is_synced")}
+      <div className={ac('panel-actions')}>
+        <span className={ac('save-state ' + (identityDirty ? 'dirty' : ''))}>
+          {t(identityDirty ? 'common.unsaved_changes' : 'common.identity_profile_is_synced')}
         </span>
         <Button
           variant="primary"
-          className="primary"
+          className={ac('primary')}
           disabled={saving || !identityDirty || !draft?.name.trim() || !draft?.role?.trim()}
           onClick={save}
         >
           <Save size={15} />
-          {t(saving ? "common.saving" : "common.save_profile")}
+          {t(saving ? 'common.saving' : 'common.save_profile')}
         </Button>
       </div>
     </Panel>

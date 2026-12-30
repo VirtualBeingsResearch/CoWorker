@@ -76,9 +76,9 @@ export function useAdminNavigation(options?: { readonly isExternalDirty?: () => 
   const confirmNavigation = useCallback(async () => {
     if (!hasDirtyState()) return true
     return request({
-      title: t("common.this_page_has_unsaved_changes_leave_anyway"),
+      title: t('common.this_page_has_unsaved_changes_leave_anyway'),
       tone: 'primary',
-      confirmLabel: t("common.leave"),
+      confirmLabel: t('common.leave'),
     })
   }, [hasDirtyState, request])
 

@@ -6,13 +6,13 @@ const PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   deepseek: 'DeepSeek',
-  qwen: "common.qwen",
-  zhipu: "common.zhipu_glm",
+  qwen: 'common.qwen',
+  zhipu: 'common.zhipu_glm',
   minimax: 'MiniMax',
-  'opencode-go': "common.opencode_go",
-  openai_compatible: "common.generic_openai_compatible",
-  anthropic_compatible: "common.generic_anthropic_compatible",
-  openai_responses_compatible: "common.generic_openai_responses_compatible",
+  'opencode-go': 'common.opencode_go',
+  openai_compatible: 'common.generic_openai_compatible',
+  anthropic_compatible: 'common.generic_anthropic_compatible',
+  openai_responses_compatible: 'common.generic_openai_responses_compatible',
   google: 'Google Gemini',
   openrouter: 'OpenRouter',
   xai: 'xAI',
@@ -24,9 +24,9 @@ const PROVIDER_LABELS: Record<string, string> = {
 }
 
 const PROVIDER_CATEGORY_LABELS: Record<string, string> = {
-  featured: "common.common_providers",
-  builtin: "common.more_built_in_providers",
-  generic: "common.generic_compatible_protocols",
+  featured: 'common.common_providers',
+  builtin: 'common.more_built_in_providers',
+  generic: 'common.generic_compatible_protocols',
 }
 
 // Older backends do not send provider_types; keep the original flat list for them.
@@ -45,14 +45,14 @@ const THINKING_EFFORT_OPTIONS = ['', 'none', 'minimal', 'low', 'medium', 'high',
 
 // The API keeps the provider-native enum values; the menu speaks the UI language.
 const THINKING_EFFORT_LABELS: Record<string, string> = {
-  '': "common.provider_default",
-  none: "common.thinking_off",
-  minimal: "common.very_low",
-  low: "common.low",
-  medium: "common.medium",
-  high: "common.high",
-  xhigh: "common.very_high",
-  max: "common.maximum",
+  '': 'common.provider_default',
+  none: 'common.thinking_off',
+  minimal: 'common.very_low',
+  low: 'common.low',
+  medium: 'common.medium',
+  high: 'common.high',
+  xhigh: 'common.very_high',
+  max: 'common.maximum',
 }
 
 const PROVIDER_DEFAULT_MODELS: Record<string, string> = {

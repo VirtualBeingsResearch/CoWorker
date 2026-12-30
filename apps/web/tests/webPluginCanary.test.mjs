@@ -555,7 +555,9 @@ export default canaryPlugin
       )
 
       // Verify switching language updates plugin nav label and route title immediately (no stale frame).
-      await adminPage.locator('.admin-language-toggle [data-cw-select-trigger="true"]').click()
+      await adminPage
+        .locator('[class*="_admin-language-toggle_"] [data-cw-select-trigger="true"]')
+        .click()
       await adminPage.getByRole('option', { name: 'English' }).click()
       await adminPage.waitForFunction(
         () =>
@@ -567,7 +569,9 @@ export default canaryPlugin
         null,
         { timeout: 5000 },
       )
-      await adminPage.locator('.admin-language-toggle [data-cw-select-trigger="true"]').click()
+      await adminPage
+        .locator('[class*="_admin-language-toggle_"] [data-cw-select-trigger="true"]')
+        .click()
       await adminPage.getByRole('option', { name: /^(?:Chinese|中文|简体中文)$/ }).click()
       await adminPage.waitForFunction(
         () =>

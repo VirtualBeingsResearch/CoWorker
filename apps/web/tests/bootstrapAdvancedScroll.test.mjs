@@ -20,7 +20,7 @@ test('keeps oversized advanced initialization groups inside a real scroll contai
     /\.bootstrap-advanced-dialog \.bootstrap-config-panel\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior:\s*contain;/,
   )
   assert.match(adminApp, /panelRef\.current\?\.scrollTo\(\{ top: 0, behavior: 'auto' \}\)/)
-  assert.match(adminApp, /className="bootstrap-config-panel" ref=\{panelRef\}/)
+  assert.match(adminApp, /className=\{ac\(['"]bootstrap-config-panel['"]\)\} ref=\{panelRef\}/)
 })
 
 test('keeps channel plugins out of hardcoded bootstrap groups and renders ADMIN_BOOTSTRAP_STEP_EP', () => {

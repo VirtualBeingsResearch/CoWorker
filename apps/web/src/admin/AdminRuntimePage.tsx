@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import {
   useCallback,
@@ -49,7 +50,10 @@ import { pushAdminHistory, replaceAdminHistory } from './adminHistory'
 
 type RuntimeTab = 'tasks' | 'alarms' | 'logs'
 
-function logTimeFromLocation(key: 'log_start' | 'log_end', toAbsoluteIso: (v: string) => string): string {
+function logTimeFromLocation(
+  key: 'log_start' | 'log_end',
+  toAbsoluteIso: (v: string) => string,
+): string {
   const value = new URLSearchParams(window.location.search).get(key) || ''
   return toAbsoluteIso(value)
 }
@@ -74,9 +78,9 @@ function logTimeInputValue(value: string, toLocalDateTimeInput: (v: string) => s
 }
 
 const TASK_STATUS: Record<string, string> = {
-  pending: "common.pending",
-  in_progress: "common.in_progress",
-  completed: "common.completed",
+  pending: 'common.pending',
+  in_progress: 'common.in_progress',
+  completed: 'common.completed',
 }
 
 const TASK_STATUS_TONE: Record<string, 'accent' | 'warning' | 'success' | 'neutral'> = {
@@ -170,7 +174,7 @@ export function Runtime({ hostName }: { hostName: string }) {
   const tabs = useMemo(
     () => (
       <HubTabs<RuntimeTab>
-        label={t("runtime.runtime_center_views")}
+        label={t('runtime.runtime_center_views')}
         value={tab}
         onChange={changeTab}
         items={[
@@ -181,7 +185,7 @@ export function Runtime({ hostName }: { hostName: string }) {
           },
           {
             id: 'alarms',
-            label: t("runtime.triggers"),
+            label: t('runtime.triggers'),
             count: currentCounts?.alarms === undefined ? undefined : `(${currentCounts.alarms})`,
           },
           { id: 'logs', label: tr('web.hub.life_log') },
@@ -198,14 +202,14 @@ export function Runtime({ hostName }: { hostName: string }) {
     subject.unavailable,
   ])
   return (
-    <div className="runtime-page">
+    <div className={ac('runtime-page')}>
       {subject.unavailable ? (
         <NoticeBanner tone="danger" role="alert">
           {t('web.hub.sprite_unavailable')}
         </NoticeBanner>
       ) : (
         <>
-          <div className="runtime-tab-panel" hidden={tab !== 'tasks'}>
+          <div className={ac('runtime-tab-panel')} hidden={tab !== 'tasks'}>
             <Tasks
               key={subject.subjectId || 'main'}
               spriteId={subject.subjectId}
@@ -213,7 +217,7 @@ export function Runtime({ hostName }: { hostName: string }) {
               onCount={reportTasks}
             />
           </div>
-          <div className="runtime-tab-panel" hidden={tab !== 'alarms'}>
+          <div className={ac('runtime-tab-panel')} hidden={tab !== 'alarms'}>
             <TriggerPanel
               key={subject.subjectId || 'main'}
               spriteId={subject.subjectId}
@@ -222,7 +226,7 @@ export function Runtime({ hostName }: { hostName: string }) {
             />
           </div>
           {tab === 'logs' && (
-            <div className="runtime-tab-panel">
+            <div className={ac('runtime-tab-panel')}>
               <Logs key={subject.subjectId || 'main'} spriteId={subject.subjectId} />
             </div>
           )}
@@ -243,7 +247,7 @@ function Tasks({
 }) {
   const { guards: guardComposition } = useCompositionGuard()
   const { language, t } = useAdminI18n()
-  const { toAbsoluteIso, toLocalDateTimeInput, formatDateTime, pastedLogTimeToInput, localDateTimeInputToIso, timestampMillis } = useDateTime()
+  const { formatDateTime } = useDateTime()
   const dateLocale = language === 'zh' ? 'zh-CN' : 'en-US'
   const request = useConfirm()
   const { data, error, loading, reload } = useLoad(
@@ -297,12 +301,12 @@ function Tasks({
   const filters = [
     [
       'active',
-      t("runtime.active_count", {
+      t('runtime.active_count', {
         count: Number(counts.pending || 0) + Number(counts.in_progress || 0),
       }),
     ],
-    ['completed', t("runtime.completed_count", { count: counts.completed || 0 })],
-    ['all', t("runtime.all_count", { count: data.tasks.length })],
+    ['completed', t('runtime.completed_count', { count: counts.completed || 0 })],
+    ['all', t('runtime.all_count', { count: data.tasks.length })],
   ]
   const note = spriteId
     ? '展示该精灵自己的任务板，与它的 task 工具实时共享。'
@@ -310,14 +314,14 @@ function Tasks({
   return (
     <>
       {readOnly && (
-        <NoticeBanner tone="info" role="status" className="runtime-notice">
-          <span>{t("runtime.this_sprite_is_archived_its_task_board_is_read")}</span>
+        <NoticeBanner tone="info" role="status" className={ac('runtime-notice')}>
+          <span>{t('runtime.this_sprite_is_archived_its_task_board_is_read')}</span>
         </NoticeBanner>
       )}
       {!readOnly && (
-        <div className="task-compose runtime-compose">
+        <div className={ac('task-compose runtime-compose')}>
           <Input
-            aria-label={t("runtime.task_description")}
+            aria-label={t('runtime.task_description')}
             value={draft.description}
             onChange={(event) => setDraft({ ...draft, description: event.target.value })}
             onKeyDown={(event) => {
@@ -328,33 +332,33 @@ function Tasks({
               )
                 void create()
             }}
-            placeholder={t("runtime.what_needs_to_be_done")}
+            placeholder={t('runtime.what_needs_to_be_done')}
           />
           <Textarea
-            aria-label={t("runtime.execution_details")}
+            aria-label={t('runtime.execution_details')}
             value={draft.details}
             onChange={(event) => setDraft({ ...draft, details: event.target.value })}
-            placeholder={t("runtime.add_execution_details_optional")}
+            placeholder={t('runtime.add_execution_details_optional')}
           />
           <Button
             variant="primary"
-            className="primary"
+            className={ac('primary')}
             disabled={!draft.description.trim()}
             onClick={() => void create()}
           >
             <Plus size={15} />
-            {t("runtime.add_task")}
+            {t('runtime.add_task')}
           </Button>
         </div>
       )}
-      <section className="runtime-card" aria-label={t("runtime.task_board")}>
-        <header className="runtime-card-head">
-          <div className="runtime-chips" role="group" aria-label={t("runtime.tasks")}>
+      <section className={ac('runtime-card')} aria-label={t('runtime.task_board')}>
+        <header className={ac('runtime-card-head')}>
+          <div className={ac('runtime-chips')} role="group" aria-label={t('runtime.tasks')}>
             {filters.map(([id, label]) => (
               <button
                 key={id}
                 type="button"
-                className={filter === id ? 'active' : ''}
+                className={ac(filter === id ? 'active' : '')}
                 aria-pressed={filter === id}
                 onClick={() => setFilter(id)}
               >
@@ -362,46 +366,46 @@ function Tasks({
               </button>
             ))}
           </div>
-          <p className="runtime-card-note" title={t(note)}>
+          <p className={ac('runtime-card-note')} title={t(note)}>
             {t(note)}
           </p>
-          <div className="runtime-card-tools">
+          <div className={ac('runtime-card-tools')}>
             <SearchField
-              className="runtime-search"
-              aria-label={t("runtime.search")}
-              placeholder={`${t("runtime.search")}…`}
+              className={ac('runtime-search')}
+              aria-label={t('runtime.search')}
+              placeholder={`${t('runtime.search')}…`}
               value={query}
               onChange={setQuery}
               decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
             />
             <button
-              className="icon-btn"
+              className={ac('icon-btn')}
               type="button"
               onClick={() => void reload()}
-              title={t("runtime.refresh_tasks")}
-              aria-label={t("runtime.refresh_tasks")}
+              title={t('runtime.refresh_tasks')}
+              aria-label={t('runtime.refresh_tasks')}
             >
               <RefreshCw size={15} />
             </button>
           </div>
         </header>
-        <div className="runtime-task-list">
+        <div className={ac('runtime-task-list')}>
           {visible.length ? (
             visible.map((task: Json) => (
-              <article className={'runtime-task ' + task.status} key={task.id}>
-                <div className="runtime-task-main">
-                  <div className="runtime-task-line">
+              <article className={ac('runtime-task ' + task.status)} key={task.id}>
+                <div className={ac('runtime-task-main')}>
+                  <div className={ac('runtime-task-line')}>
                     <Tag shape="pill" tone={TASK_STATUS_TONE[task.status] || 'neutral'} dot>
                       {t(TASK_STATUS[task.status] || task.status)}
                     </Tag>
-                    <b className="runtime-task-title">{task.description}</b>
+                    <b className={ac('runtime-task-title')}>{task.description}</b>
                   </div>
-                  {task.details && <p className="runtime-task-details">{task.details}</p>}
+                  {task.details && <p className={ac('runtime-task-details')}>{task.details}</p>}
                   <small
-                    className="runtime-task-meta"
+                    className={ac('runtime-task-meta')}
                     title={formatDateTime(task.updated_at, dateLocale)}
                   >
-                    {t("common.updated_time", {
+                    {t('common.updated_time', {
                       time: formatDateTime(task.updated_at, dateLocale, {
                         month: '2-digit',
                         day: '2-digit',
@@ -414,9 +418,9 @@ function Tasks({
                   </small>
                 </div>
                 {!readOnly && (
-                  <div className="runtime-task-actions">
+                  <div className={ac('runtime-task-actions')}>
                     <Select
-                      aria-label={t("runtime.update_status_for_task_description", {
+                      aria-label={t('runtime.update_status_for_task_description', {
                         description: task.description,
                       })}
                       value={task.status}
@@ -434,26 +438,28 @@ function Tasks({
                       options={taskStatusOptions(t)}
                     />
                     <button
-                      className="icon-btn"
+                      className={ac('icon-btn')}
                       type="button"
-                      title={t("runtime.edit_task")}
-                      aria-label={t("runtime.edit_task")}
+                      title={t('runtime.edit_task')}
+                      aria-label={t('runtime.edit_task')}
                       onClick={() => setEditing({ ...task })}
                     >
                       <Pencil size={15} />
                     </button>
                     <button
-                      className="danger-icon"
+                      className={ac('danger-icon')}
                       type="button"
-                      title={t("runtime.delete_task")}
-                      aria-label={t("runtime.delete_task_description", { description: task.description })}
+                      title={t('runtime.delete_task')}
+                      aria-label={t('runtime.delete_task_description', {
+                        description: task.description,
+                      })}
                       onClick={() => {
                         void request({
-                          title: t("runtime.delete_task_description_2", {
+                          title: t('runtime.delete_task_description_2', {
                             description: task.description,
                           }),
                           tone: 'danger',
-                          confirmLabel: t("runtime.delete_task"),
+                          confirmLabel: t('runtime.delete_task'),
                           onConfirm: async () => {
                             await api(withSpriteQuery('/api/admin/tasks/' + task.id, spriteId), {
                               method: 'DELETE',
@@ -472,7 +478,9 @@ function Tasks({
           ) : (
             <Empty
               text={
-                data.tasks.length ? "runtime.there_are_no_tasks_in_this_category" : "runtime.there_are_no_tasks_yet_write_down_the_first"
+                data.tasks.length
+                  ? 'runtime.there_are_no_tasks_in_this_category'
+                  : 'runtime.there_are_no_tasks_yet_write_down_the_first'
               }
             />
           )}
@@ -481,12 +489,12 @@ function Tasks({
       {editing && (
         <Dialog
           size="md"
-          title={t("runtime.edit_task")}
-          closeLabel={t("common.off")}
+          title={t('runtime.edit_task')}
+          closeLabel={t('common.off')}
           footer={
             <>
               <Button variant="ghost" onClick={() => setEditing(null)}>
-                {t("common.cancel")}
+                {t('common.cancel')}
               </Button>
               <Button
                 variant="primary"
@@ -494,14 +502,14 @@ function Tasks({
                 onClick={() => void saveEdit()}
               >
                 <Check size={15} />
-                {t("runtime.save_task")}
+                {t('runtime.save_task')}
               </Button>
             </>
           }
           onDismiss={() => setEditing(null)}
         >
           <form
-            className="panel-actions"
+            className={ac('panel-actions')}
             onKeyDown={(event) => {
               // IME commit Enter must not submit the form.
               if (event.key === 'Enter' && guardComposition(event.nativeEvent)) {
@@ -525,7 +533,7 @@ function Tasks({
               <Textarea
                 value={editing.details || ''}
                 onChange={(event) => setEditing({ ...editing, details: event.target.value })}
-                placeholder={t("runtime.record_the_plan_progress_or_next_step")}
+                placeholder={t('runtime.record_the_plan_progress_or_next_step')}
               />
             </Field>
             <Field label="common.status">
@@ -546,7 +554,14 @@ function Tasks({
 
 function Logs({ spriteId = '' }: { spriteId?: string }) {
   const { language, t, tr } = useAdminI18n()
-  const { toAbsoluteIso, toLocalDateTimeInput, formatDateTime, pastedLogTimeToInput, localDateTimeInputToIso, timestampMillis } = useDateTime()
+  const {
+    toAbsoluteIso,
+    toLocalDateTimeInput,
+    formatDateTime,
+    pastedLogTimeToInput,
+    localDateTimeInputToIso,
+    timestampMillis,
+  } = useDateTime()
   const dateLocale = language === 'zh' ? 'zh-CN' : 'en-US'
   const initialQuery = boundedLocationParam('log_q', 500)
   const initialSeqStart = safeLocationParam('log_seq_start', /^\d+$/)
@@ -634,7 +649,9 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       })
       .catch((reason) => {
         if (version !== contextVersion.current) return
-        setDetailError(reason instanceof Error ? reason.message : t("runtime.could_not_load_log_details"))
+        setDetailError(
+          reason instanceof Error ? reason.message : t('runtime.could_not_load_log_details'),
+        )
       })
   }, [contextSeq, spriteId])
 
@@ -648,7 +665,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
     const start = normalize(seqStartDraft)
     const end = normalize(seqEndDraft)
     if ((start && !/^\d+$/.test(start)) || (end && !/^\d+$/.test(end))) {
-      setSequenceError(t("runtime.sequence_numbers_must_be_non_negative_integers"))
+      setSequenceError(t('runtime.sequence_numbers_must_be_non_negative_integers'))
       return
     }
     if (
@@ -656,13 +673,13 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       end &&
       (start.length > end.length || (start.length === end.length && start > end))
     ) {
-      setSequenceError(t("runtime.the_minimum_sequence_cannot_exceed_the_maximum"))
+      setSequenceError(t('runtime.the_minimum_sequence_cannot_exceed_the_maximum'))
       return
     }
     const draftedTimeStart = timeStartDraft.trim()
     const draftedTimeEnd = timeEndDraft.trim()
     if (Boolean(draftedTimeStart) !== Boolean(draftedTimeEnd)) {
-      setTimeError(t("runtime.both_log_start_and_end_times_are_required"))
+      setTimeError(t('runtime.both_log_start_and_end_times_are_required'))
       return
     }
     const normalizedTimeStart = draftedTimeStart
@@ -670,7 +687,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       : ''
     const normalizedTimeEnd = draftedTimeEnd ? pastedLogTimeToInput(draftedTimeEnd, 'end') : ''
     if ((draftedTimeStart && !normalizedTimeStart) || (draftedTimeEnd && !normalizedTimeEnd)) {
-      setTimeError(t("runtime.the_pasted_log_timestamp_could_not_be_recognized"))
+      setTimeError(t('runtime.the_pasted_log_timestamp_could_not_be_recognized'))
       return
     }
     const selectedTimeStart = normalizedTimeStart
@@ -681,11 +698,11 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       const startTimestamp = timestampMillis(selectedTimeStart)
       const endTimestamp = timestampMillis(selectedTimeEnd)
       if (startTimestamp == null || endTimestamp == null || startTimestamp > endTimestamp) {
-        setTimeError(t("runtime.the_log_start_time_must_not_be_later_than_the"))
+        setTimeError(t('runtime.the_log_start_time_must_not_be_later_than_the'))
         return
       }
       if (endTimestamp - startTimestamp > 86_400_000) {
-        setTimeError(t("runtime.the_log_time_range_cannot_exceed_24_hours"))
+        setTimeError(t('runtime.the_log_time_range_cannot_exceed_24_hours'))
         return
       }
     }
@@ -719,7 +736,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       const value = pastedLogTimeToInput(event.clipboardData.getData('text'), boundary)
       event.preventDefault()
       if (!value) {
-        setTimeError(t("runtime.the_pasted_log_timestamp_could_not_be_recognized"))
+        setTimeError(t('runtime.the_pasted_log_timestamp_could_not_be_recognized'))
         return
       }
       if (boundary === 'start') setTimeStartDraft(editableLogTimeValue(value))
@@ -779,7 +796,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       .catch((reason) => {
         if (version !== requestVersion.current) return
         if (reason instanceof DOMException && reason.name === 'AbortError') return
-        setError(reason instanceof Error ? reason.message : t("common.could_not_load_history"))
+        setError(reason instanceof Error ? reason.message : t('common.could_not_load_history'))
       })
       .finally(() => {
         if (version === requestVersion.current) setLoading(false)
@@ -854,7 +871,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       if (version !== detailVersion.current) return
       setRowDetailErrors((current) => ({
         ...current,
-        [seq]: reason instanceof Error ? reason.message : t("runtime.could_not_load_log_details"),
+        [seq]: reason instanceof Error ? reason.message : t('runtime.could_not_load_log_details'),
       }))
     }
   }
@@ -926,19 +943,19 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
   const effectiveCursor = contextSeq == null ? cursor : contextCursor
   const canShowNewer = contextSeq == null ? newerCursors.length > 0 : contextNewerCursors.length > 0
   const loadedLabel = page?.has_more
-    ? t("runtime.count_records_on_this_page_earlier_history_is", { count: events.length })
-    : t("runtime.count_records_on_this_page_this_is_the_earliest", { count: events.length })
+    ? t('runtime.count_records_on_this_page_earlier_history_is', { count: events.length })
+    : t('runtime.count_records_on_this_page_this_is_the_earliest', { count: events.length })
   const sequenceScope =
     seqStart && seqEnd
-      ? t("runtime.sequence_start_to_end", { start: seqStart, end: seqEnd })
+      ? t('runtime.sequence_start_to_end', { start: seqStart, end: seqEnd })
       : seqStart
-        ? t("runtime.minimum_sequence_start", { start: seqStart })
+        ? t('runtime.minimum_sequence_start', { start: seqStart })
         : seqEnd
-          ? t("runtime.maximum_sequence_end", { end: seqEnd })
+          ? t('runtime.maximum_sequence_end', { end: seqEnd })
           : ''
   const timeScope =
     timeStart && timeEnd
-      ? t("runtime.start_to_end", {
+      ? t('runtime.start_to_end', {
           start: formatDateTime(timeStart, dateLocale),
           end: formatDateTime(timeEnd, dateLocale),
         })
@@ -954,13 +971,13 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
     sequenceTotal > 0 &&
     Number.isInteger(sequenceFirst) &&
     Number.isInteger(sequenceLatest)
-      ? t("runtime.total_sequences_count_first_latest", {
+      ? t('runtime.total_sequences_count_first_latest', {
           count: sequenceTotal.toLocaleString(),
           first: sequenceFirst.toLocaleString(),
           latest: sequenceLatest.toLocaleString(),
         })
       : page
-        ? t("runtime.total_sequences_0")
+        ? t('runtime.total_sequences_0')
         : ''
   const searchContinuation =
     contextSeq == null &&
@@ -989,10 +1006,10 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
     cursor,
   )
   const continuationLabel = activeScope
-    ? t("runtime.view_earlier_records_in_range")
+    ? t('runtime.view_earlier_records_in_range')
     : searchContinuation
-      ? t("runtime.continue_searching_earlier_logs")
-      : t("runtime.view_earlier_records")
+      ? t('runtime.continue_searching_earlier_logs')
+      : t('runtime.view_earlier_records')
   const emptyHistoryText = searchContinuation
     ? '这个扫描窗口里没有符合条件的记录；继续向更早的日志查找。'
     : filteredResults
@@ -1000,18 +1017,18 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       : '这里还没有交互日志。'
   return (
     <Panel
-      className="runtime-log-panel"
+      className={ac('runtime-log-panel')}
       title={tr('web.hub.life_log')}
       action={
         <form
-          className="log-filters history-log-filters"
+          className={ac('log-filters history-log-filters')}
           onSubmit={(event) => {
             event.preventDefault()
             applyHistoryFilters()
           }}
         >
           <Select
-            aria-label={t("runtime.filter_event_type")}
+            aria-label={t('runtime.filter_event_type')}
             value={type}
             onChange={(selectedType) => {
               setType(selectedType)
@@ -1021,7 +1038,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
               replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
             }}
             options={[
-              { value: '', label: t("runtime.all_events") },
+              { value: '', label: t('runtime.all_events') },
               ...HISTORY_LOG_EVENT_TYPES.map((eventType) => ({
                 value: eventType,
                 label: eventType,
@@ -1029,10 +1046,10 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
             ]}
           />
           <input
-            aria-label={t("runtime.filter_log_content")}
+            aria-label={t('runtime.filter_log_content')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={t("runtime.filter_content")}
+            placeholder={t('runtime.filter_content')}
           />
           <Button
             variant="ghost"
@@ -1046,16 +1063,16 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
           </Button>
           {hasHistorySearchState && (
             <button
-              className="ghost mini history-clear-filters"
+              className={ac('ghost mini history-clear-filters')}
               type="button"
               onClick={clearHistorySearch}
             >
               <X size={13} />
-              {t("runtime.clear_filters")}
+              {t('runtime.clear_filters')}
             </button>
           )}
           <button
-            className="icon-btn"
+            className={ac('icon-btn')}
             type="button"
             aria-label={tr('web.hub.refresh_life_log')}
             title={tr('web.hub.refresh_life_log')}
@@ -1063,14 +1080,14 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
           >
             <RefreshCw size={15} />
           </button>
-          <div className="history-range-controls" id={rangeId} hidden={!rangeOpen}>
-            <div className="history-time-range" aria-label={t("runtime.log_time_range")}>
+          <div className={ac('history-range-controls')} id={rangeId} hidden={!rangeOpen}>
+            <div className={ac('history-time-range')} aria-label={t('runtime.log_time_range')}>
               <label>
-                <span>{t("runtime.start")}</span>
-                <div className="history-editable-time">
+                <span>{t('runtime.start')}</span>
+                <div className={ac('history-editable-time')}>
                   <input
-                    aria-label={t("runtime.log_start_time")}
-                    title={t("runtime.you_can_paste_a_copied_log_timestamp")}
+                    aria-label={t('runtime.log_start_time')}
+                    title={t('runtime.you_can_paste_a_copied_log_timestamp')}
                     type="text"
                     inputMode="numeric"
                     autoComplete="off"
@@ -1084,8 +1101,8 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                   />
                   <CalendarDays size={13} aria-hidden="true" />
                   <input
-                    className="history-native-time-picker"
-                    aria-label={t("runtime.choose_log_start_time")}
+                    className={ac('history-native-time-picker')}
+                    aria-label={t('runtime.choose_log_start_time')}
                     lang={dateLocale}
                     type="datetime-local"
                     step="any"
@@ -1097,15 +1114,15 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                   />
                 </div>
               </label>
-              <span className="sequence-separator" aria-hidden="true">
+              <span className={ac('sequence-separator')} aria-hidden="true">
                 –
               </span>
               <label>
-                <span>{t("runtime.end")}</span>
-                <div className="history-editable-time">
+                <span>{t('runtime.end')}</span>
+                <div className={ac('history-editable-time')}>
                   <input
-                    aria-label={t("runtime.log_end_time")}
-                    title={t("runtime.you_can_paste_a_copied_log_timestamp")}
+                    aria-label={t('runtime.log_end_time')}
+                    title={t('runtime.you_can_paste_a_copied_log_timestamp')}
                     type="text"
                     inputMode="numeric"
                     autoComplete="off"
@@ -1119,8 +1136,8 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                   />
                   <CalendarDays size={13} aria-hidden="true" />
                   <input
-                    className="history-native-time-picker"
-                    aria-label={t("runtime.choose_log_end_time")}
+                    className={ac('history-native-time-picker')}
+                    aria-label={t('runtime.choose_log_end_time')}
                     lang={dateLocale}
                     type="datetime-local"
                     step="any"
@@ -1134,11 +1151,11 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                 </div>
               </label>
             </div>
-            <div className="sequence-range" aria-label={t("runtime.sequence_range")}>
+            <div className={ac('sequence-range')} aria-label={t('runtime.sequence_range')}>
               <label>
-                <span>{t("runtime.minimum_sequence")}</span>
+                <span>{t('runtime.minimum_sequence')}</span>
                 <input
-                  aria-label={t("runtime.minimum_sequence")}
+                  aria-label={t('runtime.minimum_sequence')}
                   type="number"
                   min="0"
                   step="1"
@@ -1151,13 +1168,13 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                   placeholder="0"
                 />
               </label>
-              <span className="sequence-separator" aria-hidden="true">
+              <span className={ac('sequence-separator')} aria-hidden="true">
                 –
               </span>
               <label>
-                <span>{t("runtime.maximum_sequence")}</span>
+                <span>{t('runtime.maximum_sequence')}</span>
                 <input
-                  aria-label={t("runtime.maximum_sequence")}
+                  aria-label={t('runtime.maximum_sequence')}
                   type="number"
                   min="0"
                   step="1"
@@ -1167,84 +1184,84 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                     setSeqEndDraft(event.target.value)
                     setSequenceError('')
                   }}
-                  placeholder={t("runtime.current")}
+                  placeholder={t('runtime.current')}
                 />
               </label>
             </div>
-            <button className="ghost mini sequence-locate" type="submit">
-              {t("runtime.apply_range")}
+            <button className={ac('ghost mini sequence-locate')} type="submit">
+              {t('runtime.apply_range')}
             </button>
           </div>
         </form>
       }
     >
       {sequenceError && (
-        <NoticeBanner tone="danger" role="alert" className="history-sequence-error">
+        <NoticeBanner tone="danger" role="alert" className={ac('history-sequence-error')}>
           {sequenceError}
         </NoticeBanner>
       )}
       {timeError && (
-        <NoticeBanner tone="danger" role="alert" className="history-sequence-error">
+        <NoticeBanner tone="danger" role="alert" className={ac('history-sequence-error')}>
           {timeError}
         </NoticeBanner>
       )}
-      <div className="history-navigator">
-        <div className="history-position">
-          <span className={effectiveCursor ? 'history-marker earlier' : 'history-marker'}>
+      <div className={ac('history-navigator')}>
+        <div className={ac('history-position')}>
+          <span className={ac(effectiveCursor ? 'history-marker earlier' : 'history-marker')}>
             <Clock3 size={15} />
           </span>
           <div>
             <b>
               {contextSeq != null
                 ? effectiveCursor
-                  ? t("runtime.browsing_earlier_from_log_seq", { seq: contextSeq })
-                  : t("runtime.located_log_seq", { seq: contextSeq })
+                  ? t('runtime.browsing_earlier_from_log_seq', { seq: contextSeq })
+                  : t('runtime.located_log_seq', { seq: contextSeq })
                 : cursor
-                  ? t("runtime.browsing_earlier_records")
+                  ? t('runtime.browsing_earlier_records')
                   : activeScope
-                    ? t("runtime.log_range_applied")
-                    : t("runtime.latest_records")}
+                    ? t('runtime.log_range_applied')
+                    : t('runtime.latest_records')}
             </b>
-            <div className="history-detail-line">
+            <div className={ac('history-detail-line')}>
               <small>
                 {contextSeq != null
-                  ? t("runtime.the_target_log_is_on_this_page_with_context") + ' · ' + loadedLabel
+                  ? t('runtime.the_target_log_is_on_this_page_with_context') + ' · ' + loadedLabel
                   : activeScope
                     ? activeScope + ' · ' + loadedLabel
                     : loadedLabel}
               </small>
               {lifetimeSequenceLabel && (
-                <span className="history-sequence-total">{lifetimeSequenceLabel}</span>
+                <span className={ac('history-sequence-total')}>{lifetimeSequenceLabel}</span>
               )}
             </div>
           </div>
         </div>
-        <div className="history-actions">
+        <div className={ac('history-actions')}>
           {contextSeq != null && (
-            <Button variant="outline" size="sm" className="ghost mini" onClick={closeContext}>
+            <Button variant="outline" size="sm" className={ac('ghost mini')} onClick={closeContext}>
               <X size={13} />
-              {t("runtime.back_to_filtered_results")}
+              {t('runtime.back_to_filtered_results')}
             </Button>
           )}
           <Button
             variant="outline"
             size="sm"
-            className="ghost mini"
+            className={ac('ghost mini')}
             disabled={!canShowNewer || loading}
             onClick={showNewer}
           >
             <ChevronRight size={14} />
-            {t("runtime.newer")}
+            {t('runtime.newer')}
           </Button>
           <Button
             variant="outline"
             size="sm"
-            className="ghost mini"
+            className={ac('ghost mini')}
             disabled={!hasOlder || loading}
             onClick={showOlder}
           >
             <ChevronLeft size={14} />
-            {contextSeq != null ? t("runtime.view_earlier_records") : continuationLabel}
+            {contextSeq != null ? t('runtime.view_earlier_records') : continuationLabel}
           </Button>
         </div>
       </div>
@@ -1253,12 +1270,12 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       ) : error ? (
         <Loading error={error} />
       ) : (
-        <div className="log-table lifecycle-log-table">
-          <div className="log-head" aria-hidden="true">
-            <b>{t("common.time")}</b>
-            <b>{t("runtime.event")}</b>
-            <b>{t("runtime.content")}</b>
-            <b>{t("runtime.actions")}</b>
+        <div className={ac('log-table lifecycle-log-table')}>
+          <div className={ac('log-head')} aria-hidden="true">
+            <b>{t('common.time')}</b>
+            <b>{t('runtime.event')}</b>
+            <b>{t('runtime.content')}</b>
+            <b>{t('runtime.actions')}</b>
           </div>
           {events.length ? (
             events.map((event: Json) => {
@@ -1275,17 +1292,19 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                 <article
                   ref={anchored ? anchorRef : undefined}
                   key={String(event.seq) + '-' + event.type}
-                  className={[anchored ? 'context-anchor' : '', anchored || rowOpen ? 'open' : '']
-                    .filter(Boolean)
-                    .join(' ')}
+                  className={ac(
+                    [anchored ? 'context-anchor' : '', anchored || rowOpen ? 'open' : '']
+                      .filter(Boolean)
+                      .join(' '),
+                  )}
                 >
                   <time title={String(event.ts || '')}>{formatDateTime(event.ts, dateLocale)}</time>
-                  <span className={'event-type ' + event.type}>{event.type}</span>
-                  <div className="interaction-row-copy">
+                  <span className={ac('event-type ' + event.type)}>{event.type}</span>
+                  <div className={ac('interaction-row-copy')}>
                     <code title={preview}>{preview}</code>
                     {meta && <small>{meta}</small>}
                     {event.bubble && (
-                      <a className="bubble-log-link" href={bubbleHref(event.bubble)}>
+                      <a className={ac('bubble-log-link')} href={bubbleHref(event.bubble)}>
                         <Orbit size={12} />
                         {tr('web.hub.view_bubble', {
                           id: event.bubble.bubble_id || event.bubble.id,
@@ -1295,29 +1314,29 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                     )}
                   </div>
                   {anchored ? (
-                    <span className="context-anchor-label">{t("runtime.current_log")}</span>
+                    <span className={ac('context-anchor-label')}>{t('runtime.current_log')}</span>
                   ) : (
                     Number.isInteger(seq) && (
-                      <div className="interaction-row-actions">
+                      <div className={ac('interaction-row-actions')}>
                         <button
-                          className="ghost mini interaction-detail-toggle"
+                          className={ac('ghost mini interaction-detail-toggle')}
                           onClick={() => void toggleDetail(seq)}
                         >
-                          {t(rowOpen ? "common.collapse" : "common.details")}
+                          {t(rowOpen ? 'common.collapse' : 'common.details')}
                         </button>
                         {filteredResults && (
                           <button
-                            className="ghost mini interaction-context-toggle"
+                            className={ac('ghost mini interaction-context-toggle')}
                             onClick={() => openContext(seq)}
                           >
-                            {t("runtime.view_context")}
+                            {t('runtime.view_context')}
                           </button>
                         )}
                       </div>
                     )
                   )}
                   {anchored && (
-                    <div className="interaction-detail">
+                    <div className={ac('interaction-detail')}>
                       {detailError ? (
                         <NoticeBanner tone="danger" role="alert">
                           {detailError}
@@ -1326,19 +1345,23 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                         <>
                           <CodeSurface
                             text={JSON.stringify(contextDetail.entry, null, 2) ?? ''}
-                            label={t("runtime.current_log")}
+                            label={t('runtime.current_log')}
                           />
                           {contextDetail.truncated && (
-                            <small>{t("runtime.this_unusually_large_record_is_truncated_in_the")}</small>
+                            <small>
+                              {t('runtime.this_unusually_large_record_is_truncated_in_the')}
+                            </small>
                           )}
                         </>
                       ) : (
-                        <div className="bubble-history-loading">{t("runtime.loading_log_details")}</div>
+                        <div className={ac('bubble-history-loading')}>
+                          {t('runtime.loading_log_details')}
+                        </div>
                       )}
                     </div>
                   )}
                   {!anchored && rowOpen && (
-                    <div className="interaction-detail">
+                    <div className={ac('interaction-detail')}>
                       {rowDetailError ? (
                         <NoticeBanner tone="danger" role="alert">
                           {rowDetailError}
@@ -1347,14 +1370,18 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                         <>
                           <CodeSurface
                             text={JSON.stringify(rowDetail.entry, null, 2) ?? ''}
-                            label={t("common.details")}
+                            label={t('common.details')}
                           />
                           {rowDetail.truncated && (
-                            <small>{t("runtime.this_unusually_large_record_is_truncated_in_the")}</small>
+                            <small>
+                              {t('runtime.this_unusually_large_record_is_truncated_in_the')}
+                            </small>
                           )}
                         </>
                       ) : (
-                        <div className="bubble-history-loading">{t("runtime.loading_log_details")}</div>
+                        <div className={ac('bubble-history-loading')}>
+                          {t('runtime.loading_log_details')}
+                        </div>
                       )}
                     </div>
                   )}
@@ -1362,7 +1389,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
               )
             })
           ) : (
-            <div className="history-empty">
+            <div className={ac('history-empty')}>
               <Empty text={emptyHistoryText} />
             </div>
           )}

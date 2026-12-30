@@ -1,26 +1,7 @@
+import { ac } from './adminStyles'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ADMIN_ROUTE_EP, ADMIN_SETTINGS_PANEL_EP } from '@coworker/web-contracts'
 import { readAdminToken, clearAdminToken } from '../lib/adminToken'
-// Load the shared styles, feature styles, and responsive overrides in cascade order.
-import './styles/foundation.css'
-import './styles/access.css'
-import './styles/actions.css'
-import './styles/shell.css'
-import './styles/overview.css'
-import './styles/usage-analytics.css'
-import './styles/form-controls.css'
-import './styles/panels-and-forms.css'
-import './styles/settings-and-models.css'
-import './styles/runtime.css'
-import './styles/memory-and-logs.css'
-import './styles/identity-and-content.css'
-import './styles/audit.css'
-import './styles/typography-and-motion.css'
-import './styles/responsive.css'
-import './styles/people.css'
-import './styles/responsive-refinements.css'
-import './styles/sprites-and-subject.css'
-import './styles/hub-refresh.css'
 import { type AdminIdentity, AdminLoading, AdminLogin } from './AdminLogin'
 import { type LifeState, AdminShell } from './AdminShell'
 import { modelPricingHref, sectionHref } from './adminNavigation'
@@ -134,15 +115,18 @@ function LegacyNetworkOutlet({
   }
 
   return (
-    <Panel title={t("common.remote_access")} note={t("shell.enable_the_plugin_on_the_plugin_management_page")}>
+    <Panel
+      title={t('common.remote_access')}
+      note={t('shell.enable_the_plugin_on_the_plugin_management_page')}
+    >
       <NoticeBanner tone="neutral">
-        {t("shell.the_name_plugin_is_currently_disabled_and_its", {
-          name: t("common.remote_access"),
+        {t('shell.the_name_plugin_is_currently_disabled_and_its', {
+          name: t('common.remote_access'),
         })}
       </NoticeBanner>
-      <div className="row-actions">
+      <div className={ac('row-actions')}>
         <Button size="sm" variant="primary" onClick={onOpenPlugins}>
-          {t("common.open_plugins")}
+          {t('common.open_plugins')}
         </Button>
       </div>
     </Panel>
@@ -187,15 +171,18 @@ function LegacyImOutlet({
   }
 
   return (
-    <Panel title={t("shell.im_plugin_is_disabled_or_unavailable")} note={t("shell.enable_the_plugin_on_the_plugin_management_page")}>
+    <Panel
+      title={t('shell.im_plugin_is_disabled_or_unavailable')}
+      note={t('shell.enable_the_plugin_on_the_plugin_management_page')}
+    >
       <NoticeBanner tone="neutral">
-        {t("shell.the_name_plugin_is_currently_disabled_and_its", {
+        {t('shell.the_name_plugin_is_currently_disabled_and_its', {
           name: 'IM',
         })}
       </NoticeBanner>
-      <div className="row-actions">
+      <div className={ac('row-actions')}>
         <Button size="sm" variant="primary" onClick={onOpenPlugins}>
-          {t("common.open_plugins")}
+          {t('common.open_plugins')}
         </Button>
       </div>
     </Panel>
@@ -335,9 +322,7 @@ export default function AdminApp() {
       return
     }
     const { provider } = pluginHostValue
-    registerServiceTranslator((ns, localKey, values) =>
-      provider.translate(ns, localKey, values),
-    )
+    registerServiceTranslator((ns, localKey, values) => provider.translate(ns, localKey, values))
     return () => registerServiceTranslator(null)
   }, [pluginHostValue, registerServiceTranslator])
   useEffect(() => {
@@ -421,7 +406,8 @@ export default function AdminApp() {
     document.title = ready && displayName ? `${displayName} · ${hub}` : hub
   }, [language, displayName, ready])
   const confirmationName = identity.confirmation_name || ''
-  if (!sessionChecked) return <AdminLoading message={t("shell.confirming_local_supervision_status")} />
+  if (!sessionChecked)
+    return <AdminLoading message={t('shell.confirming_local_supervision_status')} />
   if (!ready)
     return (
       <AdminLogin
@@ -431,7 +417,7 @@ export default function AdminApp() {
         }}
       />
     )
-  if (!bootstrap) return <AdminLoading message={t("shell.reading_initialization_status")} />
+  if (!bootstrap) return <AdminLoading message={t('shell.reading_initialization_status')} />
   if (bootstrap.required) {
     const firstRun = (
       <FirstRun
@@ -553,16 +539,19 @@ export default function AdminApp() {
   )
 
   return (
-    <DateTimeProvider serverTimezone={serverTimezone} locale={language === 'zh' ? 'zh-CN' : 'en-US'}>
+    <DateTimeProvider
+      serverTimezone={serverTimezone}
+      locale={language === 'zh' ? 'zh-CN' : 'en-US'}
+    >
       <NavigationGuardContext.Provider value={navigation.reportNavigationDirty}>
-      <PluginRuntimeProvider enabled={ready}>
-        {pluginHostValue ? (
-          <WebPluginHostProvider value={pluginHostValue}>{shellContent}</WebPluginHostProvider>
-        ) : (
-          shellContent
-        )}
-      </PluginRuntimeProvider>
-    </NavigationGuardContext.Provider>
+        <PluginRuntimeProvider enabled={ready}>
+          {pluginHostValue ? (
+            <WebPluginHostProvider value={pluginHostValue}>{shellContent}</WebPluginHostProvider>
+          ) : (
+            shellContent
+          )}
+        </PluginRuntimeProvider>
+      </NavigationGuardContext.Provider>
     </DateTimeProvider>
   )
 }

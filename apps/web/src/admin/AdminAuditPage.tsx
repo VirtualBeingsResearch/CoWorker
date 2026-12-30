@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 import { useState, useMemo, useEffect } from 'react'
 import { Search, Activity, RefreshCw } from 'lucide-react'
 import { Tag, type SelectEntry, Select, Button, SearchField } from '@coworker/ui/primitives'
@@ -9,43 +10,43 @@ import { HubTabs, usePageChrome } from './pageChrome'
 import { useDateTime } from '../lib/DateTimeContext'
 
 const TRAFFIC_DIRECTIONS: Record<string, string> = {
-  inbound: "common.inbound",
-  outbound: "common.outbound",
+  inbound: 'common.inbound',
+  outbound: 'common.outbound',
 }
 
 const TRAFFIC_STATUSES: Record<string, string> = {
-  received: "audit.received",
-  sent: "audit.sent_2",
-  denied: "audit.denied",
-  failed: "common.failed",
-  duplicate: "audit.duplicate_ignored",
+  received: 'audit.received',
+  sent: 'audit.sent_2',
+  denied: 'audit.denied',
+  failed: 'common.failed',
+  duplicate: 'audit.duplicate_ignored',
 }
 
 const TRAFFIC_SOURCES: Record<string, string> = {
-  access_policy: "audit.access_policy",
+  access_policy: 'audit.access_policy',
   agent: 'Agent',
   desktop: 'Desktop',
-  coworker_desktop: "common.desktop",
+  coworker_desktop: 'common.desktop',
   rest: 'REST',
   websocket: 'WebSocket',
   wecom: 'WeCom',
-  weixin: "common.weixin_claw",
+  weixin: 'common.weixin_claw',
   telegram: 'Telegram',
   im: 'IM',
-  main: "common.primary",
-  sprite: "common.sprite",
-  bubble: "audit.bubbles",
+  main: 'common.primary',
+  sprite: 'common.sprite',
+  bubble: 'audit.bubbles',
   internal: '内部协同',
 }
 
 const TRAFFIC_REASONS: Record<string, string> = {
-  policy: "audit.policy_denied",
-  rejection_notice: "audit.rejection_notice",
-  message_id: "audit.duplicate_message_id",
-  no_channel: "audit.no_matching_channel",
-  participant_validation: "audit.participant_validation",
-  delivery: "audit.delivery_failed",
-  empty: "audit.empty_message",
+  policy: 'audit.policy_denied',
+  rejection_notice: 'audit.rejection_notice',
+  message_id: 'audit.duplicate_message_id',
+  no_channel: 'audit.no_matching_channel',
+  participant_validation: 'audit.participant_validation',
+  delivery: 'audit.delivery_failed',
+  empty: 'audit.empty_message',
 }
 
 type AuditTab = 'audit' | 'runtime' | 'traffic'
@@ -58,7 +59,10 @@ function trafficTone(status: unknown): 'success' | 'warning' | 'danger' | 'neutr
   return 'neutral'
 }
 
-function trafficActorLabel(entry: Json, t: TranslateFn): {
+function trafficActorLabel(
+  entry: Json,
+  t: TranslateFn,
+): {
   role: string
   kind: 'main' | 'sprite' | 'bubble' | 'none'
   name: string
@@ -66,13 +70,13 @@ function trafficActorLabel(entry: Json, t: TranslateFn): {
 } {
   const actor = String(entry.actor || '').trim()
   const actorName = String(entry.actor_name || '').trim()
-  const role = entry.direction === 'outbound' ? t("audit.sent") : t("audit.received_2")
+  const role = entry.direction === 'outbound' ? t('audit.sent') : t('audit.received_2')
   if (!actor) return { role, kind: 'none', name: '—', detail: '' }
   if (actor === 'main') {
     return {
       role,
       kind: 'main',
-      name: actorName ? t("common.main_line_name", { name: actorName }) : t("common.primary"),
+      name: actorName ? t('common.main_line_name', { name: actorName }) : t('common.primary'),
       detail: 'main',
     }
   }
@@ -82,14 +86,14 @@ function trafficActorLabel(entry: Json, t: TranslateFn): {
       role,
       kind: 'sprite',
       name: actorName
-        ? t("common.sprite_name", { name: actorName })
-        : t("common.sprite_name", { name: id }),
+        ? t('common.sprite_name', { name: actorName })
+        : t('common.sprite_name', { name: id }),
       detail: actor,
     }
   }
   if (actor.startsWith('bubble:')) {
     const id = actor.slice('bubble:'.length)
-    return { role, kind: 'bubble', name: t("audit.bubble_id", { id }), detail: actor }
+    return { role, kind: 'bubble', name: t('audit.bubble_id', { id }), detail: actor }
   }
   return { role, kind: 'none', name: actorName || actor, detail: actor }
 }
@@ -105,7 +109,7 @@ const TRAFFIC_COLUMNS = [
 ] as const
 
 function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string }) {
-  const { formatDateTime, formatTime, formatDate, localDateKey } = useDateTime()
+  const { formatDateTime, formatTime, formatDate } = useDateTime()
   const { t } = useAdminI18n()
   const channelMetaMap = useChannelMetaMap()
   const [query, setQuery] = useState('')
@@ -116,7 +120,7 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
   }
   const resolveSourceLabel = (id: unknown) => {
     const raw = String(id || '').trim()
-    if (!raw) return t("common.unknown")
+    if (!raw) return t('common.unknown')
     const meta = channelMetaMap.get(raw)
     if (meta) return meta.label
     return t(TRAFFIC_SOURCES[raw] || raw)
@@ -139,19 +143,19 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
       }
     }
     const base: SelectEntry[] = [
-      { value: '', label: t("audit.all_partners") },
-      { value: 'main', label: t("common.primary") },
+      { value: '', label: t('audit.all_partners') },
+      { value: 'main', label: t('common.primary') },
     ]
     if (spriteActors.size > 0) {
       base.push({
-        label: t("common.sprite"),
+        label: t('common.sprite'),
         options: [
-          { value: 'sprite', label: t("audit.all_sprites") },
+          { value: 'sprite', label: t('audit.all_sprites') },
           ...[...spriteActors.entries()].map(([value, label]) => ({ value, label })),
         ],
       })
     }
-    if (hasBubble) base.push({ value: 'bubble', label: t("audit.bubbles") })
+    if (hasBubble) base.push({ value: 'bubble', label: t('audit.bubbles') })
     return base
   }, [entries])
   const filtered = entries.filter((entry: Json) => {
@@ -179,71 +183,72 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
     setActorFilter('')
   }
   return (
-    <section className="hub-audit-card">
-      <header className="hub-audit-card-head">
-        <div className="hub-section-title">
+    <section className={ac('hub-audit-card')}>
+      <header className={ac('hub-audit-card-head')}>
+        <div className={ac('hub-section-title')}>
           <div>
-            <h2>{t("audit.message_traffic_audit")}</h2>
-            <p>
-              {t(
-                "audit.records_every_channels_send_and_receive_results",
-              )}
-            </p>
+            <h2>{t('audit.message_traffic_audit')}</h2>
+            <p>{t('audit.records_every_channels_send_and_receive_results')}</p>
           </div>
         </div>
-        <span className="hub-audit-count">
-          {t("audit.showing_shown_total", {
+        <span className={ac('hub-audit-count')}>
+          {t('audit.showing_shown_total', {
             shown: filtered.length,
             total: entries.length,
           })}
         </span>
       </header>
-      <div className="hub-audit-filters">
+      <div className={ac('hub-audit-filters')}>
         <SearchField
-          className="hub-audit-search"
-          aria-label={t("audit.search_channel_peer_address_counterpart_or")}
+          className={ac('hub-audit-search')}
+          aria-label={t('audit.search_channel_peer_address_counterpart_or')}
           value={query}
           onChange={setQuery}
-          placeholder={t("audit.search_channel_peer_address_counterpart_or")}
+          placeholder={t('audit.search_channel_peer_address_counterpart_or')}
           decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
         />
         <Select
-          aria-label={t("audit.direction")}
+          aria-label={t('audit.direction')}
           value={direction}
           onChange={setDirection}
           options={[
-            { value: '', label: t("audit.all_directions") },
-            { value: 'inbound', label: t("common.inbound") },
-            { value: 'outbound', label: t("common.outbound") },
+            { value: '', label: t('audit.all_directions') },
+            { value: 'inbound', label: t('common.inbound') },
+            { value: 'outbound', label: t('common.outbound') },
           ]}
         />
         <Select
-          aria-label={t("audit.partner")}
+          aria-label={t('audit.partner')}
           value={actorFilter}
           onChange={setActorFilter}
           options={actorOptions}
         />
         <Select
-          aria-label={t("common.status")}
+          aria-label={t('common.status')}
           value={status}
           onChange={setStatus}
           options={[
-            { value: '', label: t("common.all_statuses") },
+            { value: '', label: t('common.all_statuses') },
             ...Object.entries(TRAFFIC_STATUSES).map(([value, label]) => ({
               value,
               label: t(label),
             })),
           ]}
         />
-        <Button variant="outline" size="sm" className="hub-audit-reset" onClick={resetFilters}>
-          {t("audit.reset_filters")}
+        <Button
+          variant="outline"
+          size="sm"
+          className={ac('hub-audit-reset')}
+          onClick={resetFilters}
+        >
+          {t('audit.reset_filters')}
         </Button>
       </div>
       {!data ? (
         <Loading error={error} />
       ) : filtered.length ? (
-        <div className="hub-traffic">
-          <div className="hub-traffic-row hub-traffic-head">
+        <div className={ac('hub-traffic')}>
+          <div className={ac('hub-traffic-row hub-traffic-head')}>
             {TRAFFIC_COLUMNS.map((column) => (
               <span key={column}>{t(column)}</span>
             ))}
@@ -252,7 +257,7 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
             const actorInfo = trafficActorLabel(entry, t)
             return (
               <article
-                className={`hub-traffic-row ${entry.status || 'unknown'}`}
+                className={ac(`hub-traffic-row ${entry.status || 'unknown'}`)}
                 key={`${entry.ts}-${index}`}
               >
                 <time title={formatDateTime(entry.ts)}>
@@ -266,25 +271,28 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
                   <small>{formatDate(entry.ts, [], { month: '2-digit', day: '2-digit' })}</small>
                 </time>
                 <span
-                  className="hub-traffic-direction"
+                  className={ac('hub-traffic-direction')}
                   data-direction={entry.direction || 'unknown'}
                 >
-                  {t(TRAFFIC_DIRECTIONS[entry.direction] || entry.direction || "common.unknown")}
+                  {t(TRAFFIC_DIRECTIONS[entry.direction] || entry.direction || 'common.unknown')}
                 </span>
-                <span className={`hub-traffic-actor ${actorInfo.kind}`} title={actorInfo.detail}>
+                <span
+                  className={ac(`hub-traffic-actor ${actorInfo.kind}`)}
+                  title={actorInfo.detail}
+                >
                   {actorInfo.kind !== 'none' && (
-                    <em className="hub-traffic-role">{actorInfo.role}</em>
+                    <em className={ac('hub-traffic-role')}>{actorInfo.role}</em>
                   )}
                   <span>{actorInfo.name}</span>
                 </span>
                 <code title={entry.channel || undefined}>{resolveChannelLabel(entry.channel)}</code>
-                <code className="hub-traffic-peer" title={entry.participant_id}>
+                <code className={ac('hub-traffic-peer')} title={entry.participant_id}>
                   {entry.participant_id || '—'}
                 </code>
                 <Tag shape="pill" tone={trafficTone(entry.status)} dot>
-                  {t(TRAFFIC_STATUSES[entry.status] || entry.status || "common.unknown")}
+                  {t(TRAFFIC_STATUSES[entry.status] || entry.status || 'common.unknown')}
                 </Tag>
-                <small className="hub-traffic-source">
+                <small className={ac('hub-traffic-source')}>
                   {resolveSourceLabel(entry.source)}
                   {entry.reason ? ` · ${t(TRAFFIC_REASONS[entry.reason] || entry.reason)}` : ''}
                 </small>
@@ -300,7 +308,7 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
 }
 
 export function Audit() {
-  const { formatDateTime, formatTime, formatDate, localDateKey } = useDateTime()
+  const { formatTime, formatDate, localDateKey } = useDateTime()
   const { t } = useAdminI18n()
   const audit = useLoad(() => api<Json>('/api/admin/audit?limit=300'), [])
   const diagnostics = useLoad(() => api<Json>('/api/admin/diagnostics/tasks'), [])
@@ -354,106 +362,106 @@ export function Audit() {
   // primitive so the shell is not republished on every render.
   const tabs = (
     <HubTabs
-      label={t("audit.diagnostics_audit_views")}
+      label={t('audit.diagnostics_audit_views')}
       value={tab}
       onChange={setTab}
       items={[
-        { id: 'audit', label: t("audit.activity_timeline") },
-        { id: 'traffic', label: t("audit.message_traffic") },
-        { id: 'runtime', label: t("audit.runtime_diagnostics") },
+        { id: 'audit', label: t('audit.activity_timeline') },
+        { id: 'traffic', label: t('audit.message_traffic') },
+        { id: 'runtime', label: t('audit.runtime_diagnostics') },
       ]}
     />
   )
   const actions = (
     <Button variant="outline" size="sm" onClick={() => void refresh()}>
       <RefreshCw size={14} aria-hidden="true" />
-      {t("common.refresh")}
+      {t('common.refresh')}
     </Button>
   )
   usePageChrome({ tabs, actions }, [tab])
   return (
-    <div className="hub-audit">
-      <section className="hub-audit-metrics">
-        <article className="hub-metric">
+    <div className={ac('hub-audit')}>
+      <section className={ac('hub-audit-metrics')}>
+        <article className={ac('hub-metric')}>
           <header>
-            <span>{t("audit.message_traffic_today")}</span>
+            <span>{t('audit.message_traffic_today')}</span>
             <Tag shape="pill" data-tone={deliveryRate >= 99 ? 'success' : 'warning'}>
               <i aria-hidden="true" />
-              {t("audit.healthy_rate", { rate: deliveryRate })}
+              {t('audit.healthy_rate', { rate: deliveryRate })}
             </Tag>
           </header>
           <strong>
-            {todayTraffic.length.toLocaleString()} <em>{t("audit.items")}</em>
+            {todayTraffic.length.toLocaleString()} <em>{t('audit.items')}</em>
           </strong>
           <small>
-            {t("audit.inbound_inbound_outbound_outbound_metadata_only", { inbound, outbound })}
+            {t('audit.inbound_inbound_outbound_outbound_metadata_only', { inbound, outbound })}
           </small>
         </article>
-        <article className="hub-metric">
+        <article className={ac('hub-metric')}>
           <header>
-            <span>{t("audit.policy_blocks_anomalies")}</span>
+            <span>{t('audit.policy_blocks_anomalies')}</span>
             <Tag shape="pill" tone={'warning'} dot>
-              {t("audit.filterable_by_result")}
+              {t('audit.filterable_by_result')}
             </Tag>
           </header>
           <strong>
-            {blocked.toLocaleString()} <em>{t("audit.times")}</em>
+            {blocked.toLocaleString()} <em>{t('audit.times')}</em>
           </strong>
           <small>
-            {t("audit.policy_rejections_denied_duplicates_ignored", {
+            {t('audit.policy_rejections_denied_duplicates_ignored', {
               denied,
               duplicate: duplicates,
               failed: deliveryFailures,
             })}
           </small>
         </article>
-        <article className="hub-metric">
+        <article className={ac('hub-metric')}>
           <header>
-            <span>{t("audit.environment_storage_health")}</span>
+            <span>{t('audit.environment_storage_health')}</span>
             <Tag shape="pill" tone={passedChecks === checks.length ? 'success' : 'warning'} dot>
-              {passedChecks === checks.length ? t("audit.all_healthy") : t("audit.needs_attention")}
+              {passedChecks === checks.length ? t('audit.all_healthy') : t('audit.needs_attention')}
             </Tag>
           </header>
           <strong>
-            {passedChecks} / {checks.length} <em>{t("audit.checks_passed")}</em>
+            {passedChecks} / {checks.length} <em>{t('audit.checks_passed')}</em>
           </strong>
-          <small>{t("audit.audit_log_traffic_log_event_loop_operation")}</small>
+          <small>{t('audit.audit_log_traffic_log_event_loop_operation')}</small>
         </article>
       </section>
       {tab === 'audit' ? (
         <Panel
           title="audit.administrator_activity_timeline"
           note="audit.records_action_metadata_only_never_tokens_keys"
-          className="hub-audit-view"
+          className={ac('hub-audit-view')}
         >
-          <div className="hub-audit-filters">
+          <div className={ac('hub-audit-filters')}>
             <SearchField
-              className="hub-audit-search"
-              aria-label={t("audit.search_audit_log")}
+              className={ac('hub-audit-search')}
+              aria-label={t('audit.search_audit_log')}
               value={query}
               onChange={setQuery}
-              placeholder={t("audit.search_actions_targets_or_sources")}
+              placeholder={t('audit.search_actions_targets_or_sources')}
               decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
             />
             <Select
-              aria-label={t("audit.filter_audit_results")}
+              aria-label={t('audit.filter_audit_results')}
               value={result}
               onChange={setResult}
               options={[
-                { value: '', label: t("audit.all_results") },
-                { value: 'ok', label: t("audit.succeeded_only") },
-                { value: 'failed', label: t("audit.failed_only") },
+                { value: '', label: t('audit.all_results') },
+                { value: 'ok', label: t('audit.succeeded_only') },
+                { value: 'failed', label: t('audit.failed_only') },
               ]}
             />
-            <span className="hub-audit-filter-count">
-              {t("audit.count_records", { count: filtered.length })}
-              <small>{t("audit.count_today", { count: todayCount })}</small>
+            <span className={ac('hub-audit-filter-count')}>
+              {t('audit.count_records', { count: filtered.length })}
+              <small>{t('audit.count_today', { count: todayCount })}</small>
             </span>
           </div>
           {!audit.data ? (
             <Loading error={audit.error} />
           ) : filtered.length ? (
-            <div className="hub-timeline">
+            <div className={ac('hub-timeline')}>
               {filtered.map((entry: Json, index: number) => {
                 const actionParts = String(entry.action || 'unknown').split('.')
                 const area = actionParts.shift() || 'system'
@@ -461,27 +469,27 @@ export function Audit() {
                 return (
                   <article
                     key={entry.ts + '-' + index}
-                    className={entry.result === 'ok' ? 'ok' : 'failed'}
+                    className={ac(entry.result === 'ok' ? 'ok' : 'failed')}
                   >
-                    <div className="hub-timeline-rail">
+                    <div className={ac('hub-timeline-rail')}>
                       <i />
                     </div>
                     <time>
                       <b>{formatTime(entry.ts, [], { hour: '2-digit', minute: '2-digit' })}</b>
                       <span>{formatDate(entry.ts, [], { month: '2-digit', day: '2-digit' })}</span>
                     </time>
-                    <div className="hub-timeline-event">
+                    <div className={ac('hub-timeline-event')}>
                       <header>
                         <Tag>{area}</Tag>
                         <b>{action}</b>
                         <Tag shape="pill" tone={entry.result === 'ok' ? 'success' : 'danger'} dot>
-                          {entry.result === 'ok' ? t("audit.succeeded") : entry.result}
+                          {entry.result === 'ok' ? t('audit.succeeded') : entry.result}
                         </Tag>
                       </header>
                       <code>{entry.target || '—'}</code>
                       {entry.detail && <p>{entry.detail}</p>}
                       <footer>
-                        {t("audit.source")} {entry.source || 'unknown'}
+                        {t('audit.source')} {entry.source || 'unknown'}
                       </footer>
                     </div>
                   </article>
@@ -496,49 +504,53 @@ export function Audit() {
         <Panel
           title="audit.event_loop_diagnostics"
           note="audit.pending_usually_means_a_task_is_waiting_for_a"
-          className="hub-audit-view"
+          className={ac('hub-audit-view')}
         >
           {!diagnostics.data ? (
             <Loading error={diagnostics.error} />
           ) : (
             <>
-              <div className="hub-runtime-callout">
+              <div className={ac('hub-runtime-callout')}>
                 <Activity size={20} />
                 <div>
                   <b>
-                    {t("audit.count_tasks_are_waiting", {
+                    {t('audit.count_tasks_are_waiting', {
                       count: Number(diagnostics.data.pending) || 0,
                     })}
                   </b>
                   <span>
-                    {t("audit.sampled_count_background_tasks_expand_an_item", {
+                    {t('audit.sampled_count_background_tasks_expand_an_item', {
                       count: Number(diagnostics.data.total) || 0,
                     })}
                   </span>
                 </div>
               </div>
-              <div className="hub-runtime-grid">
+              <div className={ac('hub-runtime-grid')}>
                 {(diagnostics.data.tasks || []).map((task: Json, index: number) => (
                   <details
                     key={(task.name || 'task') + '-' + index}
-                    className={task.current ? 'current' : task.done ? 'done' : ''}
+                    className={ac(task.current ? 'current' : task.done ? 'done' : '')}
                   >
                     <summary>
-                      <span className="hub-task-signal">
+                      <span className={ac('hub-task-signal')}>
                         <i />
                       </span>
                       <div>
                         <b>{task.name || 'task-' + index}</b>
                         <code>{task.coro || 'unknown coroutine'}</code>
                       </div>
-                      <span className="hub-task-state">
-                        {task.current ? t("audit.current_request") : task.done ? t("common.completed") : t("audit.waiting")}
+                      <span className={ac('hub-task-state')}>
+                        {task.current
+                          ? t('audit.current_request')
+                          : task.done
+                            ? t('common.completed')
+                            : t('audit.waiting')}
                       </span>
                     </summary>
-                    <div className="hub-task-waiting">
-                      <span>{t("audit.waiting_at")}</span>
+                    <div className={ac('hub-task-waiting')}>
+                      <span>{t('audit.waiting_at')}</span>
                       <code>
-                        {task.waiting_at || t("audit.no_waiting_position_the_task_may_not_have")}
+                        {task.waiting_at || t('audit.no_waiting_position_the_task_may_not_have')}
                       </code>
                       <pre>{JSON.stringify(task, null, 2)}</pre>
                     </div>

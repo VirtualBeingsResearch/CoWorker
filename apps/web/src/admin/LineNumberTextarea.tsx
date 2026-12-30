@@ -13,13 +13,13 @@ type LineNumberTextareaProps = Omit<
 
 export const LineNumberTextarea = forwardRef<HTMLTextAreaElement, LineNumberTextareaProps>(
   function LineNumberTextarea({ showSummary = true, ...props }, ref) {
-  const { t } = useAdminI18n()
+    const { t } = useAdminI18n()
     return (
       <CodeEditorField
         {...props}
         ref={ref}
         renderSummary={
-          showSummary ? (counts) => t("identity.lines_lines_blank_blank_lines", counts) : undefined
+          showSummary ? (counts) => t('identity.lines_lines_blank_blank_lines', counts) : undefined
         }
       />
     )

@@ -13,8 +13,9 @@ const fixture = `
   import { createRoot } from 'react-dom/client'
   import { ConfirmProvider } from './packages/ui/src/patterns/ConfirmProvider.tsx'
   import { SegmentedTabPanel, SegmentedTabs } from './packages/ui/src/primitives/SegmentedTabs.tsx'
+  import { AdminLanguageProvider } from './apps/web/src/i18n/admin.tsx'
   import { PromptTemplateEditor } from './apps/web/src/admin/PromptTemplateEditor.tsx'
-  import './apps/web/src/admin/styles/identity-and-content.css'
+  import './apps/web/src/admin/admin.module.css'
 
   function RemoteTabsFixture() {
     const tabsId = useId()
@@ -54,12 +55,12 @@ const fixture = `
     return <PromptTemplateEditor data={data} draft={draft} dirty={draft !== data.desired_template}
       onDraftChange={setDraft} variant={variant} descriptions={{}} onSave={async () => {}} />
   }
-  createRoot(document.querySelector('#fixture')).render(<>
+  createRoot(document.querySelector('#fixture')).render(<AdminLanguageProvider>
     <button type="button">Before relay</button>
     <ConfirmProvider defaults={{ cancelLabel: 'Cancel', confirmLabel: 'Confirm' }}><RemoteTabsFixture /></ConfirmProvider>
     <TemplateFixture variant="main" />
     <TemplateFixture variant="sprite" />
-  </>)
+  </AdminLanguageProvider>)
 `
 
 const ready = chromiumReady(chromium) && webReactReady(repo)
@@ -81,6 +82,8 @@ it.skipIf(!ready)(
         '@coworker/ui/primitives': ui('primitives/index.ts'),
         '@coworker/ui/patterns': ui('patterns/index.ts'),
         '@coworker/ui/theme': ui('theme.ts'),
+        '@coworker/ui/portal': ui('hooks/portal.tsx'),
+        '@coworker/ui/keyboard-composition': ui('hooks/keyboard-composition.ts'),
       },
       define: { 'import.meta.env': '{}' },
       write: false,
@@ -174,9 +177,9 @@ it.skipIf(!ready)(
       expect(await editor.inputValue()).toBe('Unsaved draft')
 
       await previewTab.click()
-      const variableCard = page.locator('.system-prompt-variable-card').first()
+      const variableCard = page.locator('[class*="system-prompt-variable-card"]').first()
       await variableCard.locator('summary').click()
-      await variableCard.getByRole('button', { name: /完整区段/ }).click()
+      await variableCard.getByRole('button', { name: /完整区段|Whole section/ }).click()
       await expect.poll(() => editor.evaluate(isFocused)).toBe(true)
       expect(await editor.inputValue()).toBe('Unsaved draft\n{{IDENTITY}}')
     } finally {

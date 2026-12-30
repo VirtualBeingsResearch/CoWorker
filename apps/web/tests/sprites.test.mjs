@@ -278,7 +278,16 @@ test('words every refusal the server names by code', () => {
     assert.ok(SPRITE_ERROR_TEXT[code], `code ${code}`)
   }
   // The parameters the server sends are the ones the wording interpolates.
-  assert.match(lookupCoreValue('zh-CN', SPRITE_ERROR_TEXT['sprite.name_taken']) ?? '', /\{\{name\}\}/)
-  assert.match(lookupCoreValue('zh-CN', SPRITE_ERROR_TEXT['sprite.name_taken']) ?? '', /\{\{names\}\}/)
-  assert.match(lookupCoreValue('zh-CN', SPRITE_ERROR_TEXT['sprite.transfer_bubble_owns']) ?? '', /\{\{bubble\}\}/)
+  assert.match(
+    lookupCoreValue('zh-CN', SPRITE_ERROR_TEXT['sprite.name_taken']) ?? '',
+    /\{\{name\}\}/,
+  )
+  assert.match(
+    lookupCoreValue('zh-CN', SPRITE_ERROR_TEXT['sprite.name_taken']) ?? '',
+    /\{\{names\}\}/,
+  )
+  assert.match(
+    lookupCoreValue('zh-CN', SPRITE_ERROR_TEXT['sprite.transfer_bubble_owns']) ?? '',
+    /\{\{bubble\}\}/,
+  )
 })

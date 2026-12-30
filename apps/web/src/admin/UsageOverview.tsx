@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 import { useState, type MouseEvent } from 'react'
 import { Activity, TriangleAlert } from 'lucide-react'
 
@@ -45,21 +46,21 @@ export function AdminUsageOverview({
   const confidence = exact + estimated + untracked > 0 ? exact / (exact + estimated + untracked) : 0
 
   return (
-    <section className="hub-usage-card" aria-label={t("overview.runtime_data_overview")}>
-      <header className="hub-usage-head">
+    <section className={ac('hub-usage-card')} aria-label={t('overview.runtime_data_overview')}>
+      <header className={ac('hub-usage-head')}>
         <div>
-          <h2>{t("overview.runtime_data_overview")}</h2>
+          <h2>{t('overview.runtime_data_overview')}</h2>
           <p>
             {stats?.subject?.mode === 'all' && Number(stats.subject.sprite_count || 0) > 0
-              ? t("overview.main_line_sprites_combined_resource_usage")
-              : t("overview.resource_usage_execution_outcomes_and_data")}
+              ? t('overview.main_line_sprites_combined_resource_usage')
+              : t('overview.resource_usage_execution_outcomes_and_data')}
           </p>
         </div>
-        <div className="hub-usage-windows" role="group" aria-label={t("common.time_range")}>
+        <div className={ac('hub-usage-windows')} role="group" aria-label={t('common.time_range')}>
           {USAGE_WINDOWS.map((item) => (
             <button
               type="button"
-              className={windowKey === item.key ? 'active' : ''}
+              className={ac(windowKey === item.key ? 'active' : '')}
               aria-pressed={windowKey === item.key}
               onClick={() => setWindowKey(item.key)}
               key={item.key}
@@ -70,93 +71,98 @@ export function AdminUsageOverview({
         </div>
       </header>
       {loading && !stats ? (
-        <div className="hub-usage-state" role="status">
+        <div className={ac('hub-usage-state')} role="status">
           <Activity size={18} />
-          {t("common.reading_runtime_analytics")}
+          {t('common.reading_runtime_analytics')}
         </div>
       ) : error && !stats ? (
-        <div className="hub-usage-state error" role="alert">
+        <div className={ac('hub-usage-state error')} role="alert">
           <TriangleAlert size={18} />
           {error}
         </div>
       ) : !windowStats ? (
-        <div className="hub-usage-state error" role="alert">
+        <div className={ac('hub-usage-state error')} role="alert">
           <TriangleAlert size={18} />
-          {t("common.runtime_analytics_are_unavailable")}
+          {t('common.runtime_analytics_are_unavailable')}
         </div>
       ) : (
         <>
-          <div className="hub-usage-metrics">
+          <div className={ac('hub-usage-metrics')}>
             <article>
-              <span>{t("common.total_tokens")}</span>
+              <span>{t('common.total_tokens')}</span>
               <strong>{formatTokenUnits(windowStats.total_tokens)}</strong>
               <small>
-                {t("overview.count_model_calls", { count: formatCount(windowStats.llm_calls) })}
+                {t('overview.count_model_calls', { count: formatCount(windowStats.llm_calls) })}
               </small>
             </article>
             <article>
-              <span>{t("common.estimated_spend")}</span>
+              <span>{t('common.estimated_spend')}</span>
               <CurrencyCostSummary
                 costs={windowStats.estimated_costs}
                 language={language}
                 limit={1}
               />
               <small>
-                {t("overview.pricing_coverage_rate", { rate: formatCacheRate(windowStats.pricing_coverage) })} ·{' '}
-                <a className="usage-pricing-shortcut" href={pricingHref}>
-                  {t("common.manage_pricing")} ↗
+                {t('overview.pricing_coverage_rate', {
+                  rate: formatCacheRate(windowStats.pricing_coverage),
+                })}{' '}
+                ·{' '}
+                <a className={ac('usage-pricing-shortcut')} href={pricingHref}>
+                  {t('common.manage_pricing')} ↗
                 </a>
               </small>
             </article>
             <article>
-              <span>{t("overview.input_tokens")}</span>
+              <span>{t('overview.input_tokens')}</span>
               <strong>{formatTokenUnits(windowStats.input_tokens)}</strong>
-              <small>{t("overview.recorded_input")}</small>
+              <small>{t('overview.recorded_input')}</small>
             </article>
             <article>
-              <span>{t("overview.output_tokens")}</span>
+              <span>{t('overview.output_tokens')}</span>
               <strong>{formatTokenUnits(windowStats.output_tokens)}</strong>
-              <small>{t("overview.recorded_output")}</small>
+              <small>{t('overview.recorded_output')}</small>
             </article>
             <article>
-              <span>{t("overview.cache_hit")}</span>
+              <span>{t('overview.cache_hit')}</span>
               <strong>{formatCacheRate(windowStats.cache_rate)}</strong>
               <small>
-                {t("overview.count_cached_tokens", { count: formatTokenUnits(windowStats.cached_tokens) })}
+                {t('overview.count_cached_tokens', {
+                  count: formatTokenUnits(windowStats.cached_tokens),
+                })}
               </small>
             </article>
           </div>
           {!hasCalls && (
-            <p className="hub-usage-notice">
+            <p className={ac('hub-usage-notice')}>
               <Activity size={14} />
-              {t("overview.no_model_calls_have_been_collected_in_this_time")}
+              {t('overview.no_model_calls_have_been_collected_in_this_time')}
             </p>
           )}
-          <div className="hub-usage-quality">
-            <span className="hub-usage-confidence">
-              {t("common.data_confidence")} ·{' '}
-              {t("common.exact_exact_estimated_estimated_unknown", {
+          <div className={ac('hub-usage-quality')}>
+            <span className={ac('hub-usage-confidence')}>
+              {t('common.data_confidence')} ·{' '}
+              {t('common.exact_exact_estimated_estimated_unknown', {
                 exact: formatCount(exact),
                 estimated: formatCount(estimated),
                 unknown: formatCount(untracked),
               })}
             </span>
-            <i className="hub-usage-track" aria-hidden="true">
+            <i className={ac('hub-usage-track')} aria-hidden="true">
               <b style={{ width: `${Math.round(confidence * 100)}%` }} />
             </i>
-            <span className="hub-usage-status">
+            <span className={ac('hub-usage-status')}>
               {executionIssues ? (
                 <Tag shape="pill" tone={'danger'} dot>
-                  {t("overview.count_items_to_inspect", { count: formatCount(executionIssues) })}
+                  {t('overview.count_items_to_inspect', { count: formatCount(executionIssues) })}
                 </Tag>
               ) : (
                 <Tag shape="pill" tone={'success'} dot>
-                  {t("common.no_current_anomalies")}
+                  {t('common.no_current_anomalies')}
                 </Tag>
               )}
             </span>
-            <a className="hub-usage-open" href={analyticsHref} onClick={onOpenAnalytics}>
-              {t("overview.open_runtime_analytics")} ↗
+            <a className={ac('hub-usage-open')} href={analyticsHref} onClick={onOpenAnalytics}>
+              {t('overview.open_runtime_analytics')} ↗
             </a>
           </div>
         </>

@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 import {
   useCallback,
   useEffect,
@@ -347,12 +348,12 @@ export function AdminShell({
       ? tr('web.hub.idle')
       : t(
           lifeState === 'live'
-            ? "shell.life_signal_online"
+            ? 'shell.life_signal_online'
             : lifeState === 'paused'
-              ? "shell.paused"
+              ? 'shell.paused'
               : lifeState === 'degraded'
-                ? "shell.backing_off_after_request_error"
-                : "shell.waiting_for_life_signal",
+                ? 'shell.backing_off_after_request_error'
+                : 'shell.waiting_for_life_signal',
         )
   const crumbs = activePluginPath
     ? [
@@ -394,7 +395,7 @@ export function AdminShell({
     const selected = !activePluginPath && section === id
     return (
       <a
-        className={`workspace-section-link${selected ? ' active' : ''}`}
+        className={ac(`workspace-section-link${selected ? ' active' : ''}`)}
         href={sectionHref(id)}
         onClick={(event) => onSectionLinkClick(event, id)}
         aria-current={selected ? 'page' : undefined}
@@ -411,7 +412,7 @@ export function AdminShell({
     const selected = currentPathname === nav.path || currentPathname.startsWith(`${nav.path}/`)
     return (
       <a
-        className={`workspace-section-link${selected ? ' active' : ''}`}
+        className={ac(`workspace-section-link${selected ? ' active' : ''}`)}
         href={nav.path}
         onClick={(event) => followLink(event, onNavigateHref)}
         aria-current={selected ? 'page' : undefined}
@@ -420,7 +421,7 @@ export function AdminShell({
       >
         <NavIcon size={16} />
         <span>{translatePlugin(nav.namespace, nav.labelKey)}</span>
-        {nav.badge !== undefined ? <em className="nav-count">{nav.badge}</em> : null}
+        {nav.badge !== undefined ? <em className={ac('nav-count')}>{nav.badge}</em> : null}
       </a>
     )
   }
@@ -499,15 +500,15 @@ export function AdminShell({
     : []
   return (
     <main
-      className={`admin-shell life-${lifeState}${settingsMode ? ' settings-mode' : ''}`}
+      className={ac(`admin-shell life-${lifeState}${settingsMode ? ' settings-mode' : ''}`)}
       data-language={language}
       data-layout={layout}
     >
-      <aside className="admin-sidebar">
+      <aside className={ac('admin-sidebar')}>
         {settingsMode ? (
           <>
             <button
-              className="admin-back-link"
+              className={ac('admin-back-link')}
               type="button"
               onClick={() => onNavigate('overview')}
             >
@@ -520,22 +521,27 @@ export function AdminShell({
               value={settingsQuery}
               onChange={setSettingsQuery}
               decoration={{
-                className: 'settings-sidebar-search',
+                className: ac('settings-sidebar-search'),
                 icon: <Search size={15} aria-hidden="true" />,
               }}
             />
-            <nav className="workspace-nav settings-sidebar-nav" aria-label={tr('web.hub.settings')}>
+            <nav
+              className={ac('workspace-nav settings-sidebar-nav')}
+              aria-label={tr('web.hub.settings')}
+            >
               {settingsGroups.length === 0 && matchedFields.length === 0 && (
-                <p className="settings-sidebar-empty" role="status">
+                <p className={ac('settings-sidebar-empty')} role="status">
                   {tr('web.hub.no_matches')}
                 </p>
               )}
               {settingsGroups.map((group) => (
-                <section className="settings-sidebar-group" key={group.labelKey}>
+                <section className={ac('settings-sidebar-group')} key={group.labelKey}>
                   <h2>{tr(group.labelKey)}</h2>
                   {group.items.map((item) => (
                     <a
-                      className={`workspace-section-link${!activeSettingsPlugin && activeItem?.id === item.id ? ' active' : ''}`}
+                      className={ac(
+                        `workspace-section-link${!activeSettingsPlugin && activeItem?.id === item.id ? ' active' : ''}`,
+                      )}
                       href={settingsItemHref(item)}
                       aria-current={
                         !activeSettingsPlugin && activeItem?.id === item.id ? 'page' : undefined
@@ -553,7 +559,7 @@ export function AdminShell({
                       activeSettingsPlugin?.contribution.key === item.entry.contribution.key
                     return (
                       <a
-                        className={`workspace-section-link${selected ? ' active' : ''}`}
+                        className={ac(`workspace-section-link${selected ? ' active' : ''}`)}
                         href={item.href}
                         aria-current={selected ? 'page' : undefined}
                         data-cw-plugin-setting={`${item.entry.contribution.namespace}:${item.entry.contribution.key}`}
@@ -568,21 +574,21 @@ export function AdminShell({
                 </section>
               ))}
               {settingsPluginNav.length > 0 && (
-                <section className="settings-sidebar-group">
+                <section className={ac('settings-sidebar-group')}>
                   <h2>{tr('web.hub.plugins')}</h2>
                   {settingsPluginNav.map(renderPluginNavLink)}
                 </section>
               )}
               {matchedFields.length > 0 && (
-                <section className="settings-sidebar-group settings-sidebar-matches">
-                  <h2>{t("shell.matching_settings")}</h2>
+                <section className={ac('settings-sidebar-group settings-sidebar-matches')}>
+                  <h2>{t('shell.matching_settings')}</h2>
                   {matchedFields.map((entry) => {
                     const isPluginField = entry.id.startsWith('plugin-field:')
                     const displayLabel = isPluginField ? entry.label : t(entry.label)
                     const displayCard = isPluginField ? entry.cardTitle : t(entry.cardTitle)
                     return (
                       <a
-                        className="workspace-section-link settings-sidebar-field-link"
+                        className={ac('workspace-section-link settings-sidebar-field-link')}
                         href={entry.href}
                         key={entry.id}
                         onClick={(event) => followLink(event, onNavigateHref)}
@@ -600,12 +606,12 @@ export function AdminShell({
           </>
         ) : (
           <>
-            <div className="admin-brand">
+            <div className={ac('admin-brand')}>
               <img src="/favicon.png" alt="" />
               <b title={brand}>{brand}</b>
               <button
                 type="button"
-                className="hub-shortcut"
+                className={ac('hub-shortcut')}
                 aria-label={tr('web.hub.commands')}
                 aria-keyshortcuts="Meta+K Control+K"
                 onClick={() => setPaletteOpen(true)}
@@ -613,12 +619,12 @@ export function AdminShell({
                 <kbd>⌘K</kbd>
               </button>
             </div>
-            <nav className="workspace-nav" aria-label={tr('web.hub.title')}>
+            <nav className={ac('workspace-nav')} aria-label={tr('web.hub.title')}>
               {visiblePrimary.map(([id, key, Icon]) => {
                 const selected = !activePluginPath && section === id
                 return (
                   <a
-                    className={`workspace-section-link${selected ? ' active' : ''}`}
+                    className={ac(`workspace-section-link${selected ? ' active' : ''}`)}
                     href={sectionHref(id)}
                     onClick={(event) => onSectionLinkClick(event, id)}
                     aria-current={selected ? 'page' : undefined}
@@ -627,18 +633,18 @@ export function AdminShell({
                     <Icon size={16} />
                     <span>{tr(key)}</span>
                     {id === 'sprites' && spriteCount ? (
-                      <em className="nav-count">{spriteCount}</em>
+                      <em className={ac('nav-count')}>{spriteCount}</em>
                     ) : null}
                   </a>
                 )
               })}
               {primaryPluginNav.map(renderPluginNavLink)}
               {(visibleSecondary.length > 0 || secondaryPluginNav.length > 0) && (
-                <details className="identity-nav-group" ref={identityGroupRef}>
+                <details className={ac('identity-nav-group')} ref={identityGroupRef}>
                   <summary>
                     <Fingerprint size={16} />
                     <span>{tr('web.hub.identity_group')}</span>
-                    <ChevronRight className="identity-chevron" size={14} />
+                    <ChevronRight className={ac('identity-chevron')} size={14} />
                   </summary>
                   <div
                     onClick={() => {
@@ -651,21 +657,21 @@ export function AdminShell({
                 </details>
               )}
             </nav>
-            <div className="sidebar-foot">
+            <div className={ac('sidebar-foot')}>
               <a
-                className="workspace-section-link settings-entry"
+                className={ac('workspace-section-link settings-entry')}
                 href={settingsItemHref(SETTINGS_ITEMS[0])}
                 onClick={(event) => followLink(event, onNavigateHref)}
               >
                 <Settings2 size={16} />
                 <span>{tr('web.hub.settings')}</span>
               </a>
-              <div className="sidebar-presence-row">
-                <span className="sidebar-presence">
+              <div className={ac('sidebar-presence-row')}>
+                <span className={ac('sidebar-presence')}>
                   <i />
                   {lifeLabel}
                 </span>
-                <button type="button" className="sidebar-exit" onClick={onLogout}>
+                <button type="button" className={ac('sidebar-exit')} onClick={onLogout}>
                   <LogOut size={13} />
                   <span>{tr('web.hub.exit')}</span>
                 </button>
@@ -674,15 +680,15 @@ export function AdminShell({
           </>
         )}
       </aside>
-      <section className="admin-main" data-section={section}>
-        <header className="admin-topbar">
-          <div className="topbar-title">
-            <div className="topbar-heading">
+      <section className={ac('admin-main')} data-section={section}>
+        <header className={ac('admin-topbar')}>
+          <div className={ac('topbar-title')}>
+            <div className={ac('topbar-heading')}>
               {crumbs.map((crumb, index) =>
                 index === crumbs.length - 1 ? (
                   <h1 key={crumb.key}>{crumb.label}</h1>
                 ) : (
-                  <span className="topbar-crumb" key={crumb.key}>
+                  <span className={ac('topbar-crumb')} key={crumb.key}>
                     {crumb.label}
                     <i aria-hidden="true">/</i>
                   </span>
@@ -690,14 +696,14 @@ export function AdminShell({
               )}
             </div>
             {chrome.description ? (
-              <span className="topbar-description">{chrome.description}</span>
+              <span className={ac('topbar-description')}>{chrome.description}</span>
             ) : null}
-            {chrome.subject ? <div className="topbar-subject">{chrome.subject}</div> : null}
+            {chrome.subject ? <div className={ac('topbar-subject')}>{chrome.subject}</div> : null}
           </div>
-          <div className="topbar-actions">
+          <div className={ac('topbar-actions')}>
             {settingsMode && (
               <button
-                className="mobile-hub-back"
+                className={ac('mobile-hub-back')}
                 type="button"
                 onClick={() => onNavigate('overview')}
               >
@@ -706,20 +712,21 @@ export function AdminShell({
               </button>
             )}
             {chrome.actions}
-            <div className="admin-local-preferences">
+            <div className={ac('admin-local-preferences')}>
               <ThemeCycleButton
+                className={ac('hub-theme-cycle')}
                 labels={{
-                  appearance: t("common.appearance"),
-                  system: t("shell.system"),
-                  light: t("common.light"),
-                  dark: t("common.dark"),
+                  appearance: t('common.appearance'),
+                  system: t('shell.system'),
+                  light: t('common.light'),
+                  dark: t('common.dark'),
                 }}
               />
-              <LanguageSwitch className="admin-language-toggle" />
+              <LanguageSwitch className={ac('admin-language-toggle')} />
             </div>
             {!settingsMode && (
               <a
-                className="mobile-settings-link"
+                className={ac('mobile-settings-link')}
                 href={settingsItemHref(SETTINGS_ITEMS[0])}
                 onClick={(event) => followLink(event, onNavigateHref)}
                 aria-label={tr('web.hub.settings')}
@@ -727,11 +734,11 @@ export function AdminShell({
                 <Settings2 size={16} />
               </a>
             )}
-            <a className="topbar-portal-link" href="/">
+            <a className={ac('topbar-portal-link')} href="/">
               {tr('web.hub.life_home')}
             </a>
             <Button
-              className="mobile-hub-logout"
+              className={ac('mobile-hub-logout')}
               variant="ghost"
               size="sm"
               aria-label={tr('web.hub.exit')}
@@ -742,16 +749,16 @@ export function AdminShell({
             </Button>
           </div>
         </header>
-        {chrome.banner ? <div className="admin-banner">{chrome.banner}</div> : null}
-        {chromeTabs ? <div className="admin-tabbar">{chromeTabs}</div> : null}
-        <div className={`admin-content layout-${layout}`}>{children}</div>
+        {chrome.banner ? <div className={ac('admin-banner')}>{chrome.banner}</div> : null}
+        {chromeTabs ? <div className={ac('admin-tabbar')}>{chromeTabs}</div> : null}
+        <div className={ac(`admin-content layout-${layout}`)}>{children}</div>
       </section>
       {paletteOpen && (
         <CommandPalette
           title={tr('web.hub.commands')}
           searchLabel={tr('web.hub.search_commands')}
           emptyLabel={tr('web.hub.no_matches')}
-          closeLabel={t("common.off")}
+          closeLabel={t('common.off')}
           onDismiss={() => setPaletteOpen(false)}
           commands={paletteCommands}
         />

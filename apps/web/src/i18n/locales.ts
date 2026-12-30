@@ -97,7 +97,8 @@ export function resolveCoreMessage(
     const bundle = hasOwn(CORE_LOCALE_BUNDLES, ns) ? CORE_LOCALE_BUNDLES[ns] : undefined
     const dict = bundle?.[language]
     if (dict && hasOwn(dict, localKey)) {
-      const base = language === 'en' ? selectEnglishPhrase(key, dict[localKey]!, values) : dict[localKey]!
+      const base =
+        language === 'en' ? selectEnglishPhrase(key, dict[localKey]!, values) : dict[localKey]!
       if (base !== dict[localKey]) {
         return interpolateTemplate(base, values)
       }

@@ -27,5 +27,7 @@ export function lookupCoreValue(locale, fullKey) {
 }
 
 export function hasCoreKey(fullKey) {
-  return lookupCoreValue('zh-CN', fullKey) !== undefined && lookupCoreValue('en', fullKey) !== undefined
+  return (
+    lookupCoreValue('zh-CN', fullKey) !== undefined && lookupCoreValue('en', fullKey) !== undefined
+  )
 }

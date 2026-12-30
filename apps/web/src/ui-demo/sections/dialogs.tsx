@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useRef, useState } from 'react'
 import { Button, Field, Input, Modal, Select, useToast } from '@coworker/ui/primitives'
 import {
@@ -95,9 +96,9 @@ export function DialogsSection() {
                 notify({ message: text('设置已保存', 'Settings saved') })
               }}
             >
-              <div className="demo-stage-col">
-                <h3 className="demo-example-title">{text('示例设置', 'Example settings')}</h3>
-                <label className="demo-field" htmlFor="demo-dialog-name">
+              <div className={dc('demo-stage-col')}>
+                <h3 className={dc('demo-example-title')}>{text('示例设置', 'Example settings')}</h3>
+                <label className={dc('demo-field')} htmlFor="demo-dialog-name">
                   <span>{text('名称', 'Name')}</span>
                   <Input id="demo-dialog-name" ref={firstField} required />
                 </label>
@@ -159,7 +160,7 @@ export function DialogsSection() {
             }
             onDismiss={() => setDialogSize(null)}
           >
-            <div className="demo-stage-col">
+            <div className={dc('demo-stage-col')}>
               <Field label={text('显示名称', 'Display name')} required>
                 {(props) => (
                   <Input {...props} placeholder={text('例如 通知机器人', 'e.g. Notifier')} />
@@ -176,7 +177,7 @@ export function DialogsSection() {
                 ]}
               />
               {/* Tall filler so the body scrolls independently of the footer. */}
-              <p className="demo-caption">
+              <p className={dc('demo-caption')}>
                 {text('滚动区域演示', 'Scroll region demo')} — Lorem ipsum dolor sit amet,
                 consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore
                 magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris
@@ -222,7 +223,7 @@ export function DialogsSection() {
             }
             onDismiss={() => setDrawerSide(null)}
           >
-            <div className="demo-stage-col">
+            <div className={dc('demo-stage-col')}>
               <Field label={text('名称', 'Name')}>
                 {(props) => (
                   <Input {...props} ref={drawerName} defaultValue={text('工作站', 'Workstation')} />
@@ -275,7 +276,7 @@ export function DialogsSection() {
             onDismiss={() => setConfirming(false)}
             onConfirm={confirmRemove}
           >
-            <p className="demo-caption">
+            <p className={dc('demo-caption')}>
               {text('移除后该设备需要重新配对。', 'The device must pair again afterwards.')}
             </p>
           </ConfirmDialog>

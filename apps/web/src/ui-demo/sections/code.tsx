@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useState } from 'react'
 import { CodeSurface, DisclosureRow, JsonTree } from '@coworker/ui/primitives'
 import { CodeEditorField } from '@coworker/ui/patterns'
@@ -25,7 +26,7 @@ export function CodeSection() {
           'Both offer selectable text in a named scroll region; JsonTree branches expand on demand.',
         ]}
       >
-        <div className="demo-code-stack">
+        <div className={dc('demo-code-stack')}>
           <CodeSurface
             label={text('模板示例')}
             text={'greeting = "你好，{{name}}"\nfarewell = "回头见"\n'}
@@ -41,7 +42,7 @@ export function CodeSection() {
         ]}
       >
         <DisclosureRow summary={text('高级选项', 'Advanced options')}>
-          <p className="demo-caption">
+          <p className={dc('demo-caption')}>
             {text('折叠内容在这里。', 'Collapsed content lives here.')}
           </p>
         </DisclosureRow>
@@ -58,7 +59,7 @@ export function CodeSection() {
           onChange={(event) => setTemplate(event.target.value)}
           aria-label={text('回复模板')}
           spellCheck={false}
-          wrapperClassName="demo-editor-field"
+          wrapperClassName={dc('demo-editor-field')}
           renderSummary={(counts) =>
             text(
               `${counts.lines} 行 · ${counts.blank} 个空白行`,

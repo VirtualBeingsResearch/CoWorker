@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { TriangleAlert, Check } from 'lucide-react'
 import { useNavigationGuard } from './useAdminNavigation'
@@ -9,7 +10,6 @@ import { SubjectContextBar, SubjectPill, useAdminSubject } from './SubjectBar'
 import { useLoad, api, Loading, Panel, Field } from './primitives'
 import { usePageChrome } from './pageChrome'
 import { providerOptions, thinkingEffortOptions } from './providerSettings'
-import './styles/models-page.css'
 import { NoticeBanner } from '@coworker/ui/patterns'
 
 /** The combined memory-model select stores its provider/model pair in one value. */
@@ -30,10 +30,10 @@ function EffortInline({
 }) {
   const { t } = useAdminI18n()
   return (
-    <span className="hub-effort-inline">
-      <span aria-hidden="true">{t("models.thinking_effort")}</span>
+    <span className={ac('hub-effort-inline')}>
+      <span aria-hidden="true">{t('models.thinking_effort')}</span>
       <Select
-        aria-label={t("models.choose_thinking_effort")}
+        aria-label={t('models.choose_thinking_effort')}
         value={value}
         onChange={onChange}
         options={thinkingEffortOptions(t)}
@@ -87,16 +87,20 @@ function MainModelSettings() {
         .map((provider: Json) => provider.name)
       if (failedProviders.length) {
         setSwitchError(
-          t("models.model_catalog_refresh_completed_but_count", {
+          t('models.model_catalog_refresh_completed_but_count', {
             count: failedProviders.length,
             providers: failedProviders.join(', '),
           }),
         )
       } else {
-        setActionMessage(t("models.model_catalog_refreshed"))
+        setActionMessage(t('models.model_catalog_refreshed'))
       }
     } catch (catalogError) {
-      setSwitchError(catalogError instanceof Error ? catalogError.message : t("models.failed_to_refresh_the_model_catalog"))
+      setSwitchError(
+        catalogError instanceof Error
+          ? catalogError.message
+          : t('models.failed_to_refresh_the_model_catalog'),
+      )
     } finally {
       setRefreshingCatalog(false)
     }
@@ -131,9 +135,13 @@ function MainModelSettings() {
       })
       setData(next)
       resetDrafts()
-      setActionMessage(t("models.model_orchestration_saved_and_hot_updated"))
+      setActionMessage(t('models.model_orchestration_saved_and_hot_updated'))
     } catch (saveError) {
-      setSwitchError(saveError instanceof Error ? saveError.message : t("models.failed_to_update_model_orchestration"))
+      setSwitchError(
+        saveError instanceof Error
+          ? saveError.message
+          : t('models.failed_to_update_model_orchestration'),
+      )
     } finally {
       setSaving(false)
     }
@@ -152,13 +160,13 @@ function MainModelSettings() {
       setActionMessage(
         t(
           next.active_changed
-            ? "models.main_model_switched_to_provider_model"
-            : "models.main_model_unchanged_it_is_still_provider_model",
+            ? 'models.main_model_switched_to_provider_model'
+            : 'models.main_model_unchanged_it_is_still_provider_model',
           { provider: next.active.provider, model: next.active.model },
         ),
       )
     } catch (error) {
-      setSwitchError(error instanceof Error ? error.message : t("models.failed_to_switch_model"))
+      setSwitchError(error instanceof Error ? error.message : t('models.failed_to_switch_model'))
     } finally {
       setSwitching(false)
     }
@@ -168,7 +176,7 @@ function MainModelSettings() {
   const actions = useMemo(
     () => (
       <Button size="sm" disabled={refreshingCatalog} onClick={() => void refreshRef.current()}>
-        {t(refreshingCatalog ? "models.refreshing_catalog" : "models.refresh_model_catalog")}
+        {t(refreshingCatalog ? 'models.refreshing_catalog' : 'models.refresh_model_catalog')}
       </Button>
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- t() reads module-level active language; language refreshes the localized button label
@@ -202,11 +210,11 @@ function MainModelSettings() {
     {
       value: '',
       label: draft.active.provider
-        ? t("models.follow_primary_provider_model", {
+        ? t('models.follow_primary_provider_model', {
             provider: draft.active.provider,
             model: draft.active.model,
           })
-        : t("common.follow_primary"),
+        : t('common.follow_primary'),
     },
   ]
   const knownMemoryModels = new Set([''])
@@ -225,7 +233,7 @@ function MainModelSettings() {
         ? draft.mem0.model
           ? `${draft.mem0.provider} / ${draft.mem0.model}`
           : draft.mem0.provider
-        : t("models.model_follows_the_primary_provider", { model: draft.mem0.model }),
+        : t('models.model_follows_the_primary_provider', { model: draft.mem0.model }),
     })
   }
   const chooseMemoryModel = (value: string) => {
@@ -239,26 +247,26 @@ function MainModelSettings() {
     })
   }
   return (
-    <div className="hub-models">
+    <div className={ac('hub-models')}>
       <Panel
         title="models.primary_model"
         note="models.changes_apply_immediately_and_abort_the_main"
-        action={<ModelCardHeader>{t("common.applies_now")}</ModelCardHeader>}
+        action={<ModelCardHeader>{t('common.applies_now')}</ModelCardHeader>}
       >
-        <div className="hub-model-active">
+        <div className={ac('hub-model-active')}>
           <div>
-            <span>{t("models.active_model")}</span>
+            <span>{t('models.active_model')}</span>
             <strong>
               {draft.active.provider} / {draft.active.model}
             </strong>
           </div>
           <Tag shape="pill" tone={'success'} dot>
-            {t("common.connected_2")}
+            {t('common.connected_2')}
           </Tag>
         </div>
-        <div className="hub-model-main">
+        <div className={ac('hub-model-main')}>
           <Select
-            aria-label={t("models.select_provider")}
+            aria-label={t('models.select_provider')}
             value={switchTo.provider}
             onChange={(provider) => {
               setActionMessage('')
@@ -266,7 +274,7 @@ function MainModelSettings() {
               setSwitchDraft({ ...switchTo, provider })
             }}
             options={[
-              { value: '', label: t("models.select_provider") },
+              { value: '', label: t('models.select_provider') },
               ...providerOptions(draft.providers),
             ]}
           />
@@ -279,14 +287,14 @@ function MainModelSettings() {
               setSwitchError('')
               setSwitchDraft({ ...switchTo, model_id: next })
             }}
-            placeholder={t("models.model_id_leave_empty_for_default")}
-            emptyMessage={t("models.this_provider_has_no_cached_model_catalog_enter")}
-            toggleLabel={t("models.show_model_catalog")}
+            placeholder={t('models.model_id_leave_empty_for_default')}
+            emptyMessage={t('models.this_provider_has_no_cached_model_catalog_enter')}
+            toggleLabel={t('models.show_model_catalog')}
           />
-          <div className="hub-model-effort-field">
-            <span aria-hidden="true">{t("models.thinking_effort")}</span>
+          <div className={ac('hub-model-effort-field')}>
+            <span aria-hidden="true">{t('models.thinking_effort')}</span>
             <Select
-              aria-label={t("common.primary_thinking_effort")}
+              aria-label={t('common.primary_thinking_effort')}
               value={draft.thinking_effort || ''}
               onChange={(effort) => set('thinking_effort', effort)}
               options={thinkingEffortOptions(t)}
@@ -297,7 +305,7 @@ function MainModelSettings() {
             disabled={!switchTo.provider || switching}
             onClick={() => void switchModel()}
           >
-            {switching ? t("models.switching") : t("common.switch_model")}
+            {switching ? t('models.switching') : t('common.switch_model')}
           </Button>
         </div>
         {(switchError || selectedCatalog?.error || catalog.error) && (
@@ -313,19 +321,22 @@ function MainModelSettings() {
           </NoticeBanner>
         )}
       </Panel>
-      <div className="hub-model-columns">
-        <Panel title="models.summarization_compression" note="models.model_used_for_context_compression_and_memory">
+      <div className={ac('hub-model-columns')}>
+        <Panel
+          title="models.summarization_compression"
+          note="models.model_used_for_context_compression_and_memory"
+        >
           <ModelPair
             provider={draft.summary.provider}
             onProvider={(provider) => set('summary.provider', provider)}
             providerOptionsList={[
               {
                 value: '',
-                label: t("models.follow_primary_provider", { provider: draft.active.provider }),
+                label: t('models.follow_primary_provider', { provider: draft.active.provider }),
               },
               ...providerOptions(draft.providers),
             ]}
-            providerHint={t("models.leave_empty_to_follow_the_main_lines_model")}
+            providerHint={t('models.leave_empty_to_follow_the_main_lines_model')}
             modelControl={
               <EditableCombobox
                 id="summary-model-input"
@@ -333,18 +344,18 @@ function MainModelSettings() {
                 options={summaryModelOptions}
                 onChange={(next) => set('summary.model', next)}
                 placeholder={draft.active.model}
-                emptyMessage={t("models.this_provider_has_no_cached_model_catalog_enter")}
-                toggleLabel={t("models.show_model_catalog")}
+                emptyMessage={t('models.this_provider_has_no_cached_model_catalog_enter')}
+                toggleLabel={t('models.show_model_catalog')}
               />
             }
-            modelHint={t("models.shows_the_full_model_id_pick_from_the_catalog")}
+            modelHint={t('models.shows_the_full_model_id_pick_from_the_catalog')}
           />
-          <div className="hub-model-toggles">
+          <div className={ac('hub-model-toggles')}>
             <Switch
               checked={draft.summary.thinking}
               onChange={(e) => set('summary.thinking', e.target.checked)}
             >
-              {t("models.enable_thinking")}
+              {t('models.enable_thinking')}
             </Switch>
             <EffortInline
               value={draft.summary.thinking_effort || ''}
@@ -357,31 +368,31 @@ function MainModelSettings() {
             provider={draft.vision.provider}
             onProvider={(provider) => set('vision.provider', provider)}
             providerOptionsList={[
-              { value: '', label: t("models.off_empty") },
+              { value: '', label: t('models.off_empty') },
               ...providerOptions(draft.providers),
             ]}
-            providerHint={t("models.leave_empty_to_disable_vision_analysis")}
+            providerHint={t('models.leave_empty_to_disable_vision_analysis')}
             modelControl={
               <EditableCombobox
                 id="vision-model-input"
                 value={draft.vision.model}
                 options={visionModelOptions}
                 onChange={(next) => set('vision.model', next)}
-                placeholder={t("common.choose_a_recommended_model_or_enter_a_model_id")}
-                emptyMessage={t("models.this_provider_has_no_cached_model_catalog_enter")}
-                toggleLabel={t("models.show_model_catalog")}
+                placeholder={t('common.choose_a_recommended_model_or_enter_a_model_id')}
+                emptyMessage={t('models.this_provider_has_no_cached_model_catalog_enter')}
+                toggleLabel={t('models.show_model_catalog')}
                 disabled={!draft.vision.provider}
               />
             }
-            modelHint={t("models.shows_the_full_model_id_pick_from_the_catalog")}
+            modelHint={t('models.shows_the_full_model_id_pick_from_the_catalog')}
           />
-          <div className="hub-model-toggles">
+          <div className={ac('hub-model-toggles')}>
             <Switch
               checked={draft.vision.thinking}
               disabled={!draft.vision.provider}
               onChange={(e) => set('vision.thinking', e.target.checked)}
             >
-              {t("models.enable_thinking")}
+              {t('models.enable_thinking')}
             </Switch>
             <EffortInline
               value={draft.vision.thinking_effort || ''}
@@ -391,19 +402,19 @@ function MainModelSettings() {
           </div>
         </Panel>
       </div>
-      <div className="hub-model-columns">
+      <div className={ac('hub-model-columns')}>
         <Panel
           title="models.memory_llm_mem0_extraction"
           note="models.controls_the_model_for_long_term_memory"
         >
-          <div className="hub-memory-field">
-            <div className="hub-memory-field-head">
-              <span id="memory-model-label">{t("models.provider_model")}</span>
+          <div className={ac('hub-memory-field')}>
+            <div className={ac('hub-memory-field-head')}>
+              <span id="memory-model-label">{t('models.provider_model')}</span>
               <Switch
                 checked={draft.mem0.thinking}
                 onChange={(e) => set('mem0.thinking', e.target.checked)}
               >
-                {t("models.enable_thinking")}
+                {t('models.enable_thinking')}
               </Switch>
             </div>
             <Select
@@ -412,19 +423,19 @@ function MainModelSettings() {
               onChange={chooseMemoryModel}
               options={memoryModelOptions}
             />
-            <small>{t("models.leave_empty_to_follow_the_current_primary_model")}</small>
+            <small>{t('models.leave_empty_to_follow_the_current_primary_model')}</small>
           </div>
         </Panel>
         <Panel
-          className="hub-model-fallback-panel"
+          className={ac('hub-model-fallback-panel')}
           title="models.fallback_chain"
           note="models.takes_over_top_to_bottom_when_the_primary_model"
         >
           <LineNumberTextarea
-            className="code-area"
-            wrapperClassName="hub-model-fallbacks"
+            className={ac('code-area')}
+            wrapperClassName={ac('hub-model-fallbacks')}
             showSummary={false}
-            aria-label={t("models.fallback_chain")}
+            aria-label={t('models.fallback_chain')}
             value={fallbackText}
             onChange={(e) => {
               const text = e.target.value
@@ -440,14 +451,14 @@ function MainModelSettings() {
           />
         </Panel>
       </div>
-      <div className="hub-save-bar" data-dirty={modelsDirty || undefined}>
-        <span className="hub-save-status">
+      <div className={ac('hub-save-bar')} data-dirty={modelsDirty || undefined}>
+        <span className={ac('hub-save-status')}>
           <i aria-hidden="true" />
           {modelsDirty
-            ? t("models.count_unsaved_orchestration_changes_hot", { count: dirtyItems })
-            : t("models.model_orchestration_is_saved")}
+            ? t('models.count_unsaved_orchestration_changes_hot', { count: dirtyItems })
+            : t('models.model_orchestration_is_saved')}
         </span>
-        <div className="hub-save-actions">
+        <div className={ac('hub-save-actions')}>
           <Button
             disabled={saving || !modelsDirty}
             onClick={() => {
@@ -456,10 +467,10 @@ function MainModelSettings() {
               void reload()
             }}
           >
-            {t("common.discard_changes")}
+            {t('common.discard_changes')}
           </Button>
           <Button variant="primary" disabled={saving || !modelsDirty} onClick={() => void save()}>
-            {t(saving ? "common.saving" : "models.save_hot_apply")}
+            {t(saving ? 'common.saving' : 'models.save_hot_apply')}
           </Button>
         </div>
       </div>
@@ -483,7 +494,7 @@ function ModelPair({
   modelHint: string
 }) {
   return (
-    <div className="hub-model-fields">
+    <div className={ac('hub-model-fields')}>
       <Field label="Provider" hint={providerHint}>
         <Select value={provider} onChange={onProvider} options={providerOptionsList} />
       </Field>
@@ -510,7 +521,7 @@ export function Models({ hostName }: { hostName: string }) {
   )
   usePageChrome({ subject: guard, banner }, [guard, banner])
   return (
-    <div className="hub-models-page">
+    <div className={ac('hub-models-page')}>
       {subject.unavailable && (
         <NoticeBanner tone="danger" role="alert">
           {t('web.hub.sprite_unavailable')}
@@ -621,16 +632,20 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
         .map((item: Json) => item.name)
       if (failed.length) {
         setError(
-          t("models.model_catalog_refresh_completed_but_count", {
+          t('models.model_catalog_refresh_completed_but_count', {
             count: failed.length,
             providers: failed.join(', '),
           }),
         )
       } else {
-        setMessage(t("models.model_catalog_refreshed"))
+        setMessage(t('models.model_catalog_refreshed'))
       }
     } catch (refreshError) {
-      setError(refreshError instanceof Error ? refreshError.message : t("models.failed_to_refresh_the_model_catalog"))
+      setError(
+        refreshError instanceof Error
+          ? refreshError.message
+          : t('models.failed_to_refresh_the_model_catalog'),
+      )
     } finally {
       setRefreshing(false)
     }
@@ -640,7 +655,7 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
   const actions = useMemo(
     () => (
       <Button size="sm" disabled={refreshing} onClick={() => void refreshRef.current()}>
-        {t(refreshing ? "models.refreshing_catalog" : "models.refresh_model_catalog")}
+        {t(refreshing ? 'models.refreshing_catalog' : 'models.refresh_model_catalog')}
       </Button>
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- t() reads module-level active language; language refreshes the localized button label
@@ -661,19 +676,23 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
       resetDrafts()
       setMessage(
         provider
-          ? t("models.switched_sprite_name_to_provider_model", {
+          ? t('models.switched_sprite_name_to_provider_model', {
               name: currentSpriteName,
               provider: next.active?.provider || provider,
               model: next.active?.model || modelId,
             })
-          : t("models.name_now_follows_the_main_lines_model_provider", {
+          : t('models.name_now_follows_the_main_lines_model_provider', {
               name: currentSpriteName,
               provider: next.active?.provider || activeProvider,
               model: next.active?.model || activeModel,
             }),
       )
     } catch (switchError) {
-      setError(switchError instanceof Error ? switchError.message : t("models.failed_to_switch_the_sprites_model"))
+      setError(
+        switchError instanceof Error
+          ? switchError.message
+          : t('models.failed_to_switch_the_sprites_model'),
+      )
     } finally {
       setSwitching(false)
     }
@@ -692,11 +711,17 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
       resetDrafts()
       setMessage(
         effort
-          ? t("models.saved_the_thinking_effort_for_sprite_name", { name: currentSpriteName })
-          : t("models.name_now_follows_the_main_lines_thinking_effort", { name: currentSpriteName }),
+          ? t('models.saved_the_thinking_effort_for_sprite_name', { name: currentSpriteName })
+          : t('models.name_now_follows_the_main_lines_thinking_effort', {
+              name: currentSpriteName,
+            }),
       )
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : t("models.failed_to_save_the_sprites_thinking_effort"))
+      setError(
+        saveError instanceof Error
+          ? saveError.message
+          : t('models.failed_to_save_the_sprites_thinking_effort'),
+      )
     } finally {
       setSaving(false)
     }
@@ -706,40 +731,40 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
 
   const hostEffort = view.host_thinking_effort || ''
   return (
-    <div className="hub-models">
+    <div className={ac('hub-models')}>
       <Panel
         title="models.sprite_model"
         note="models.overrides_only_this_sprites_primary_model_and"
-        action={<ModelCardHeader>{t("models.this_sprite_only")}</ModelCardHeader>}
+        action={<ModelCardHeader>{t('models.this_sprite_only')}</ModelCardHeader>}
       >
-        <div className="hub-model-active">
+        <div className={ac('hub-model-active')}>
           <div>
-            <span>{t("models.active_model")}</span>
+            <span>{t('models.active_model')}</span>
             <strong>
               {activeProvider} / {activeModel}
             </strong>
             <small>
               {inheritedModel
-                ? t("models.inherited_from_the_main_line")
-                : t("models.explicit_sprite_override_provider_model", {
+                ? t('models.inherited_from_the_main_line')
+                : t('models.explicit_sprite_override_provider_model', {
                     provider: view.configured?.provider || '—',
                     model: view.configured?.model || '—',
                   })}
             </small>
           </div>
           <Tag shape="pill" tone={'success'} dot>
-            {t("common.connected_2")}
+            {t('common.connected_2')}
           </Tag>
         </div>
         {spriteStatus === 'archived' && (
           <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={15} />
-            <span>{t("models.this_sprite_is_archived_model_changes_are_saved")}</span>
+            <span>{t('models.this_sprite_is_archived_model_changes_are_saved')}</span>
           </NoticeBanner>
         )}
-        <div className="hub-model-main hub-model-main-sprite">
+        <div className={ac('hub-model-main hub-model-main-sprite')}>
           <Select
-            aria-label={t("models.select_provider")}
+            aria-label={t('models.select_provider')}
             value={provider}
             onChange={(next) => {
               setMessage('')
@@ -748,7 +773,7 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
               setModelId('')
             }}
             options={[
-              { value: '', label: t("models.follow_primary_provider", { provider: hostProvider }) },
+              { value: '', label: t('models.follow_primary_provider', { provider: hostProvider }) },
               ...providers.map((name) => ({ value: name, label: name })),
             ]}
           />
@@ -761,19 +786,23 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
               setError('')
               setModelId(next)
             }}
-            placeholder={provider ? t("models.model_id_leave_empty_for_default") : t("models.leave_empty_to_follow_the_main_lines_model")}
-            emptyMessage={t("models.this_provider_has_no_cached_model_catalog_enter")}
-            toggleLabel={t("models.show_model_catalog")}
+            placeholder={
+              provider
+                ? t('models.model_id_leave_empty_for_default')
+                : t('models.leave_empty_to_follow_the_main_lines_model')
+            }
+            emptyMessage={t('models.this_provider_has_no_cached_model_catalog_enter')}
+            toggleLabel={t('models.show_model_catalog')}
           />
           <Button variant="primary" disabled={switching} onClick={() => void switchSpriteModel()}>
-            {switching ? t("models.switching") : t("common.switch_model")}
+            {switching ? t('models.switching') : t('common.switch_model')}
           </Button>
         </div>
-        <div className="hub-model-toggles">
-          <label className="hub-model-effort">
-            <span>{t("models.sprite_thinking_effort")}</span>
+        <div className={ac('hub-model-toggles')}>
+          <label className={ac('hub-model-effort')}>
+            <span>{t('models.sprite_thinking_effort')}</span>
             <Select
-              aria-label={t("models.choose_thinking_effort")}
+              aria-label={t('models.choose_thinking_effort')}
               value={effort}
               onChange={(next) => {
                 setMessage('')
@@ -784,19 +813,19 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
                 {
                   value: '',
                   label: hostEffort
-                    ? t("models.follow_the_main_line_effort", { effort: hostEffort })
-                    : t("common.follow_primary"),
+                    ? t('models.follow_the_main_line_effort', { effort: hostEffort })
+                    : t('common.follow_primary'),
                 },
                 ...thinkingEffortOptions(t).filter((option) => option.value),
               ]}
             />
           </label>
           <Button variant="primary" disabled={saving} onClick={() => void saveThinkingEffort()}>
-            {saving ? t("common.saving") : t("models.save_thinking_effort")}
+            {saving ? t('common.saving') : t('models.save_thinking_effort')}
           </Button>
         </div>
-        <p className="hub-field-hint">
-          {t("models.leave_empty_to_follow_the_main_line_choosing")}
+        <p className={ac('hub-field-hint')}>
+          {t('models.leave_empty_to_follow_the_main_line_choosing')}
         </p>
         {(error || catalog.error) && (
           <NoticeBanner tone="danger" role="alert">
@@ -815,14 +844,10 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
         title="models.inherited_from_the_main_line"
         note="models.a_sprite_overrides_only_its_primary_model_all"
       >
-        <div className="sprite-model-inherited-note">
-          <p>
-            {t(
-              "models.summaries_and_compression_vision_the_memory_llm",
-            )}
-          </p>
-          <a className="ghost mini" href="/admin/models">
-            {t("models.back_to_main_line_model_settings")}
+        <div className={ac('sprite-model-inherited-note')}>
+          <p>{t('models.summaries_and_compression_vision_the_memory_llm')}</p>
+          <a className={ac('ghost mini')} href="/admin/models">
+            {t('models.back_to_main_line_model_settings')}
           </a>
         </div>
       </Panel>

@@ -1,3 +1,7 @@
+import chatStyles from './ChatDock.module.css'
+import { createClassMapper } from '../lib/cssModules'
+const cc = createClassMapper(chatStyles)
+import sharedStyles from '../shared.module.css'
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
@@ -71,8 +75,6 @@ import {
   type InboundChatRoute,
 } from '../lib/chatTargets'
 import { type TranslateFn, useAdminI18n } from '../i18n/admin'
-import './ChatLauncher.css'
-import './ChatDock.css'
 
 type ChatRole = 'user' | 'assistant'
 type ConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error'
@@ -229,8 +231,8 @@ function currentNotificationPermission(): NotificationPermission | 'unsupported'
 function notificationBody(content: string, attachments: ChatAttachment[], t: TranslateFn): string {
   const compactContent = content.replace(/\s+/g, ' ').trim()
   if (compactContent) return compactContent.slice(0, 160)
-  if (attachments.length === 1) return t("chat.received_an_image")
-  return t("chat.received_count_images", { count: attachments.length })
+  if (attachments.length === 1) return t('chat.received_an_image')
+  return t('chat.received_count_images', { count: attachments.length })
 }
 
 function readBubbleMetadata(value: unknown): BubbleChatMeta | null {
@@ -284,7 +286,12 @@ function createMessage(
 
 // 收发都走同一份附件契约：{filename, media_type, data(base64)}。
 // 图片按缩略图渲染，其它类型按带扩展名/大小的文件卡渲染。
-function wireAttachment(filename: unknown, mediaType: unknown, data: unknown, t: TranslateFn): ChatAttachment[] {
+function wireAttachment(
+  filename: unknown,
+  mediaType: unknown,
+  data: unknown,
+  t: TranslateFn,
+): ChatAttachment[] {
   if (
     typeof mediaType !== 'string' ||
     typeof data !== 'string' ||
@@ -296,7 +303,8 @@ function wireAttachment(filename: unknown, mediaType: unknown, data: unknown, t:
     return []
   return [
     {
-      filename: typeof filename === 'string' && filename.trim() ? filename.trim() : t("chat.attachment"),
+      filename:
+        typeof filename === 'string' && filename.trim() ? filename.trim() : t('chat.attachment'),
       mediaType,
       data,
       size: Math.floor((data.length * 3) / 4),
@@ -372,7 +380,10 @@ function participantIdFor(profile: ChatProfile): string {
   return `w:${profile.clientId}`
 }
 
-function readOutboundMessage(raw: unknown, t: TranslateFn): {
+function readOutboundMessage(
+  raw: unknown,
+  t: TranslateFn,
+): {
   route: InboundChatRoute
   content: string
   bubble: BubbleChatMeta | null
@@ -420,7 +431,7 @@ function readOutboundMessage(raw: unknown, t: TranslateFn): {
     if (Array.isArray(payload.attachments) && payload.attachments.length) {
       return {
         route,
-        content: t("chat.received_an_attachment_that_cannot_be_previewed"),
+        content: t('chat.received_an_attachment_that_cannot_be_previewed'),
         bubble,
         attachments: [],
         connectionStatus,
@@ -473,11 +484,13 @@ function bubbleHandoffCopy(bubble: BubbleChatMeta, t: TranslateFn): string {
   const name = bubble.spriteName
   if (name) {
     return bubble.phase === 'end'
-      ? t("chat.name_is_done_with_this_conversation_the_main", { name })
-      : t("chat.name_has_taken_over_this_conversation", { name })
+      ? t('chat.name_is_done_with_this_conversation_the_main', { name })
+      : t('chat.name_has_taken_over_this_conversation', { name })
   }
-  if (bubble.phase === 'end') return t("chat.bubble_has_finished_the_main_thread_is_taking")
-  return bubble.resumed ? t("chat.bubble_has_resumed_handling_the_conversation") : t("chat.bubble_is_now_handling_the_conversation")
+  if (bubble.phase === 'end') return t('chat.bubble_has_finished_the_main_thread_is_taking')
+  return bubble.resumed
+    ? t('chat.bubble_has_resumed_handling_the_conversation')
+    : t('chat.bubble_is_now_handling_the_conversation')
 }
 
 function connectionCopy(state: ConnectionState): string {
@@ -515,9 +528,9 @@ function avatarTone(seed: string): string {
 
 function SignalMark() {
   return (
-    <svg className="sprite-svg" viewBox="0 0 44 44" aria-hidden="true">
+    <svg className={cc('sprite-svg')} viewBox="0 0 44 44" aria-hidden="true">
       <ellipse
-        className="sprite-orbit"
+        className={cc('sprite-orbit')}
         cx="22"
         cy="22"
         rx="17"
@@ -528,7 +541,7 @@ function SignalMark() {
         opacity=".52"
       />
       <ellipse
-        className="sprite-orbit slow"
+        className={cc('sprite-orbit slow')}
         cx="22"
         cy="22"
         rx="8.5"
@@ -538,11 +551,18 @@ function SignalMark() {
         strokeWidth="1.25"
         opacity=".34"
       />
-      <circle className="sprite-node" cx="22" cy="22" r="6" fill="currentColor" />
+      <circle className={cc('sprite-node')} cx="22" cy="22" r="6" fill="currentColor" />
       <circle cx="22" cy="22" r="2.5" fill="var(--surface)" opacity=".92" />
-      <circle className="sprite-node" cx="7.5" cy="22" r="2.15" fill="currentColor" opacity=".78" />
       <circle
-        className="sprite-node"
+        className={cc('sprite-node')}
+        cx="7.5"
+        cy="22"
+        r="2.15"
+        fill="currentColor"
+        opacity=".78"
+      />
+      <circle
+        className={cc('sprite-node')}
         cx="35.5"
         cy="22"
         r="2.15"
@@ -638,8 +658,8 @@ export function ChatDock({
     return [
       {
         char: '@',
-        label: t("chat.mention_a_sprite"),
-        emptyMessage: t("common.no_matching_sprites"),
+        label: t('chat.mention_a_sprite'),
+        emptyMessage: t('common.no_matching_sprites'),
         options: chatSprites.map((sprite) => ({
           id: sprite.id,
           kind: 'mention',
@@ -753,7 +773,7 @@ export function ChatDock({
       ) {
         try {
           const notification = new Notification(
-            t("chat.new_message_from_name", { name: message.actorName || targetNameRef.current }),
+            t('chat.new_message_from_name', { name: message.actorName || targetNameRef.current }),
             {
               body: notificationBody(message.content, message.attachments || [], t),
               icon: '/favicon.png',
@@ -1021,7 +1041,7 @@ export function ChatDock({
           return
         }
         resolve({
-          filename: file.name || t("chat.attachment"),
+          filename: file.name || t('chat.attachment'),
           mediaType: file.type || 'application/octet-stream',
           data: result.slice(comma + 1),
           size: file.size,
@@ -1037,7 +1057,7 @@ export function ChatDock({
   ) => {
     const outgoing = sharedNameTargets[target]
       ? localMessage.content
-      : t("chat.my_name_is_name_content", { name: userName, content: localMessage.content })
+      : t('chat.my_name_is_name_content', { name: userName, content: localMessage.content })
     setPendingByTarget((current) => markChatReplyPending(current, target))
     setIsSending(true)
     try {
@@ -1154,7 +1174,9 @@ export function ChatDock({
       setParticipantId(participantIdFor(nextProfile))
       setPendingByTarget({})
       setSharedNameTargets({})
-      setMessagesByTarget({ [activeTarget]: loadChatHistory(nextProfile.clientId, activeTarget, t) })
+      setMessagesByTarget({
+        [activeTarget]: loadChatHistory(nextProfile.clientId, activeTarget, t),
+      })
     }
     setConnectionGeneration((current) => current + 1)
     setShouldConnect(true)
@@ -1213,9 +1235,9 @@ export function ChatDock({
   const clearStoredMessages = () => {
     void (async () => {
       const ok = await requestConfirm({
-        title: t("chat.clear_this_browsers_saved_history_for_this"),
+        title: t('chat.clear_this_browsers_saved_history_for_this'),
         tone: 'danger',
-        confirmLabel: t("common.clear_2"),
+        confirmLabel: t('common.clear_2'),
       })
       if (!ok) return
       setMessagesByTarget((current) => ({ ...current, [activeTarget]: [] }))
@@ -1265,15 +1287,19 @@ export function ChatDock({
   )
   const spriteTriggerLabel =
     chatSprites.length === 1 ? chatSprites[0]!.name : String(chatSprites.length)
-  const activeRole = activeSprite ? activeSprite.role || t("common.sprite") : t("common.primary")
+  const activeRole = activeSprite ? activeSprite.role || t('common.sprite') : t('common.primary')
 
   // 顶栏对象标识：主线用品牌徽标，精灵用它自己的首字与配色。
   const objectMark = activeSprite ? (
-    <span className="chat-object-mark" data-tone={avatarTone(activeSprite.name)} aria-hidden="true">
+    <span
+      className={cc('chat-object-mark')}
+      data-tone={avatarTone(activeSprite.name)}
+      aria-hidden="true"
+    >
       <Sparkles size={14} />
     </span>
   ) : (
-    <img className="chat-object-mark" src="/favicon.png" alt="" />
+    <img className={cc('chat-object-mark')} src="/favicon.png" alt="" />
   )
 
   // 底部胶囊里的浮层＝「选一个精灵就开聊」；顶栏里的浮层＝在当前窗口内切换对象。
@@ -1282,19 +1308,23 @@ export function ChatDock({
       mode === 'dock' ? openChatWith(target) : selectTargetAndClose(target)
     const includeMain = mode === 'header'
     return (
-      <div className="chat-picker" role="group" aria-label={t("chat.choose_a_sprite_to_chat_with")}>
+      <div
+        className={cc('chat-picker')}
+        role="group"
+        aria-label={t('chat.choose_a_sprite_to_chat_with')}
+      >
         {includeMain && (
           <button
             type="button"
-            className={`chat-picker-row${activeTarget === MAIN_CHAT_TARGET ? ' active' : ''}`}
+            className={cc(`chat-picker-row${activeTarget === MAIN_CHAT_TARGET ? ' active' : ''}`)}
             onClick={() => pick(MAIN_CHAT_TARGET)}
           >
-            <img className="chat-avatar" src="/favicon.png" alt="" />
-            <span className="chat-picker-copy">
+            <img className={cc('chat-avatar')} src="/favicon.png" alt="" />
+            <span className={cc('chat-picker-copy')}>
               <b>{counterpartName}</b>
             </span>
             {mainUnread > 0 && (
-              <span className="chat-unread-pill">{unreadBadgeText(mainUnread)}</span>
+              <span className={cc('chat-unread-pill')}>{unreadBadgeText(mainUnread)}</span>
             )}
           </button>
         )}
@@ -1306,21 +1336,27 @@ export function ChatDock({
             <button
               type="button"
               key={sprite.id}
-              className={`chat-picker-row${activeTarget === target ? ' active' : ''}`}
+              className={cc(`chat-picker-row${activeTarget === target ? ' active' : ''}`)}
               onClick={() => pick(target)}
             >
-              <span className="chat-avatar" data-tone={avatarTone(sprite.name)} aria-hidden="true">
+              <span
+                className={cc('chat-avatar')}
+                data-tone={avatarTone(sprite.name)}
+                aria-hidden="true"
+              >
                 <Sparkles size={14} />
               </span>
-              <span className="chat-picker-copy">
+              <span className={cc('chat-picker-copy')}>
                 <b>{sprite.name}</b>
                 <small>{sprite.role || sprite.id}</small>
               </span>
-              <span className="chat-picker-state" data-active={isActive || undefined}>
-                <i className="chat-state-dot" aria-hidden="true" />
-                {t(isActive ? "common.active" : "common.sleeping")}
+              <span className={cc('chat-picker-state')} data-active={isActive || undefined}>
+                <i className={cc('chat-state-dot')} aria-hidden="true" />
+                {t(isActive ? 'common.active' : 'common.sleeping')}
               </span>
-              {unread > 0 && <span className="chat-unread-pill">{unreadBadgeText(unread)}</span>}
+              {unread > 0 && (
+                <span className={cc('chat-unread-pill')}>{unreadBadgeText(unread)}</span>
+              )}
             </button>
           )
         })}
@@ -1333,8 +1369,8 @@ export function ChatDock({
     const clock = formatTime(message.createdAt, undefined, { hour: '2-digit', minute: '2-digit' })
     if (bubble?.kind === 'handoff') {
       return (
-        <div className={`chat-handoff phase-${bubble.phase || 'unknown'}`} key={message.id}>
-          <span className="chat-handoff-mark" aria-hidden="true">
+        <div className={cc(`chat-handoff phase-${bubble.phase || 'unknown'}`)} key={message.id}>
+          <span className={cc('chat-handoff-mark')} aria-hidden="true">
             {bubble.spriteName ? '✦' : '🫧'}
           </span>
           <span>{bubbleHandoffCopy(bubble, t)}</span>
@@ -1356,14 +1392,14 @@ export function ChatDock({
         : ''
     // 图片按缩略图、其它文件按共享的附件卡渲染；两者共用同一条附件列表。
     const media = message.attachments?.length ? (
-      <AttachmentStrip className="chat-message-media" layout="grid">
+      <AttachmentStrip className={cc('chat-message-media')} layout="grid">
         {message.attachments.map((attachment, attachmentIndex) => {
           const key = `${attachment.filename}-${attachmentIndex}`
           if (!attachment.mediaType.startsWith('image/')) {
             return (
               <AttachmentChip
                 key={key}
-                className="chat-file-chip"
+                className={cc('chat-file-chip')}
                 name={attachment.filename}
                 size={attachment.size}
               />
@@ -1384,36 +1420,36 @@ export function ChatDock({
 
     if (message.role === 'user') {
       return (
-        <div className="chat-row chat-row-user" key={message.id}>
+        <div className={cc('chat-row chat-row-user')} key={message.id}>
           {(content || media || message.failed) && (
             <MessageBubble
               align="end"
-              className="chat-user-message"
-              surfaceClassName="chat-bubble"
+              className={cc('chat-user-message')}
+              surfaceClassName={cc('chat-bubble')}
               header={
-                <div className="chat-message-head chat-message-head-user">
-                  <b>{userName || t("chat.me")}</b>
-                  <time className="chat-message-time">{clock}</time>
+                <div className={cc('chat-message-head chat-message-head-user')}>
+                  <b>{userName || t('chat.me')}</b>
+                  <time className={cc('chat-message-time')}>{clock}</time>
                 </div>
               }
               text={content}
               mentions={spriteMentions}
               attachments={media}
-              copyLabel={t("chat.copy_message")}
-              copiedLabel={t("common.copied")}
-              copyCodeLabel={t("common.copy_code")}
-              copiedCodeLabel={t("common.copied")}
+              copyLabel={t('chat.copy_message')}
+              copiedLabel={t('common.copied')}
+              copyCodeLabel={t('common.copy_code')}
+              copiedCodeLabel={t('common.copied')}
               footer={
                 message.failed ? (
-                  <span className="chat-failed-state">
-                    <span>{t("chat.failed_to_send")}</span>
+                  <span className={cc('chat-failed-state')}>
+                    <span>{t('chat.failed_to_send')}</span>
                     <Button
                       type="button"
                       size="sm"
                       disabled={!streamIsReady || isSending || targetUnavailable}
                       onClick={() => void retryMessage(message)}
                     >
-                      {t("chat.retry")}
+                      {t('chat.retry')}
                     </Button>
                   </span>
                 ) : undefined
@@ -1424,33 +1460,33 @@ export function ChatDock({
       )
     }
     return (
-      <div className="chat-row chat-row-assistant" key={message.id}>
-        <img className="chat-avatar-mark" src="/favicon.png" alt="" />
+      <div className={cc('chat-row chat-row-assistant')} key={message.id}>
+        <img className={cc('chat-avatar-mark')} src="/favicon.png" alt="" />
         <MessageBubble
-          className="chat-message"
+          className={cc('chat-message')}
           text={content}
           mentions={spriteMentions}
-          copyLabel={t("chat.copy_message")}
-          copiedLabel={t("common.copied")}
-          copyCodeLabel={t("common.copy_code")}
-          copiedCodeLabel={t("common.copied")}
+          copyLabel={t('chat.copy_message')}
+          copiedLabel={t('common.copied')}
+          copyCodeLabel={t('common.copy_code')}
+          copiedCodeLabel={t('common.copied')}
           header={
             <>
-              <div className="chat-message-head">
+              <div className={cc('chat-message-head')}>
                 <b>{speaker || targetName}</b>
-                <span className="chat-message-role">{activeRole}</span>
-                <time className="chat-message-time">{clock}</time>
+                <span className={cc('chat-message-role')}>{activeRole}</span>
+                <time className={cc('chat-message-time')}>{clock}</time>
               </div>
               {message.connectionStatus && (
-                <span className="chat-message-note">
+                <span className={cc('chat-message-note')}>
                   <strong>
                     {(() => {
                       const meta = channelMetaMap.get(message.connectionStatus.channel)
-                      if (meta) return t("chat.channel_connection", { channel: meta.label })
+                      if (meta) return t('chat.channel_connection', { channel: meta.label })
                       return t(
                         message.connectionStatus.channel === 'weixin'
-                          ? "chat.weixin_claw_connection"
-                          : "chat.channel_connection_2",
+                          ? 'chat.weixin_claw_connection'
+                          : 'chat.channel_connection_2',
                       )
                     })()}
                   </strong>
@@ -1458,9 +1494,9 @@ export function ChatDock({
                 </span>
               )}
               {bubbleReply && (
-                <span className="chat-message-note chat-message-bubble">
+                <span className={cc('chat-message-note chat-message-bubble')}>
                   <span aria-hidden="true">🫧</span>
-                  {t("chat.direct_bubble_reply")}
+                  {t('chat.direct_bubble_reply')}
                   <code title={bubble.id}>{bubble.id}</code>
                 </span>
               )}
@@ -1473,31 +1509,35 @@ export function ChatDock({
   }
 
   const sidebar = isFullPage ? (
-    <aside className="chat-sidebar" aria-label={t("chat.chat")}>
-      <div className="chat-sidebar-head">
-        <b>{t("chat.chat")}</b>
+    <aside className={cc('chat-sidebar')} aria-label={t('chat.chat')}>
+      <div className={cc('chat-sidebar-head')}>
+        <b>{t('chat.chat')}</b>
       </div>
-      <div className="chat-sidebar-list" role="tablist" aria-label={t("chat.conversation_target")}>
-        <span className="chat-sidebar-group">{t("chat.primary_partner")}</span>
+      <div
+        className={cc('chat-sidebar-list')}
+        role="tablist"
+        aria-label={t('chat.conversation_target')}
+      >
+        <span className={cc('chat-sidebar-group')}>{t('chat.primary_partner')}</span>
         <button
           type="button"
           role="tab"
           aria-selected={activeTarget === MAIN_CHAT_TARGET}
-          className={`chat-conv${activeTarget === MAIN_CHAT_TARGET ? ' active' : ''}`}
+          className={cc(`chat-conv${activeTarget === MAIN_CHAT_TARGET ? ' active' : ''}`)}
           onClick={() => selectTarget(MAIN_CHAT_TARGET)}
         >
-          <img className="chat-conv-mark" src="/favicon.png" alt="" />
-          <span className="chat-conv-copy">
+          <img className={cc('chat-conv-mark')} src="/favicon.png" alt="" />
+          <span className={cc('chat-conv-copy')}>
             <b>{counterpartName}</b>
           </span>
-          <i className="chat-state-dot" data-active aria-hidden="true" />
+          <i className={cc('chat-state-dot')} data-active aria-hidden="true" />
           {mainUnread > 0 && (
-            <span className="chat-unread-pill">{unreadBadgeText(mainUnread)}</span>
+            <span className={cc('chat-unread-pill')}>{unreadBadgeText(mainUnread)}</span>
           )}
         </button>
         {chatSprites.length > 0 && (
-          <span className="chat-sidebar-group">
-            {t("chat.sprites_count", { count: chatSprites.length })}
+          <span className={cc('chat-sidebar-group')}>
+            {t('chat.sprites_count', { count: chatSprites.length })}
           </span>
         )}
         {chatSprites.map((sprite) => {
@@ -1509,91 +1549,93 @@ export function ChatDock({
               role="tab"
               key={sprite.id}
               aria-selected={activeTarget === target}
-              className={`chat-conv${activeTarget === target ? ' active' : ''}`}
+              className={cc(`chat-conv${activeTarget === target ? ' active' : ''}`)}
               onClick={() => selectTarget(target)}
             >
               <span
-                className="chat-avatar chat-conv-avatar"
+                className={cc('chat-avatar chat-conv-avatar')}
                 data-tone={avatarTone(sprite.name)}
                 aria-hidden="true"
               >
                 <Sparkles size={14} />
               </span>
-              <span className="chat-conv-copy">
+              <span className={cc('chat-conv-copy')}>
                 <b>{sprite.name}</b>
                 <small>{sprite.role || sprite.id}</small>
               </span>
               <i
-                className="chat-state-dot"
+                className={cc('chat-state-dot')}
                 data-active={sprite.status === 'active' || undefined}
-                title={t(sprite.status === 'active' ? "common.active" : "common.sleeping")}
+                title={t(sprite.status === 'active' ? 'common.active' : 'common.sleeping')}
                 aria-hidden="true"
               />
-              {unread > 0 && <span className="chat-unread-pill">{unreadBadgeText(unread)}</span>}
+              {unread > 0 && (
+                <span className={cc('chat-unread-pill')}>{unreadBadgeText(unread)}</span>
+              )}
             </button>
           )
         })}
       </div>
-      <p className="chat-sidebar-note">
-        {t("chat.talk_to_sprites_one_to_one_right_in_the_browser")}
+      <p className={cc('chat-sidebar-note')}>
+        {t('chat.talk_to_sprites_one_to_one_right_in_the_browser')}
       </p>
     </aside>
   ) : null
 
   return (
     <>
-      <FloatingCapsule className="chat-launcher" hidden={open}>
+      <FloatingCapsule className={cc('chat-launcher')} hidden={open}>
         {chatSprites.length > 0 && (
           <button
             type="button"
-            className="chat-dock-sprites"
+            className={cc('chat-dock-sprites')}
             onClick={handleSpriteTrigger}
             aria-expanded={chatSprites.length > 1 ? spritePickerOpen : undefined}
             aria-label={
               chatSprites.length > 1
-                ? t("chat.choose_a_sprite_to_chat_with")
-                : t("chat.chat_with_name", { name: spriteTriggerLabel })
+                ? t('chat.choose_a_sprite_to_chat_with')
+                : t('chat.chat_with_name', { name: spriteTriggerLabel })
             }
           >
             <Sparkles size={14} aria-hidden="true" />
-            <span>{t("common.sprite")}</span>
-            <span className="chat-dock-sep" aria-hidden="true">
+            <span>{t('common.sprite')}</span>
+            <span className={cc('chat-dock-sep')} aria-hidden="true">
               ·
             </span>
-            <span className="chat-dock-count">{spriteTriggerLabel}</span>
+            <span className={cc('chat-dock-count')}>{spriteTriggerLabel}</span>
             {spriteUnread > 0 && (
-              <span className="chat-dock-unread">{unreadBadgeText(spriteUnread)}</span>
+              <span className={cc('chat-dock-unread')}>{unreadBadgeText(spriteUnread)}</span>
             )}
             {chatSprites.length > 1 && (
               <ChevronUp
                 size={16}
                 aria-hidden="true"
-                className="chat-dock-chevron"
+                className={cc('chat-dock-chevron')}
                 data-open={spritePickerOpen || undefined}
               />
             )}
           </button>
         )}
-        {chatSprites.length > 0 && <span className="chat-dock-divider" aria-hidden="true" />}
+        {chatSprites.length > 0 && <span className={cc('chat-dock-divider')} aria-hidden="true" />}
         <button
           type="button"
-          className="chat-launcher-open"
+          className={cc('chat-launcher-open')}
           onClick={() => openChatWith(MAIN_CHAT_TARGET)}
           aria-label={
             mainUnread
-              ? t("chat.chat_with_name_count_unread_messages", {
+              ? t('chat.chat_with_name_count_unread_messages', {
                   name: counterpartName,
                   count: mainUnread,
                 })
-              : t("chat.chat_with_name", { name: counterpartName })
+              : t('chat.chat_with_name', { name: counterpartName })
           }
           aria-expanded={open}
           aria-controls="coworker-chat"
         >
-          <span className="chat-launcher-dot" aria-hidden="true" />
-          <span>{t("chat.chat_with_name", { name: counterpartName })}</span>
+          <span className={cc('chat-launcher-dot')} aria-hidden="true" />
+          <span>{t('chat.chat_with_name', { name: counterpartName })}</span>
           {mainUnread > 0 && (
-            <span className="chat-launcher-unread" aria-hidden="true">
+            <span className={cc('chat-launcher-unread')} aria-hidden="true">
               {unreadBadgeText(mainUnread)}
             </span>
           )}
@@ -1602,7 +1644,9 @@ export function ChatDock({
       </FloatingCapsule>
 
       <div
-        className={`chat-overlay ${open ? 'open' : ''} ${isFullPage ? 'chat-overlay-page' : ''}`}
+        className={cc(
+          `chat-overlay ${open ? 'open' : ''} ${isFullPage ? 'chat-overlay-page' : ''}`,
+        )}
         onMouseDown={(event) => {
           if (!isFullPage && event.target === event.currentTarget) closeChat()
         }}
@@ -1610,64 +1654,69 @@ export function ChatDock({
       >
         <section
           id="coworker-chat"
-          className={`chat-modal ${userName ? '' : 'chat-modal-name'} ${isFullPage ? 'chat-modal-page' : ''}`}
+          className={cc(
+            `chat-modal ${userName ? '' : 'chat-modal-name'} ${isFullPage ? 'chat-modal-page' : ''}`,
+          )}
           role="dialog"
           aria-modal="true"
-          aria-label={t("chat.talk_to_name", { name: targetName })}
+          aria-label={t('chat.talk_to_name', { name: targetName })}
         >
           {sidebar}
-          <div className="chat-panel">
-            <header className="chat-header">
-              <div className="chat-object" data-switcher={showTargetSwitcher || undefined}>
+          <div className={cc('chat-panel')}>
+            <header className={cc('chat-header')}>
+              <div className={cc('chat-object')} data-switcher={showTargetSwitcher || undefined}>
                 {showTargetSwitcher && (
                   <button
                     type="button"
-                    className="chat-object-switch"
+                    className={cc('chat-object-switch')}
                     onClick={() => setHeaderPickerOpen((current) => !current)}
                     aria-expanded={headerPickerOpen}
-                    aria-label={t("chat.conversation_target")}
+                    aria-label={t('chat.conversation_target')}
                   >
                     {activeSprite ? (
-                      <span className="chat-object-mark chat-object-mark-spark" aria-hidden="true">
+                      <span
+                        className={cc('chat-object-mark chat-object-mark-spark')}
+                        aria-hidden="true"
+                      >
                         <Sparkles size={14} />
                       </span>
                     ) : (
                       objectMark
                     )}
-                    <span className="chat-object-name">{targetName}</span>
+                    <span className={cc('chat-object-name')}>{targetName}</span>
                     {totalUnread > 0 && (
-                      <span className="chat-unread-pill">{unreadBadgeText(totalUnread)}</span>
+                      <span className={cc('chat-unread-pill')}>{unreadBadgeText(totalUnread)}</span>
                     )}
                     <ChevronDown size={14} aria-hidden="true" />
                   </button>
                 )}
-                <span className="chat-object-info">
+                <span className={cc('chat-object-info')}>
                   {objectMark}
-                  <span className="chat-object-name">{targetName}</span>
+                  <span className={cc('chat-object-name')}>{targetName}</span>
                 </span>
-                <span className="chat-connection" data-state={connection}>
-                  <i className="chat-connection-dot" aria-hidden="true" />
+                <span className={cc('chat-connection')} data-state={connection}>
+                  <i className={cc('chat-connection-dot')} aria-hidden="true" />
                   {status}
                 </span>
                 {activeBubble && (
-                  <Tag className="chat-bubble-live" tone="attention" title={activeBubble.id}>
+                  <Tag className={cc('chat-bubble-live')} tone="attention" title={activeBubble.id}>
                     <span aria-hidden="true">{activeBubble.spriteName ? '✦ ' : '🫧 '}</span>
                     {activeBubble.spriteName
-                      ? t("chat.name_has_taken_over", { name: activeBubble.spriteName })
-                      : t("chat.id_active", { id: activeBubble.id })}
+                      ? t('chat.name_has_taken_over', { name: activeBubble.spriteName })
+                      : t('chat.id_active', { id: activeBubble.id })}
                   </Tag>
                 )}
                 {headerPickerOpen && (
-                  <div className="chat-object-menu">{renderSpritePicker('header')}</div>
+                  <div className={cc('chat-object-menu')}>{renderSpritePicker('header')}</div>
                 )}
               </div>
-              <div className="chat-header-actions">
+              <div className={cc('chat-header-actions')}>
                 <button
                   type="button"
-                  className="chat-tool-button"
+                  className={cc('chat-tool-button')}
                   onClick={() => setIsFullPage((current) => !current)}
-                  aria-label={isFullPage ? t("common.collapse") : t("chat.full_page")}
-                  title={isFullPage ? t("common.collapse") : t("chat.full_page")}
+                  aria-label={isFullPage ? t('common.collapse') : t('chat.full_page')}
+                  title={isFullPage ? t('common.collapse') : t('chat.full_page')}
                   aria-pressed={isFullPage}
                 >
                   {isFullPage ? (
@@ -1675,16 +1724,26 @@ export function ChatDock({
                   ) : (
                     <Maximize2 size={13} aria-hidden="true" />
                   )}
-                  <span>{isFullPage ? t("common.collapse") : t("chat.full_page")}</span>
+                  <span>{isFullPage ? t('common.collapse') : t('chat.full_page')}</span>
                 </button>
                 {userName && (
                   <button
                     type="button"
-                    className={`chat-icon-button chat-notification-toggle ${desktopNotificationsActive ? 'active' : ''}`}
+                    className={cc(
+                      `chat-icon-button chat-notification-toggle ${desktopNotificationsActive ? 'active' : ''}`,
+                    )}
                     onClick={() => void toggleDesktopNotifications()}
-                    aria-label={t(desktopNotificationsActive ? "chat.disable_desktop_notifications" : "chat.enable_desktop_notifications")}
+                    aria-label={t(
+                      desktopNotificationsActive
+                        ? 'chat.disable_desktop_notifications'
+                        : 'chat.enable_desktop_notifications',
+                    )}
                     aria-pressed={desktopNotificationsActive}
-                    title={t(desktopNotificationsActive ? "chat.disable_desktop_notifications" : "chat.enable_desktop_notifications")}
+                    title={t(
+                      desktopNotificationsActive
+                        ? 'chat.disable_desktop_notifications'
+                        : 'chat.enable_desktop_notifications',
+                    )}
                   >
                     {desktopNotificationsActive ? (
                       <Bell size={13} aria-hidden="true" />
@@ -1696,9 +1755,9 @@ export function ChatDock({
                 {userName && (
                   <button
                     type="button"
-                    className="chat-user-chip"
+                    className={cc('chat-user-chip')}
                     onClick={openProfileEditor}
-                    aria-label={t("chat.edit_name_name", { name: userName })}
+                    aria-label={t('chat.edit_name_name', { name: userName })}
                   >
                     <UserRound size={13} aria-hidden="true" />
                     <span title={userName}>{userName}</span>
@@ -1706,9 +1765,9 @@ export function ChatDock({
                 )}
                 <button
                   type="button"
-                  className="chat-icon-button chat-close"
+                  className={cc('chat-icon-button chat-close')}
                   onClick={closeChat}
-                  aria-label={t("chat.close_chat")}
+                  aria-label={t('chat.close_chat')}
                 >
                   <X size={15} aria-hidden="true" />
                 </button>
@@ -1716,18 +1775,20 @@ export function ChatDock({
             </header>
 
             {!userName ? (
-              <div className="chat-name-step">
-                <div className="chat-name-mark" aria-hidden="true">
+              <div className={cc('chat-name-step')}>
+                <div className={cc('chat-name-mark')} aria-hidden="true">
                   <SignalMark />
-                  <span>{t("chat.your_name_is_the_first_signal_in_this")}</span>
+                  <span>{t('chat.your_name_is_the_first_signal_in_this')}</span>
                 </div>
-                <div className="chat-name-copy">
+                <div className={cc('chat-name-copy')}>
                   <p>
-                    {t("chat.leave_a_name_first_and_name_can_speak_with_you", { name: counterpartName })}
+                    {t('chat.leave_a_name_first_and_name_can_speak_with_you', {
+                      name: counterpartName,
+                    })}
                   </p>
                 </div>
-                <form className="chat-name-form" onSubmit={handleNameSubmit}>
-                  <label htmlFor="chat-user-name">{t("chat.your_name")}</label>
+                <form className={cc('chat-name-form')} onSubmit={handleNameSubmit}>
+                  <label htmlFor="chat-user-name">{t('chat.your_name')}</label>
                   <Input
                     ref={nameInputRef}
                     id="chat-user-name"
@@ -1737,18 +1798,18 @@ export function ChatDock({
                       setNameDraft(event.target.value)
                       if (nameError) setNameError('')
                     }}
-                    placeholder={t("chat.for_example_lin")}
+                    placeholder={t('chat.for_example_lin')}
                     autoComplete="name"
                     maxLength={40}
                   />
                   {nameError && (
-                    <p className="chat-name-error" role="alert">
+                    <p className={cc('chat-name-error')} role="alert">
                       {t(nameError)}
                     </p>
                   )}
-                  <label htmlFor="chat-user-token">{t("chat.communication_token_optional")}</label>
+                  <label htmlFor="chat-user-token">{t('chat.communication_token_optional')}</label>
                   <Input
-                    className="credential-username"
+                    className={sharedStyles['credential-username']}
                     type="text"
                     name="username"
                     value={COMMUNICATION_CREDENTIAL_USERNAME}
@@ -1763,37 +1824,37 @@ export function ChatDock({
                     name="password"
                     value={tokenDraft}
                     onChange={(event) => setTokenDraft(event.target.value)}
-                    placeholder={t("common.api_communication_token_or_administrator_token")}
+                    placeholder={t('common.api_communication_token_or_administrator_token')}
                     autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
                     maxLength={4096}
                   />
                   <Button
                     type="submit"
                     variant="primary"
-                    className="chat-name-start"
+                    className={cc('chat-name-start')}
                     disabled={!nameDraft.trim()}
                   >
-                    <span>{t("chat.start_chatting")}</span>
+                    <span>{t('chat.start_chatting')}</span>
                     <Send size={15} aria-hidden="true" />
                   </Button>
                 </form>
-                <p className="chat-name-note">
-                  {t("chat.your_name_is_used_to_establish_this_connection")}
+                <p className={cc('chat-name-note')}>
+                  {t('chat.your_name_is_used_to_establish_this_connection')}
                 </p>
-                <p className="chat-name-note">
-                  {t("common.the_communication_token_stays_in_this_browser")}
+                <p className={cc('chat-name-note')}>
+                  {t('common.the_communication_token_stays_in_this_browser')}
                 </p>
               </div>
             ) : isProfileEditorOpen ? (
-              <div className="chat-profile-editor">
-                <div className="chat-profile-ident" aria-hidden="true">
+              <div className={cc('chat-profile-editor')}>
+                <div className={cc('chat-profile-ident')} aria-hidden="true">
                   <span>
                     <UserRound size={17} />
                   </span>
-                  <p>{t("chat.this_name_appears_here_and_is_part_of_the")}</p>
+                  <p>{t('chat.this_name_appears_here_and_is_part_of_the')}</p>
                 </div>
-                <form className="chat-profile-form" onSubmit={handleNameSubmit}>
-                  <label htmlFor="chat-profile-name">{t("chat.your_name")}</label>
+                <form className={cc('chat-profile-form')} onSubmit={handleNameSubmit}>
+                  <label htmlFor="chat-profile-name">{t('chat.your_name')}</label>
                   <Input
                     ref={nameInputRef}
                     id="chat-profile-name"
@@ -1807,13 +1868,15 @@ export function ChatDock({
                     maxLength={40}
                   />
                   {nameError && (
-                    <p className="chat-name-error" role="alert">
+                    <p className={cc('chat-name-error')} role="alert">
                       {t(nameError)}
                     </p>
                   )}
-                  <label htmlFor="chat-profile-token">{t("chat.communication_token_optional")}</label>
+                  <label htmlFor="chat-profile-token">
+                    {t('chat.communication_token_optional')}
+                  </label>
                   <Input
-                    className="credential-username"
+                    className={sharedStyles['credential-username']}
                     type="text"
                     name="username"
                     value={COMMUNICATION_CREDENTIAL_USERNAME}
@@ -1828,23 +1891,23 @@ export function ChatDock({
                     name="password"
                     value={tokenDraft}
                     onChange={(event) => setTokenDraft(event.target.value)}
-                    placeholder={t("common.api_communication_token_or_administrator_token")}
+                    placeholder={t('common.api_communication_token_or_administrator_token')}
                     autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
                     maxLength={4096}
                   />
-                  <div className="chat-profile-actions">
+                  <div className={cc('chat-profile-actions')}>
                     <Button
                       type="submit"
                       variant="primary"
-                      className="chat-name-start"
+                      className={cc('chat-name-start')}
                       disabled={!nameDraft.trim()}
                     >
-                      <span>{t("chat.save_reconnect")}</span>
+                      <span>{t('chat.save_reconnect')}</span>
                       <Send size={15} aria-hidden="true" />
                     </Button>
                     <Button
                       type="button"
-                      className="chat-profile-cancel"
+                      className={cc('chat-profile-cancel')}
                       variant="ghost"
                       onClick={() => {
                         setNameDraft(userName)
@@ -1853,65 +1916,65 @@ export function ChatDock({
                         setIsProfileEditorOpen(false)
                       }}
                     >
-                      {t("common.cancel")}
+                      {t('common.cancel')}
                     </Button>
                   </div>
                 </form>
-                <div className="chat-history-control">
+                <div className={cc('chat-history-control')}>
                   <div>
-                    <strong>{t("chat.local_chat_history")}</strong>
+                    <strong>{t('chat.local_chat_history')}</strong>
                     <p>
-                      {t("chat.count_messages_saved_for_this_conversation", {
+                      {t('chat.count_messages_saved_for_this_conversation', {
                         count: messages.length,
                       })}
                     </p>
                   </div>
                   <Button
                     type="button"
-                    className="chat-history-danger"
+                    className={cc('chat-history-danger')}
                     variant="danger"
                     onClick={clearStoredMessages}
                   >
                     <Trash2 size={14} aria-hidden="true" />
-                    {t("chat.clear_history")}
+                    {t('chat.clear_history')}
                   </Button>
                 </div>
-                <p className="chat-profile-note">
-                  {t("chat.this_chat_copy_stays_only_in_this_browser_and")}
+                <p className={cc('chat-profile-note')}>
+                  {t('chat.this_chat_copy_stays_only_in_this_browser_and')}
                 </p>
-                <p className="chat-profile-note">
-                  {t("common.the_communication_token_stays_in_this_browser")}
+                <p className={cc('chat-profile-note')}>
+                  {t('common.the_communication_token_stays_in_this_browser')}
                 </p>
               </div>
             ) : (
               <>
-                <div className="chat-messages-shell">
+                <div className={cc('chat-messages-shell')}>
                   <div
                     ref={messageScroll.viewport}
-                    className="chat-messages"
+                    className={cc('chat-messages')}
                     aria-live="polite"
-                    aria-label={t("chat.names_chat_history", { name: targetName })}
+                    aria-label={t('chat.names_chat_history', { name: targetName })}
                     onScroll={messageScroll.onScroll}
                   >
-                    <div className="chat-messages-column">
+                    <div className={cc('chat-messages-column')}>
                       {targetUnavailable && (
-                        <div className="chat-target-unavailable" role="alert">
+                        <div className={cc('chat-target-unavailable')} role="alert">
                           <TriangleAlert size={16} aria-hidden="true" />
-                          <span>{t("chat.this_sprite_is_archived_or_unavailable_you")}</span>
+                          <span>{t('chat.this_sprite_is_archived_or_unavailable_you')}</span>
                           <button
                             type="button"
-                            className="chat-link-button"
+                            className={cc('chat-link-button')}
                             onClick={() => selectTarget(MAIN_CHAT_TARGET)}
                           >
-                            {t("common.back_to_main_line")}
+                            {t('common.back_to_main_line')}
                           </button>
                         </div>
                       )}
                       {!messages.length && !targetUnavailable && (
-                        <div className="chat-empty">
+                        <div className={cc('chat-empty')}>
                           <SignalMark />
                           <p>
-                            {t("chat.tell_name_what_you_want_to_think_through_or", {
+                            {t('chat.tell_name_what_you_want_to_think_through_or', {
                               name: targetName,
                             })}
                           </p>
@@ -1919,20 +1982,20 @@ export function ChatDock({
                       )}
                       {messages.map(renderMessage)}
                       {pendingReplies > 0 && (
-                        <div className="chat-typing" role="status">
-                          <span className="chat-typing-dots" aria-hidden="true">
+                        <div className={cc('chat-typing')} role="status">
+                          <span className={cc('chat-typing-dots')} aria-hidden="true">
                             <i />
                             <i />
                             <i />
                           </span>
                           <span>
                             {activeBubble?.spriteName
-                              ? t("chat.name_is_working_on_it", { name: activeBubble.spriteName })
+                              ? t('chat.name_is_working_on_it', { name: activeBubble.spriteName })
                               : activeBubble
-                                ? t("chat.bubble_is_working")
+                                ? t('chat.bubble_is_working')
                                 : activeSpriteId
-                                  ? t("chat.name_is_working_on_it", { name: targetName })
-                                  : t("chat.name_is_composing_a_reply", { name: counterpartName })}
+                                  ? t('chat.name_is_working_on_it', { name: targetName })
+                                  : t('chat.name_is_composing_a_reply', { name: counterpartName })}
                           </span>
                         </div>
                       )}
@@ -1940,48 +2003,52 @@ export function ChatDock({
                   </div>
                   {!messageScroll.atBottom && (
                     <JumpToBottomButton
-                      className="chat-jump-bottom"
-                      label={t("chat.back_to_bottom")}
+                      className={cc('chat-jump-bottom')}
+                      label={t('chat.back_to_bottom')}
                       onClick={messageScroll.scrollToBottom}
                     />
                   )}
                 </div>
 
                 {!connected && (
-                  <p className="chat-connection-note" role="status">
+                  <p className={cc('chat-connection-note')} role="status">
                     {status}
                     {visibleConnectionDetail ? ` · ${visibleConnectionDetail}` : ''}
                   </p>
                 )}
 
                 <ChatComposer
-                  className="chat-composer"
-                  surfaceClassName="chat-composer-card"
-                  actionsClassName="chat-composer-actions"
+                  className={cc('chat-composer')}
+                  surfaceClassName={cc('chat-composer-card')}
+                  actionsClassName={cc('chat-composer-actions')}
                   onSubmit={handleSubmit}
                   label={
-                    <label className="sr-only" htmlFor="chat-composer-input">
-                      {t("chat.message_to_name", { name: targetName })}
+                    <label className={sharedStyles['sr-only']} htmlFor="chat-composer-input">
+                      {t('chat.message_to_name', { name: targetName })}
                     </label>
                   }
                   header={
                     pendingAttachments.length > 0 ? (
-                      <div className="chat-composer-top">
+                      <div className={cc('chat-composer-top')}>
                         <PendingAttachments
-                          className="chat-pending"
+                          className={cc('chat-pending')}
                           entries={pendingAttachments}
                           onRemove={removePendingAttachment}
-                          removeLabel={(file) => t("chat.remove_attachment_name", { name: file.name })}
+                          removeLabel={(file) =>
+                            t('chat.remove_attachment_name', { name: file.name })
+                          }
                           disabled={!streamIsReady || isSending || targetUnavailable}
                           maxBytes={MAX_CHAT_ATTACHMENT_BYTES}
-                          sizeError={t("chat.each_attachment_must_stay_under_limit", { limit: '20 MB' })}
+                          sizeError={t('chat.each_attachment_must_stay_under_limit', {
+                            limit: '20 MB',
+                          })}
                         />
                       </div>
                     ) : undefined
                   }
                   drop={{
                     disabled: !streamIsReady || isSending || targetUnavailable,
-                    label: t("chat.drop_files_to_attach"),
+                    label: t('chat.drop_files_to_attach'),
                     onDropFiles: addPendingFiles,
                   }}
                   tools={
@@ -1990,7 +2057,9 @@ export function ChatDock({
                         label={
                           <>
                             <Plus size={18} aria-hidden="true" />
-                            <span className="sr-only">{t("chat.add_attachment")}</span>
+                            <span className={sharedStyles['sr-only']}>
+                              {t('chat.add_attachment')}
+                            </span>
                           </>
                         }
                         count={pendingAttachments.length}
@@ -2014,27 +2083,27 @@ export function ChatDock({
                   }
                   editor={{
                     editorRef: composerRef,
-                    className: 'chat-composer-input',
+                    className: cc('chat-composer-input'),
                     id: 'chat-composer-input',
                     value: draft,
                     onChange: (next) => updateTargetDraft(activeTarget, next),
                     onPasteFiles: addPendingFiles,
                     triggers: spriteTriggers,
                     placeholder: targetUnavailable
-                      ? t("chat.this_sprite_is_no_longer_available_return_to")
+                      ? t('chat.this_sprite_is_no_longer_available_return_to')
                       : streamIsReady
-                        ? t("chat.message_name_markdown_sprite_drop_or_paste_files", {
+                        ? t('chat.message_name_markdown_sprite_drop_or_paste_files', {
                             name: targetName,
                           })
-                        : t("chat.connecting_to_sse_2"),
+                        : t('chat.connecting_to_sse_2'),
                     disabled: !streamIsReady || isSending || targetUnavailable,
-                    'aria-label': t("chat.message_to_name", { name: targetName }),
+                    'aria-label': t('chat.message_to_name', { name: targetName }),
                   }}
                   send={{
-                    className: 'chat-send',
+                    className: cc('chat-send'),
                     disabled:
                       !streamIsReady || isSending || targetUnavailable || attachmentsBlocked,
-                    'aria-label': t("chat.send"),
+                    'aria-label': t('chat.send'),
                     children: <ArrowUp size={16} aria-hidden="true" />,
                   }}
                 />

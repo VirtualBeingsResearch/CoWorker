@@ -688,6 +688,7 @@ test('formats local datetime inputs and every policy fragment', () => {
     'triggers.defer_into_the_window',
   ])
   for (const text of texts) {
-    if (/[\u3400-\u9fff]/.test(text)) assert.ok(lookupEnglishByChinese(text), `missing English: ${text}`)
+    if (/[\u3400-\u9fff]/.test(text))
+      assert.ok(lookupEnglishByChinese(text), `missing English: ${text}`)
   }
 })

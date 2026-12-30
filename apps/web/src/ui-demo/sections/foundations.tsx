@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useState } from 'react'
 import {
   I18nProvider,
@@ -205,9 +206,9 @@ export function FoundationsSection() {
         ]}
         flow="col"
       >
-        <div className="demo-icon-grid">
+        <div className={dc('demo-icon-grid')}>
           {Object.entries(ICONS).map(([name, Icon]) => (
-            <div className="demo-icon-cell" key={name}>
+            <div className={dc('demo-icon-cell')} key={name}>
               <Icon size={18} />
               <span>{name}</span>
             </div>
@@ -289,7 +290,7 @@ export function FoundationsSection() {
           'Hosts apply themes through installWebTheme; readTheme reads the preference stored under THEME_STORAGE_KEY.',
         ]}
       >
-        <p className="demo-caption">
+        <p className={dc('demo-caption')}>
           {THEME_STORAGE_KEY}: {readTheme(window)} · {typeof installWebTheme}
         </p>
       </Demo>

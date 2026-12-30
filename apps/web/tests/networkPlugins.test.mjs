@@ -135,15 +135,15 @@ test(
       await page.locator('[data-cw-plugin-panel="builtin:net-relay"]').waitFor()
       await page.waitForURL('**/admin/settings?group=relay')
       await page
-        .locator('.admin-sidebar [data-cw-plugin-setting="builtin:net-relay:relay"]')
+        .locator('[class*="_admin-sidebar_"] [data-cw-plugin-setting="builtin:net-relay:relay"]')
         .waitFor()
       await page
-        .locator('.admin-sidebar [data-cw-plugin-setting="builtin:net-tunnel:tunnel"]')
+        .locator('[class*="_admin-sidebar_"] [data-cw-plugin-setting="builtin:net-tunnel:tunnel"]')
         .waitFor()
 
       // Switch to Tunnel sidebar entry and verify independent rendering.
       await page
-        .locator('.admin-sidebar [data-cw-plugin-setting="builtin:net-tunnel:tunnel"]')
+        .locator('[class*="_admin-sidebar_"] [data-cw-plugin-setting="builtin:net-tunnel:tunnel"]')
         .click()
       await page.locator('[data-cw-plugin-panel="builtin:net-tunnel"]').waitFor()
       await page.getByText('公网访问（Cloudflare Tunnel）').first().waitFor()

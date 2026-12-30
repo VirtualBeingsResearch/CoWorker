@@ -24,7 +24,7 @@ const labels = [
 test('thinking effort options read as a localized scale instead of raw enums', () => {
   assert.match(providerSettings, /label: t\(THINKING_EFFORT_LABELS\[level\] \|\| level\)/)
   for (const [value, key] of labels) {
-    assert.match(providerSettings, new RegExp(`^\\s*${value}: "${key}",`, 'm'))
+    assert.match(providerSettings, new RegExp(`^\\s*${value}: ['"]${key}['"],`, 'm'))
   }
 })
 

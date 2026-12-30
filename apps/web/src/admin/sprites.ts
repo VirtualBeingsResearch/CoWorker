@@ -257,41 +257,34 @@ export const SPRITE_PROMPT_VARIABLE_DESCRIPTIONS: Record<string, string> = {
 
 /** The console's wording for a refusal the server named by code. */
 export const SPRITE_ERROR_TEXT: Record<string, string> = {
-  'sprite.name_required': "sprites.creating_a_sprite_requires_a_non_empty_name",
-  'sprite.name_too_long': "sprites.a_sprite_name_is_at_most_max_characters",
-  'sprite.name_taken':
-    "sprites.there_is_already_a_sprite_named_name_a_new",
-  'sprite.name_is_host': "sprites.name_is_the_main_lines_own_name_a_sprite_cannot",
-  'sprite.name_reserved':
-    "sprites.name_is_an_address_or_a_reserved_word_and",
-  'sprite.prompt_template_invalid':
-    "sprites.the_sprite_prompt_template_is_invalid",
-  'sprite.transfer_participant_required': "sprites.name_the_participant_whose_conversation_to_hand",
-  'sprite.transfer_forbidden_address':
-    "sprites.participant_cannot_be_handed_to_a_sprite_host",
-  'sprite.transfer_archived': "sprites.sprite_sprite_is_archived_and_cannot_take_over",
-  'sprite.transfer_bubble_owns':
-    "sprites.the_conversation_with_participant_is_being",
-  'sprite.transfer_other_sprite':
-    "sprites.the_conversation_with_participant_already",
-  'sprite.max_active':
-    "sprites.the_active_sprite_limit_max_has_been_reached",
-  'sprite.provider_unknown': "sprites.the_provider_configured_for_the_sprite_is_not",
-  'sprite.not_found': "sprites.sprite_not_found_id",
-  'sprite.already_exists': "sprites.sprite_already_exists_id",
-  'sprite.messaging.not_found': "sprites.sprite_not_found_sprite",
-  'sprite.messaging.archived': "sprites.sprite_is_archived_sprite_wake_it_first",
-  'sprite.messaging.not_loaded': "sprites.sprite_is_not_currently_loaded_sprite_try_again",
-  'api.admin.sprite_manager_unavailable': "sprites.the_sprite_runtime_is_not_ready_yet",
-  'api.admin.sprite_invalid_id': "sprites.invalid_sprite_id_format",
-  'api.admin.sprite_invalid_payload': "sprites.invalid_sprite_request_fields",
-  'api.admin.sprite_missing': "sprites.sprite_not_found",
-  'api.admin.sprite_exists': "sprites.sprite_already_exists",
-  'api.admin.sprite_archived': "sprites.sprite_is_archived_wake_it_first",
-  'api.admin.sprite_not_archived': "sprites.sprite_is_not_archived",
-  'api.admin.sprite_not_loaded': "sprites.sprite_is_not_currently_loaded_sprite_try_again",
-  'api.admin.sprite_capacity': "sprites.the_active_sprite_limit_has_been_reached",
-  'api.admin.sprite_authorize_control': "sprites.a_host_control_channel_participant_cannot_be",
+  'sprite.name_required': 'sprites.creating_a_sprite_requires_a_non_empty_name',
+  'sprite.name_too_long': 'sprites.a_sprite_name_is_at_most_max_characters',
+  'sprite.name_taken': 'sprites.there_is_already_a_sprite_named_name_a_new',
+  'sprite.name_is_host': 'sprites.name_is_the_main_lines_own_name_a_sprite_cannot',
+  'sprite.name_reserved': 'sprites.name_is_an_address_or_a_reserved_word_and',
+  'sprite.prompt_template_invalid': 'sprites.the_sprite_prompt_template_is_invalid',
+  'sprite.transfer_participant_required': 'sprites.name_the_participant_whose_conversation_to_hand',
+  'sprite.transfer_forbidden_address': 'sprites.participant_cannot_be_handed_to_a_sprite_host',
+  'sprite.transfer_archived': 'sprites.sprite_sprite_is_archived_and_cannot_take_over',
+  'sprite.transfer_bubble_owns': 'sprites.the_conversation_with_participant_is_being',
+  'sprite.transfer_other_sprite': 'sprites.the_conversation_with_participant_already',
+  'sprite.max_active': 'sprites.the_active_sprite_limit_max_has_been_reached',
+  'sprite.provider_unknown': 'sprites.the_provider_configured_for_the_sprite_is_not',
+  'sprite.not_found': 'sprites.sprite_not_found_id',
+  'sprite.already_exists': 'sprites.sprite_already_exists_id',
+  'sprite.messaging.not_found': 'sprites.sprite_not_found_sprite',
+  'sprite.messaging.archived': 'sprites.sprite_is_archived_sprite_wake_it_first',
+  'sprite.messaging.not_loaded': 'sprites.sprite_is_not_currently_loaded_sprite_try_again',
+  'api.admin.sprite_manager_unavailable': 'sprites.the_sprite_runtime_is_not_ready_yet',
+  'api.admin.sprite_invalid_id': 'sprites.invalid_sprite_id_format',
+  'api.admin.sprite_invalid_payload': 'sprites.invalid_sprite_request_fields',
+  'api.admin.sprite_missing': 'sprites.sprite_not_found',
+  'api.admin.sprite_exists': 'sprites.sprite_already_exists',
+  'api.admin.sprite_archived': 'sprites.sprite_is_archived_wake_it_first',
+  'api.admin.sprite_not_archived': 'sprites.sprite_is_not_archived',
+  'api.admin.sprite_not_loaded': 'sprites.sprite_is_not_currently_loaded_sprite_try_again',
+  'api.admin.sprite_capacity': 'sprites.the_active_sprite_limit_has_been_reached',
+  'api.admin.sprite_authorize_control': 'sprites.a_host_control_channel_participant_cannot_be',
 }
 
 /** Whether the sprite is still to answer the newest direct message, or is in a turn right now. */

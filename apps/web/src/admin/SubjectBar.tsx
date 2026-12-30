@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 /**
  * Shared main-line / sprite subject switcher used by Identity, Runtime, and
  * MemoryCenter. Syncs the chosen sprite id with the URL `subject` parameter
@@ -52,16 +53,19 @@ export function useAdminSubject(hostName: string): AdminSubjectState {
   const unavailable = Boolean(urlSubject && !spritesLoad.loading && !selectedSprite)
   const options = useMemo<SelectEntry[]>(() => {
     const entries: SelectEntry[] = [
-      { value: '', label: hostName ? t("common.main_line_name", { name: hostName }) : t("common.primary") },
+      {
+        value: '',
+        label: hostName ? t('common.main_line_name', { name: hostName }) : t('common.primary'),
+      },
     ]
     if (sprites.length > 0) {
       entries.push({
-        label: t("common.sprite"),
+        label: t('common.sprite'),
         options: sprites.map((item) => ({
           value: item.manifest.id,
           label:
             item.manifest.status === 'archived'
-              ? t("common.name_archived", { name: item.manifest.name })
+              ? t('common.name_archived', { name: item.manifest.name })
               : item.manifest.name,
         })),
       })
@@ -96,31 +100,31 @@ export function SubjectBar({
   const handleChange = onChange ?? subject.setSubjectId
   return (
     <>
-      <div className="subject-bar">
-        <div className="subject-picker">
-          <span>{t("shell.subject")}</span>
+      <div className={ac('subject-bar')}>
+        <div className={ac('subject-picker')}>
+          <span>{t('shell.subject')}</span>
           <Select
-            aria-label={t("shell.choose_subject")}
+            aria-label={t('shell.choose_subject')}
             value={subject.subjectId}
             onChange={handleChange}
             options={subject.options}
           />
         </div>
-        <div className="row-actions">
+        <div className={ac('row-actions')}>
           {subject.subjectId &&
             !subject.unavailable &&
             extraLinks?.map((link) => (
-              <a key={link.href} className="ghost mini" href={link.href}>
+              <a key={link.href} className={ac('ghost mini')} href={link.href}>
                 {t(link.label)}
               </a>
             ))}
           {subject.subjectId && !subject.unavailable && (
             <a
-              className="ghost mini"
+              className={ac('ghost mini')}
               href={`/admin/sprites?sprite=${encodeURIComponent(subject.subjectId)}`}
             >
               <Sparkles size={13} />
-              {t("shell.open_sprite_page")}
+              {t('shell.open_sprite_page')}
             </a>
           )}
         </div>
@@ -145,15 +149,19 @@ export function SubjectPill({ subject }: { subject: AdminSubjectState }) {
   const status = subject.selectedSprite?.manifest.status
   return (
     <>
-      <span className="subject-pill">
+      <span className={ac('subject-pill')}>
         <Sparkles size={13} />
-        <span>{t("common.sprite_name", { name: subject.subjectName })}</span>
+        <span>{t('common.sprite_name', { name: subject.subjectName })}</span>
         {status && status !== 'active' ? (
-          <em>{t(status === 'archived' ? "common.archived" : "common.sleeping")}</em>
+          <em>{t(status === 'archived' ? 'common.archived' : 'common.sleeping')}</em>
         ) : null}
       </span>
-      <button type="button" className="subject-reset" onClick={() => subject.setSubjectId('')}>
-        {t("common.back_to_main_line")}
+      <button
+        type="button"
+        className={ac('subject-reset')}
+        onClick={() => subject.setSubjectId('')}
+      >
+        {t('common.back_to_main_line')}
       </button>
     </>
   )
@@ -164,15 +172,12 @@ export function SubjectContextBar({ subject }: { subject: AdminSubjectState }) {
   const { t } = useAdminI18n()
   if (!subject.subjectId || subject.unavailable) return null
   return (
-    <div className="hub-subject-banner">
+    <div className={ac('hub-subject-banner')}>
       <span>
-        {t(
-          "shell.you_are_viewing_sprite_name_in_its_own_context",
-          { name: subject.subjectName },
-        )}
+        {t('shell.you_are_viewing_sprite_name_in_its_own_context', { name: subject.subjectName })}
       </span>
       <a href={`/admin/sprites?sprite=${encodeURIComponent(subject.subjectId)}`}>
-        {t("shell.open_sprite_workbench")} ↗
+        {t('shell.open_sprite_workbench')} ↗
       </a>
     </div>
   )

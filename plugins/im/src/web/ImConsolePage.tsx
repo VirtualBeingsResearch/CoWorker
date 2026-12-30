@@ -133,11 +133,7 @@ export function ImConsolePage({ ctx }: { readonly ctx: PluginHostContext }) {
                   : t('builtin:im 插件当前未启用，可前往设置中的插件管理重新启用。')}
               </p>
             </div>
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => router.navigate('/admin/plugins')}
-            >
+            <Button size="sm" variant="primary" onClick={() => router.navigate('/admin/plugins')}>
               {t('前往插件管理')}
             </Button>
           </div>

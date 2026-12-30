@@ -133,14 +133,14 @@ function toolKey(e: RuntimeLogEvent): string {
 function msgInMeta(e: RuntimeLogEvent, t: TranslateFn): Pick<FeedRow, 'tag'> {
   const participant = clean(e.participant_id).toLowerCase()
   const source = clean(e.source).toLowerCase()
-  if (participant === 'system') return { tag: t("status.system_message") }
-  if (source === 'bubble') return { tag: t("status.bubble_message") }
-  if (source === 'ws') return { tag: t("status.connection_message") }
-  return { tag: t("common.message_received") }
+  if (participant === 'system') return { tag: t('status.system_message') }
+  if (source === 'bubble') return { tag: t('status.bubble_message') }
+  if (source === 'ws') return { tag: t('status.connection_message') }
+  return { tag: t('common.message_received') }
 }
 
 function msgInRow(e: RuntimeLogEvent, t: TranslateFn): FeedRow {
-  const who = clean(e.participant_id) || t("common.unknown")
+  const who = clean(e.participant_id) || t('common.unknown')
   const preview = cut(clean(e.content), PREVIEW_MAX)
   const meta = msgInMeta(e, t)
   return { key: seqKey(e), kind: 'msg_in', ts: e.ts, ...meta, text: cut(`${who} · "${preview}"`) }
@@ -149,13 +149,13 @@ function msgInRow(e: RuntimeLogEvent, t: TranslateFn): FeedRow {
 // communicate 工具调用 → 发送回复行（收件人/消息从 tool_call 的脱敏参数派生）
 function commRow(e: RuntimeLogEvent, t: TranslateFn): FeedRow {
   const args = e.arguments || {}
-  const who = clean(args.participant_id) || t("common.unknown")
+  const who = clean(args.participant_id) || t('common.unknown')
   const preview = cut(clean(args.message), PREVIEW_MAX)
   return {
     key: toolKey(e),
     kind: 'msg_out',
     ts: e.ts,
-    tag: t("status.reply_sent"),
+    tag: t('status.reply_sent'),
     text: cut(`→ ${who} · "${preview}"`),
   }
 }
@@ -168,8 +168,8 @@ function skillCallRow(e: RuntimeLogEvent, t: TranslateFn): FeedRow {
     key: toolKey(e),
     kind: 'skill_load',
     ts: e.ts,
-    tag: t("status.load_skill"),
-    text: t("status.name_loaded", { name }),
+    tag: t('status.load_skill'),
+    text: t('status.name_loaded', { name }),
   }
 }
 
@@ -181,30 +181,53 @@ function arg(e: RuntimeLogEvent, k: string): string {
 // 工具 → 按种别生成可读摘要 { tag（动词标签）, text（内容）}。用后端透传的摘要参数把
 // 「toolname() 调用中」升级成一句话。表外工具回退到通用「工具调用 / name()」（见 toolPendingRow）。
 // communicate / get_skill 已有专属行（commRow/skillCallRow），不在此表。
-const TOOL_SUMMARY: Record<string, (e: RuntimeLogEvent, t: TranslateFn) => { tag: string; text: string }> = {
-  read_file: (e, t) => ({ tag: t("status.read_file"), text: arg(e, 'path') || t("status.read_file") }),
-  write_file: (e, t) => ({ tag: t("status.write_file"), text: arg(e, 'path') || t("status.write_file") }),
-  list_directory: (e, t) => ({ tag: t("status.browse_directory"), text: arg(e, 'path') || t("status.current_directory") }),
-  find_files: (e, t) => ({ tag: t("status.find_files"), text: arg(e, 'pattern') || t("status.find_files") }),
+const TOOL_SUMMARY: Record<
+  string,
+  (e: RuntimeLogEvent, t: TranslateFn) => { tag: string; text: string }
+> = {
+  read_file: (e, t) => ({
+    tag: t('status.read_file'),
+    text: arg(e, 'path') || t('status.read_file'),
+  }),
+  write_file: (e, t) => ({
+    tag: t('status.write_file'),
+    text: arg(e, 'path') || t('status.write_file'),
+  }),
+  list_directory: (e, t) => ({
+    tag: t('status.browse_directory'),
+    text: arg(e, 'path') || t('status.current_directory'),
+  }),
+  find_files: (e, t) => ({
+    tag: t('status.find_files'),
+    text: arg(e, 'pattern') || t('status.find_files'),
+  }),
   grep_files: (e, t) => ({
-    tag: t("status.search_content"),
-    text: [arg(e, 'pattern'), arg(e, 'path')].filter(Boolean).join(' · ') || t("status.search_content"),
+    tag: t('status.search_content'),
+    text:
+      [arg(e, 'pattern'), arg(e, 'path')].filter(Boolean).join(' · ') || t('status.search_content'),
   }),
   search_web: (e, t) => ({
-    tag: t("status.search_the_web"),
-    text: arg(e, 'query') ? `"${cut(arg(e, 'query'), PREVIEW_MAX)}"` : t("status.search_the_web"),
+    tag: t('status.search_the_web'),
+    text: arg(e, 'query') ? `"${cut(arg(e, 'query'), PREVIEW_MAX)}"` : t('status.search_the_web'),
   }),
-  fetch_url: (e, t) => ({ tag: t("status.fetch_webpage"), text: arg(e, 'url') || t("status.fetch_webpage") }),
+  fetch_url: (e, t) => ({
+    tag: t('status.fetch_webpage'),
+    text: arg(e, 'url') || t('status.fetch_webpage'),
+  }),
   query_memory: (e, t) => {
     if (arg(e, 'start') || arg(e, 'end')) {
       return {
-        tag: t("status.recall_time_range"),
-        text: [arg(e, 'start'), arg(e, 'end')].filter(Boolean).join(' → ') || t("status.recall_time_range"),
+        tag: t('status.recall_time_range'),
+        text:
+          [arg(e, 'start'), arg(e, 'end')].filter(Boolean).join(' → ') ||
+          t('status.recall_time_range'),
       }
     }
     return {
-      tag: t("status.search_memory"),
-      text: arg(e, 'query') ? `"${cut(arg(e, 'query'), PREVIEW_MAX)}"` : t("status.view_memory_time_range"),
+      tag: t('status.search_memory'),
+      text: arg(e, 'query')
+        ? `"${cut(arg(e, 'query'), PREVIEW_MAX)}"`
+        : t('status.view_memory_time_range'),
     }
   },
   manage_memory: (e, t) => {
@@ -215,21 +238,36 @@ const TOOL_SUMMARY: Record<string, (e: RuntimeLogEvent, t: TranslateFn) => { tag
           string
         >
       )[arg(e, 'action')] || '整理'
-    const memoryAction = t("status.action_memory", { action: t(act) })
+    const memoryAction = t('status.action_memory', { action: t(act) })
     return { tag: memoryAction, text: arg(e, 'content') || memoryAction }
   },
-  execute_code: (e, t) => ({ tag: t("status.run_code"), text: arg(e, 'code') || t("status.run_code") }),
-  task_create: (e, t) => ({ tag: t("status.create_task"), text: arg(e, 'description') || t("status.create_task") }),
+  execute_code: (e, t) => ({
+    tag: t('status.run_code'),
+    text: arg(e, 'code') || t('status.run_code'),
+  }),
+  task_create: (e, t) => ({
+    tag: t('status.create_task'),
+    text: arg(e, 'description') || t('status.create_task'),
+  }),
   task_update: (e, t) => ({
-    tag: t("status.update_task"),
-    text: [arg(e, 'task_id'), arg(e, 'status')].filter(Boolean).join(' → ') || t("status.update_task"),
+    tag: t('status.update_task'),
+    text:
+      [arg(e, 'task_id'), arg(e, 'status')].filter(Boolean).join(' → ') || t('status.update_task'),
   }),
   set_alarm: (e, t) => ({
-    tag: t("status.set_reminder"),
-    text: [arg(e, 'trigger_at'), arg(e, 'message')].filter(Boolean).join(' · ') || t("status.set_reminder"),
+    tag: t('status.set_reminder'),
+    text:
+      [arg(e, 'trigger_at'), arg(e, 'message')].filter(Boolean).join(' · ') ||
+      t('status.set_reminder'),
   }),
-  bubble_spawn: (e, t) => ({ tag: t("status.spawn_bubble"), text: arg(e, 'goal') || t("status.spawn_bubble") }),
-  switch_model: (e, t) => ({ tag: t("common.switch_model"), text: arg(e, 'model_id') || t("common.switch_model") }),
+  bubble_spawn: (e, t) => ({
+    tag: t('status.spawn_bubble'),
+    text: arg(e, 'goal') || t('status.spawn_bubble'),
+  }),
+  switch_model: (e, t) => ({
+    tag: t('common.switch_model'),
+    text: arg(e, 'model_id') || t('common.switch_model'),
+  }),
 }
 
 function toolPendingRow(e: RuntimeLogEvent, t: TranslateFn): FeedRow {
@@ -240,8 +278,8 @@ function toolPendingRow(e: RuntimeLogEvent, t: TranslateFn): FeedRow {
     kind: 'tool',
     status: 'pending',
     ts: e.ts,
-    tag: sum?.tag || t("common.tool_calls"),
-    text: cut(sum?.text || t("status.tool_in_progress", { tool })),
+    tag: sum?.tag || t('common.tool_calls'),
+    text: cut(sum?.text || t('status.tool_in_progress', { tool })),
     genericTool: !sum,
   }
 }
@@ -255,39 +293,39 @@ function sleepRow(e: RuntimeLogEvent, t: TranslateFn): FeedRow {
     kind: 'sleep',
     status: 'active',
     ts: e.ts,
-    tag: t(waitsForEvent ? "status.waiting_for_events" : "status.resting"),
+    tag: t(waitsForEvent ? 'status.waiting_for_events' : 'status.resting'),
     text: waitsForEvent
-      ? t("status.waiting_for_an_external_message_alarm_or_task")
+      ? t('status.waiting_for_an_external_message_alarm_or_task')
       : secs
-        ? t("status.sleeping_for_seconds_sec_keeping_only_heartbeat", { seconds: secs })
-        : t("status.entering_low_frequency_standby_keeping_only"),
+        ? t('status.sleeping_for_seconds_sec_keeping_only_heartbeat', { seconds: secs })
+        : t('status.entering_low_frequency_standby_keeping_only'),
   }
 }
 
 // 结束休息行（sleep 的 tool_result 抵达＝醒来；提前唤醒也走此路）
 function concludeSleep(row: FeedRow, t: TranslateFn, wakeContent?: string): void {
   row.status = 'done'
-  row.tag = t("status.awake")
-  row.text = wakeContent ? cut(wakeContent) : t("status.resumed_from_sleep")
+  row.tag = t('status.awake')
+  row.text = wakeContent ? cut(wakeContent) : t('status.resumed_from_sleep')
 }
 
 function thinkingActiveRow(e: RuntimeLogEvent, t: TranslateFn): FeedRow {
-  const cycle = e.cycle != null ? t("status.cycle_cycle", { cycle: e.cycle }) : ''
+  const cycle = e.cycle != null ? t('status.cycle_cycle', { cycle: e.cycle }) : ''
   const effort = e.thinking_effort ? ` · ${e.thinking_effort}` : ''
   return {
     key: seqKey(e),
     kind: 'thinking',
     status: 'active',
     ts: e.ts,
-    tag: `${t("common.thinking")}${effort}`,
-    text: `${cycle}${t("status.weaving_clues_and_weighing_the_next_step")}`,
+    tag: `${t('common.thinking')}${effort}`,
+    text: `${cycle}${t('status.weaving_clues_and_weighing_the_next_step')}`,
     dots: true,
   }
 }
 
 function rawRow(e: RuntimeLogEvent, t: TranslateFn): FeedRow {
   const text = clean(e.content) || clean(e.name) || JSON.stringify(e)
-  return { key: seqKey(e), kind: 'raw', ts: e.ts, tag: t("status.raw_event"), text: cut(text) }
+  return { key: seqKey(e), kind: 'raw', ts: e.ts, tag: t('status.raw_event'), text: cut(text) }
 }
 
 /** 结束思考行：可选地用模型这一轮的输出（llm_response.content）作为「思考完成」文案。 */
@@ -299,8 +337,8 @@ function concludeThinking(
   effort?: string,
 ): void {
   row.status = 'done'
-  row.tag = `${t("status.thinking_complete")}${effort ? ` · ${effort}` : ''}`
-  row.text = cut(clean(conclusion) || t("status.a_conclusion_was_reached"))
+  row.tag = `${t('status.thinking_complete')}${effort ? ` · ${effort}` : ''}`
+  row.text = cut(clean(conclusion) || t('status.a_conclusion_was_reached'))
   row.dots = false
   recordDuration(row, completedAt)
 }
@@ -315,7 +353,8 @@ function settleThinking(
   if (keepActive) return
   for (let i = rows.length - 1; i >= 0; i--) {
     const r = rows[i]
-    if (r.kind === 'thinking' && r.status === 'active') concludeThinking(r, t, undefined, completedAt)
+    if (r.kind === 'thinking' && r.status === 'active')
+      concludeThinking(r, t, undefined, completedAt)
   }
 }
 
@@ -332,9 +371,9 @@ function resolveTool(row: FeedRow, e: RuntimeLogEvent, t: TranslateFn): void {
   row.status = ok ? 'ok' : 'err'
   // 保留工具专属图标 + 调用时的种别文案（读取了哪个文件、搜了什么…），靠配色/动效区分成败。
   // 通用行（无专属 tag）才回落到「工具完成/工具失败」。
-  if (row.genericTool) row.tag = ok ? t("status.tool_completed") : t("status.tool_failed")
+  if (row.genericTool) row.tag = ok ? t('status.tool_completed') : t('status.tool_failed')
   if (preview) row.text = cut(`${row.text} · ${preview}`)
-  else if (!ok) row.text = `${row.text} · ${t("common.failed")}`
+  else if (!ok) row.text = `${row.text} · ${t('common.failed')}`
 }
 
 /**
@@ -354,11 +393,11 @@ export function deriveFeedRows(events: RuntimeLogEvent[], t: TranslateFn): FeedR
         [...rows].reverse().find((r) => r.kind === 'tool' && r.status === 'pending')
       if (target) {
         if (target.kind === 'msg_out') {
-          if (!ok) target.tag = t("status.send_failed")
+          if (!ok) target.tag = t('status.send_failed')
         } else if (target.kind === 'skill_load') {
           if (!ok) {
-            target.tag = t("status.skill_load_failed")
-            target.text = target.text.replace(t("status.loaded"), t("status.failed_to_load"))
+            target.tag = t('status.skill_load_failed')
+            target.text = target.text.replace(t('status.loaded'), t('status.failed_to_load'))
           }
         } else if (target.kind === 'sleep') concludeSleep(target, t, clean(e.content))
         else resolveTool(target, e, t)
@@ -393,8 +432,8 @@ export function deriveFeedRows(events: RuntimeLogEvent[], t: TranslateFn): FeedR
         rows.push({
           ...thinkingActiveRow(e, t),
           status: 'done',
-          tag: t("status.thinking_complete"),
-          text: cut(clean(e.content) || t("status.a_conclusion_was_reached")),
+          tag: t('status.thinking_complete'),
+          text: cut(clean(e.content) || t('status.a_conclusion_was_reached')),
           dots: false,
         })
       continue

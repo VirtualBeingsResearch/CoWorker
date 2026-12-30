@@ -1,3 +1,5 @@
+import { sc } from './status/statusStyles'
+import sharedStyles from './shared.module.css'
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { RotateCcw, RotateCw } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
@@ -41,8 +43,6 @@ import { PluginErrorBoundary } from './shell/PluginErrorBoundary'
 import { parsePublicPluginPath } from './shell/pluginPaths'
 import { PluginRouteView } from './shell/PluginRouteView'
 import { ReleaseMismatchBanner } from './shell/ReleaseMismatchBanner'
-import './status/identity-card.css'
-import './status/usage-summary.css'
 
 const KAOMOJI: Record<string, { open: string; blink: string }> = {
   思考中: { open: '(｀・ω・´)', blink: '(｀-ω-´)' },
@@ -274,7 +274,7 @@ function App() {
   const flipped = page === 'details'
   const parsedUrl = new URL(locationHref)
   const publicPluginPath = parsePublicPluginPath(parsedUrl.pathname)
-  const name = profile.name || status.identity?.name || t("status.unnamed")
+  const name = profile.name || status.identity?.name || t('status.unnamed')
   const activityLabel = error
     ? tr('web.hub.status_unavailable')
     : activity === 'idle'
@@ -293,32 +293,33 @@ function App() {
   const pageBody = (
     <>
       <PublicReleaseBannerSlot />
-      <main className="shell">
-        <header className="status-topbar">
-          <div className="status-topbar-actions">
+      <main className={sc('shell')}>
+        <header className={sc('status-topbar')}>
+          <div className={sc('status-topbar-actions')}>
             <PublicTopbarActionsSlot principal={principal} />
-            <div className="status-preferences">
+            <div className={sc('status-preferences')}>
               <ThemeSwitch
+                className={sc('web-theme-switch')}
                 labels={{
-                  appearance: t("common.appearance"),
+                  appearance: t('common.appearance'),
                   system: tr('web.hub.status_theme_auto'),
-                  light: t("common.light"),
-                  dark: t("common.dark"),
+                  light: t('common.light'),
+                  dark: t('common.dark'),
                 }}
               />
-              <span className="status-preference-divider" aria-hidden="true" />
-              <LanguageSwitch className="status-language-toggle" />
+              <span className={sc('status-preference-divider')} aria-hidden="true" />
+              <LanguageSwitch className={sc('status-language-toggle')} />
               {status.communication_token_configured === true && (
                 <>
-                  <span className="status-preference-divider" aria-hidden="true" />
+                  <span className={sc('status-preference-divider')} aria-hidden="true" />
                   <StatusTokenControl token={communicationToken} onChange={setCommunicationToken} />
                 </>
               )}
             </div>
-            <span className="status-topbar-divider" aria-hidden="true" />
-            <div className="status-portal-group">
+            <span className={sc('status-topbar-divider')} aria-hidden="true" />
+            <div className={sc('status-portal-group')}>
               <a
-                className="status-portal-link status-hub-link"
+                className={sc('status-portal-link status-hub-link')}
                 href="/admin"
                 aria-label={tr('web.hub.title')}
               >
@@ -335,14 +336,14 @@ function App() {
             subpath={publicPluginPath.subpath}
           />
         ) : (
-          <div className={`id-flip${flipped ? ' flipped' : ''}`}>
-            <header className="id-band">
-              <img className="status-brand-mark" src="/favicon.png" alt="" />
-              <h1 className="name">{name}</h1>
+          <div className={sc(`id-flip${flipped ? ' flipped' : ''}`)}>
+            <header className={sc('id-band')}>
+              <img className={sc('status-brand-mark')} src="/favicon.png" alt="" />
+              <h1 className={sc('name')}>{name}</h1>
             </header>
-            <span className="id-divider" aria-hidden="true" />
-            <div className="id-flip-inner">
-              <div className="id-face id-face-front" inert={flipped}>
+            <span className={sc('id-divider')} aria-hidden="true" />
+            <div className={sc('id-flip-inner')}>
+              <div className={sc('id-face id-face-front')} inert={flipped}>
                 <IdentityPage
                   data={status}
                   profile={profile}
@@ -355,7 +356,7 @@ function App() {
                 />
                 <PublicStatusCardsSlot face="front" principal={principal} />
               </div>
-              <div className="id-face id-face-back" inert={!flipped}>
+              <div className={sc('id-face id-face-back')} inert={!flipped}>
                 <BackFace
                   data={status}
                   runtimeLogs={runtimeLogs}
@@ -365,8 +366,8 @@ function App() {
                 <PublicStatusCardsSlot face="back" principal={principal} />
               </div>
             </div>
-            <div className="id-flip-switch">
-              <button type="button" className="status-flip-button" onClick={toggleFaces}>
+            <div className={sc('id-flip-switch')}>
+              <button type="button" className={sc('status-flip-button')} onClick={toggleFaces}>
                 {flipped ? (
                   <RotateCcw size={14} aria-hidden="true" />
                 ) : (
@@ -379,7 +380,7 @@ function App() {
         )}
       </main>
       <ChatDock
-        counterpartName={profile.name || status.identity?.name || t("common.coworker")}
+        counterpartName={profile.name || status.identity?.name || t('common.coworker')}
         principal={principal}
       />
     </>
@@ -421,7 +422,7 @@ function StatusTokenControl({
     <>
       <button
         type="button"
-        className="status-token-trigger"
+        className={sc('status-token-trigger')}
         onClick={() => {
           setDraft(token)
           setOpen(true)
@@ -429,7 +430,7 @@ function StatusTokenControl({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? dialogId : undefined}
-        aria-label={t(token ? "status.token_set" : "status.set_token")}
+        aria-label={t(token ? 'status.token_set' : 'status.set_token')}
       >
         {tr('web.hub.status_token')}
       </button>
@@ -437,13 +438,13 @@ function StatusTokenControl({
         <Dialog
           size="sm"
           dialogProps={{ id: dialogId }}
-          title={t("status.set_communication_token")}
-          closeLabel={t("common.off")}
+          title={t('status.set_communication_token')}
+          closeLabel={t('common.off')}
           initialFocus={passwordInput}
           onDismiss={close}
         >
           <form
-            className="status-token-form"
+            className={sc('status-token-form')}
             onSubmit={(event) => {
               event.preventDefault()
               save(draft)
@@ -452,9 +453,9 @@ function StatusTokenControl({
               if (event.key === 'Enter' && guards(event.nativeEvent)) event.preventDefault()
             }}
           >
-            <label htmlFor={inputId}>{t("common.communication_token")}</label>
+            <label htmlFor={inputId}>{t('common.communication_token')}</label>
             <input
-              className="credential-username"
+              className={sharedStyles['credential-username']}
               type="text"
               name="username"
               value={COMMUNICATION_CREDENTIAL_USERNAME}
@@ -469,27 +470,27 @@ function StatusTokenControl({
               name="password"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder={t("common.api_communication_token_or_administrator_token")}
+              placeholder={t('common.api_communication_token_or_administrator_token')}
               autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
-              showLabel={t("status.show_communication_token")}
-              hideLabel={t("status.hide_communication_token")}
-              clearLabel={t("status.clear_communication_token")}
+              showLabel={t('status.show_communication_token')}
+              hideLabel={t('status.hide_communication_token')}
+              clearLabel={t('status.clear_communication_token')}
               onClear={() => setDraft('')}
               aria-describedby={noteId}
               maxLength={4096}
             />
-            <p id={noteId} className="status-token-note">
-              {t("common.the_communication_token_stays_in_this_browser")}
+            <p id={noteId} className={sc('status-token-note')}>
+              {t('common.the_communication_token_stays_in_this_browser')}
             </p>
-            <div className="status-token-actions">
+            <div className={sc('status-token-actions')}>
               <Button size="sm" variant="ghost" onClick={close}>
-                {t("common.cancel")}
+                {t('common.cancel')}
               </Button>
               <Button size="sm" onClick={() => save('')}>
-                {t("common.clear_2")}
+                {t('common.clear_2')}
               </Button>
               <Button type="submit" size="sm" variant="primary">
-                {t("common.save")}
+                {t('common.save')}
               </Button>
             </div>
           </form>
@@ -522,78 +523,83 @@ function IdentityPage({
   const currentState = STATES[activity]
   const identity = data.identity || {}
   // 后端未回填身份时显示「未知」，不再伪造默认值。
-  const name = profile.name || identity.name || t("status.unnamed")
+  const name = profile.name || identity.name || t('status.unnamed')
   const birth = profile.earliest_log_ts
     ? profile.earliest_log_ts.slice(0, 10)
     : identity.birth || null
   const ageDays = birth ? Math.floor((Date.now() - new Date(birth).getTime()) / 86_400_000) : null
-  const ageText = ageDays != null ? t("status.days_days", { days: ageDays }) : t("common.unknown")
+  const ageText = ageDays != null ? t('status.days_days', { days: ageDays }) : t('common.unknown')
   const readme = profile.readme
   const readmeRef = useRef<HTMLDivElement | null>(null)
 
   useSmoothWheelScroll(readmeRef)
 
   return (
-    <article className="id-card" aria-label={t("status.names_identity_profile", { name })}>
-      <div className="id-body">
-        <div className="id-left">
-          <div className="avatar-wrap" aria-label={t("status.virtual_lifeform_kaomoji_avatar")}>
+    <article className={sc('id-card')} aria-label={t('status.names_identity_profile', { name })}>
+      <div className={sc('id-body')}>
+        <div className={sc('id-left')}>
+          <div
+            className={sc('avatar-wrap')}
+            aria-label={t('status.virtual_lifeform_kaomoji_avatar')}
+          >
             <KaomojiAvatar stateName={currentState.name} />
           </div>
         </div>
 
-        <div className="id-right">
-          <section className="state-card">
-            <div className="state-card-head">
-              <div className="state-copy" aria-live="polite">
-                <span className="state-kicker">{t("status.current_state")}</span>
-                <p className="state-name">{activityLabel}</p>
-                <span className="state-desc">
-                  {error ? t("status.status_endpoint_error_error", { error }) : t(currentState.desc)}
+        <div className={sc('id-right')}>
+          <section className={sc('state-card')}>
+            <div className={sc('state-card-head')}>
+              <div className={sc('state-copy')} aria-live="polite">
+                <span className={sc('state-kicker')}>{t('status.current_state')}</span>
+                <p className={sc('state-name')}>{activityLabel}</p>
+                <span className={sc('state-desc')}>
+                  {error
+                    ? t('status.status_endpoint_error_error', { error })
+                    : t(currentState.desc)}
                 </span>
               </div>
-              <span className="state-badge" data-tone={activityBadge.tone}>
-                <i className="state-badge-dot" aria-hidden="true" />
+              <span className={sc('state-badge')} data-tone={activityBadge.tone}>
+                <i className={sc('state-badge-dot')} aria-hidden="true" />
                 {activityBadge.label}
               </span>
             </div>
-            <div className="state-strip">
-              <span className="state-strip-action">
-                <i className="state-strip-dot" aria-hidden="true" />
-                <span className="state-strip-text">
+            <div className={sc('state-strip')}>
+              <span className={sc('state-strip-action')}>
+                <i className={sc('state-strip-dot')} aria-hidden="true" />
+                <span className={sc('state-strip-text')}>
                   {latestAction || tr('web.hub.status_waiting')}
                 </span>
               </span>
-              <button type="button" className="state-strip-link" onClick={onShowLogs}>
+              <button type="button" className={sc('state-strip-link')} onClick={onShowLogs}>
                 {tr('web.hub.status_view_log')}
               </button>
             </div>
             {data.communication_token_configured === true && data.authenticated === false && (
-              <p className="status-auth-note">
-                {t("status.an_administrator_has_configured_a_communication")}
+              <p className={sc('status-auth-note')}>
+                {t('status.an_administrator_has_configured_a_communication')}
               </p>
             )}
           </section>
 
-          <dl className="meta-strip">
-            <div className="meta-item">
+          <dl className={sc('meta-strip')}>
+            <div className={sc('meta-item')}>
               <dt>{tr('web.hub.status_birth')}</dt>
-              <dd>{birth ?? t("common.unknown")}</dd>
+              <dd>{birth ?? t('common.unknown')}</dd>
             </div>
-            <div className="meta-item">
+            <div className={sc('meta-item')}>
               <dt>{tr('web.hub.status_age')}</dt>
               <dd>{ageText}</dd>
             </div>
-            <div className="meta-item meta-item-wide">
-              <dt>{t("common.current_location")}</dt>
-              <dd>{profile.current_location ?? t("common.unknown")}</dd>
+            <div className={sc('meta-item meta-item-wide')}>
+              <dt>{t('common.current_location')}</dt>
+              <dd>{profile.current_location ?? t('common.unknown')}</dd>
             </div>
           </dl>
 
-          <section className="bio-card">
-            <span className="bio-label">{t("status.profile")}</span>
-            <div ref={readmeRef} className="bio-readme">
-              {readme ? <ProfileMarkdown text={readme} /> : <p>{t("common.unknown")}</p>}
+          <section className={sc('bio-card')}>
+            <span className={sc('bio-label')}>{t('status.profile')}</span>
+            <div ref={readmeRef} className={sc('bio-readme')}>
+              {readme ? <ProfileMarkdown text={readme} /> : <p>{t('common.unknown')}</p>}
             </div>
           </section>
         </div>
@@ -606,12 +612,12 @@ function ProfileMarkdown({ text }: { text: string }) {
   const { t } = useAdminI18n()
   const contentLanguage = /[\u3400-\u9fff]/.test(text) ? 'zh-CN' : 'en'
   return (
-    <div className="profile-markdown" lang={contentLanguage}>
+    <div className={sc('profile-markdown')} lang={contentLanguage}>
       <ChatMessageContent
         text={text}
         breaks={false}
-        copyCodeLabel={t("common.copy_code")}
-        copiedCodeLabel={t("common.copied")}
+        copyCodeLabel={t('common.copy_code')}
+        copiedCodeLabel={t('common.copied')}
       />
     </div>
   )
@@ -693,21 +699,21 @@ function BackFace({
         : tr('web.hub.status_stream_connecting')
   return (
     <article
-      className="back-card"
-      aria-label={t("status.names_runtime_log_live_event_stream", {
-        name: data.identity?.name || t("common.coworker"),
+      className={sc('back-card')}
+      aria-label={t('status.names_runtime_log_live_event_stream', {
+        name: data.identity?.name || t('common.coworker'),
       })}
     >
       <UsageStatsPanel data={data} />
-      <section className="status-ledger">
-        <header className="status-ledger-head">
-          <div className="status-ledger-title">
+      <section className={sc('status-ledger')}>
+        <header className={sc('status-ledger-head')}>
+          <div className={sc('status-ledger-title')}>
             <h2>{tr('web.hub.status_live_log_stream')}</h2>
-            <span className="ledger-chip" data-tone={streamTone}>
-              <i className="ledger-chip-dot" aria-hidden="true" />
+            <span className={sc('ledger-chip')} data-tone={streamTone}>
+              <i className={sc('ledger-chip-dot')} aria-hidden="true" />
               {streamLabel}
             </span>
-            <span className="ledger-chip" data-tone="accent">
+            <span className={sc('ledger-chip')} data-tone="accent">
               {activityLabel}
             </span>
           </div>
@@ -724,7 +730,10 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
   const stats = data.usage_stats
   if (!stats || (!stats.today && !stats.last_7_days))
     return (
-      <section className="usage-panel status-usage-unavailable" aria-label={t("status.token_call_usage")}>
+      <section
+        className={sc('usage-panel status-usage-unavailable')}
+        aria-label={t('status.token_call_usage')}
+      >
         <span>{tr('web.hub.status_no_usage')}</span>
         <a href="/admin/usage">{tr('web.hub.front_analysis')}</a>
       </section>
@@ -733,44 +742,44 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
   const today = stats.today
   const week = stats.last_7_days
   return (
-    <section className="usage-panel" aria-label={t("status.token_call_usage")}>
-      <div className="usage-bar">
-        <div className="usage-metric">
-          <span className="usage-label">{tr('web.hub.status_today_tokens')}</span>
-          <span className="usage-value">{formatTokenUnits(today?.total_tokens)}</span>
-          <span className="usage-note">
+    <section className={sc('usage-panel')} aria-label={t('status.token_call_usage')}>
+      <div className={sc('usage-bar')}>
+        <div className={sc('usage-metric')}>
+          <span className={sc('usage-label')}>{tr('web.hub.status_today_tokens')}</span>
+          <span className={sc('usage-value')}>{formatTokenUnits(today?.total_tokens)}</span>
+          <span className={sc('usage-note')}>
             {tr('web.hub.status_calls', { count: formatCount(today?.llm_calls) })}
           </span>
         </div>
-        <span className="usage-divider" aria-hidden="true" />
-        <div className="usage-metric">
-          <span className="usage-label">{tr('web.hub.status_week_tokens')}</span>
-          <span className="usage-value">{formatTokenUnits(week?.total_tokens)}</span>
-          <span className="usage-note">
+        <span className={sc('usage-divider')} aria-hidden="true" />
+        <div className={sc('usage-metric')}>
+          <span className={sc('usage-label')}>{tr('web.hub.status_week_tokens')}</span>
+          <span className={sc('usage-value')}>{formatTokenUnits(week?.total_tokens)}</span>
+          <span className={sc('usage-note')}>
             {tr('web.hub.status_calls', { count: formatCount(week?.llm_calls) })}
           </span>
         </div>
-        <span className="usage-divider" aria-hidden="true" />
-        <div className="usage-metric">
-          <span className="usage-label">{tr('web.hub.status_cache_rate')}</span>
-          <span className="usage-value">
+        <span className={sc('usage-divider')} aria-hidden="true" />
+        <div className={sc('usage-metric')}>
+          <span className={sc('usage-label')}>{tr('web.hub.status_cache_rate')}</span>
+          <span className={sc('usage-value')}>
             {formatCacheRate(week?.cache_rate ?? today?.cache_rate)}
           </span>
-          <span className="usage-note">
+          <span className={sc('usage-note')}>
             {tr('web.hub.status_cached', {
               tokens: formatTokenUnits(week?.cached_tokens ?? today?.cached_tokens),
             })}
           </span>
         </div>
-        <span className="usage-divider" aria-hidden="true" />
-        <div className="usage-metric usage-metric-model">
-          <span className="usage-label">{tr('web.hub.status_primary_model')}</span>
-          <span className="usage-value" title={data.vitals?.model || undefined}>
+        <span className={sc('usage-divider')} aria-hidden="true" />
+        <div className={sc('usage-metric usage-metric-model')}>
+          <span className={sc('usage-label')}>{tr('web.hub.status_primary_model')}</span>
+          <span className={sc('usage-value')} title={data.vitals?.model || undefined}>
             {data.vitals?.model || '—'}
           </span>
-          <span className="usage-note">{data.vitals?.provider || '—'}</span>
+          <span className={sc('usage-note')}>{data.vitals?.provider || '—'}</span>
         </div>
-        <a className="status-analysis-link" href="/admin/usage">
+        <a className={sc('status-analysis-link')} href="/admin/usage">
           {tr('web.hub.front_analysis')}
         </a>
       </div>
@@ -859,15 +868,15 @@ function KaomojiAvatar({ stateName }: { stateName: string }) {
 
   return (
     <div
-      className={`kaomoji-av${isSleeping ? ' kaomoji-av-sleep' : ''}`}
-      aria-label={t("status.digital_life_expression_state", { state: t(stateName) })}
+      className={sc(`kaomoji-av${isSleeping ? ' kaomoji-av-sleep' : ''}`)}
+      aria-label={t('status.digital_life_expression_state', { state: t(stateName) })}
     >
-      <pre className="kaomoji-face">{face}</pre>
+      <pre className={sc('kaomoji-face')}>{face}</pre>
       {isSleeping &&
         Z_LAYERS.map((z, i) => (
           <span
             key={i}
-            className="kaomoji-z"
+            className={sc('kaomoji-z')}
             style={
               {
                 '--kz-x': z.x,
@@ -882,9 +891,9 @@ function KaomojiAvatar({ stateName }: { stateName: string }) {
           </span>
         ))}
       {isSleeping && dreamScene && (
-        <div className={`dream-scene${dreamShow ? ' dream-visible' : ''}`} aria-hidden="true">
-          <span className="dream-scene-icon">{dreamScene.emoji}</span>
-          <span className="dream-scene-label">{t(dreamScene.label)}</span>
+        <div className={sc(`dream-scene${dreamShow ? ' dream-visible' : ''}`)} aria-hidden="true">
+          <span className={sc('dream-scene-icon')}>{dreamScene.emoji}</span>
+          <span className={sc('dream-scene-label')}>{t(dreamScene.label)}</span>
         </div>
       )}
     </div>

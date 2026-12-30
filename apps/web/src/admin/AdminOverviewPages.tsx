@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 import { type MouseEvent as ReactMouseEvent, useState, useMemo, useCallback } from 'react'
 import {
   ListTodo,
@@ -27,39 +28,39 @@ import { useDateTime } from '../lib/DateTimeContext'
 function runtimeErrorCategoryLabel(category: string, t: TranslateFn) {
   switch (category) {
     case 'transient':
-      return t("overview.transient_network_upstream_failure")
+      return t('overview.transient_network_upstream_failure')
     case 'auth':
-      return t("overview.model_authentication_failed")
+      return t('overview.model_authentication_failed')
     case 'quota':
-      return t("overview.quota_or_billing_limit_reached")
+      return t('overview.quota_or_billing_limit_reached')
     case 'config':
-      return t("overview.model_configuration_unavailable")
+      return t('overview.model_configuration_unavailable')
     case 'context_overflow':
-      return t("overview.context_length_overflow")
+      return t('overview.context_length_overflow')
     case 'invalid_request':
-      return t("overview.invalid_request_payload")
+      return t('overview.invalid_request_payload')
     default:
-      return t("overview.execution_error")
+      return t('overview.execution_error')
   }
 }
 
 function runtimeErrorActionLabel(action: string, t: TranslateFn) {
   switch (action) {
     case 'long_backoff':
-      return t("overview.context_preserved_probing_with_long_backoff")
+      return t('overview.context_preserved_probing_with_long_backoff')
     case 'compressing':
-      return t("overview.attempting_emergency_context_compression")
+      return t('overview.attempting_emergency_context_compression')
     case 'context_reset':
-      return t("overview.emergency_backup_saved_and_context_reset")
+      return t('overview.emergency_backup_saved_and_context_reset')
     default:
-      return t("overview.context_preserved_retrying_with_backoff")
+      return t('overview.context_preserved_retrying_with_backoff')
   }
 }
 
 function runtimeWakePolicy(status: Json, t: TranslateFn) {
-  if (status.passive_mode) return t("overview.external_events_only")
-  if (Number(status.idle_sleep_seconds) === 0) return t("overview.continuous_no_idle_interval")
-  return t("overview.self_wakes_every_seconds_seconds", { seconds: status.idle_sleep_seconds })
+  if (status.passive_mode) return t('overview.external_events_only')
+  if (Number(status.idle_sleep_seconds) === 0) return t('overview.continuous_no_idle_interval')
+  return t('overview.self_wakes_every_seconds_seconds', { seconds: status.idle_sleep_seconds })
 }
 
 export function Overview({
@@ -86,7 +87,7 @@ export function Overview({
       await api('/api/admin/resume', { method: 'POST' })
       await reload()
     } catch (error) {
-      setResumeError(error instanceof Error ? error.message : t("common.failed_to_continue"))
+      setResumeError(error instanceof Error ? error.message : t('common.failed_to_continue'))
     } finally {
       setResuming(false)
     }
@@ -98,7 +99,7 @@ export function Overview({
       await api('/api/admin/pause', { method: 'POST' })
       await reload()
     } catch (error) {
-      setResumeError(error instanceof Error ? error.message : t("overview.failed_to_pause"))
+      setResumeError(error instanceof Error ? error.message : t('overview.failed_to_pause'))
     } finally {
       setPausing(false)
     }
@@ -127,9 +128,9 @@ export function Overview({
     section: Section
   }> = [
     {
-      label: t("overview.active_tasks"),
+      label: t('overview.active_tasks'),
       value: counts.active_tasks,
-      note: t("overview.count_total", { count: counts.tasks }),
+      note: t('overview.count_total', { count: counts.tasks }),
       icon: ListTodo,
       section: 'runtime',
     },
@@ -141,28 +142,28 @@ export function Overview({
       section: 'memory',
     },
     {
-      label: t("overview.short_term_context"),
+      label: t('overview.short_term_context'),
       value: counts.short_term_messages,
-      note: t("overview.count_tree_nodes", { count: data.memory.tree_nodes }),
+      note: t('overview.count_tree_nodes', { count: data.memory.tree_nodes }),
       icon: MessagesSquare,
       section: 'memory',
     },
     {
-      label: t("common.long_term_memory"),
+      label: t('common.long_term_memory'),
       value: counts.long_term_memories,
-      note: t("overview.semantically_searchable"),
+      note: t('overview.semantically_searchable'),
       icon: Database,
       section: 'memory',
     },
     {
-      label: t("overview.pending_triggers"),
+      label: t('overview.pending_triggers'),
       value: counts.alarms,
-      note: t("overview.waiting_in_the_background"),
+      note: t('overview.waiting_in_the_background'),
       icon: AlarmClock,
       section: 'runtime',
     },
     {
-      label: t("overview.context_capacity"),
+      label: t('overview.context_capacity'),
       value: data.memory.max_tokens,
       note: 'Token',
       icon: CircleGauge,
@@ -171,11 +172,11 @@ export function Overview({
   ]
   const statePill = paused ? (
     <Tag shape="pill" tone={'accent'} dot>
-      {t("common.paused")}
+      {t('common.paused')}
     </Tag>
   ) : errorState ? (
     <Tag shape="pill" tone={'danger'} dot>
-      {t("overview.backing_off_after_error")}
+      {t('overview.backing_off_after_error')}
     </Tag>
   ) : resting ? (
     <Tag shape="pill" tone={'warning'} dot>
@@ -183,51 +184,51 @@ export function Overview({
     </Tag>
   ) : running ? (
     <Tag shape="pill" tone={'success'} dot>
-      {t("common.running")}
+      {t('common.running')}
     </Tag>
   ) : (
     <Tag shape="pill" tone={'neutral'} dot>
-      {t("overview.waiting_for_signal")}
+      {t('overview.waiting_for_signal')}
     </Tag>
   )
   return (
-    <div className="page-stack hub-overview">
-      <section className="hub-hero">
-        <div className="hub-hero-identity">
-          <img className="hub-hero-logo" src="/favicon.png" alt="" />
-          <div className="hub-hero-names">
-            <div className="hub-hero-name-row">
-              <h2 title={name || t("common.coworker")}>{name || t("common.coworker")}</h2>
+    <div className={ac('page-stack hub-overview')}>
+      <section className={ac('hub-hero')}>
+        <div className={ac('hub-hero-identity')}>
+          <img className={ac('hub-hero-logo')} src="/favicon.png" alt="" />
+          <div className={ac('hub-hero-names')}>
+            <div className={ac('hub-hero-name-row')}>
+              <h2 title={name || t('common.coworker')}>{name || t('common.coworker')}</h2>
               {statePill}
             </div>
-            <p className="hub-hero-model" title={status.model || undefined}>
+            <p className={ac('hub-hero-model')} title={status.model || undefined}>
               {[status.provider, status.model].filter(Boolean).join(' / ') || '—'}
             </p>
           </div>
         </div>
-        <dl className="hub-hero-telemetry">
+        <dl className={ac('hub-hero-telemetry')}>
           <div>
-            <dt>{t("overview.life_cycle")}</dt>
-            <dd>{t("overview.cycle_count", { count: status.cycle_count || 0 })}</dd>
+            <dt>{t('overview.life_cycle')}</dt>
+            <dd>{t('overview.cycle_count', { count: status.cycle_count || 0 })}</dd>
           </div>
           <div>
-            <dt>{t("overview.wake_policy")}</dt>
+            <dt>{t('overview.wake_policy')}</dt>
             <dd title={wakePolicy}>{wakePolicy}</dd>
           </div>
           <div>
-            <dt>{t("overview.current_sample")}</dt>
+            <dt>{t('overview.current_sample')}</dt>
             <dd>{sampledAt}</dd>
           </div>
         </dl>
-        <div className="hub-hero-actions">
+        <div className={ac('hub-hero-actions')}>
           {running && !paused && (
             <Button
               size="sm"
               disabled={pausing}
               onClick={() => void pause()}
-              title={t("overview.pause_the_main_loop_abort_the_model_call_in")}
+              title={t('overview.pause_the_main_loop_abort_the_model_call_in')}
             >
-              {t(pausing ? "overview.pausing" : "common.pause")}
+              {t(pausing ? 'overview.pausing' : 'common.pause')}
             </Button>
           )}
           {(paused || (resting && !firstPassiveStart)) && (
@@ -236,105 +237,103 @@ export function Overview({
               size="sm"
               disabled={resuming}
               onClick={() => void resume()}
-              title={paused ? t("overview.end_the_pause_and_process_the_kept_messages") : t("overview.wake_the_main_loop_without_adding_a_message")}
+              title={
+                paused
+                  ? t('overview.end_the_pause_and_process_the_kept_messages')
+                  : t('overview.wake_the_main_loop_without_adding_a_message')
+              }
             >
               <Play size={14} />
-              {t(resuming ? "common.continuing" : paused ? "overview.resume" : "common.continue")}
+              {t(resuming ? 'common.continuing' : paused ? 'overview.resume' : 'common.continue')}
             </Button>
           )}
-          <Button size="sm" onClick={() => void reloadAll()} title={t("overview.refresh_overview")}>
-            {t("common.refresh")}
+          <Button size="sm" onClick={() => void reloadAll()} title={t('overview.refresh_overview')}>
+            {t('common.refresh')}
           </Button>
         </div>
       </section>
       {paused && (
         <NoticeBanner tone="warning" role="status">
           <Pause size={17} />
-          <span>
-            {t(
-              "overview.the_partner_is_paused_the_model_call_in",
-            )}
-          </span>
+          <span>{t('overview.the_partner_is_paused_the_model_call_in')}</span>
         </NoticeBanner>
       )}
       {errorState && (
         <NoticeBanner
           tone={noticeTone(errorState.category === 'transient' ? 'amber' : 'error')}
           role="alert"
-          className="runtime-error-notice"
+          className={ac('runtime-error-notice')}
         >
           <TriangleAlert size={17} aria-hidden="true" />
-          <div className="runtime-error-body">
-            <div className="runtime-error-head">
+          <div className={ac('runtime-error-body')}>
+            <div className={ac('runtime-error-head')}>
               <strong>{runtimeErrorCategoryLabel(String(errorState.category), t)}</strong>
               {errorState.status_code ? (
-                <span className="runtime-error-pill">HTTP {errorState.status_code}</span>
+                <span className={ac('runtime-error-pill')}>HTTP {errorState.status_code}</span>
               ) : null}
-              <span className="runtime-error-pill">
-                {t("common.count_in_a_row", { count: errorState.consecutive_count || 1 })}
+              <span className={ac('runtime-error-pill')}>
+                {t('common.count_in_a_row', { count: errorState.consecutive_count || 1 })}
               </span>
-              <span className="runtime-error-action-note">
+              <span className={ac('runtime-error-action-note')}>
                 {runtimeErrorActionLabel(String(errorState.recovery_action), t)}
               </span>
             </div>
-            {errorState.message && <p className="runtime-error-detail">{errorState.message}</p>}
-            <small className="runtime-error-meta">
+            {errorState.message && (
+              <p className={ac('runtime-error-detail')}>{errorState.message}</p>
+            )}
+            <small className={ac('runtime-error-meta')}>
               {errorState.provider || status.provider}/{errorState.model || status.model}
               {errorState.next_retry_at
-                ? ` · ${t("overview.next_retry_at_time", { time: formatDateTime(errorState.next_retry_at) })}`
+                ? ` · ${t('overview.next_retry_at_time', { time: formatDateTime(errorState.next_retry_at) })}`
                 : ''}
             </small>
           </div>
-          <div className="runtime-error-actions">
+          <div className={ac('runtime-error-actions')}>
             {isConfigLikeError && (
               <a
-                className="ghost mini"
+                className={ac('ghost mini')}
                 href={sectionHref('models')}
                 onClick={(event) => onNavigate(event, 'models')}
               >
-                {t("overview.check_model_settings")}
+                {t('overview.check_model_settings')}
               </a>
             )}
             {running && !paused && (
               <button
                 type="button"
-                className="ghost mini"
+                className={ac('ghost mini')}
                 disabled={resuming}
                 onClick={() => void resume()}
               >
-                {t(resuming ? "overview.retrying" : "overview.retry_now")}
+                {t(resuming ? 'overview.retrying' : 'overview.retry_now')}
               </button>
             )}
           </div>
         </NoticeBanner>
       )}
       {firstPassiveStart && (
-        <section className="overview-first-cycle" role="note">
-          <div className="overview-first-cycle-mark">
+        <section className={ac('overview-first-cycle')} role="note">
+          <div className={ac('overview-first-cycle-mark')}>
             <Orbit size={22} />
             <i />
           </div>
           <div>
-            <span>{t("overview.passive_mode_first_run")}</span>
-            <h2>{t("overview.begin_her_first_observation_of_the_world")}</h2>
-            <p>
-              {t(
-                "overview.passive_mode_does_not_start_the_life_cycle_on",
-              )}
-            </p>
+            <span>{t('overview.passive_mode_first_run')}</span>
+            <h2>{t('overview.begin_her_first_observation_of_the_world')}</h2>
+            <p>{t('overview.passive_mode_does_not_start_the_life_cycle_on')}</p>
           </div>
           {resting ? (
             <button
               type="button"
-              className="primary"
+              className={ac('primary')}
               disabled={resuming}
               onClick={() => void resume()}
             >
               <Play size={15} />
-              {t(resuming ? "overview.starting" : "overview.begin_first_run")}
+              {t(resuming ? 'overview.starting' : 'overview.begin_first_run')}
             </button>
           ) : (
-            <small>{t("overview.preparing_the_first_run_refresh_in_a_moment")}</small>
+            <small>{t('overview.preparing_the_first_run_refresh_in_a_moment')}</small>
           )}
         </section>
       )}
@@ -347,10 +346,10 @@ export function Overview({
       {data.pending_restart && (
         <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={17} />
-          <span>{t("overview.configuration_changes_are_waiting_for_a_restart")}</span>
+          <span>{t('overview.configuration_changes_are_waiting_for_a_restart')}</span>
         </NoticeBanner>
       )}
-      <div className="hub-overview-grid">
+      <div className={ac('hub-overview-grid')}>
         <AdminUsageOverview
           stats={usage.data}
           loading={usage.loading}
@@ -359,12 +358,16 @@ export function Overview({
           pricingHref={modelPricingHref()}
           onOpenAnalytics={(event) => onNavigate(event, 'usage')}
         />
-        <Panel title="overview.runtime_snapshot" note="当前任务、记忆与后台守候" className="hub-snapshot">
-          <div className="hub-snapshot-grid">
+        <Panel
+          title="overview.runtime_snapshot"
+          note="当前任务、记忆与后台守候"
+          className={ac('hub-snapshot')}
+        >
+          <div className={ac('hub-snapshot-grid')}>
             {operations.map((item) => (
               <MetricCard
                 key={item.label}
-                className="hub-snapshot-item"
+                className={ac('hub-snapshot-item')}
                 href={sectionHref(item.section)}
                 onClick={(event) => onNavigate(event, item.section)}
                 icon={<item.icon size={16} />}
@@ -374,15 +377,15 @@ export function Overview({
               />
             ))}
           </div>
-          <footer className="hub-snapshot-foot">
+          <footer className={ac('hub-snapshot-foot')}>
             <span>
-              {t("overview.backfill_status")}：
+              {t('overview.backfill_status')}：
               {data.memory.backfill?.running
                 ? `${data.memory.backfill.done}/${data.memory.backfill.total}`
-                : t("overview.idle")}
+                : t('overview.idle')}
             </span>
             <span>
-              {t("overview.current_start")}：<time>{formatDateTime(status.started_at)}</time>
+              {t('overview.current_start')}：<time>{formatDateTime(status.started_at)}</time>
             </span>
           </footer>
         </Panel>
@@ -424,17 +427,20 @@ export function UsageAnalyticsPage({
   const usage = useLoad(() => api<UsageStats>(usagePath(subject)), [subject])
   const subjectOptions = useMemo<SelectEntry[]>(() => {
     const entries: SelectEntry[] = [
-      { label: t("overview.all_main_line_sprites"), value: 'all' },
-      { label: t("common.main_line_name", { name: hostName || t("common.primary") }), value: 'main' },
+      { label: t('overview.all_main_line_sprites'), value: 'all' },
+      {
+        label: t('common.main_line_name', { name: hostName || t('common.primary') }),
+        value: 'main',
+      },
     ]
     if (sprites.length > 0) {
       entries.push({
-        label: t("common.sprite"),
+        label: t('common.sprite'),
         options: sprites.map((item) => ({
           value: item.manifest.id,
           label:
             item.manifest.status === 'archived'
-              ? t("common.name_archived", { name: item.manifest.name })
+              ? t('common.name_archived', { name: item.manifest.name })
               : item.manifest.name,
         })),
       })
@@ -452,10 +458,10 @@ export function UsageAnalyticsPage({
   )
   const subjectPicker = useMemo(
     () => (
-      <div className="subject-picker">
-        <span>{t("overview.subject")}</span>
+      <div className={ac('subject-picker')}>
+        <span>{t('overview.subject')}</span>
         <Select
-          aria-label={t("overview.subject")}
+          aria-label={t('overview.subject')}
           value={subject}
           onChange={switchSubject}
           options={subjectOptions}

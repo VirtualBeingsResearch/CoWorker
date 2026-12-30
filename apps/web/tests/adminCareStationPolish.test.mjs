@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { readAdminStyles } from './helpers/readAdminStyles.mjs'
-import { hasCoreKey, lookupEnglishByChinese } from './helpers/i18nTestCatalog.mjs'
+import { lookupEnglishByChinese } from './helpers/i18nTestCatalog.mjs'
 
 const styles = await readAdminStyles()
 const attentionStyles = await readFile(
@@ -32,8 +32,8 @@ const configLabels = await readFile(
 )
 
 test('keeps live status actions and long model names readable', () => {
-  assert.match(overview, /className="hub-hero-name-row"/)
-  assert.match(overview, /className="hub-hero-model"/)
+  assert.match(overview, /className=\{ac\(['"]hub-hero-name-row['"]\)\}/)
+  assert.match(overview, /className=\{ac\(['"]hub-hero-model['"]\)\}/)
   assert.match(styles, /\.hub-hero-actions button \{[^}]*white-space:\s*nowrap;/)
   assert.match(styles, /@media \(max-width: 1260px\) \{\s*\.hub-hero \{ flex-wrap: wrap; \}/)
 })
@@ -48,7 +48,10 @@ test('keeps usage window labels and responsibility filters readable', () => {
 })
 
 test('pins the settings save bar and marks unsaved groups on its status', () => {
-  assert.match(settings, /<StickyActionBar\s+className="settings-save-bar"\s+sticky\b/)
+  assert.match(
+    settings,
+    /<StickyActionBar\s+className=\{ac\(['"]settings-save-bar['"]\)\}\s+sticky\b/,
+  )
   assert.match(settings, /save-state\$\{groupDirty \? ' dirty' : ''\}/)
 })
 
@@ -84,17 +87,32 @@ test('removes the retired desktop release page and keeps the attention surface r
 
 test('identity saving is guarded by dirty state and reports failures', () => {
   assert.match(identity, /disabled=\{saving \|\| !identityDirty\}/)
-  assert.match(identity, /error instanceof Error\s*\?\s*error\.message\s*:\s*t\("common\.save_failed"\)/)
+  assert.match(
+    identity,
+    /error instanceof Error\s*\?\s*error\.message\s*:\s*t\(['"]common\.save_failed['"]\)/,
+  )
   assert.match(identity, /\{saveError && \(\s*<NoticeBanner tone="danger" role="alert">/)
 })
 
 test('localizes every runtime settings field', () => {
-  assert.match(configLabels, /'memory\.backend': "settings\.memory_backend"/)
-  assert.match(configLabels, /'memory\.summary_budget_retries': "settings\.summary_budget_retries"/)
-  assert.match(configLabels, /'memory\.summary_budget_tolerance': "settings\.summary_budget_tolerance"/)
-  assert.match(configLabels, /'api\.compat_tool_result_fold_chars': "settings\.tool_result_fold_threshold_chars"/)
+  assert.match(configLabels, /'memory\.backend': ['"]settings\.memory_backend['"]/)
+  assert.match(
+    configLabels,
+    /'memory\.summary_budget_retries': ['"]settings\.summary_budget_retries['"]/,
+  )
+  assert.match(
+    configLabels,
+    /'memory\.summary_budget_tolerance': ['"]settings\.summary_budget_tolerance['"]/,
+  )
+  assert.match(
+    configLabels,
+    /'api\.compat_tool_result_fold_chars': ['"]settings\.tool_result_fold_threshold_chars['"]/,
+  )
   assert.equal(lookupEnglishByChinese('记忆后端'), 'Memory backend')
-  assert.equal(lookupEnglishByChinese('记忆抽取 Provider（mem0）'), 'Memory extraction Provider (mem0)')
+  assert.equal(
+    lookupEnglishByChinese('记忆抽取 Provider（mem0）'),
+    'Memory extraction Provider (mem0)',
+  )
 })
 
 test('gives memory backend and summary budgets structured controls', () => {

@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useRef, useState } from 'react'
 import { Save } from 'lucide-react'
 import {
@@ -55,7 +56,7 @@ export function SettingsSectionDemo() {
       ]}
       flow="col"
     >
-      <div className="demo-settings-page">
+      <div className={dc('demo-settings-page')}>
         <PageHeader
           title={text('通联设置', 'Channel settings')}
           titleId="demo-settings-title"
@@ -143,7 +144,7 @@ export function SettingsSectionDemo() {
             notify({ message: text('身份已重置（演示）', 'Identity reset (demo)') })
           }}
         >
-          <p className="demo-caption">
+          <p className={dc('demo-caption')}>
             {text(
               '密钥、记忆与房间绑定都会解除。',
               'Keys, memories and room bindings are all released.',

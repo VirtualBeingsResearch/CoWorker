@@ -64,7 +64,10 @@ test('interprets naive API timestamps in the supplied server timezone', () => {
     toLocalDateTimeInput('2026-08-13T08:30:45.123', 'millisecond', 'Asia/Shanghai'),
     '2026-08-12T17:30:45.123',
   )
-  assert.equal(toAbsoluteIso('2026-08-13T08:30:45.123', 'Asia/Shanghai'), '2026-08-13T00:30:45.123Z')
+  assert.equal(
+    toAbsoluteIso('2026-08-13T08:30:45.123', 'Asia/Shanghai'),
+    '2026-08-13T00:30:45.123Z',
+  )
 })
 
 test('uses the server timezone rules for the timestamp date', () => {
@@ -85,7 +88,10 @@ test('turns datetime-local values into absolute instants', () => {
   process.env.TZ = 'Asia/Shanghai'
 
   assert.equal(localDateTimeInputToIso('2026-08-13T08:30'), '2026-08-13T00:30:00.000Z')
-  assert.equal(toAbsoluteIso('2026-08-13T08:30:00+08:00', 'America/New_York'), '2026-08-13T00:30:00.000Z')
+  assert.equal(
+    toAbsoluteIso('2026-08-13T08:30:00+08:00', 'America/New_York'),
+    '2026-08-13T00:30:00.000Z',
+  )
 })
 
 test('normalizes copied log timestamps for history filters', () => {
@@ -107,8 +113,14 @@ test('normalizes copied log timestamps for history filters', () => {
     pastedLogTimeToInput('2026年8月18日 14:32:10', 'start', 'Asia/Shanghai'),
     '2026-08-18T14:32:10.000',
   )
-  assert.equal(pastedLogTimeToInput('2026-08-18', 'start', 'Asia/Shanghai'), '2026-08-18T00:00:00.000')
-  assert.equal(pastedLogTimeToInput('2026-08-18', 'end', 'Asia/Shanghai'), '2026-08-18T23:59:59.999')
+  assert.equal(
+    pastedLogTimeToInput('2026-08-18', 'start', 'Asia/Shanghai'),
+    '2026-08-18T00:00:00.000',
+  )
+  assert.equal(
+    pastedLogTimeToInput('2026-08-18', 'end', 'Asia/Shanghai'),
+    '2026-08-18T23:59:59.999',
+  )
   assert.equal(pastedLogTimeToInput('not-a-log-time', 'start', 'Asia/Shanghai'), '')
 })
 

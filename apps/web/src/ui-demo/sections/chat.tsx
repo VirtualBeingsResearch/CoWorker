@@ -1,3 +1,5 @@
+import { dc } from '../demoStyles'
+import sharedStyles from '../../shared.module.css'
 import { useRef, useState, type FormEvent } from 'react'
 import { Paperclip, Send } from 'lucide-react'
 import { useStickyMessageScroll } from '@coworker/ui'
@@ -130,11 +132,11 @@ export function ChatSection() {
       flow="col"
     >
       <div style={{ position: 'relative' }}>
-        <div ref={scroll.viewport} className="demo-chat-log" onScroll={scroll.onScroll}>
+        <div ref={scroll.viewport} className={dc('demo-chat-log')} onScroll={scroll.onScroll}>
           {entries.map((entry) => (
             <MessageBubble
               key={entry.id}
-              className={entry.author === text('我', 'Me') ? 'demo-bubble-mine' : 'demo-bubble'}
+              className={dc(entry.author === text('我', 'Me') ? 'demo-bubble-mine' : 'demo-bubble')}
               header={<bdi>{entry.author}</bdi>}
               text={entry.text}
               mentions={entry.mentions}
@@ -162,11 +164,11 @@ export function ChatSection() {
         )}
       </div>
       <ChatComposer
-        className="demo-composer"
-        actionsClassName="demo-composer-actions"
+        className={dc('demo-composer')}
+        actionsClassName={dc('demo-composer-actions')}
         onSubmit={submit}
         label={
-          <label className="sr-only" htmlFor="demo-chat-input">
+          <label className={sharedStyles['sr-only']} htmlFor="demo-chat-input">
             {text('发送给搭档的消息', 'Message to the counterpart')}
           </label>
         }
@@ -226,7 +228,7 @@ export function ChatSection() {
           ),
         }}
       />
-      <div className="demo-caption">
+      <div className={dc('demo-caption')}>
         <ChatMessageText as="span">
           {text(
             'ChatMessageText 处理纯文本双向方向。',

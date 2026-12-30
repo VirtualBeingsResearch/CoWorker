@@ -17,10 +17,10 @@ import type {
   WebConfigPatchPayload,
   WebLanguage,
 } from '@coworker/web-contracts'
+import { LoadingState } from '@coworker/ui/primitives'
 import { type TranslateFn, useAdminI18n } from '../i18n/admin'
 import { isPathHotReloadable } from '../provider/configMirror'
 import { useNavigationGuard } from '../admin/useAdminNavigation'
-import { Loading } from '../admin/primitives'
 import { toWebLanguage, useWebPluginHost } from '../runtime/WebPluginHostContext'
 import css from './DeclarativeSettingsRenderer.module.css'
 
@@ -103,16 +103,16 @@ function patchSummaryMessage(result: unknown, t: TranslateFn): string {
   const hotCount = Array.isArray(rec.applied_now) ? rec.applied_now.length : 0
   const restartCount = Array.isArray(rec.requires_restart) ? rec.requires_restart.length : 0
   if (hotCount && restartCount) {
-    return t("common.saved_hot_changes_apply_now_restart_are_waiting", {
+    return t('common.saved_hot_changes_apply_now_restart_are_waiting', {
       hot: hotCount,
       restart: restartCount,
     })
   }
-  if (hotCount) return t("common.saved_count_changes_apply_now", { count: hotCount })
+  if (hotCount) return t('common.saved_count_changes_apply_now', { count: hotCount })
   if (restartCount) {
-    return t("common.saved_count_changes_apply_after_a_safe_restart", { count: restartCount })
+    return t('common.saved_count_changes_apply_after_a_safe_restart', { count: restartCount })
   }
-  return t("common.no_configuration_changes")
+  return t('common.no_configuration_changes')
 }
 
 export function buildDeclarativeSearchTerms(
@@ -307,7 +307,13 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
 
   if (!configUi) return null
   if (!snapshot.loaded) {
-    return <Loading error={snapshot.error ?? ''} />
+    return snapshot.error ? (
+      <NoticeBanner tone="danger" role="alert">
+        <span>{t(snapshot.error)}</span>
+      </NoticeBanner>
+    ) : (
+      <LoadingState message={t('common.reading_vitals')} />
+    )
   }
 
   const cards: SchemaFormCard[] = configUi.cards.map((card) => ({
@@ -352,22 +358,22 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
       : []
 
   const formLabels: SchemaFormLabels = {
-    hotReload: t("common.applies_without_restart"),
-    restartRequired: t("common.requires_a_safe_restart"),
-    partialHotReload: t("common.some_changes_apply_immediately"),
-    showSecret: t("common.show_secret"),
-    hideSecret: t("common.hide_secret"),
-    clearSecret: t("common.clear_secret"),
-    secretConfigured: (last4) => t("common.configured_ending_last4", { last4 }),
-    secretUnset: t("common.not_configured"),
-    secretKeepPlaceholder: (last4) => t("common.last4_leave_blank_to_keep", { last4 }),
-    addListItem: t("common.add_rule"),
-    removeListItem: (value) => t("common.remove_match_rule_item", { item: value }),
-    emptyList: t("common.no_items_yet"),
-    invalidJson: t("common.invalid_json_fix_this_field_before_saving"),
-    enabled: t("common.enabled"),
-    disabled: t("common.off_2"),
-    noFieldsHint: t("common.this_plugin_requires_no_extra_configuration"),
+    hotReload: t('common.applies_without_restart'),
+    restartRequired: t('common.requires_a_safe_restart'),
+    partialHotReload: t('common.some_changes_apply_immediately'),
+    showSecret: t('common.show_secret'),
+    hideSecret: t('common.hide_secret'),
+    clearSecret: t('common.clear_secret'),
+    secretConfigured: (last4) => t('common.configured_ending_last4', { last4 }),
+    secretUnset: t('common.not_configured'),
+    secretKeepPlaceholder: (last4) => t('common.last4_leave_blank_to_keep', { last4 }),
+    addListItem: t('common.add_rule'),
+    removeListItem: (value) => t('common.remove_match_rule_item', { item: value }),
+    emptyList: t('common.no_items_yet'),
+    invalidJson: t('common.invalid_json_fix_this_field_before_saving'),
+    enabled: t('common.enabled'),
+    disabled: t('common.off_2'),
+    noFieldsHint: t('common.this_plugin_requires_no_extra_configuration'),
   }
 
   const toggleClearOverride = (path: string) => {
@@ -401,7 +407,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
   const handleSave = async () => {
     if (!mirror || !isDirty) return
     if (invalidJsonDrafts.size > 0) {
-      setNotice({ kind: 'error', text: t("common.fix_the_highlighted_json_before_saving") })
+      setNotice({ kind: 'error', text: t('common.fix_the_highlighted_json_before_saving') })
       return
     }
     const validateFields = (): string | null => {
@@ -413,7 +419,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
         if (field.type === 'secret') {
           const configured = Boolean(secretStatusByKey[field.key]?.configured)
           if (field.required && !configured && !(secretInputs[field.key] ?? '').trim()) {
-            return t("common.field_is_required", { field: label })
+            return t('common.field_is_required', { field: label })
           }
           continue
         }
@@ -425,7 +431,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
             val === undefined ||
             (Array.isArray(val) && val.length === 0)
           ) {
-            return t("common.field_is_required", { field: label })
+            return t('common.field_is_required', { field: label })
           }
         }
         if (field.type === 'number' || field.type === 'integer') {
@@ -438,16 +444,16 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
             continue
           }
           if (typeof val !== 'number' || !Number.isFinite(val)) {
-            return t("common.field_must_be_a_valid_number", { field: label })
+            return t('common.field_must_be_a_valid_number', { field: label })
           }
           if (field.type === 'integer' && !Number.isInteger(val)) {
-            return t("common.field_must_be_an_integer", { field: label })
+            return t('common.field_must_be_an_integer', { field: label })
           }
           if (field.min !== undefined && val < field.min) {
-            return t("common.field_must_be_at_least_min", { field: label, min: field.min })
+            return t('common.field_must_be_at_least_min', { field: label, min: field.min })
           }
           if (field.max !== undefined && val > field.max) {
-            return t("common.field_must_be_at_most_max", { field: label, max: field.max })
+            return t('common.field_must_be_at_most_max', { field: label, max: field.max })
           }
         }
       }
@@ -500,7 +506,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
       // Preserve draft, secret inputs, and pending clears so the admin can fix and retry.
       setNotice({
         kind: 'error',
-        text: error instanceof Error ? error.message : t("common.save_failed"),
+        text: error instanceof Error ? error.message : t('common.save_failed'),
       })
     } finally {
       setSaving(false)
@@ -512,19 +518,19 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
       {snapshot.pendingRestart && (
         <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
-          {t("common.changes_are_waiting_for_a_restart")}
+          {t('common.changes_are_waiting_for_a_restart')}
         </NoticeBanner>
       )}
       {overrideItems.length > 0 && (
         <SettingsOverrideStrip
           items={overrideItems}
-          title={t("common.admin_overrides_count_fields_no_longer_inherit", {
+          title={t('common.admin_overrides_count_fields_no_longer_inherit', {
             count: overrideItems.length,
           })}
-          restoreAllLabel={t("common.restore_all_to_inherited")}
-          undoAllLabel={t("common.undo_all_restores")}
-          restoreItemLabel={(label) => `${t("common.restore_inherited")}：${label}`}
-          pendingItemLabel={(label) => `${t("common.restore_inherited_on_save")}：${label}`}
+          restoreAllLabel={t('common.restore_all_to_inherited')}
+          undoAllLabel={t('common.undo_all_restores')}
+          restoreItemLabel={(label) => `${t('common.restore_inherited')}：${label}`}
+          pendingItemLabel={(label) => `${t('common.restore_inherited_on_save')}：${label}`}
           onToggle={toggleClearOverride}
           onToggleAll={() => {
             const allPending = overrideItems.every((item) => item.pending)
@@ -564,7 +570,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
       />
       {snapshot.overridePath && hasEditableFields && (
         <p className={css.pageMeta}>
-          {t("common.effective_configuration_comes_from_envproviders", {
+          {t('common.effective_configuration_comes_from_envproviders', {
             env: '.env',
             providers: '',
             override: snapshot.overridePath,
@@ -585,7 +591,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
           sticky
           status={
             <span className={`${css.saveState}${isDirty ? ` ${css.saveStateDirty}` : ''}`}>
-              {t(isDirty ? "common.unsaved_changes" : "common.current_section_is_in_sync")}
+              {t(isDirty ? 'common.unsaved_changes' : 'common.current_section_is_in_sync')}
             </span>
           }
           save={{
@@ -594,14 +600,14 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
             children: (
               <>
                 <Save size={15} />
-                {t(saving ? "common.saving" : "common.save_override")}
+                {t(saving ? 'common.saving' : 'common.save_override')}
               </>
             ),
           }}
           cancel={{
             disabled: saving || !isDirty,
             onClick: handleDiscard,
-            children: t("common.discard_section_changes"),
+            children: t('common.discard_section_changes'),
           }}
         />
       )}

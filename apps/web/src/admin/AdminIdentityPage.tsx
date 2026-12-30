@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 import { Button, Input, Textarea, DisclosureRow } from '@coworker/ui/primitives'
 import { NoticeBanner, useConfirm } from '@coworker/ui/patterns'
 import { useState, useEffect, useMemo, useRef } from 'react'
@@ -120,9 +121,9 @@ export function Identity({
     }
     void (async () => {
       const ok = await request({
-        title: t("common.this_page_has_unsaved_changes_leave_anyway"),
+        title: t('common.this_page_has_unsaved_changes_leave_anyway'),
         tone: 'primary',
-        confirmLabel: t("common.leave"),
+        confirmLabel: t('common.leave'),
       })
       if (ok) proceed()
     })()
@@ -189,10 +190,10 @@ export function Identity({
       updateDraft((current) => ({ ...current, saved: true }))
     } catch (error) {
       const saveError = subjectId
-        ? spriteErrorText(error, t("common.save_failed"), t)
+        ? spriteErrorText(error, t('common.save_failed'), t)
         : error instanceof Error
           ? error.message
-          : t("common.save_failed")
+          : t('common.save_failed')
       updateDraft((current) => ({ ...current, saveError }))
     } finally {
       updateDraft((current) => ({ ...current, saving: false }))
@@ -241,13 +242,13 @@ export function Identity({
   }
 
   return (
-    <div className="identity-page">
+    <div className={ac('identity-page')}>
       {subject.unavailable && (
-        <NoticeBanner tone="danger" role="alert" className="identity-unavailable">
+        <NoticeBanner tone="danger" role="alert" className={ac('identity-unavailable')}>
           {t('web.hub.sprite_unavailable')}
         </NoticeBanner>
       )}
-      <div className="identity-column">
+      <div className={ac('identity-column')}>
         {subjectId ? (
           <SpriteIdentitySubject archived={subject.archived} {...profileProps} />
         ) : (
@@ -255,18 +256,18 @@ export function Identity({
         )}
         {(subjectId || draft) && (
           <Panel
-            className="identity-prompt-cache"
+            className={ac('identity-prompt-cache')}
             title="identity.current_system_prompt_runtime_cache"
             action={
               <Button
                 variant="outline"
                 size="sm"
-                className="ghost mini"
+                className={ac('ghost mini')}
                 disabled={systemPrompt.loading}
                 onClick={() => void systemPrompt.reload()}
               >
                 <RefreshCw size={14} />
-                {t("common.reload")}
+                {t('common.reload')}
               </Button>
             }
           >
@@ -276,24 +277,24 @@ export function Identity({
               <Empty text="identity.the_sprite_is_archived_and_has_no_running" />
             ) : (
               <>
-                <div className="system-prompt-facts">
+                <div className={ac('system-prompt-facts')}>
                   <span>
                     <b>{(promptData.characters ?? 0).toLocaleString()}</b>
-                    {t("identity.characters")}
+                    {t('identity.characters')}
                   </span>
                   <span>
                     <b>{promptData.lines ?? 0}</b>
-                    {t("identity.lines")}
+                    {t('identity.lines')}
                   </span>
-                  <em>{t("identity.read_only")}</em>
-                  <em>{t("identity.no_tool_schema")}</em>
+                  <em>{t('identity.read_only')}</em>
+                  <em>{t('identity.no_tool_schema')}</em>
                 </div>
                 <DisclosureRow
-                  className="system-prompt-preview"
+                  className={ac('system-prompt-preview')}
                   summary={
                     <>
-                      <span>{t("identity.show_full_system_prompt")}</span>
-                      <small>{t("identity.select_and_copy_the_content_editing_is_disabled")}</small>
+                      <span>{t('identity.show_full_system_prompt')}</span>
+                      <small>{t('identity.select_and_copy_the_content_editing_is_disabled')}</small>
                     </>
                   }
                 >
@@ -306,15 +307,15 @@ export function Identity({
           </Panel>
         )}
       </div>
-      <div className="identity-column">
+      <div className={ac('identity-column')}>
         {(subjectId || draft) && (
           <Panel
-            className="identity-template-card"
+            className={ac('identity-template-card')}
             title="identity.system_prompt_template"
             note={
               subjectId
-                ? "identity.each_sprite_has_a_full_prompt_template_the"
-                : "identity.compose_the_prompt_from_read_only_section"
+                ? 'identity.each_sprite_has_a_full_prompt_template_the'
+                : 'identity.compose_the_prompt_from_read_only_section'
             }
           >
             {!promptData ? (
@@ -340,8 +341,8 @@ export function Identity({
                   subjectId
                     ? t(
                         subject.archived
-                          ? "identity.the_sprite_is_archived_the_template_is_saved"
-                          : "identity.after_saving_the_sprite_uses_the_new_template",
+                          ? 'identity.the_sprite_is_archived_the_template_is_saved'
+                          : 'identity.after_saving_the_sprite_uses_the_new_template',
                       )
                     : undefined
                 }
@@ -379,24 +380,33 @@ function MainIdentity({
       title="common.identity_details"
       note="identity.saving_writes_directly_to_the_identity_file_and"
     >
-      <div className="identity-form">
-        <Field label="identity.name" hint="identity.leave_blank_and_she_can_decide_what_to_be_called">
+      <div className={ac('identity-form')}>
+        <Field
+          label="identity.name"
+          hint="identity.leave_blank_and_she_can_decide_what_to_be_called"
+        >
           <Input
             value={draft.name || ''}
-            placeholder={t("identity.not_named_yet")}
+            placeholder={t('identity.not_named_yet')}
             onChange={(event) => change('name', event.target.value)}
           />
         </Field>
-        <Field label="common.current_location" hint="identity.written_into_the_environment_context_and_the">
+        <Field
+          label="common.current_location"
+          hint="identity.written_into_the_environment_context_and_the"
+        >
           <Input
             value={draft.current_location || ''}
             onChange={(event) => change('current_location', event.target.value)}
           />
         </Field>
-        <Field label="identity.personality_expression" hint="identity.describe_how_she_speaks_makes_choices_and_the">
+        <Field
+          label="identity.personality_expression"
+          hint="identity.describe_how_she_speaks_makes_choices_and_the"
+        >
           <Textarea
             value={draft.personality || ''}
-            placeholder={t("identity.describe_how_she_speaks_makes_choices_and_the")}
+            placeholder={t('identity.describe_how_she_speaks_makes_choices_and_the')}
             onChange={(event) => change('personality', event.target.value)}
           />
         </Field>
@@ -409,21 +419,21 @@ function MainIdentity({
       )}
       {saved && (
         <NoticeBanner tone="success" role="status">
-          {t("identity.identity_profile_and_system_prompt_cache")}
+          {t('identity.identity_profile_and_system_prompt_cache')}
         </NoticeBanner>
       )}
-      <div className="panel-actions">
-        <span className={'save-state ' + (identityDirty ? 'dirty' : '')}>
-          {t(identityDirty ? "common.unsaved_changes" : "common.identity_profile_is_synced")}
+      <div className={ac('panel-actions')}>
+        <span className={ac('save-state ' + (identityDirty ? 'dirty' : ''))}>
+          {t(identityDirty ? 'common.unsaved_changes' : 'common.identity_profile_is_synced')}
         </span>
         <Button
           variant="primary"
-          className="primary"
+          className={ac('primary')}
           disabled={saving || !identityDirty}
           onClick={save}
         >
           <Save size={15} />
-          {t(saving ? "common.saving" : "common.save_profile")}
+          {t(saving ? 'common.saving' : 'common.save_profile')}
         </Button>
       </div>
     </Panel>

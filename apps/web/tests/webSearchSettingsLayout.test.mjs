@@ -150,7 +150,7 @@ test(
       await page.getByRole('heading', { name: '搜索策略与后端凭据' }).waitFor()
 
       // Floating sticky save bar sits outside cards and spans the settings column.
-      const bar = await page.locator('.settings-save-bar').evaluate((node) => ({
+      const bar = await page.locator('[class*="settings-save-bar"]').evaluate((node) => ({
         position: getComputedStyle(node).position,
         radius: getComputedStyle(node).borderRadius,
         width: Math.round(node.getBoundingClientRect().width),
@@ -182,7 +182,7 @@ test(
       await page.locator('[data-cw-search-provider="tavily"]').getByText('已配置').waitFor()
 
       // Switch language to English and confirm live reactive translation.
-      await page.locator('.admin-language-toggle [data-cw-select-trigger]').click()
+      await page.locator('[class*="_admin-language-toggle_"] [data-cw-select-trigger]').click()
       await page.getByRole('option', { name: /English/i }).click()
       await page.getByRole('heading', { name: 'Search strategy and backend credentials' }).waitFor()
 

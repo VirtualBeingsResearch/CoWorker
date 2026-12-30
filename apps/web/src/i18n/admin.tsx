@@ -1,4 +1,12 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { Select } from '@coworker/ui/primitives'
 import { Globe2 } from 'lucide-react'
 
@@ -44,8 +52,7 @@ export function createCoreTranslator(
   serviceTranslator?: ServiceTranslator | null,
 ): TranslateFn {
   const webLang = language === 'zh' ? 'zh-CN' : 'en'
-  return (key, values) =>
-    resolveCoreMessage(webLang, key, values, serviceTranslator ?? undefined)
+  return (key, values) => resolveCoreMessage(webLang, key, values, serviceTranslator ?? undefined)
 }
 
 export function LanguageProvider({
@@ -132,10 +139,11 @@ export function LanguageSwitch({ className = '' }: { className?: string }) {
   )
 }
 
-export function AppearanceSwitch() {
+export function AppearanceSwitch({ className = '' }: { className?: string } = {}) {
   const { t } = useAdminI18n()
   return (
     <ThemeSwitch
+      className={className}
       labels={{
         appearance: t('common.appearance'),
         system: t('common.system'),
@@ -146,11 +154,19 @@ export function AppearanceSwitch() {
   )
 }
 
-export function AdminLanguageSwitch({ className = '' }: { className?: string }) {
+export function AdminLanguageSwitch({
+  className = '',
+  switchClassName = '',
+  languageClassName = '',
+}: {
+  className?: string
+  switchClassName?: string
+  languageClassName?: string
+}) {
   return (
-    <div className={('admin-local-preferences ' + className).trim()}>
-      <AppearanceSwitch />
-      <LanguageSwitch className="admin-language-toggle" />
+    <div className={className}>
+      <AppearanceSwitch className={switchClassName} />
+      <LanguageSwitch className={languageClassName} />
     </div>
   )
 }

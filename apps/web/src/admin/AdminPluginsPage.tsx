@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 import { useMemo, useState } from 'react'
 import { Power, RefreshCw, RotateCcw, Search, ShieldAlert } from 'lucide-react'
 import { ConfirmDialog, NoticeBanner } from '@coworker/ui/patterns'
@@ -53,11 +54,11 @@ type PluginCategory = 'channels' | 'network' | 'im' | 'tools' | 'other'
 const CATEGORY_ORDER: readonly PluginCategory[] = ['channels', 'network', 'im', 'tools', 'other']
 
 const CATEGORY_LABELS: Record<PluginCategory, string> = {
-  channels: "plugins.messaging_channels",
-  network: "plugins.network_access",
-  im: "plugins.messaging_collaboration",
-  tools: "plugins.domain_tools",
-  other: "plugins.other_extensions",
+  channels: 'plugins.messaging_channels',
+  network: 'plugins.network_access',
+  im: 'plugins.messaging_collaboration',
+  tools: 'plugins.domain_tools',
+  other: 'plugins.other_extensions',
 }
 
 function pluginCategory(
@@ -163,7 +164,7 @@ export function PluginsPage() {
     () => (
       <>
         <Tag shape="pill" tone={activeCount > 0 ? 'success' : 'neutral'} dot>
-          {t("plugins.active_active_total", { active: activeCount, total: plugins.length })}
+          {t('plugins.active_active_total', { active: activeCount, total: plugins.length })}
         </Tag>
         <Button
           size="sm"
@@ -175,10 +176,10 @@ export function PluginsPage() {
             ])
           }
           disabled={loaded.loading}
-          aria-label={t("common.refresh")}
+          aria-label={t('common.refresh')}
         >
           <RefreshCw size={14} />
-          {t("common.refresh")}
+          {t('common.refresh')}
         </Button>
       </>
     ),
@@ -188,7 +189,7 @@ export function PluginsPage() {
 
   usePageChrome(
     {
-      description: t("plugins.manage_coworker_in_process_plugin_enablement"),
+      description: t('plugins.manage_coworker_in_process_plugin_enablement'),
       actions,
     },
     [actions, language],
@@ -206,23 +207,23 @@ export function PluginsPage() {
       if (verb === 'disable' && res.cascaded && res.cascaded.length > 0) {
         setNotice({
           kind: 'success',
-          text: t("plugins.disabled_plugin_id_and_cascaded_stop_to_deps", {
+          text: t('plugins.disabled_plugin_id_and_cascaded_stop_to_deps', {
             id: plugin.id,
             deps: res.cascaded.join(', '),
           }),
         })
       } else if (verb === 'disable') {
-        setNotice({ kind: 'success', text: t("plugins.disabled_plugin_id", { id: plugin.id }) })
+        setNotice({ kind: 'success', text: t('plugins.disabled_plugin_id', { id: plugin.id }) })
       } else if (verb === 'enable') {
-        setNotice({ kind: 'success', text: t("plugins.enabled_plugin_id", { id: plugin.id }) })
+        setNotice({ kind: 'success', text: t('plugins.enabled_plugin_id', { id: plugin.id }) })
       } else {
-        setNotice({ kind: 'success', text: t("plugins.reloaded_plugin_id", { id: plugin.id }) })
+        setNotice({ kind: 'success', text: t('plugins.reloaded_plugin_id', { id: plugin.id }) })
       }
       await Promise.all([loaded.reload(), pluginRuntime.refresh(), webPluginHost?.loader.refresh()])
     } catch (error) {
       setNotice({
         kind: 'error',
-        text: error instanceof Error ? error.message : t("common.operation_failed"),
+        text: error instanceof Error ? error.message : t('common.operation_failed'),
       })
     } finally {
       setBusyId('')
@@ -241,7 +242,7 @@ export function PluginsPage() {
     const isBusy = busyId.startsWith(`${plugin.id}:`)
     const isRejected = plugin.state === 'rejected'
     if (isRejected) {
-      return <Tag tone="danger">{t("plugins.cannot_enable")}</Tag>
+      return <Tag tone="danger">{t('plugins.cannot_enable')}</Tag>
     }
     return (
       <>
@@ -253,11 +254,11 @@ export function PluginsPage() {
             onClick={() => void runAction(plugin, 'reload')}
           >
             <RotateCcw size={14} />
-            {t("plugins.reload")}
+            {t('plugins.reload')}
           </Button>
         )}
         {plugin.critical ? (
-          <Tag tone="neutral">{t("plugins.protected")}</Tag>
+          <Tag tone="neutral">{t('plugins.protected')}</Tag>
         ) : plugin.enabled ? (
           <Button
             size="sm"
@@ -272,7 +273,7 @@ export function PluginsPage() {
             }}
           >
             <Power size={14} />
-            {t("plugins.disabled")}
+            {t('plugins.disabled')}
           </Button>
         ) : (
           <Button
@@ -282,7 +283,7 @@ export function PluginsPage() {
             onClick={() => void runAction(plugin, 'enable')}
           >
             <Power size={14} />
-            {t("plugins.enabled")}
+            {t('plugins.enabled')}
           </Button>
         )}
       </>
@@ -309,24 +310,24 @@ export function PluginsPage() {
       }
     }
     return (
-      <div className="plugin-card-meta">
-        <code className="plugin-meta-id">{plugin.id}</code>
-        <span className="plugin-meta-item">v{plugin.version}</span>
-        {hasTier1 && <Tag tone="neutral">{t("plugins.tier_1_declarative")}</Tag>}
+      <div className={ac('plugin-card-meta')}>
+        <code className={ac('plugin-meta-id')}>{plugin.id}</code>
+        <span className={ac('plugin-meta-item')}>v{plugin.version}</span>
+        {hasTier1 && <Tag tone="neutral">{t('plugins.tier_1_declarative')}</Tag>}
         {hasTier2 && runtimeRecord?.phase === 'active' && (
-          <Tag tone="success">{t("plugins.tier_2_active")}</Tag>
+          <Tag tone="success">{t('plugins.tier_2_active')}</Tag>
         )}
         {hasTier2 && runtimeRecord?.phase === 'loading' && (
-          <Tag tone="info">{t("plugins.tier_2_loading")}</Tag>
+          <Tag tone="info">{t('plugins.tier_2_loading')}</Tag>
         )}
         {hasTier2 && runtimeRecord?.phase === 'incompatible' && (
-          <Tag tone="danger">{t("plugins.incompatible_web_api")}</Tag>
+          <Tag tone="danger">{t('plugins.incompatible_web_api')}</Tag>
         )}
         {hasTier2 &&
           runtimeRecord?.phase !== 'incompatible' &&
           (runtimeRecord?.phase === 'load_failed' || Boolean(runtimeRecord?.error)) && (
             <>
-              <Tag tone="danger">{t("plugins.web_bundle_failed")}</Tag>
+              <Tag tone="danger">{t('plugins.web_bundle_failed')}</Tag>
               {runtimeRecord?.error && (
                 <span role="alert">
                   <Tag tone="danger">{runtimeRecord.error}</Tag>
@@ -339,37 +340,37 @@ export function PluginsPage() {
                 onClick={() => void webPluginHost?.loader.reloadPlugin(plugin.id)}
               >
                 <RotateCcw size={13} />
-                {t("plugins.retry_load")}
+                {t('plugins.retry_load')}
               </Button>
             </>
           )}
-        {hasTier3 && <Tag tone="accent">{t("plugins.tier_3_standalone")}</Tag>}
+        {hasTier3 && <Tag tone="accent">{t('plugins.tier_3_standalone')}</Tag>}
         {[...surfaces].map((surface) => (
           <Tag key={surface} tone={surface === 'public' ? 'info' : 'neutral'}>
             {surface}
           </Tag>
         ))}
         {plugin.parentId && (
-          <span className="plugin-meta-item">
-            {t("plugins.mounted_under_parent", { parent: plugin.parentId })}
+          <span className={ac('plugin-meta-item')}>
+            {t('plugins.mounted_under_parent', { parent: plugin.parentId })}
           </span>
         )}
         {plugin.activeScopes && plugin.activeScopes.length > 0 && (
-          <span className="plugin-meta-item">
-            {t("plugins.scopes_scopes", { scopes: plugin.activeScopes.join(', ') })}
+          <span className={ac('plugin-meta-item')}>
+            {t('plugins.scopes_scopes', { scopes: plugin.activeScopes.join(', ') })}
           </span>
         )}
         {plugin.requires.length > 0 && (
-          <span className="plugin-meta-chips">
-            <span className="plugin-meta-label">{t("plugins.requires")}</span>
+          <span className={ac('plugin-meta-chips')}>
+            <span className={ac('plugin-meta-label')}>{t('plugins.requires')}</span>
             {plugin.requires.map((dep) => (
               <code key={dep}>{dep}</code>
             ))}
           </span>
         )}
         {plugin.providesServices.length > 0 && (
-          <span className="plugin-meta-chips">
-            <span className="plugin-meta-label">{t("plugins.provides")}</span>
+          <span className={ac('plugin-meta-chips')}>
+            <span className={ac('plugin-meta-label')}>{t('plugins.provides')}</span>
             {plugin.providesServices.map((svc) => (
               <code key={svc}>{svc}</code>
             ))}
@@ -377,20 +378,24 @@ export function PluginsPage() {
         )}
         {!plugin.critical && plugin.cascadeDependents.length > 0 && (
           <Tag tone="warning">
-            {t("plugins.disabling_cascades_to_count_plugin_s", { count: plugin.cascadeDependents.length })}
+            {t('plugins.disabling_cascades_to_count_plugin_s', {
+              count: plugin.cascadeDependents.length,
+            })}
           </Tag>
         )}
         {plugin.cleanupTimedOut && (
           <Tag tone="warning">
             {residualTasks.length > 0
-              ? t("plugins.cleanup_timed_out_residual_tasks_tasks", { tasks: residualTasks.join(', ') })
-              : t("plugins.cleanup_timed_out")}
+              ? t('plugins.cleanup_timed_out_residual_tasks_tasks', {
+                  tasks: residualTasks.join(', '),
+                })
+              : t('plugins.cleanup_timed_out')}
           </Tag>
         )}
         {plugin.error && (
           <span role="alert">
             <Tag tone="danger">
-              {t("plugins.last_error_time_message", {
+              {t('plugins.last_error_time_message', {
                 time: formatDateTime(plugin.error.since),
                 message: plugin.error.message,
               })}
@@ -404,28 +409,28 @@ export function PluginsPage() {
   function renderPluginCard(plugin: PluginStatusItem) {
     const badge = stateBadge(plugin.state)
     return (
-      <article key={plugin.id} className="plugin-card" data-inactive={!plugin.enabled}>
-        <header className="plugin-card-head">
-          <div className="plugin-card-title">
+      <article key={plugin.id} className={ac('plugin-card')} data-inactive={!plugin.enabled}>
+        <header className={ac('plugin-card-head')}>
+          <div className={ac('plugin-card-title')}>
             <Tag shape="pill" tone={badge.tone} dot>
               {t(badge.label)}
             </Tag>
             <strong>{plugin.displayName}</strong>
-            {plugin.critical && <Tag tone="info">{t("plugins.core")}</Tag>}
+            {plugin.critical && <Tag tone="info">{t('plugins.core')}</Tag>}
             <Tag tone="neutral">
-              {plugin.trustTier === 'builtin' ? t("plugins.built_in") : t("plugins.local")}
+              {plugin.trustTier === 'builtin' ? t('plugins.built_in') : t('plugins.local')}
             </Tag>
           </div>
-          <div className="row-actions">{renderActions(plugin)}</div>
+          <div className={ac('row-actions')}>{renderActions(plugin)}</div>
         </header>
-        {plugin.description && <p className="plugin-card-desc">{plugin.description}</p>}
+        {plugin.description && <p className={ac('plugin-card-desc')}>{plugin.description}</p>}
         {renderMeta(plugin)}
       </article>
     )
   }
 
   return (
-    <div className="page-stack">
+    <div className={ac('page-stack')}>
       {notice && (
         <NoticeBanner
           tone={notice.kind === 'error' ? 'danger' : 'success'}
@@ -441,55 +446,54 @@ export function PluginsPage() {
         </NoticeBanner>
       )}
 
-      <Panel
-        title="plugins.runtime_plugins"
-        note="plugins.disabling_a_built_in_or_local_plugin"
-      >
+      <Panel title="plugins.runtime_plugins" note="plugins.disabling_a_built_in_or_local_plugin">
         {!hostEnabled ? (
-          <EmptyState message={`${t("plugins.plugin_host_is_not_enabled")} — ${t("plugins.no_plugin_runtime_is_attached_to_this_server")}`} />
+          <EmptyState
+            message={`${t('plugins.plugin_host_is_not_enabled')} — ${t('plugins.no_plugin_runtime_is_attached_to_this_server')}`}
+          />
         ) : businessPlugins.length === 0 ? (
           <EmptyState
-            message={`${t("plugins.no_plugins_registered")} — ${t("plugins.no_outer_plugins_are_registered_in_this_process")}`}
+            message={`${t('plugins.no_plugins_registered')} — ${t('plugins.no_outer_plugins_are_registered_in_this_process')}`}
           />
         ) : (
           <>
-            <div className="plugin-toolbar">
+            <div className={ac('plugin-toolbar')}>
               <SearchField
-                className="plugin-search"
-                aria-label={t("plugins.search_plugins_by_name_id_or_description")}
+                className={ac('plugin-search')}
+                aria-label={t('plugins.search_plugins_by_name_id_or_description')}
                 value={query}
                 onChange={setQuery}
-                placeholder={t("plugins.search_plugins_by_name_id_or_description")}
+                placeholder={t('plugins.search_plugins_by_name_id_or_description')}
                 decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
               />
               <SegmentedControl
-                className="plugin-status-filter"
-                label={t("plugins.status_filter")}
+                className={ac('plugin-status-filter')}
+                label={t('plugins.status_filter')}
                 value={statusFilter}
                 onChange={(next) => setStatusFilter(next as StatusFilter)}
                 options={[
-                  { value: 'all', label: t("common.all") },
-                  { value: 'active', label: t("common.running") },
-                  { value: 'inactive', label: t("common.disabled_2") },
-                  { value: 'attention', label: t("common.failed_2") },
+                  { value: 'all', label: t('common.all') },
+                  { value: 'active', label: t('common.running') },
+                  { value: 'inactive', label: t('common.disabled_2') },
+                  { value: 'attention', label: t('common.failed_2') },
                 ]}
               />
             </div>
             {filteredTotal === 0 ? (
               <EmptyState
-                message={`${t("plugins.no_plugins_match")} — ${t("plugins.adjust_the_search_term_or_status_filter_and_try")}`}
+                message={`${t('plugins.no_plugins_match')} — ${t('plugins.adjust_the_search_term_or_status_filter_and_try')}`}
               />
             ) : (
               CATEGORY_ORDER.map((category) => {
                 const items = grouped.get(category)
                 if (!items || items.length === 0) return null
                 return (
-                  <section key={category} className="plugin-group">
-                    <header className="plugin-group-head">
+                  <section key={category} className={ac('plugin-group')}>
+                    <header className={ac('plugin-group-head')}>
                       <h4>{t(CATEGORY_LABELS[category])}</h4>
-                      <span className="plugin-group-count">{items.length}</span>
+                      <span className={ac('plugin-group-count')}>{items.length}</span>
                     </header>
-                    <div className="plugin-group-list">{items.map(renderPluginCard)}</div>
+                    <div className={ac('plugin-group-list')}>{items.map(renderPluginCard)}</div>
                   </section>
                 )
               })
@@ -503,7 +507,7 @@ export function PluginsPage() {
           title="plugins.core_capability_providers"
           note="plugins.provides_foundational_core_channels_i18n_and"
         >
-          <div className="plugin-group-list">{coreProviders.map(renderPluginCard)}</div>
+          <div className={ac('plugin-group-list')}>{coreProviders.map(renderPluginCard)}</div>
         </Panel>
       )}
 
@@ -511,38 +515,34 @@ export function PluginsPage() {
         title="plugins.external_local_plugin_security_boundary"
         note="plugins.external_local_plugins_run_inside_the_same_node"
       >
-        <div className="plugin-boundary">
-          <div className="plugin-boundary-status">
+        <div className={ac('plugin-boundary')}>
+          <div className={ac('plugin-boundary-status')}>
             <Tag tone={externalAllowed ? 'warning' : 'neutral'}>
               <ShieldAlert size={12} />
-              {t(externalAllowed ? "plugins.whitelist_enabled" : "plugins.disabled_built_in_only")}
+              {t(externalAllowed ? 'plugins.whitelist_enabled' : 'plugins.disabled_built_in_only')}
             </Tag>
-            <span className="plugin-boundary-summary">
+            <span className={ac('plugin-boundary-summary')}>
               {externalAllowed
-                ? t("plugins.external_whitelist_is_on_only_explicitly_listed")
-                : t("plugins.external_whitelist_loading_is_off")}
+                ? t('plugins.external_whitelist_is_on_only_explicitly_listed')
+                : t('plugins.external_whitelist_loading_is_off')}
             </span>
           </div>
           {!externalAllowed && (
-            <div className="plugin-boundary-enable">
-              <span className="plugin-meta-label">{t("plugins.how_to_enable_both_required")}</span>
-              <ol className="plugin-boundary-steps">
-                <li>
-                  {t(
-                    "plugins.set_the_environment_variable_coworker_allow",
-                  )}
-                </li>
-                <li>
-                  {t(
-                    "plugins.list_local_absolute_paths_or_installed_package",
-                  )}
-                </li>
+            <div className={ac('plugin-boundary-enable')}>
+              <span className={ac('plugin-meta-label')}>
+                {t('plugins.how_to_enable_both_required')}
+              </span>
+              <ol className={ac('plugin-boundary-steps')}>
+                <li>{t('plugins.set_the_environment_variable_coworker_allow')}</li>
+                <li>{t('plugins.list_local_absolute_paths_or_installed_package')}</li>
               </ol>
             </div>
           )}
           {localPlugins.length > 0 && (
-            <div className="plugin-meta-chips">
-              <span className="plugin-meta-label">{t("plugins.loaded_external_plugins")}</span>
+            <div className={ac('plugin-meta-chips')}>
+              <span className={ac('plugin-meta-label')}>
+                {t('plugins.loaded_external_plugins')}
+              </span>
               {localPlugins.map((item) => (
                 <code key={item.id}>{item.id}</code>
               ))}
@@ -553,14 +553,14 @@ export function PluginsPage() {
 
       {confirmDisable && (
         <ConfirmDialog
-          title={t("plugins.disable_plugin_name", { name: confirmDisable.displayName })}
-          confirmLabel={t("plugins.disable_plugin")}
-          cancelLabel={t("common.cancel")}
+          title={t('plugins.disable_plugin_name', { name: confirmDisable.displayName })}
+          confirmLabel={t('plugins.disable_plugin')}
+          cancelLabel={t('common.cancel')}
           busy={busyId === `${confirmDisable.id}:disable`}
           onDismiss={() => setConfirmDisable(null)}
           onConfirm={() => void runAction(confirmDisable, 'disable')}
         >
-          <p>{t("plugins.disabling_id_will_also_cascade_stop_these", { id: confirmDisable.id })}</p>
+          <p>{t('plugins.disabling_id_will_also_cascade_stop_these', { id: confirmDisable.id })}</p>
           <ul>
             {confirmDisable.cascadeDependents.map((depId) => (
               <li key={depId}>

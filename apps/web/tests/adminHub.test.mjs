@@ -48,16 +48,16 @@ test(
           return route.fulfill({ json: {} })
         })
         await page.goto('http://login.test/admin')
-        const card = page.locator('.login-card')
+        const card = page.locator('[class*="_login-card_"]')
         await card.waitFor()
-        assert.equal(await card.locator('.login-presence').count(), 0)
+        assert.equal(await card.locator('[class*="_login-presence_"]').count(), 0)
         assert.equal(
           await card.locator('h1').innerText(),
           language === 'zh-CN' ? '进入搭档中枢' : 'Enter CoWorker Hub',
         )
         const bounds = await card.boundingBox()
         assert.ok(bounds.width <= 470 && bounds.height < 460)
-        const submit = card.locator('.login-submit')
+        const submit = card.locator('[class*="_login-submit_"]')
         assert.equal(await submit.isDisabled(), true)
         assert.notEqual(
           await submit.evaluate((el) => getComputedStyle(el).color),
@@ -146,11 +146,13 @@ test(
       })
 
       await page.goto('http://hub.test/admin?section=runtime')
-      const sidebar = page.locator('.admin-sidebar')
+      const sidebar = page.locator('[class*="_admin-sidebar_"]')
       await sidebar.getByText('搭档中枢', { exact: true }).waitFor()
       assert.equal(await page.title(), '搭档中枢')
       await page.getByRole('link', { name: '生命体主页 ↗' }).waitFor()
-      const portalLinks = page.locator('.topbar-actions > a.topbar-portal-link')
+      const portalLinks = page.locator(
+        '[class*="_topbar-actions_"] > a[class*="_topbar-portal-link_"]',
+      )
       assert.equal(await portalLinks.count(), 1)
       const portalStyles = await portalLinks.evaluateAll((links) =>
         links.map((link) => {
@@ -270,7 +272,9 @@ test(
       await page.getByRole('combobox', { name: '切换界面语言' }).click()
       await page.getByRole('option', { name: /English/ }).click()
       await page.waitForFunction(
-        () => document.querySelector('.admin-shell')?.getAttribute('data-language') === 'en',
+        () =>
+          document.querySelector('[class*="_admin-shell_"]')?.getAttribute('data-language') ===
+          'en',
       )
       assert.equal(
         await portalLinks.first().evaluate((link) => getComputedStyle(link).paddingTop),
@@ -296,27 +300,30 @@ test(
       ]
       await page.goto('http://hub.test/admin?section=runtime&subject=spr_test')
       await page.getByText(/task board is read.only/i).waitFor()
-      assert.equal(await page.locator('.task-compose').count(), 0)
+      assert.equal(await page.locator('[class*="_task-compose_"]').count(), 0)
       await page.goto('http://hub.test/admin?section=runtime&runtime_tab=logs')
       const range = page.getByRole('button', { name: 'Range', exact: true })
-      const rows = page.locator('.interaction-row-copy code')
+      const rows = page.locator('[class*="_interaction-row-copy_"] code')
       await rows.first().waitFor()
       assert.deepEqual(await rows.allTextContents(), ['old entry', 'new entry'])
       assert.equal(await range.getAttribute('aria-expanded'), 'false')
-      assert.equal(await page.locator('.interaction-context-toggle').count(), 0)
+      assert.equal(await page.locator('[class*="_interaction-context-toggle_"]').count(), 0)
       await range.click()
       assert.equal(await range.getAttribute('aria-expanded'), 'true')
 
       await page.goto('http://hub.test/')
       // The left chip opens a sprite conversation directly when only one sprite exists.
-      await page.locator('.chat-dock-sprites').click()
+      await page.locator('[class*="_chat-dock-sprites_"]').click()
       await page.locator('#coworker-chat').waitFor()
-      assert.match(await page.locator('.chat-object-name').first().innerText(), /Atlas/)
+      assert.match(await page.locator('[class*="_chat-object-name_"]').first().innerText(), /Atlas/)
       await page.getByRole('button', { name: 'Close chat' }).click()
       // The right pill is the standalone conversation with the main partner.
-      await page.locator('.chat-launcher-open').click()
+      await page.locator('[class*="_chat-launcher-open_"]').click()
       await page.locator('#coworker-chat').waitFor()
-      assert.match(await page.locator('.chat-object-name').first().innerText(), /Coworker/)
+      assert.match(
+        await page.locator('[class*="_chat-object-name_"]').first().innerText(),
+        /Coworker/,
+      )
       assert.deepEqual(pageErrors, [])
     } finally {
       await browser.close()
@@ -612,7 +619,7 @@ test(
         await page.goto('http://all-pages.test' + routes[index])
         await page
           .waitForFunction(
-            () => Boolean(document.querySelector('.admin-content')?.children.length),
+            () => Boolean(document.querySelector('[class*="_admin-content_"]')?.children.length),
             undefined,
             { timeout: 4500 },
           )
@@ -623,7 +630,7 @@ test(
           })
         assert.equal(
           await page.evaluate(() =>
-            Boolean(document.querySelector('.admin-content')?.children.length),
+            Boolean(document.querySelector('[class*="_admin-content_"]')?.children.length),
           ),
           true,
           routes[index],
@@ -653,9 +660,11 @@ test(
       await page.evaluate(() => localStorage.setItem('coworker-language', 'en'))
       await page.setViewportSize({ width: 1440, height: 960 })
       await page.goto('http://all-pages.test/admin?section=models')
-      await page.locator('.hub-models').waitFor()
+      await page.locator('[class*="_hub-models_"]').waitFor()
       assert.equal(await page.locator('.hub-model-active-icon').count(), 0)
-      const effortTrigger = page.locator('.hub-model-effort-field [data-cw-select-trigger]')
+      const effortTrigger = page.locator(
+        '[class*="_hub-model-effort-field_"] [data-cw-select-trigger]',
+      )
       await effortTrigger.click()
       assert.deepEqual(await page.getByRole('option').allInnerTexts(), [
         'Provider default',
@@ -669,9 +678,11 @@ test(
       ])
       await page.keyboard.press('Escape')
       assert.equal(await effortTrigger.inputValue(), 'Medium')
-      const switchButton = await page.locator('.hub-model-main > [data-cw-button]').boundingBox()
+      const switchButton = await page
+        .locator('[class*="_hub-model-main_"] > [data-cw-button]')
+        .boundingBox()
       const switchProvider = await page
-        .locator('.hub-model-main > [data-cw-select]')
+        .locator('[class*="_hub-model-main_"] > [data-cw-select]')
         .first()
         .boundingBox()
       assert.ok(
@@ -679,7 +690,10 @@ test(
           switchButton.y + switchButton.height / 2 - (switchProvider.y + switchProvider.height / 2),
         ) < 8,
       )
-      const firstCards = page.locator('.hub-model-columns').first().locator('.admin-panel')
+      const firstCards = page
+        .locator('[class*="_hub-model-columns_"]')
+        .first()
+        .locator('[class*="_admin-panel_"]')
       const summaryCard = await firstCards.nth(0).boundingBox()
       const visionCard = await firstCards.nth(1).boundingBox()
       assert.ok(Math.abs(summaryCard.height - visionCard.height) <= 2)
@@ -690,7 +704,7 @@ test(
       await page.setViewportSize({ width: 390, height: 844 })
       assert.ok(
         (await page
-          .locator('.topbar-actions')
+          .locator('[class*="_topbar-actions_"]')
           .evaluate((node) => node.getBoundingClientRect().right)) <= 390,
       )
       assert.equal(
@@ -698,15 +712,22 @@ test(
         true,
       )
       assert.equal(
-        await page.locator('.hub-save-bar').evaluate((node) => getComputedStyle(node).position),
+        await page
+          .locator('[class*="_hub-save-bar_"]')
+          .evaluate((node) => getComputedStyle(node).position),
         'static',
       )
-      const phoneButton = await page.locator('.hub-model-main > [data-cw-button]').boundingBox()
-      const phoneCard = await page.locator('.hub-models .admin-panel').first().boundingBox()
+      const phoneButton = await page
+        .locator('[class*="_hub-model-main_"] > [data-cw-button]')
+        .boundingBox()
+      const phoneCard = await page
+        .locator('[class*="_hub-models_"] [class*="_admin-panel_"]')
+        .first()
+        .boundingBox()
       assert.ok(phoneButton.width > phoneCard.width * 0.8)
       assert.equal(
         await page
-          .locator('.hub-model-active strong')
+          .locator('[class*="_hub-model-active_"] strong')
           .first()
           .evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
         true,
@@ -718,23 +739,23 @@ test(
       await page.evaluate(() => localStorage.setItem('coworker-language', 'zh'))
       await page.setViewportSize({ width: 1440, height: 960 })
       await page.goto('http://all-pages.test/admin?section=settings&group=memory')
-      await page.locator('.hub-settings-card').first().waitFor()
+      await page.locator('[class*="_hub-settings-card_"]').first().waitFor()
       assert.equal(
-        await page.locator('.hub-settings-card-heading h2').first().innerText(),
+        await page.locator('[class*="_hub-settings-card-heading_"] h2').first().innerText(),
         '上下文窗口与自动压缩',
       )
-      assert.ok((await page.locator('.hub-settings-card').count()) >= 2)
+      assert.ok((await page.locator('[class*="_hub-settings-card_"]').count()) >= 2)
       assert.equal(
         await page
-          .locator('.settings-rows > [data-cw-settings-row]')
+          .locator('[class*="_settings-rows_"] > [data-cw-settings-row]')
           .first()
           .getAttribute('data-cw-settings-row'),
         'true',
       )
       const desktopRow = await page.evaluate(() => {
-        const row = [...document.querySelectorAll('.settings-rows > [data-cw-settings-row]')].find(
-          (node) => node.querySelector('input[type="number"]'),
-        )
+        const row = [
+          ...document.querySelectorAll('[class*="_settings-rows_"] > [data-cw-settings-row]'),
+        ].find((node) => node.querySelector('input[type="number"]'))
         const label = row.querySelector(':scope > span').getBoundingClientRect()
         const control = row.querySelector('input[type="number"]').getBoundingClientRect()
         return {
@@ -755,23 +776,23 @@ test(
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
       assert.equal(
         await page
-          .locator('.settings-save-bar')
+          .locator('[class*="_settings-save-bar_"]')
           .evaluate((node) => getComputedStyle(node).position),
         'sticky',
       )
 
       await page.goto('http://all-pages.test/admin?section=settings&group=llm')
-      await page.locator('.settings-intro h2').waitFor()
-      assert.equal(await page.locator('.settings-intro h2').innerText(), '服务商与定价')
-      assert.equal(await page.locator('.hub-override-strip').count(), 1)
-      assert.equal(await page.locator('.hub-override-chips > button').count(), 3)
-      assert.equal(await page.locator('.hub-facts-strip > div').count(), 4)
-      assert.equal(await page.locator('.settings-save-bar').count(), 1)
+      await page.locator('[class*="_settings-intro_"] h2').waitFor()
+      assert.equal(await page.locator('[class*="_settings-intro_"] h2').innerText(), '服务商与定价')
+      assert.equal(await page.locator('[class*="_hub-override-strip_"]').count(), 1)
+      assert.equal(await page.locator('[class*="_hub-override-chips_"] > button').count(), 3)
+      assert.equal(await page.locator('[class*="_hub-facts-strip_"] > div').count(), 4)
+      assert.equal(await page.locator('[class*="_settings-save-bar_"]').count(), 1)
 
       // Field-level settings search matches specific fields and navigates to their anchor.
-      const sidebarSearch = page.locator('.settings-sidebar-search input')
+      const sidebarSearch = page.locator('[class*="_settings-sidebar-search_"] input')
       await sidebarSearch.fill('compress_ratio')
-      const fieldHit = page.locator('.settings-sidebar-field-link').first()
+      const fieldHit = page.locator('[class*="_settings-sidebar-field-link_"]').first()
       await fieldHit.waitFor()
       await fieldHit.click()
       await page.waitForFunction(() => window.location.hash === '#setting-compress_ratio')
@@ -780,15 +801,15 @@ test(
 
       await page.setViewportSize({ width: 390, height: 844 })
       await page.goto('http://all-pages.test/admin?section=settings&group=memory')
-      await page.locator('.hub-settings-card').first().waitFor()
+      await page.locator('[class*="_hub-settings-card_"]').first().waitFor()
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
         true,
       )
       const phoneRow = await page.evaluate(() => {
-        const row = [...document.querySelectorAll('.settings-rows > [data-cw-settings-row]')].find(
-          (node) => node.querySelector('input[type="number"]'),
-        )
+        const row = [
+          ...document.querySelectorAll('[class*="_settings-rows_"] > [data-cw-settings-row]'),
+        ].find((node) => node.querySelector('input[type="number"]'))
         const label = row.querySelector(':scope > span').getBoundingClientRect()
         const control = row.querySelector('input[type="number"]').getBoundingClientRect()
         return {
@@ -806,7 +827,7 @@ test(
         phoneRow.controlWidth > phoneRow.rowWidth * 0.8,
         'phone controls fill the row width',
       )
-      const topbar = await page.locator('.admin-topbar').boundingBox()
+      const topbar = await page.locator('[class*="_admin-topbar_"]').boundingBox()
       assert.ok(topbar.height <= 120, `phone topbar stays compact (${topbar.height}px)`)
       const saveAction = await page.getByRole('button', { name: '放弃本组修改' }).boundingBox()
       const savePrimary = await page.getByRole('button', { name: '保存覆盖' }).boundingBox()
@@ -817,21 +838,21 @@ test(
       )
 
       await page.goto('http://all-pages.test/admin?section=settings&group=llm')
-      await page.locator('.hub-facts-strip').waitFor()
-      const factOne = await page.locator('.hub-facts-strip > div').nth(0).boundingBox()
-      const factTwo = await page.locator('.hub-facts-strip > div').nth(1).boundingBox()
+      await page.locator('[class*="_hub-facts-strip_"]').waitFor()
+      const factOne = await page.locator('[class*="_hub-facts-strip_"] > div').nth(0).boundingBox()
+      const factTwo = await page.locator('[class*="_hub-facts-strip_"] > div').nth(1).boundingBox()
       assert.ok(factTwo.y > factOne.y, 'facts stack into one column on a phone')
       for (const width of [1120, 820, 768]) {
         await page.setViewportSize({ width, height: 900 })
         await page.goto('http://all-pages.test/admin?section=settings&group=llm')
-        await page.locator('.hub-settings-card').first().waitFor()
+        await page.locator('[class*="_hub-settings-card_"]').first().waitFor()
         assert.equal(
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
           true,
           `pricing has no horizontal overflow at ${width}px`,
         )
         await page.goto('http://all-pages.test/admin?section=settings&group=agent')
-        await page.locator('.hub-settings-card').first().waitFor()
+        await page.locator('[class*="_hub-settings-card_"]').first().waitFor()
         assert.equal(
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
           true,
@@ -844,9 +865,9 @@ test(
       await page.setViewportSize({ width: 1440, height: 960 })
       for (const group of ['channel_access', 'admin']) {
         await page.goto(`http://all-pages.test/admin?section=settings&group=${group}`)
-        await page.locator('.settings-save-bar').waitFor()
-        const bar = await page.locator('.settings-save-bar').evaluate((node) => ({
-          insidePanel: Boolean(node.closest('.admin-panel')),
+        await page.locator('[class*="_settings-save-bar_"]').waitFor()
+        const bar = await page.locator('[class*="_settings-save-bar_"]').evaluate((node) => ({
+          insidePanel: Boolean(node.closest('[class*="_admin-panel_"]')),
           position: getComputedStyle(node).position,
           radius: getComputedStyle(node).borderRadius,
           width: Math.round(node.getBoundingClientRect().width),

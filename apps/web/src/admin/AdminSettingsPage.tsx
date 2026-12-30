@@ -1,3 +1,4 @@
+import { ac, adminStyles } from './adminStyles'
 import { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react'
 import {
   TriangleAlert,
@@ -103,8 +104,7 @@ type ManagedProviderDraft = {
 
 /** Short card captions for the core channel access page. */
 const CHANNEL_NOTES: Record<string, string> = {
-  channel_access:
-    "settings.rules_match_the_complete_canonical_participant",
+  channel_access: 'settings.rules_match_the_complete_canonical_participant',
 }
 
 const HIDDEN_CONFIG = new Set([
@@ -163,15 +163,19 @@ function ChannelStatusRow({
     accessRuleCount(draft.channel_access, 'stream') +
     accessRuleCount(draft.channel_access, 'desktop')
   return (
-    <div className="channel-status-row">
-      <article className="channel-status-card">
+    <div className={ac('channel-status-row')}>
+      <article className={ac('channel-status-card')}>
         <header>
-          <b>{t("common.desktop")} / Stream</b>
+          <b>{t('common.desktop')} / Stream</b>
           <Tag shape="pill" tone={'success'} dot>
-            {t("common.connected_2")}
+            {t('common.connected_2')}
           </Tag>
         </header>
-        <small>{localRules ? t("settings.count_rules", { count: localRules }) : t("settings.unrestricted")}</small>
+        <small>
+          {localRules
+            ? t('settings.count_rules', { count: localRules })
+            : t('settings.unrestricted')}
+        </small>
       </article>
       {channelEntries.map((entry) => {
         const SummaryCard = entry.contribution.SummaryCard
@@ -284,12 +288,12 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const [providerError, setProviderError] = useState('')
   const channelWorkspace = CHANNEL_GROUPS.includes(group) || Boolean(activeChannelEntry)
   const channelTabItems = [
-    { id: 'channel_access', label: t("settings.channel_access_rules") },
+    { id: 'channel_access', label: t('settings.channel_access_rules') },
     ...sortedChannelEntries.map((entry) => ({
       id: entry.contribution.channelId,
       label: translatePlugin(entry.contribution.namespace, entry.contribution.tabLabelKey),
     })),
-    { id: 'api', label: t("settings.rest_and_websocket") },
+    { id: 'api', label: t('settings.rest_and_websocket') },
   ]
   // The channel routes share one sidebar entry, so the page owns their tabs.
   const channelTabs = (
@@ -317,8 +321,11 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       if (!target) return
       if (targetId.startsWith('setting-')) {
         target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        target.classList.add('setting-row-highlight')
-        timer = window.setTimeout(() => target.classList.remove('setting-row-highlight'), 2200)
+        target.classList.add(adminStyles['setting-row-highlight'])
+        timer = window.setTimeout(
+          () => target.classList.remove(adminStyles['setting-row-highlight']),
+          2200,
+        )
       } else {
         target.scrollIntoView({ behavior: 'smooth', block: 'start' })
       }
@@ -344,9 +351,9 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const adminToken = data.secret_status['admin.token']
   const activeAdminToken = adminToken
   const providerSource = data.sources?.providers
-    ? t("settings.source", { source: data.sources.providers })
+    ? t('settings.source', { source: data.sources.providers })
     : ''
-  const configNote = t("common.effective_configuration_comes_from_envproviders", {
+  const configNote = t('common.effective_configuration_comes_from_envproviders', {
     env: '.env',
     providers: providerSource,
     override: data.override_path,
@@ -367,11 +374,11 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     group === 'channel_access' ? '信道访问控制（Inbound / Outbound 白黑名单）' : GROUP_LABELS[group]
   const saveBar = (
     <StickyActionBar
-      className="settings-save-bar"
+      className={ac('settings-save-bar')}
       sticky
       status={
-        <span className={`save-state${groupDirty ? ' dirty' : ''}`}>
-          {t(groupDirty ? "common.unsaved_changes" : "common.current_section_is_in_sync")}
+        <span className={ac(`save-state${groupDirty ? ' dirty' : ''}`)}>
+          {t(groupDirty ? 'common.unsaved_changes' : 'common.current_section_is_in_sync')}
         </span>
       }
       save={{
@@ -380,11 +387,21 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         children: (
           <>
             <Save size={15} />
-            {t(saving ? "common.saving" : group === 'channel_access' ? "settings.save_apply_now" : "common.save_override")}
+            {t(
+              saving
+                ? 'common.saving'
+                : group === 'channel_access'
+                  ? 'settings.save_apply_now'
+                  : 'common.save_override',
+            )}
           </>
         ),
       }}
-      cancel={{ disabled: saving || !groupDirty, onClick: resetGroup, children: t("common.discard_section_changes") }}
+      cancel={{
+        disabled: saving || !groupDirty,
+        onClick: resetGroup,
+        children: t('common.discard_section_changes'),
+      }}
     />
   )
   const messageNotice = message && (
@@ -527,7 +544,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     if (!providerDraft || providerEditor === null) return
     const name = providerDraft.name.trim()
     if (!name) {
-      setProviderError(t("settings.the_connection_name_is_required"))
+      setProviderError(t('settings.the_connection_name_is_required'))
       return
     }
     const providers = Array.isArray(draft.llm?.managed_providers)
@@ -556,17 +573,17 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       else delete next[secretPath]
       return next
     })
-    notify({ message: t("settings.applied_to_draft_click_save_below_to_take_effect") })
+    notify({ message: t('settings.applied_to_draft_click_save_below_to_take_effect') })
     closeProviderEditor()
   }
 
   const removeManagedProvider = (index: number, provider: Json) => {
     void requestConfirm({
-      title: t("settings.remove_provider_connection_name", {
+      title: t('settings.remove_provider_connection_name', {
         name: String(provider.name || provider.type || index + 1),
       }),
       tone: 'danger',
-      confirmLabel: t("settings.remove_provider"),
+      confirmLabel: t('settings.remove_provider'),
       onConfirm: async () => {
         const providers = Array.isArray(draft.llm?.managed_providers)
           ? draft.llm.managed_providers
@@ -597,31 +614,31 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
 
   /** The provider editor used by the pricing card. */
   const renderProviderConnections = (value: Json[]) => (
-    <div className="provider-editor" key="managed_providers">
-      <div className="provider-source-note">
+    <div className={ac('provider-editor')} key="managed_providers">
+      <div className={ac('provider-source-note')}>
         <Database size={16} />
         <p>
-          <b>{t("settings.configuration_sources_remain_separate")}</b>
+          <b>{t('settings.configuration_sources_remain_separate')}</b>
           <span>
-            <code>.env</code> {t("settings.and")} <code>providers.json</code>
-            {t("settings.connections_are_shown_read_only_edit_only_the")}
+            <code>.env</code> {t('settings.and')} <code>providers.json</code>
+            {t('settings.connections_are_shown_read_only_edit_only_the')}
           </span>
         </p>
       </div>
       {externalProviders.length > 0 && (
-        <div className="provider-effective">
-          <b>{t("settings.active_external_connections_read_only")}</b>
+        <div className={ac('provider-effective')}>
+          <b>{t('settings.active_external_connections_read_only')}</b>
           {externalProviders.map((provider: Json) => (
             <span key={provider.name}>
               <strong>{provider.name}</strong>
               <code>{provider.type}</code>
-              <small>{provider.base_url || t("settings.protocol_default_endpoint")}</small>
+              <small>{provider.base_url || t('settings.protocol_default_endpoint')}</small>
             </span>
           ))}
         </div>
       )}
       {value.length ? (
-        <div className="provider-summaries">
+        <div className={ac('provider-summaries')}>
           {value.map((provider: Json, index: number) => {
             const secretPath = `llm.managed_providers.${index}.api_key`
             const status = data.secret_status[secretPath]
@@ -630,10 +647,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
               ? provider.model_capabilities
               : []
             return (
-              <article className="provider-summary" key={settingsRowKey(provider)}>
-                <div className="provider-summary-main">
-                  <div className="provider-summary-line">
-                    <b>{String(provider.name || t("settings.unnamed_connection"))}</b>
+              <article className={ac('provider-summary')} key={settingsRowKey(provider)}>
+                <div className={ac('provider-summary-main')}>
+                  <div className={ac('provider-summary-line')}>
+                    <b>{String(provider.name || t('settings.unnamed_connection'))}</b>
                     <Tag tone="accent">{String(provider.type || 'openai')}</Tag>
                     <Tag
                       shape="pill"
@@ -641,44 +658,46 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                       tone={pendingKey ? 'warning' : status?.configured ? 'success' : 'neutral'}
                     >
                       {pendingKey
-                        ? t("settings.new_key_pending_save")
+                        ? t('settings.new_key_pending_save')
                         : status?.configured
-                          ? t("common.configured_ending_last4", { last4: status.last4 || '' })
-                          : t("common.not_configured")}
+                          ? t('common.configured_ending_last4', { last4: status.last4 || '' })
+                          : t('common.not_configured')}
                     </Tag>
                   </div>
-                  <div className="provider-summary-meta">
+                  <div className={ac('provider-summary-meta')}>
                     <span>
-                      <em>{t("settings.base_url")}</em>
+                      <em>{t('settings.base_url')}</em>
                       {provider.base_url ? (
                         <code>{String(provider.base_url)}</code>
                       ) : (
-                        <span className="provider-meta-fallback">{t("settings.protocol_default_endpoint")}</span>
+                        <span className={ac('provider-meta-fallback')}>
+                          {t('settings.protocol_default_endpoint')}
+                        </span>
                       )}
                     </span>
                     {provider.default_model ? (
                       <span>
-                        <em>{t("settings.default_model")}</em>
+                        <em>{t('settings.default_model')}</em>
                         <code>{String(provider.default_model)}</code>
                       </span>
                     ) : null}
                     {capabilities.length ? (
-                      <span className="provider-meta-plain">
-                        {t("settings.count_model_capabilities", { count: capabilities.length })}
+                      <span className={ac('provider-meta-plain')}>
+                        {t('settings.count_model_capabilities', { count: capabilities.length })}
                       </span>
                     ) : null}
                   </div>
                 </div>
-                <div className="row-actions">
+                <div className={ac('row-actions')}>
                   <Button size="sm" onClick={() => openProviderEditor(index)}>
-                    {t("common.edit")}
+                    {t('common.edit')}
                   </Button>
                   <Button
                     size="sm"
                     variant="danger"
                     onClick={() => removeManagedProvider(index, provider)}
                   >
-                    {t("settings.remove")}
+                    {t('settings.remove')}
                   </Button>
                 </div>
               </article>
@@ -687,35 +706,37 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         </div>
       ) : (
         <EmptyState
-          className="provider-empty"
-          message={t("settings.no_provider_connections_are_available_select")}
+          className={ac('provider-empty')}
+          message={t('settings.no_provider_connections_are_available_select')}
         />
       )}
       {providerEditor !== null && providerDraft && (
         <Drawer
           size="md"
-          eyebrow={t("settings.provider_connections")}
-          title={providerEditor === 'new' ? t("settings.add_connection") : t("settings.edit_connection")}
-          description={t("settings.after_applying_to_the_draft_use_the_page_footer")}
-          closeLabel={t("common.off")}
+          eyebrow={t('settings.provider_connections')}
+          title={
+            providerEditor === 'new' ? t('settings.add_connection') : t('settings.edit_connection')
+          }
+          description={t('settings.after_applying_to_the_draft_use_the_page_footer')}
+          closeLabel={t('common.off')}
           footer={
             <>
               <Button variant="ghost" onClick={closeProviderEditor}>
-                {t("common.cancel")}
+                {t('common.cancel')}
               </Button>
               <Button variant="primary" onClick={applyProviderDraft}>
-                {t("settings.apply_to_draft")}
+                {t('settings.apply_to_draft')}
               </Button>
             </>
           }
           onDismiss={closeProviderEditor}
         >
-          <div className="provider-drawer-form">
+          <div className={ac('provider-drawer-form')}>
             <SharedField
-              label={t("settings.connection_name")}
+              label={t('settings.connection_name')}
               required
               error={providerError || undefined}
-              hint={t("settings.name_referenced_by_model_orchestration")}
+              hint={t('settings.name_referenced_by_model_orchestration')}
             >
               {(control) => (
                 <Input
@@ -725,11 +746,11 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                     setProviderDraft({ ...providerDraft, name: e.currentTarget.value })
                     if (providerError) setProviderError('')
                   }}
-                  placeholder={t("settings.for_example_openai_work")}
+                  placeholder={t('settings.for_example_openai_work')}
                 />
               )}
             </SharedField>
-            <SharedField label={t("settings.protocol")}>
+            <SharedField label={t('settings.protocol')}>
               {(control) => (
                 <Select
                   {...control}
@@ -739,7 +760,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                 />
               )}
             </SharedField>
-            <SharedField label={t("settings.service_address_base_url")}>
+            <SharedField label={t('settings.service_address_base_url')}>
               {(control) => (
                 <Input
                   {...control}
@@ -749,12 +770,16 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                   }
                   placeholder={
                     providerTypes.find((item: Json) => item.type === providerDraft.type)
-                      ?.default_base_url || t("settings.leave_empty_to_use_the_protocol_default_endpoint")
+                      ?.default_base_url ||
+                    t('settings.leave_empty_to_use_the_protocol_default_endpoint')
                   }
                 />
               )}
             </SharedField>
-            <SharedField label={t("settings.default_model")} hint={t("settings.used_when_a_call_does_not_specify_a_model")}>
+            <SharedField
+              label={t('settings.default_model')}
+              hint={t('settings.used_when_a_call_does_not_specify_a_model')}
+            >
               {(control) => (
                 <Input
                   {...control}
@@ -762,7 +787,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                   onChange={(e) =>
                     setProviderDraft({ ...providerDraft, default_model: e.currentTarget.value })
                   }
-                  placeholder={t("settings.may_be_empty")}
+                  placeholder={t('settings.may_be_empty')}
                 />
               )}
             </SharedField>
@@ -774,11 +799,11 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                   onChange={(e) =>
                     setProviderDraft({ ...providerDraft, apiKey: e.currentTarget.value })
                   }
-                  showLabel={t("common.show_api_key")}
-                  hideLabel={t("common.hide_api_key")}
-                  clearLabel={t("settings.clear_api_key")}
+                  showLabel={t('common.show_api_key')}
+                  hideLabel={t('common.hide_api_key')}
+                  clearLabel={t('settings.clear_api_key')}
                   onClear={() => setProviderDraft({ ...providerDraft, apiKey: '' })}
-                  placeholder={t("settings.enter_api_key")}
+                  placeholder={t('settings.enter_api_key')}
                 />
               )}
             </SharedField>
@@ -823,7 +848,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
             description={t(meta.description)}
             badge={hotReloadBadge(fields, isHot, group, t)}
           >
-            <div className="settings-rows">
+            <div className={ac('settings-rows')}>
               {fields.map((key) => renderField(key, entriesByKey.get(key), { row: true }))}
               {meta.id === 'tokens' && group === 'api' && (
                 <ExtraCommunicationTokens
@@ -846,10 +871,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         ))}
         {rest.length > 0 && (
           <SettingsCard
-            title={t("settings.other_settings")}
-            description={t("settings.these_options_are_not_part_of_the_groups_above")}
+            title={t('settings.other_settings')}
+            description={t('settings.these_options_are_not_part_of_the_groups_above')}
           >
-            <div className="settings-rows">
+            <div className={ac('settings-rows')}>
               {rest.map(([key, value]) => renderField(key, value, { row: true }))}
             </div>
           </SettingsCard>
@@ -864,7 +889,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         {data.pending_restart && (
           <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
-            {t("common.changes_are_waiting_for_a_restart")}
+            {t('common.changes_are_waiting_for_a_restart')}
           </NoticeBanner>
         )}
         {overrideStrip}
@@ -912,18 +937,18 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   if (panelPluginDisabled && panelPluginId) {
     return (
       <SettingsPage
-        className={channelWorkspace ? 'settings-page-wide settings-layout-channels' : ''}
+        className={ac(channelWorkspace ? 'settings-page-wide settings-layout-channels' : '')}
       >
         <Panel
           title={panelTitle || group}
-          note={t("settings.plugin_id_is_currently_disabled_so_its_channel", {
+          note={t('settings.plugin_id_is_currently_disabled_so_its_channel', {
             id: panelPluginId,
           })}
-          className="config-panel"
+          className={ac('config-panel')}
         >
-          <div className="row-actions">
+          <div className={ac('row-actions')}>
             <Button size="sm" variant="primary" onClick={() => navigate(sectionHref('plugins'))}>
-              {t("common.open_plugins")}
+              {t('common.open_plugins')}
             </Button>
           </div>
         </Panel>
@@ -934,7 +959,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   if (CustomSettingsPanel) {
     return (
       <SettingsPage
-        className={channelWorkspace ? 'settings-page-wide settings-layout-channels' : ''}
+        className={ac(channelWorkspace ? 'settings-page-wide settings-layout-channels' : '')}
       >
         {group === 'channel_access' && (
           <ChannelStatusRow draft={draft} channelEntries={sortedChannelEntries} />
@@ -942,10 +967,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         {data.pending_restart && (
           <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
-            {t("common.changes_are_waiting_for_a_restart")}
+            {t('common.changes_are_waiting_for_a_restart')}
           </NoticeBanner>
         )}
-        <Panel title={panelTitle} note={channelNote || configNote} className="config-panel">
+        <Panel title={panelTitle} note={channelNote || configNote} className={ac('config-panel')}>
           {overrideStrip}
           <CustomSettingsPanel
             value={draft[group] || {}}
@@ -959,7 +984,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
             secretStatus={data.secret_status || {}}
           />
           {channelNote && data.override_path && (
-            <p className="settings-source-note">{configNote}</p>
+            <p className={ac('settings-source-note')}>{configNote}</p>
           )}
         </Panel>
         {messageNotice}
@@ -970,64 +995,76 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
 
   if (group === 'admin') {
     return (
-      <SettingsPage className="settings-page-wide">
+      <SettingsPage className={ac('settings-page-wide')}>
         {data.pending_restart && (
           <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
-            {t("common.changes_are_waiting_for_a_restart")}
+            {t('common.changes_are_waiting_for_a_restart')}
           </NoticeBanner>
         )}
-        <Panel title={GROUP_LABELS[group]} note={configNote} className="config-panel">
-          <div className="admin-settings-status">
+        <Panel title={GROUP_LABELS[group]} note={configNote} className={ac('config-panel')}>
+          <div className={ac('admin-settings-status')}>
             <section
-              className={`admin-security-hero ${activeAdminToken?.configured ? 'ready' : 'missing'}`}
+              className={ac(
+                `admin-security-hero ${activeAdminToken?.configured ? 'ready' : 'missing'}`,
+              )}
             >
-              <div className="security-seal">
+              <div className={ac('security-seal')}>
                 <ShieldCheck size={27} />
                 <i />
               </div>
               <div>
-                <span>{t("settings.protection_status")}</span>
+                <span>{t('settings.protection_status')}</span>
                 <h3>
-                  {t(activeAdminToken?.configured ? "settings.admin_access_is_protected" : "settings.admin_token_is_not_configured")}
+                  {t(
+                    activeAdminToken?.configured
+                      ? 'settings.admin_access_is_protected'
+                      : 'settings.admin_token_is_not_configured',
+                  )}
                 </h3>
                 <p>
                   {activeAdminToken?.configured
-                    ? t("settings.the_active_token_is_loaded_only_its_final_last4", {
+                    ? t('settings.the_active_token_is_loaded_only_its_final_last4', {
                         last4: activeAdminToken.last4,
                       })
-                    : t("settings.set_admin_token_in_the_startup_environment_then")}
+                    : t('settings.set_admin_token_in_the_startup_environment_then')}
                 </p>
               </div>
-              <b>{t(activeAdminToken?.configured ? "settings.enabled" : "common.disabled_2")}</b>
+              <b>{t(activeAdminToken?.configured ? 'settings.enabled' : 'common.disabled_2')}</b>
             </section>
-            <div className="admin-setting-cards">
+            <div className={ac('admin-setting-cards')}>
               <article>
                 <KeyRound size={18} />
                 <div>
-                  <span>{t("settings.token_source")}</span>
-                  <b>{adminToken?.configured ? 'ADMIN__TOKEN' : t("settings.not_configured")}</b>
-                  <small>{t("settings.rotate_tokens_through_startup_configuration")}</small>
+                  <span>{t('settings.token_source')}</span>
+                  <b>{adminToken?.configured ? 'ADMIN__TOKEN' : t('settings.not_configured')}</b>
+                  <small>{t('settings.rotate_tokens_through_startup_configuration')}</small>
                 </div>
               </article>
               <article>
                 <FileCog size={18} />
                 <div>
-                  <span>{t("settings.configuration_override_file")}</span>
+                  <span>{t('settings.configuration_override_file')}</span>
                   <code>{data.override_path}</code>
-                  <small>{t("settings.other_settings_persist_here_the_administrator")}</small>
+                  <small>{t('settings.other_settings_persist_here_the_administrator')}</small>
                 </div>
               </article>
               <article>
                 <RefreshCw size={18} />
                 <div>
-                  <span>{t("settings.configuration_status")}</span>
-                  <b>{t(data.pending_restart ? "common.waiting_for_safe_restart" : "settings.current_configuration_loaded")}</b>
+                  <span>{t('settings.configuration_status')}</span>
+                  <b>
+                    {t(
+                      data.pending_restart
+                        ? 'common.waiting_for_safe_restart'
+                        : 'settings.current_configuration_loaded',
+                    )}
+                  </b>
                   <small>
                     {t(
                       data.pending_restart
-                        ? "settings.saved_changes_apply_after_the_next_safe_restart"
-                        : "settings.no_admin_changes_are_waiting_for_a_restart",
+                        ? 'settings.saved_changes_apply_after_the_next_safe_restart'
+                        : 'settings.no_admin_changes_are_waiting_for_a_restart',
                     )}
                   </small>
                 </div>
@@ -1035,19 +1072,19 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
               <article>
                 <Fingerprint size={18} />
                 <div>
-                  <span>{t("settings.browser_session")}</span>
-                  <b>{t("settings.stays_after_you_close_the_page")}</b>
-                  <small>{t("settings.the_administrator_token_stays_in_this_browser")}</small>
+                  <span>{t('settings.browser_session')}</span>
+                  <b>{t('settings.stays_after_you_close_the_page')}</b>
+                  <small>{t('settings.the_administrator_token_stays_in_this_browser')}</small>
                 </div>
               </article>
             </div>
-            <div className="admin-security-note">
+            <div className={ac('admin-security-note')}>
               <TriangleAlert size={16} />
               <p>
-                <b>{t("settings.how_to_rotate_the_administrator_token")}</b>
+                <b>{t('settings.how_to_rotate_the_administrator_token')}</b>
                 <span>
-                  {t("settings.change")} <code>ADMIN__TOKEN</code>
-                  {t("settings.in_the_deployment_environment_then_run_a_safe")}
+                  {t('settings.change')} <code>ADMIN__TOKEN</code>
+                  {t('settings.in_the_deployment_environment_then_run_a_safe')}
                 </span>
               </p>
             </div>
@@ -1063,51 +1100,52 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     const startupFields = LLM_STARTUP_FIELDS.filter((key) => entriesByKey.has(key))
     const prices = Array.isArray(draft.llm?.model_prices) ? draft.llm.model_prices : []
     return (
-      <SettingsPage className="settings-page-wide">
+      <SettingsPage className={ac('settings-page-wide')}>
         <SettingsIntro title={tr('web.hub.providers_pricing')} note={configNote} />
         {data.pending_restart && (
           <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
-            {t("common.changes_are_waiting_for_a_restart")}
+            {t('common.changes_are_waiting_for_a_restart')}
           </NoticeBanner>
         )}
         {overrideStrip}
         <SettingsFacts
           facts={[
             {
-              label: t("settings.startup_provider"),
-              value: String(draft.llm?.default_provider || t("settings.not_set")),
+              label: t('settings.startup_provider'),
+              value: String(draft.llm?.default_provider || t('settings.not_set')),
             },
             {
-              label: t("common.startup_model"),
-              value: String(draft.llm?.default_model || t("settings.use_provider_default")),
+              label: t('common.startup_model'),
+              value: String(draft.llm?.default_model || t('settings.use_provider_default')),
             },
             {
-              label: t("settings.available_connections"),
-              value: t("settings.count", { count: effectiveProviders.length }),
+              label: t('settings.available_connections'),
+              value: t('settings.count', { count: effectiveProviders.length }),
             },
-            { label: t("settings.priced_models"), value: t("settings.count", { count: prices.length }) },
+            {
+              label: t('settings.priced_models'),
+              value: t('settings.count', { count: prices.length }),
+            },
           ]}
         />
         <SettingsCard
-          title={t("settings.startup_defaults")}
-          description={t("settings.read_only_when_the_process_starts_changes")}
+          title={t('settings.startup_defaults')}
+          description={t('settings.read_only_when_the_process_starts_changes')}
           badge={hotReloadBadge(startupFields, isHot, group, t)}
         >
-          <div className="config-fields hub-settings-grid">
+          <div className={ac('config-fields hub-settings-grid')}>
             {startupFields.map((key) => renderField(key, entriesByKey.get(key)))}
           </div>
         </SettingsCard>
         <SettingsCard
-          title={t("settings.provider_connections")}
-          description={t(
-            "settings.a_connection_holds_a_model_endpoint_protocol",
-          )}
-          badge={{ label: t("settings.applies_immediately_after_changes"), tone: 'accent' }}
+          title={t('settings.provider_connections')}
+          description={t('settings.a_connection_holds_a_model_endpoint_protocol')}
+          badge={{ label: t('settings.applies_immediately_after_changes'), tone: 'accent' }}
           action={
             <Button variant="outline" size="sm" onClick={() => openProviderEditor('new')}>
               <Plus size={14} />
-              {t("settings.add_connection")}
+              {t('settings.add_connection')}
             </Button>
           }
         >
@@ -1141,12 +1179,12 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       <SettingsPage>
         <Panel
           title={group}
-          note={t("settings.the_plugin_owning_this_settings_panel_is")}
-          className="config-panel"
+          note={t('settings.the_plugin_owning_this_settings_panel_is')}
+          className={ac('config-panel')}
         >
-          <div className="row-actions">
+          <div className={ac('row-actions')}>
             <Button size="sm" variant="primary" onClick={() => navigate(sectionHref('plugins'))}>
-              {t("common.open_plugins")}
+              {t('common.open_plugins')}
             </Button>
           </div>
         </Panel>
@@ -1160,7 +1198,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         {data.pending_restart && (
           <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
-            {t("common.changes_are_waiting_for_a_restart")}
+            {t('common.changes_are_waiting_for_a_restart')}
           </NoticeBanner>
         )}
         {overrideStrip}
@@ -1189,7 +1227,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
           t,
         )}
       >
-        <div className="config-fields hub-settings-grid">
+        <div className={ac('config-fields hub-settings-grid')}>
           {visibleEntries.map(([key, value]) => renderField(key, value))}
         </div>
       </SettingsCard>

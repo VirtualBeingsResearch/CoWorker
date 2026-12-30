@@ -512,7 +512,7 @@ test(
       // 1. Dynamic plugins are absent from the mock fixture (no ui-manifest endpoint);
       // channels show core 信道访问规则 tab.
       await page.goto('http://hub-plugins.test/admin?section=overview')
-      const sidebar = page.locator('.admin-sidebar')
+      const sidebar = page.locator('[class*="_admin-sidebar_"]')
       await sidebar.getByText('生命总览', { exact: true }).waitFor()
       assert.equal(await sidebar.getByText('协作网络', { exact: true }).count(), 0)
 
@@ -523,7 +523,7 @@ test(
       // Cards are grouped by category, so target each card instead of relying on list order.
       const disableFromCard = async (name) => {
         await page
-          .locator('.plugin-card')
+          .locator('[class*="_plugin-card_"]')
           .filter({ hasText: name })
           .getByRole('button', { name: '停用' })
           .click()
@@ -552,7 +552,7 @@ test(
       await page.getByText('已停用插件 builtin:tool-web-search').waitFor()
 
       // Navigate back to Hub overview via back button (in-app navigation, no page reload)
-      await page.locator('.admin-back-link').click()
+      await page.locator('[class*="_admin-back-link_"]').click()
       await sidebar.getByText('生命总览', { exact: true }).waitFor()
       assert.equal(await sidebar.getByText('协作网络', { exact: true }).count(), 0)
 
@@ -564,15 +564,24 @@ test(
       assert.equal(await page.getByRole('tab', { name: 'Telegram' }).count(), 0)
       assert.equal(await page.getByRole('tab', { name: '企业微信' }).count(), 0)
       assert.equal(
-        await page.locator('.channel-status-card').filter({ hasText: '微信 Claw' }).count(),
+        await page
+          .locator('[class*="_channel-status-card_"]')
+          .filter({ hasText: '微信 Claw' })
+          .count(),
         0,
       )
       assert.equal(
-        await page.locator('.admin-sidebar').getByText('联网搜索', { exact: true }).count(),
+        await page
+          .locator('[class*="_admin-sidebar_"]')
+          .getByText('联网搜索', { exact: true })
+          .count(),
         0,
       )
       assert.equal(
-        await page.locator('.admin-sidebar').getByText('远程访问', { exact: true }).count(),
+        await page
+          .locator('[class*="_admin-sidebar_"]')
+          .getByText('远程访问', { exact: true })
+          .count(),
         0,
       )
 
@@ -610,7 +619,7 @@ test(
       await page.getByRole('button', { name: '前往插件管理' }).click()
       await page.getByText('Coworker IM').waitFor()
       await page
-        .locator('.plugin-card')
+        .locator('[class*="_plugin-card_"]')
         .filter({ hasText: 'Coworker IM' })
         .getByRole('button', { name: '启用' })
         .click()

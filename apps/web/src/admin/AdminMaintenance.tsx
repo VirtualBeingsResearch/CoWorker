@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 import { Button } from '@coworker/ui/primitives'
 import { ConfirmDialog, useConfirm } from '@coworker/ui/patterns'
 import { useState } from 'react'
@@ -36,15 +37,15 @@ export function DangerAction({
     try {
       await onConfirm()
       setOpen(false)
-      setDone(t("runtime.action_submitted"))
+      setDone(t('runtime.action_submitted'))
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("runtime.request_failed"))
+      setError(caught instanceof Error ? caught.message : t('runtime.request_failed'))
     } finally {
       setBusy(false)
     }
   }
   return (
-    <article className="danger-card">
+    <article className={ac('danger-card')}>
       <TriangleAlert size={20} />
       <div>
         <b>{t(title)}</b>
@@ -53,7 +54,7 @@ export function DangerAction({
       </div>
       <Button
         variant="danger"
-        className="danger-outline"
+        className={ac('danger-outline')}
         onClick={() => {
           setOpen(true)
           setDone('')
@@ -67,12 +68,12 @@ export function DangerAction({
           description={t(description)}
           tone="danger"
           confirmLabel={t(button)}
-          cancelLabel={t("common.cancel")}
+          cancelLabel={t('common.cancel')}
           busy={busy}
           error={error}
           confirmInput={{
             expected: confirmationName,
-            label: t("runtime.type_name_to_confirm", { name: confirmationName }),
+            label: t('runtime.type_name_to_confirm', { name: confirmationName }),
           }}
           onConfirm={() => void submit()}
           onDismiss={close}
@@ -88,34 +89,34 @@ export function Maintenance({ confirmationName }: { confirmationName: string }) 
   const backups = useLoad(() => api<Json>('/api/admin/backups'), [])
   const request = useConfirm()
   return (
-    <div className="page-stack maintenance-page">
+    <div className={ac('page-stack maintenance-page')}>
       <Panel
         title="runtime.emergency_backups"
         note="runtime.summary_restore_injects_a_compressed_backup"
       >
-        <div className="record-list">
+        <div className={ac('record-list')}>
           {backups.data?.backups?.length ? (
             backups.data.backups.map((backup: Json) => (
-              <article className="record" key={backup.filename}>
+              <article className={ac('record')} key={backup.filename}>
                 <div>
                   <b>{backup.filename}</b>
                   <small>
-                    {backup.timestamp ? formatDateTime(backup.timestamp) : t("common.unknown_time")}
+                    {backup.timestamp ? formatDateTime(backup.timestamp) : t('common.unknown_time')}
                     {' · '}
-                    {t("common.count_messages", { count: backup.message_count ?? '—' })}
+                    {t('common.count_messages', { count: backup.message_count ?? '—' })}
                   </small>
                 </div>
-                <div className="row-actions">
+                <div className={ac('row-actions')}>
                   <Button
                     variant="outline"
-                    className="ghost"
+                    className={ac('ghost')}
                     onClick={() => {
                       void request({
-                        title: t("runtime.absorb_backup_filename_as_a_summary", {
+                        title: t('runtime.absorb_backup_filename_as_a_summary', {
                           filename: backup.filename,
                         }),
                         tone: 'primary',
-                        confirmLabel: t("runtime.restore_summary"),
+                        confirmLabel: t('runtime.restore_summary'),
                         onConfirm: async () => {
                           await api('/api/admin/backups/restore', {
                             method: 'POST',
@@ -128,7 +129,7 @@ export function Maintenance({ confirmationName }: { confirmationName: string }) 
                       })
                     }}
                   >
-                    {t("runtime.restore_summary")}
+                    {t('runtime.restore_summary')}
                   </Button>
                   <BackupFullRestore
                     filename={backup.filename}
@@ -158,8 +159,11 @@ export function Maintenance({ confirmationName }: { confirmationName: string }) 
           )}
         </div>
       </Panel>
-      <Panel title="runtime.maintenance" note="runtime.restarting_changes_runtime_state_so_it_requires">
-        <div className="danger-list">
+      <Panel
+        title="runtime.maintenance"
+        note="runtime.restarting_changes_runtime_state_so_it_requires"
+      >
+        <div className={ac('danger-list')}>
           <DangerAction
             title="安全重启 Coworker"
             description="保存完整短期快照并重启进程。正在运行的 Bubble 会被取消，页面连接会短暂断开。"
@@ -204,28 +208,28 @@ function BackupFullRestore({
       })
       setOpen(false)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("runtime.request_failed"))
+      setError(caught instanceof Error ? caught.message : t('runtime.request_failed'))
     } finally {
       setBusy(false)
     }
   }
   return (
     <>
-      <Button variant="danger" className="danger-outline" onClick={() => setOpen(true)}>
-        {t("runtime.full_restore")}
+      <Button variant="danger" className={ac('danger-outline')} onClick={() => setOpen(true)}>
+        {t('runtime.full_restore')}
       </Button>
       {open && (
         <ConfirmDialog
-          title={t("runtime.restore_full_backup")}
-          description={t("runtime.replace_current_short_term_context_with", { filename })}
+          title={t('runtime.restore_full_backup')}
+          description={t('runtime.replace_current_short_term_context_with', { filename })}
           tone="danger"
-          confirmLabel={t("runtime.full_restore")}
-          cancelLabel={t("common.cancel")}
+          confirmLabel={t('runtime.full_restore')}
+          cancelLabel={t('common.cancel')}
           busy={busy}
           error={error}
           confirmInput={{
             expected: confirmationName,
-            label: t("runtime.type_name_to_confirm", { name: confirmationName }),
+            label: t('runtime.type_name_to_confirm', { name: confirmationName }),
           }}
           onConfirm={() => void restore()}
           onDismiss={close}
@@ -264,28 +268,28 @@ function BackupDelete({
       onDeleted()
       setOpen(false)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("runtime.request_failed"))
+      setError(caught instanceof Error ? caught.message : t('runtime.request_failed'))
     } finally {
       setBusy(false)
     }
   }
   return (
     <>
-      <Button variant="danger" className="danger-outline" onClick={() => setOpen(true)}>
-        {t("common.delete")}
+      <Button variant="danger" className={ac('danger-outline')} onClick={() => setOpen(true)}>
+        {t('common.delete')}
       </Button>
       {open && (
         <ConfirmDialog
-          title={t("runtime.delete_emergency_backup")}
-          description={t("runtime.permanently_delete_filename_this_backup_cannot", { filename })}
+          title={t('runtime.delete_emergency_backup')}
+          description={t('runtime.permanently_delete_filename_this_backup_cannot', { filename })}
           tone="danger"
-          confirmLabel={t("common.delete")}
-          cancelLabel={t("common.cancel")}
+          confirmLabel={t('common.delete')}
+          cancelLabel={t('common.cancel')}
           busy={busy}
           error={error}
           confirmInput={{
             expected: confirmationName,
-            label: t("runtime.type_name_to_confirm", { name: confirmationName }),
+            label: t('runtime.type_name_to_confirm', { name: confirmationName }),
           }}
           onConfirm={() => void remove()}
           onDismiss={close}
