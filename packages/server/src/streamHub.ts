@@ -863,10 +863,6 @@ export class StreamChannelAdapter implements ChannelAdapter {
     }
   }
 
-  agentInstructions(): string {
-    return tr('prompt.channel.stream')
-  }
-
   knownParticipantIds(): string[] {
     return this.hub.connectedParticipants()
   }

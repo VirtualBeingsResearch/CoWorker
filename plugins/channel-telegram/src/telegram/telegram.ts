@@ -400,10 +400,6 @@ export class TelegramChannel {
     }
   }
 
-  agentInstructions(): string {
-    return tr('prompt.channel.telegram')
-  }
-
   knownParticipantIds(): string[] {
     return [...this.state.contacts.values()].map((c) =>
       telegramParticipantId(this.instanceId, c.chatId),

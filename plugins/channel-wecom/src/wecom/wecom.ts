@@ -66,10 +66,6 @@ export class WeComChannel {
     }
   }
 
-  agentInstructions(): string {
-    return tr('prompt.channel.wecom')
-  }
-
   resolveParticipant(participantId: string): string | null {
     for (const c of this.contacts.values()) {
       if (c.targetId === participantId) return c.participantId

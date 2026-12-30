@@ -58,10 +58,6 @@ export class WeixinChannel {
     }
   }
 
-  agentInstructions(): string {
-    return tr('prompt.channel.weixin')
-  }
-
   listConnections(): ConnectionSummary[] {
     return [
       {
