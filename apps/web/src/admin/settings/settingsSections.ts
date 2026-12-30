@@ -69,7 +69,7 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
     {
       id: 'loop',
       title: 'settings.life_cycle_and_wake_up',
-      description: '决定她空闲时的唤醒节奏、消息时间标记与图片尺寸上限。',
+      description: 'settings.loop_wake_cadence_description',
       fields: [
         'tick',
         'passive_mode',
@@ -80,7 +80,7 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
     },
     {
       id: 'bubbles',
-      title: '并行泡泡',
+      title: 'settings.parallel_bubbles',
       description: 'settings.controls_the_concurrency_thinking_mode_and',
       fields: [
         'bubble_thinking',

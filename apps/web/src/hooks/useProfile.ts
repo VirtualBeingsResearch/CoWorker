@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getProfile } from '../api/client'
 import type { ProfileInfo } from '../api/types'
 import { useAdminI18n } from '../i18n/admin'
@@ -7,6 +7,10 @@ const POLL_INTERVAL = 30_000
 
 export function useProfile(communicationToken = '', communicationTokenRequired = false) {
   const { t } = useAdminI18n()
+  const tRef = useRef(t)
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
   const [data, setData] = useState<ProfileInfo>({})
   const [error, setError] = useState<string | null>(null)
 
@@ -15,7 +19,7 @@ export function useProfile(communicationToken = '', communicationTokenRequired =
     let timer: ReturnType<typeof setTimeout>
 
     if (communicationTokenRequired && !communicationToken) {
-      setError(t('status.enter_a_communication_token_to_view_the'))
+      setError(tRef.current('status.enter_a_communication_token_to_view_the'))
       return () => {
         active = false
         clearTimeout(timer)
@@ -30,7 +34,7 @@ export function useProfile(communicationToken = '', communicationTokenRequired =
         setError(null)
       } catch (e) {
         if (!active) return
-        setError(e instanceof Error ? e.message : '档案接口异常')
+        setError(e instanceof Error ? e.message : tRef.current('status.profile_api_error'))
       } finally {
         if (active) timer = setTimeout(tick, POLL_INTERVAL)
       }

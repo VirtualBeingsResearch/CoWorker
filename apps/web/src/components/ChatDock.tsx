@@ -633,6 +633,10 @@ export function ChatDock({
   )
   const eventSourceRef = useRef<AbortController | null>(null)
   const openRef = useRef(open)
+  const tRef = useRef(t)
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
   const activeTargetRef = useRef(activeTarget)
   const notificationsEnabledRef = useRef(notificationsEnabled)
   const counterpartNameRef = useRef(counterpartName)
@@ -753,7 +757,8 @@ export function ChatDock({
 
     const appendReply = (target: string, message: ChatMessage, bubble: BubbleChatMeta | null) => {
       setMessagesByTarget((current) => {
-        const existing = current[target] ?? loadChatHistory(profileRef.current.clientId, target, t)
+        const existing =
+          current[target] ?? loadChatHistory(profileRef.current.clientId, target, tRef.current)
         return {
           ...current,
           [target]: [...existing, message].slice(-MAX_STORED_MESSAGES),
@@ -773,9 +778,11 @@ export function ChatDock({
       ) {
         try {
           const notification = new Notification(
-            t('chat.new_message_from_name', { name: message.actorName || targetNameRef.current }),
+            tRef.current('chat.new_message_from_name', {
+              name: message.actorName || targetNameRef.current,
+            }),
             {
-              body: notificationBody(message.content, message.attachments || [], t),
+              body: notificationBody(message.content, message.attachments || [], tRef.current),
               icon: '/favicon.png',
             },
           )
@@ -819,7 +826,12 @@ export function ChatDock({
             // 忽略响应体读取失败，保留状态码提示。
           }
           setConnection('error')
-          setConnectionDetail(detail || `SSE 连接失败（${response.status}）`)
+          setConnectionDetail(
+            detail ||
+              tRef.current('chat.sse_connection_failed_status', {
+                status: String(response.status),
+              }),
+          )
           controller.abort()
           return
         }
@@ -830,7 +842,7 @@ export function ChatDock({
         if (disposed || eventSourceRef.current !== controller) return
         const { route, content, bubble, attachments, connectionStatus } = readOutboundMessage(
           event.data,
-          t,
+          tRef.current,
         )
         if (!content && !attachments.length) return
 
@@ -854,7 +866,7 @@ export function ChatDock({
           throw error
         }
         setConnection('reconnecting')
-        setConnectionDetail('信号短暂中断，正在自动重新接通。')
+        setConnectionDetail('chat.signal_briefly_interrupted_reconnecting')
       },
       onclose: () => {
         if (disposed || rejected || eventSourceRef.current !== controller) return

@@ -1,7 +1,12 @@
 import React, { Suspense, lazy, type ReactNode } from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
-import { AdminLanguageProvider, StatusLanguageProvider, useAdminI18n } from './i18n/admin'
+import {
+  AdminLanguageProvider,
+  detectInitialLanguage,
+  StatusLanguageProvider,
+  useAdminI18n,
+} from './i18n/admin'
 import { DateTimeProvider } from './lib/DateTimeContext'
 import { ConfirmProvider } from '@coworker/ui/patterns'
 import { ToastProvider } from '@coworker/ui/primitives'
@@ -82,7 +87,14 @@ function StatusRoot() {
 }
 
 const Root = isAdmin ? AdminRoot : StatusRoot
-document.title = isAdmin ? '搭档中枢' : '搭档状态'
+const initialLang = detectInitialLanguage()
+document.title = isAdmin
+  ? initialLang === 'en'
+    ? 'Coworker Hub'
+    : '搭档中枢'
+  : initialLang === 'en'
+    ? 'Coworker Status'
+    : '搭档状态'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

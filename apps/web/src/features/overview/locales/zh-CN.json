@@ -21,6 +21,7 @@
   "count_tree_nodes": "{{count}} 个树节点",
   "current_sample": "本次采样",
   "current_start": "本轮启动",
+  "current_tasks_memory_and_background_watch": "当前任务、记忆与后台守候",
   "cycle_count": "第 {{count}} 次",
   "emergency_backup_saved_and_context_reset": "已应急备份并重置上下文，冷却中",
   "end_the_pause_and_process_the_kept_messages": "结束暂停，继续处理保留的消息",

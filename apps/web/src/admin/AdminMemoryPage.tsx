@@ -785,7 +785,7 @@ function ShortTermMemoryView({
                     <div className={ac('danger-list memory-maintenance')}>
                       <DangerAction
                         title="memory.compress_all_short_term_memory"
-                        description="把当前短期消息压缩进记忆树，释放上下文空间。执行期间会产生模型调用。"
+                        description="memory.compress_short_term_description"
                         button="memory.start_compression"
                         confirmationName={confirmationName}
                         onConfirm={async () => {

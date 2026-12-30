@@ -608,6 +608,10 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
   const [details, setDetails] = useState<Record<number, Json>>({})
   const [rowDetailErrors, setRowDetailErrors] = useState<Record<number, string>>({})
   const requestVersion = useRef(0)
+  const tRef = useRef(t)
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
   const contextVersion = useRef(0)
   const detailVersion = useRef(0)
   const anchorRef = useRef<HTMLElement>(null)
@@ -650,7 +654,9 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       .catch((reason) => {
         if (version !== contextVersion.current) return
         setDetailError(
-          reason instanceof Error ? reason.message : t('runtime.could_not_load_log_details'),
+          reason instanceof Error
+            ? reason.message
+            : tRef.current('runtime.could_not_load_log_details'),
         )
       })
   }, [contextSeq, spriteId])
@@ -796,7 +802,9 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       .catch((reason) => {
         if (version !== requestVersion.current) return
         if (reason instanceof DOMException && reason.name === 'AbortError') return
-        setError(reason instanceof Error ? reason.message : t('common.could_not_load_history'))
+        setError(
+          reason instanceof Error ? reason.message : tRef.current('common.could_not_load_history'),
+        )
       })
       .finally(() => {
         if (version === requestVersion.current) setLoading(false)

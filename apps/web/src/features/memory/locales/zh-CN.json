@@ -14,6 +14,7 @@
   "collapse_record": "收起记录",
   "compacting_context": "压缩上下文",
   "compress_all_short_term_memory": "全量压缩短期记忆",
+  "compress_short_term_description": "把当前短期消息压缩进记忆树，释放上下文空间。执行期间会产生模型调用。",
   "compression_calls_a_model_backfill_rebuilds_the": "压缩会调用模型；回溯在后台从持久日志重建时间脊柱。",
   "conclusion_result": "结论：{{result}}",
   "confirm_promotion": "确认升格",

@@ -115,12 +115,18 @@ test('resolves every namespaced key passed to t() and keeps t() free of CJK lite
   assert.deepEqual([...new Set(missing)], [])
 })
 
-test('does not leave catalog-backed CJK lookup strings untranslated in source files', async () => {
-  const zhValues = new Set(allCoreEntries().map((entry) => entry.zh))
+test('does not leave untranslated CJK string literals in source files', async () => {
+  // Explicit allowlist of non-UI protocol markers, locale autonyms, and language-branched defaults.
   const allowedLiterals = new Set([
     'src/admin/AdminApp.tsx:搭档',
+    'src/admin/AdminBootstrap.tsx:阿澈',
+    'src/admin/AdminBootstrap.tsx:星野',
     'src/admin/AdminMemoryPage.tsx:并行思考',
+    'src/admin/providerSettings.ts:简体中文 (zh-CN)',
+    'src/components/ChatDock.tsx:🫧 泡泡：',
     'src/components/ChatDock.tsx:连接被拒绝：',
+    'src/main.tsx:搭档中枢',
+    'src/main.tsx:搭档状态',
   ])
   const files = (await walk(sourceRoot)).filter(
     (path) =>
@@ -128,16 +134,16 @@ test('does not leave catalog-backed CJK lookup strings untranslated in source fi
   )
   const leaks = []
   for (const file of files) {
-    const rel = file.replace(sourceRoot, 'src')
+    const rel = file.replace(sourceRoot, 'src').replaceAll('\\', '/')
     const lines = (await readFile(file, 'utf8')).split(/\r?\n/)
     lines.forEach((line, index) => {
+      const code = line.replace(/\/\/.*$/, '')
       const trimmed = line.trim()
       if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return
-      for (const match of line.matchAll(
-        /(["'])((?:\\.|(?!\1).)*[\u4e00-\u9fff](?:\\.|(?!\1).)*)\1/g,
+      for (const match of code.matchAll(
+        /(["'`])((?:\\.|(?!\1).)*[\u4e00-\u9fff](?:\\.|(?!\1).)*)\1/g,
       )) {
         const text = match[2]
-        if (!zhValues.has(text)) continue
         if (allowedLiterals.has(`${rel}:${text}`)) continue
         leaks.push(`${rel}:${index + 1} ${JSON.stringify(text)}`)
       }

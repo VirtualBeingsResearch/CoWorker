@@ -14,6 +14,7 @@
   "collapse_record": "Collapse record",
   "compacting_context": "Compacting context",
   "compress_all_short_term_memory": "Compress all short-term memory",
+  "compress_short_term_description": "Compress current short-term messages into the memory tree to free context space. Model calls will be made while running.",
   "compression_calls_a_model_backfill_rebuilds_the": "Compression calls a model; backfill rebuilds the time spine from persistent logs in the background.",
   "conclusion_result": "Conclusion: {{result}}",
   "confirm_promotion": "Confirm promotion",

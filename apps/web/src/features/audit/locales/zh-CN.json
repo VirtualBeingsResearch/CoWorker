@@ -30,6 +30,7 @@
   "filterable_by_result": "可按结果筛选",
   "healthy_rate": "正常运行 {{rate}}%",
   "inbound_inbound_outbound_outbound_metadata_only": "入站 {{inbound}} · 出站 {{outbound}} · 仅元数据留存",
+  "internal_collaboration": "内部协同",
   "items": "条",
   "message_traffic": "消息流量",
   "message_traffic_audit": "消息流量审计",

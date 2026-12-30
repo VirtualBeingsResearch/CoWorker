@@ -21,6 +21,7 @@
   "count_tree_nodes": "{{count}} tree nodes",
   "current_sample": "Current sample",
   "current_start": "Current start",
+  "current_tasks_memory_and_background_watch": "Current tasks, memory, and background watch",
   "cycle_count": "Cycle {{count}}",
   "emergency_backup_saved_and_context_reset": "Emergency backup saved and context reset, cooling down",
   "end_the_pause_and_process_the_kept_messages": "End the pause and process the kept messages.",

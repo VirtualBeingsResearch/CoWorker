@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getStatus } from '../api/client'
 import type { FullStatus } from '../api/types'
+import { useAdminI18n } from '../i18n/admin'
 
 const POLL_INTERVAL = 5000
 
@@ -10,6 +11,11 @@ const POLL_INTERVAL = 5000
  * age_days，因此前端不再保留会随时间漂移的硬编码默认值。
  */
 export function useStatus(communicationToken = '') {
+  const { t } = useAdminI18n()
+  const tRef = useRef(t)
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
   const [data, setData] = useState<FullStatus>({})
   const [error, setError] = useState<string | null>(null)
 
@@ -25,7 +31,7 @@ export function useStatus(communicationToken = '') {
         setError(null)
       } catch (e) {
         if (!active) return
-        setError(e instanceof Error ? e.message : '状态接口异常')
+        setError(e instanceof Error ? e.message : tRef.current('status.status_api_error'))
       } finally {
         if (active) timer = setTimeout(tick, POLL_INTERVAL)
       }

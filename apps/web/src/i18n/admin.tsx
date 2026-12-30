@@ -36,7 +36,7 @@ const STORAGE_KEY = 'coworker-language'
 const LEGACY_STORAGE_KEY = 'coworker-admin-language'
 const I18nContext = createContext<AdminI18nValue | null>(null)
 
-function detectInitialLanguage(): AdminLanguage {
+export function detectInitialLanguage(): AdminLanguage {
   try {
     const saved =
       window.localStorage.getItem(STORAGE_KEY) || window.localStorage.getItem(LEGACY_STORAGE_KEY)

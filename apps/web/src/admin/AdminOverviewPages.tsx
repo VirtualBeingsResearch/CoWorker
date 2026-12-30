@@ -360,7 +360,7 @@ export function Overview({
         />
         <Panel
           title="overview.runtime_snapshot"
-          note="当前任务、记忆与后台守候"
+          note="overview.current_tasks_memory_and_background_watch"
           className={ac('hub-snapshot')}
         >
           <div className={ac('hub-snapshot-grid')}>

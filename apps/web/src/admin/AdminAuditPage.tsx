@@ -36,7 +36,7 @@ const TRAFFIC_SOURCES: Record<string, string> = {
   main: 'common.primary',
   sprite: 'common.sprite',
   bubble: 'audit.bubbles',
-  internal: '内部协同',
+  internal: 'audit.internal_collaboration',
 }
 
 const TRAFFIC_REASONS: Record<string, string> = {

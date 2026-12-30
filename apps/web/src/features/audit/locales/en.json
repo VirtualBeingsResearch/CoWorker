@@ -30,6 +30,7 @@
   "filterable_by_result": "Filterable by result",
   "healthy_rate": "Healthy {{rate}}%",
   "inbound_inbound_outbound_outbound_metadata_only": "Inbound {{inbound}} · outbound {{outbound}} · metadata only",
+  "internal_collaboration": "Internal collaboration",
   "items": "items",
   "message_traffic": "Message traffic",
   "message_traffic_audit": "Message traffic audit",
