@@ -215,19 +215,19 @@ test('summarizes all ten trigger kinds without secrets or Chinese in English', (
     triggerConditionParts(record(SAMPLES.cron))
       .map((part) => part.text)
       .join('|'),
-    /Cron 表达式/,
+    /triggers\.cron_expression_expression/,
   )
   assert.match(
     triggerConditionParts(record(SAMPLES.message))
       .map((part) => part.text)
       .join('|'),
-    /匹配内容/,
+    /triggers\.matching_text_pattern/,
   )
   assert.match(
     triggerConditionParts(record(SAMPLES.file))
       .map((part) => part.text)
       .join('|'),
-    /监控路径/,
+    /triggers\.watched_paths_paths/,
   )
   const webhookSummary = triggerConditionParts(record(SAMPLES.webhook))
   assert.equal(
@@ -239,9 +239,9 @@ test('summarizes all ten trigger kinds without secrets or Chinese in English', (
     false,
   )
   const httpSummary = triggerConditionParts(record(SAMPLES.http_poll))
-  assert.ok(httpSummary.some((part) => part.text === '敏感请求头已脱敏（{{names}}）'))
-  assert.ok(httpSummary.some((part) => part.text === '仅边缘触发'))
-  assert.ok(httpSummary.some((part) => part.text === '请求体 {{bytes}} 字节'))
+  assert.ok(httpSummary.some((part) => part.text === 'triggers.sensitive_headers_redacted_names'))
+  assert.ok(httpSummary.some((part) => part.text === 'triggers.edge_triggered_only'))
+  assert.ok(httpSummary.some((part) => part.text === 'triggers.request_body_bytes_bytes'))
 })
 
 test('keeps a legacy alarm readable without a v2 trigger segment', () => {
@@ -256,8 +256,8 @@ test('keeps a legacy alarm readable without a v2 trigger segment', () => {
   assert.equal(triggerKindOf(legacy), 'time')
   assert.equal(triggerStatusOf(legacy), 'active')
   const parts = triggerConditionParts(legacy)
-  assert.ok(parts.some((part) => part.text === '在 {{time}} 触发'))
-  assert.ok(parts.some((part) => part.text === '每 {{amount}} 天重复'))
+  assert.ok(parts.some((part) => part.text === 'triggers.fires_at_time'))
+  assert.ok(parts.some((part) => part.text === 'triggers.repeats_every_amount_days'))
   assert.equal(triggerRuntimeFacts(legacy).fireCount, 0)
 })
 
@@ -356,9 +356,13 @@ test('derives runtime facts and flags a failing probe', () => {
   assert.equal(facts.consecutiveErrors, 4)
   assert.equal(facts.failing, true)
   assert.ok(
-    triggerRuntimeParts(failing).some((part) => part.text === '已触发 {{count}} 次 / 上限 {{max}}'),
+    triggerRuntimeParts(failing).some(
+      (part) => part.text === 'triggers.fired_count_times_limit_max',
+    ),
   )
-  assert.ok(triggerRuntimeParts(failing).some((part) => part.text === '冷却至 {{time}}'))
+  assert.ok(
+    triggerRuntimeParts(failing).some((part) => part.text === 'triggers.cooling_down_until_time'),
+  )
 })
 
 test('builds a time payload with a normalized ISO timestamp and repeat', () => {
@@ -535,17 +539,20 @@ test('drops a GET body and rejects malformed headers', () => {
   })
 
   const malformed = parseHeaderLines('NoColonHere')
-  assert.equal(malformed.errors[0].text, '请求头必须使用 Name: Value 格式：{{line}}')
+  assert.equal(malformed.errors[0].text, 'triggers.a_header_must_use_the_name_value_format_line')
   assert.equal(
     parseHeaderLines('Host: example.invalid').errors[0].text,
-    '请求头 {{name}} 不能由触发器设置。',
+    'triggers.the_header_name_cannot_be_set_by_a_trigger',
   )
-  assert.equal(parseHeaderLines('Bad Name: value').errors[0].text, '请求头名称无效：{{name}}')
+  assert.equal(
+    parseHeaderLines('Bad Name: value').errors[0].text,
+    'triggers.invalid_header_name_name',
+  )
 
   http.http_headers = 'NoColonHere'
   result = buildTriggerCreatePayload(http, NOW)
   assert.equal(result.ok, false)
-  assert.equal(result.error.text, '请求头必须使用 Name: Value 格式：{{line}}')
+  assert.equal(result.error.text, 'triggers.a_header_must_use_the_name_value_format_line')
 })
 
 test('normalizes the optional policy gate', () => {
@@ -589,17 +596,23 @@ test('normalizes the optional policy gate', () => {
 test('explains invalid payloads inline', () => {
   const missingMessage = draftFor('time')
   missingMessage.message = '  '
-  assert.equal(buildTriggerCreatePayload(missingMessage, NOW).error.text, '请填写触发器消息。')
+  assert.equal(
+    buildTriggerCreatePayload(missingMessage, NOW).error.text,
+    'triggers.enter_a_trigger_message',
+  )
 
   const past = draftFor('time')
   past.at = '2020-01-01T09:00'
-  assert.equal(buildTriggerCreatePayload(past, NOW).error.text, '触发时间必须是将来的时间。')
+  assert.equal(
+    buildTriggerCreatePayload(past, NOW).error.text,
+    'triggers.the_trigger_time_must_be_in_the_future',
+  )
 
   const shortInterval = draftFor('http_poll')
   shortInterval.http_url = 'https://example.invalid/health'
   shortInterval.http_interval_seconds = '10'
   assert.deepEqual(buildTriggerCreatePayload(shortInterval, NOW).error, {
-    text: '轮询间隔至少为 {{min}} 秒。',
+    text: 'triggers.the_poll_interval_must_be_at_least_min_seconds',
     values: { min: 30 },
   })
 
@@ -608,19 +621,28 @@ test('explains invalid payloads inline', () => {
   noExpectation.http_mode = 'match'
   assert.equal(
     buildTriggerCreatePayload(noExpectation, NOW).error.text,
-    '命中期望模式需要填写期望值。',
+    'triggers.match_mode_needs_an_expected_value',
   )
 
   const badRegex = draftFor('message')
   badRegex.pattern = '('
   badRegex.match_mode = 'regex'
-  assert.match(buildTriggerCreatePayload(badRegex, NOW).error.text, /^正则表达式无效：/)
+  assert.equal(
+    buildTriggerCreatePayload(badRegex, NOW).error.text,
+    'triggers.invalid_regular_expression_error',
+  )
 
   const noCommand = draftFor('command_probe')
-  assert.equal(buildTriggerCreatePayload(noCommand, NOW).error.text, '请填写探针命令。')
+  assert.equal(
+    buildTriggerCreatePayload(noCommand, NOW).error.text,
+    'triggers.enter_a_probe_command',
+  )
 
   const noPaths = draftFor('file')
-  assert.equal(buildTriggerCreatePayload(noPaths, NOW).error.text, '请至少填写一个监控路径。')
+  assert.equal(
+    buildTriggerCreatePayload(noPaths, NOW).error.text,
+    'triggers.enter_at_least_one_watched_path',
+  )
 })
 
 test('keeps the shared draft when switching kinds and reports actions', () => {
@@ -675,16 +697,16 @@ test('formats local datetime inputs and every policy fragment', () => {
   })
   const texts = triggerPolicyParts(withPolicy).map((part) => part.text)
   assert.deepEqual(texts, [
-    '不限触发次数',
-    '过期时间 {{time}}',
-    '过期时触发一次',
-    '冷却 {{seconds}} 秒',
-    '防抖 {{milliseconds}} 毫秒',
-    '生效时段 {{start}}–{{end}}',
-    '生效时区 {{timezone}}',
-    '生效星期',
-    '周一',
-    '周三',
+    'triggers.unlimited_fires',
+    'triggers.expires_at_time',
+    'triggers.fire_once_on_expiry',
+    'triggers.cooldown_seconds_seconds',
+    'triggers.debounce_milliseconds_ms',
+    'triggers.active_window_start_end',
+    'triggers.window_timezone_timezone',
+    'triggers.active_weekdays',
+    'triggers.monday',
+    'triggers.wednesday',
     'triggers.defer_into_the_window',
   ])
   for (const text of texts) {

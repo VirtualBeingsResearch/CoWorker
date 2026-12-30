@@ -72,7 +72,7 @@ type Reveal = { token: string; url: string; label: string }
 type AlarmsResponse = { alarms?: TriggerRecord[]; archived?: boolean }
 
 const KIND_OPTIONS = [
-  { value: 'all', label: '全部类型' },
+  { value: 'all', label: 'triggers.all_kinds' },
   ...TRIGGER_KINDS.map((kind) => ({ value: kind, label: TRIGGER_KIND_LABEL[kind] })),
 ]
 
@@ -110,7 +110,7 @@ function phrase(
 ): string {
   return parts
     .map((part) => {
-      if (part.text === '来源 {{source}}' && typeof part.values?.source === 'string') {
+      if (part.text === 'triggers.source_source' && typeof part.values?.source === 'string') {
         const label = resolveChannel?.(part.values.source)
         return t(part.text, { source: label ?? part.values.source })
       }

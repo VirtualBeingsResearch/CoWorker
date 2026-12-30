@@ -27,7 +27,7 @@ const GROUP_LABEL_KEY: Record<string, string> = {
 const EXTRA_INDEX_GROUPS: Array<{ group: string; cardTitle: string; fields: string[] }> = [
   {
     group: 'llm',
-    cardTitle: '启动默认值',
+    cardTitle: 'settings.startup_defaults',
     fields: [
       'default_provider',
       'default_model',

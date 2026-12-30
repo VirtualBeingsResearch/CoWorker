@@ -73,7 +73,7 @@ export function useAdminSubject(hostName: string): AdminSubjectState {
     if (urlSubject && !selectedSprite)
       entries.push({ value: urlSubject, label: urlSubject, disabled: true })
     return entries
-  }, [hostName, sprites, urlSubject, selectedSprite])
+  }, [hostName, sprites, urlSubject, selectedSprite, t])
   return {
     subjectId,
     setSubjectId: setUrlSubject,

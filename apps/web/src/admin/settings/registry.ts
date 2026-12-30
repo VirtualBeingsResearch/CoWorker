@@ -3,7 +3,7 @@ import type { SettingsPanelRegistration } from './types'
 
 const SETTINGS_PANELS: Record<string, SettingsPanelRegistration> = {
   channel_access: {
-    label: '信道访问',
+    label: 'common.channel_access',
     component: ChannelAccessSettingsPanel,
   },
 }

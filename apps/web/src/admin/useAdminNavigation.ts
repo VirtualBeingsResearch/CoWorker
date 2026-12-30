@@ -45,6 +45,14 @@ const currentLocation = () =>
 export function useAdminNavigation(options?: { readonly isExternalDirty?: () => boolean }) {
   const { toAbsoluteIso } = useDateTime()
   const { t } = useAdminI18n()
+  const tRef = useRef(t)
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
+  const toAbsoluteIsoRef = useRef(toAbsoluteIso)
+  useEffect(() => {
+    toAbsoluteIsoRef.current = toAbsoluteIso
+  }, [toAbsoluteIso])
   const request = useConfirm()
   const [section, setSection] = useState<Section>(sectionFromLocation)
   const [href, setHref] = useState(() => window.location.href)
@@ -76,9 +84,9 @@ export function useAdminNavigation(options?: { readonly isExternalDirty?: () => 
   const confirmNavigation = useCallback(async () => {
     if (!hasDirtyState()) return true
     return request({
-      title: t('common.this_page_has_unsaved_changes_leave_anyway'),
+      title: tRef.current('common.this_page_has_unsaved_changes_leave_anyway'),
       tone: 'primary',
-      confirmLabel: t('common.leave'),
+      confirmLabel: tRef.current('common.leave'),
     })
   }, [hasDirtyState, request])
 
@@ -223,8 +231,8 @@ export function useAdminNavigation(options?: { readonly isExternalDirty?: () => 
       url.searchParams.delete('section')
       url.searchParams.set('runtime_tab', 'logs')
       if (startTime && endTime) {
-        url.searchParams.set('log_start', toAbsoluteIso(startTime))
-        url.searchParams.set('log_end', toAbsoluteIso(endTime))
+        url.searchParams.set('log_start', toAbsoluteIsoRef.current(startTime))
+        url.searchParams.set('log_end', toAbsoluteIsoRef.current(endTime))
       } else {
         url.searchParams.delete('log_start')
         url.searchParams.delete('log_end')

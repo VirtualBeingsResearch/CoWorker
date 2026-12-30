@@ -496,22 +496,22 @@ function bubbleHandoffCopy(bubble: BubbleChatMeta, t: TranslateFn): string {
 function connectionCopy(state: ConnectionState): string {
   switch (state) {
     case 'connected':
-      return '已连接'
+      return 'common.connected_2'
     case 'connecting':
-      return '正在接通 SSE'
+      return 'chat.connecting_to_sse'
     case 'reconnecting':
-      return '正在重新接通'
+      return 'chat.reconnecting'
     case 'error':
-      return '暂时无法接通'
+      return 'chat.temporarily_unavailable'
     default:
-      return '等待接通'
+      return 'chat.waiting_to_connect'
   }
 }
 
 function localizedConnectionDetail(detail: string, t: TranslateFn): string {
   const rejectionPrefix = '连接被拒绝：'
   return detail.startsWith(rejectionPrefix)
-    ? t(rejectionPrefix) + detail.slice(rejectionPrefix.length)
+    ? t('chat.connection_refused') + detail.slice(rejectionPrefix.length)
     : t(detail)
 }
 
@@ -670,7 +670,7 @@ export function ChatDock({
         })),
       },
     ]
-  }, [chatSprites])
+  }, [chatSprites, t])
   const spriteMentions = useMemo<MessageMention[]>(
     () =>
       chatSprites.map((sprite) => ({
@@ -744,7 +744,7 @@ export function ChatDock({
     const controller = new AbortController()
 
     setConnection('connecting')
-    setConnectionDetail('正在建立 SSE 信号。')
+    setConnectionDetail('chat.establishing_the_sse_signal')
 
     eventSourceRef.current = controller
 
@@ -789,7 +789,7 @@ export function ChatDock({
             notification.close()
           }
         } catch {
-          setConnectionDetail('桌面通知发送失败；消息仍保留在页面内。')
+          setConnectionDetail('chat.the_desktop_notification_could_not_be_sent_the')
         }
       }
     }
@@ -859,7 +859,7 @@ export function ChatDock({
       onclose: () => {
         if (disposed || rejected || eventSourceRef.current !== controller) return
         setConnection('error')
-        setConnectionDetail('SSE 通道已关闭，请关闭后重新打开对话。')
+        setConnectionDetail('chat.the_sse_channel_has_closed_close_and_reopen_the')
       },
     }).catch(() => {
       // fetchEventSource 在 abort/onerror 抛错时结束 promise，状态已在上方回调里维护。
@@ -1094,7 +1094,7 @@ export function ChatDock({
           message.id === localMessage.id ? { ...message, failed: true } : message,
         ),
       }))
-      setConnectionDetail('消息未能送达，请检查连接后重试。')
+      setConnectionDetail('chat.the_message_could_not_be_delivered_check_the')
     } finally {
       setIsSending(false)
     }
@@ -1111,7 +1111,8 @@ export function ChatDock({
       targetUnavailable ||
       attachmentsBlocked
     ) {
-      if (content && !streamIsReady) setConnectionDetail('还没有接通 SSE，请稍候再发送。')
+      if (content && !streamIsReady)
+        setConnectionDetail('chat.sse_is_not_connected_yet_please_wait_before')
       return
     }
 
@@ -1119,7 +1120,7 @@ export function ChatDock({
     try {
       attachments = await Promise.all(pending.map(({ file }) => readAttachmentFile(file)))
     } catch {
-      setConnectionDetail('附件读取失败，请重试。')
+      setConnectionDetail('chat.the_attachment_could_not_be_read_try_again')
       return
     }
     const localMessage = createMessage('user', content, null, attachments)
@@ -1154,7 +1155,7 @@ export function ChatDock({
     event.preventDefault()
     const nextName = normalizeName(nameDraft)
     if (!nextName) {
-      setNameError('请先写下你的名字。')
+      setNameError('chat.please_enter_your_name_first')
       return
     }
 
@@ -1192,7 +1193,7 @@ export function ChatDock({
   const toggleDesktopNotifications = async () => {
     if (typeof Notification === 'undefined') {
       setNotificationPermission('unsupported')
-      setConnectionDetail('此浏览器不支持桌面通知。')
+      setConnectionDetail('chat.this_browser_does_not_support_desktop')
       return
     }
 
@@ -1200,7 +1201,7 @@ export function ChatDock({
       persistNotificationPreference(false)
       notificationsEnabledRef.current = false
       setNotificationsEnabled(false)
-      setConnectionDetail('桌面通知已关闭。')
+      setConnectionDetail('chat.desktop_notifications_are_off')
       return
     }
 
@@ -1217,7 +1218,7 @@ export function ChatDock({
       persistNotificationPreference(true)
       notificationsEnabledRef.current = true
       setNotificationsEnabled(true)
-      setConnectionDetail('桌面通知已开启。')
+      setConnectionDetail('chat.desktop_notifications_are_on')
       return
     }
 
@@ -1226,8 +1227,8 @@ export function ChatDock({
     setNotificationsEnabled(false)
     setConnectionDetail(
       permission === 'denied'
-        ? '桌面通知已被浏览器阻止，请在站点设置中开启。'
-        : '没有开启桌面通知；你可以稍后再试。',
+        ? 'chat.desktop_notifications_are_blocked_enable_them'
+        : 'chat.desktop_notifications_were_not_enabled_you_can',
     )
   }
 

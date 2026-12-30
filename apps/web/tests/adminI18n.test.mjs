@@ -53,6 +53,16 @@ test('maintains 100% zh-CN / en key parity across all domain locale namespaces',
     assert.deepEqual(enKeys, zhKeys, `locale key mismatch in namespace ${ns}`)
     for (const key of enKeys) {
       assert.ok(!cjk.test(bundle.en[key]), `CJK leak in ${ns}.en.${key}: ${bundle.en[key]}`)
+      const placeholders = (text) =>
+        [...text.matchAll(/\{\{(\w+)\}\}/g)]
+          .map((match) => match[1])
+          .sort()
+          .join(',')
+      assert.equal(
+        placeholders(bundle.en[key]),
+        placeholders(bundle['zh-CN'][key]),
+        `placeholder mismatch in ${ns}.${key}`,
+      )
     }
   }
 })
@@ -83,7 +93,10 @@ test('keeps singular overrides aligned with domain locale namespaces', () => {
 
 test('resolves every namespaced key passed to t() and keeps t() free of CJK literals', async () => {
   const files = (await walk(sourceRoot)).filter(
-    (path) => !path.includes('/i18n/') && !path.includes('/ui-demo/'),
+    (path) =>
+      !path.endsWith('/i18n/locales.ts') &&
+      !path.endsWith('/i18n/plural.ts') &&
+      !path.includes('/ui-demo/'),
   )
   const missing = []
   const cjkCalls = []
@@ -100,6 +113,37 @@ test('resolves every namespaced key passed to t() and keeps t() free of CJK lite
   }
   assert.deepEqual([...new Set(cjkCalls)], [])
   assert.deepEqual([...new Set(missing)], [])
+})
+
+test('does not leave catalog-backed CJK lookup strings untranslated in source files', async () => {
+  const zhValues = new Set(allCoreEntries().map((entry) => entry.zh))
+  const allowedLiterals = new Set([
+    'src/admin/AdminApp.tsx:搭档',
+    'src/admin/AdminMemoryPage.tsx:并行思考',
+    'src/components/ChatDock.tsx:连接被拒绝：',
+  ])
+  const files = (await walk(sourceRoot)).filter(
+    (path) =>
+      !path.includes('/i18n/') && !path.includes('/ui-demo/') && !path.includes('/locales/'),
+  )
+  const leaks = []
+  for (const file of files) {
+    const rel = file.replace(sourceRoot, 'src')
+    const lines = (await readFile(file, 'utf8')).split(/\r?\n/)
+    lines.forEach((line, index) => {
+      const trimmed = line.trim()
+      if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return
+      for (const match of line.matchAll(
+        /(["'])((?:\\.|(?!\1).)*[\u4e00-\u9fff](?:\\.|(?!\1).)*)\1/g,
+      )) {
+        const text = match[2]
+        if (!zhValues.has(text)) continue
+        if (allowedLiterals.has(`${rel}:${text}`)) continue
+        leaks.push(`${rel}:${index + 1} ${JSON.stringify(text)}`)
+      }
+    })
+  }
+  assert.deepEqual(leaks, [])
 })
 
 test('keeps core label maps keyed by valid locale identifiers', () => {

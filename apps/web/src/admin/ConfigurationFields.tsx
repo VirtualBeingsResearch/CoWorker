@@ -385,7 +385,7 @@ export function ProviderModelPriceEditor({
                 <ComboboxField
                   id={`model-price-provider-${settingsRowKey(price)}`}
                   label="Provider"
-                  hint="可选择有效连接，也可输入历史 Provider"
+                  hint="settings.choose_an_active_connection_or_enter_a"
                 >
                   <EditableCombobox
                     id={`model-price-provider-${settingsRowKey(price)}`}
@@ -406,8 +406,8 @@ export function ProviderModelPriceEditor({
                 </Field>
                 <ComboboxField
                   id={`model-price-currency-${settingsRowKey(price)}`}
-                  label="币种"
-                  hint="可选择常用币种，也可输入其他三字母代码"
+                  label="settings.currency"
+                  hint="settings.choose_a_common_currency_or_enter_another_three"
                 >
                   <EditableCombobox
                     id={`model-price-currency-${settingsRowKey(price)}`}
@@ -510,8 +510,12 @@ function TransportListEditor({
 }) {
   const { t } = useAdminI18n()
   const options = [
-    { value: 'websocket', label: 'WebSocket', hint: '桌面与网页聊天的实时连接' },
-    { value: 'sse', label: 'SSE', hint: '基于事件流的实时连接' },
+    {
+      value: 'websocket',
+      label: 'WebSocket',
+      hint: 'settings.live_desktop_and_web_chat_connections',
+    },
+    { value: 'sse', label: 'SSE', hint: 'settings.live_connections_based_on_event_streams' },
   ]
   const toggle = (transport: string, enabled: boolean) => {
     onChange(enabled ? [...value, transport] : value.filter((item) => item !== transport))

@@ -233,11 +233,13 @@ const TOOL_SUMMARY: Record<
   manage_memory: (e, t) => {
     const act =
       (
-        { write: '写入', update: '更新', associate: '打标', delete: '删除' } as Record<
-          string,
-          string
-        >
-      )[arg(e, 'action')] || '整理'
+        {
+          write: 'status.write',
+          update: 'status.update',
+          associate: 'status.tag',
+          delete: 'common.delete',
+        } as Record<string, string>
+      )[arg(e, 'action')] || 'status.organize'
     const memoryAction = t('status.action_memory', { action: t(act) })
     return { tag: memoryAction, text: arg(e, 'content') || memoryAction }
   },

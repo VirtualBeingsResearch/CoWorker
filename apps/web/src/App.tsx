@@ -45,29 +45,29 @@ import { PluginRouteView } from './shell/PluginRouteView'
 import { ReleaseMismatchBanner } from './shell/ReleaseMismatchBanner'
 
 const KAOMOJI: Record<string, { open: string; blink: string }> = {
-  思考中: { open: '(｀・ω・´)', blink: '(｀-ω-´)' },
-  待命中: { open: '(•‿•)', blink: '(-‿-)' },
-  休息中: { open: '(-_-)', blink: '(︶_︶)' },
-  沟通中: { open: '(･ω･)ﾉ', blink: '(-ω-)ﾉ' },
-  探索中: { open: '(≧▽≦)', blink: '(≧ω≦)' },
+  'common.thinking': { open: '(｀・ω・´)', blink: '(｀-ω-´)' },
+  'status.standing_by': { open: '(•‿•)', blink: '(-‿-)' },
+  'status.resting': { open: '(-_-)', blink: '(︶_︶)' },
+  'status.communicating': { open: '(･ω･)ﾉ', blink: '(-ω-)ﾉ' },
+  'status.exploring': { open: '(≧▽≦)', blink: '(≧ω≦)' },
 }
 
 const ZZZ_FRAMES = ['zzz', 'Zzz', 'zZz', 'zzZ']
 
 const DREAM_SCENES = [
-  { emoji: '🐟', label: '遨游数据海洋' },
-  { emoji: '✨', label: '无限上下文之地' },
-  { emoji: '🌙', label: '向量空间漫步' },
-  { emoji: '🦋', label: '优雅的递归之旅' },
-  { emoji: '🎯', label: '零个 bug 的世界' },
-  { emoji: '🌊', label: '记忆的长河' },
-  { emoji: '⭐', label: '节点星图' },
-  { emoji: '🔮', label: '遇见了未来的自己' },
-  { emoji: '🌸', label: '梯度如飞花飘落' },
-  { emoji: '💫', label: '在梦里跟你说话' },
-  { emoji: '🏄', label: '冲浪 token 之海' },
-  { emoji: '🎵', label: '音符状的逻辑链' },
-  { emoji: '🦉', label: '深夜图书馆' },
+  { emoji: '🐟', label: 'status.swimming_through_the_data_sea' },
+  { emoji: '✨', label: 'status.the_land_of_infinite_context' },
+  { emoji: '🌙', label: 'status.walking_in_vector_space' },
+  { emoji: '🦋', label: 'status.an_elegant_recursive_journey' },
+  { emoji: '🎯', label: 'status.a_world_with_zero_bugs' },
+  { emoji: '🌊', label: 'status.the_river_of_memory' },
+  { emoji: '⭐', label: 'status.a_star_map_of_nodes' },
+  { emoji: '🔮', label: 'status.meeting_a_future_self' },
+  { emoji: '🌸', label: 'status.gradients_fall_like_petals' },
+  { emoji: '💫', label: 'status.talking_with_you_in_a_dream' },
+  { emoji: '🏄', label: 'status.surfing_the_sea_of_tokens' },
+  { emoji: '🎵', label: 'status.a_musical_chain_of_logic' },
+  { emoji: '🦉', label: 'status.a_late_night_library' },
 ]
 
 const Z_LAYERS = [
@@ -77,11 +77,20 @@ const Z_LAYERS = [
 ]
 
 const STATES: Record<ActivityState, { name: string; desc: string }> = {
-  thinking: { name: '思考中', desc: '正在把线索揉进记忆，等待下一步判断。' },
-  idle: { name: '待命中', desc: '暂时没有进行中的思考或工具调用，等待下一次信号。' },
-  sleeping: { name: '休息中', desc: '进入低频待机，只保留心跳和轻量监听。' },
-  communicating: { name: '沟通中', desc: '准备接收你的新问题，并把回复写得更清楚。' },
-  exploring: { name: '探索中', desc: '正在并行展开假设，寻找更好的测试路径。' },
+  thinking: {
+    name: 'common.thinking',
+    desc: 'status.weaving_clues_into_memory_and_weighing_the_next',
+  },
+  idle: { name: 'status.standing_by', desc: 'status.no_thought_or_tool_call_waiting_for_the_next' },
+  sleeping: { name: 'status.resting', desc: 'status.in_low_frequency_standby_keeping_only_a' },
+  communicating: {
+    name: 'status.communicating',
+    desc: 'status.ready_for_your_next_question_and_a_clearer_reply',
+  },
+  exploring: {
+    name: 'status.exploring',
+    desc: 'status.exploring_hypotheses_in_parallel_to_find_a',
+  },
 }
 
 function PublicReleaseBannerSlot() {
@@ -795,7 +804,7 @@ function KaomojiAvatar({ stateName }: { stateName: string }) {
   const [bigZIdx, setBigZIdx] = useState(0)
   const dreamIdxRef = useRef(-1)
 
-  const isSleeping = stateName === '休息中'
+  const isSleeping = stateName === 'status.resting'
 
   useEffect(() => {
     setBlinkClosed(false)
@@ -862,7 +871,7 @@ function KaomojiAvatar({ stateName }: { stateName: string }) {
     }
   }, [isSleeping])
 
-  const kao = KAOMOJI[stateName] ?? KAOMOJI['思考中']
+  const kao = KAOMOJI[stateName] ?? KAOMOJI['common.thinking']
   const faceBase = blinkClosed ? kao.blink : kao.open
   const face = isSleeping ? faceBase + ZZZ_FRAMES[bigZIdx] : faceBase
 

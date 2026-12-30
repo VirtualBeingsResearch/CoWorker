@@ -76,9 +76,9 @@ test('maps manifest and runtime state to one status', () => {
     }),
     'archived',
   )
-  assert.equal(spriteStatusLabel('active'), '活跃')
-  assert.equal(spriteStatusLabel('sleeping'), '休眠')
-  assert.equal(spriteStatusLabel('archived'), '已归档')
+  assert.equal(spriteStatusLabel('active'), 'common.active')
+  assert.equal(spriteStatusLabel('sleeping'), 'common.sleeping')
+  assert.equal(spriteStatusLabel('archived'), 'common.archived')
 })
 
 test('shows the effective model and inherited fallback', () => {

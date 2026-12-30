@@ -199,6 +199,7 @@ export function useSettingsDraft({ serverData, updateServerData, request }: Sett
     request,
     secretInputs,
     serverData,
+    t,
     updateServerData,
   ])
 

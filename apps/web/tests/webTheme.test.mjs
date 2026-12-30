@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { readAdminStyles } from './helpers/readAdminStyles.mjs'
 import { installWebTheme, THEME_STORAGE_KEY } from '../../../packages/ui/src/theme.ts'
-import { lookupEnglishByChinese } from './helpers/i18nTestCatalog.mjs'
+import { hasCoreKey, lookupCoreValue } from './helpers/i18nTestCatalog.mjs'
 
 function mockBrowser({ dark = false, stored, storageDenied } = {}) {
   const media = new EventTarget()
@@ -169,23 +169,13 @@ test('Web mounts and localizes the appearance control using the first-paint them
   assert.match(preferences, /<AppearanceSwitch\s+className=\{switchClassName\}\s*\/>/)
   for (const [key, translation] of [
     ['common.appearance', 'Appearance'],
-    ['common.system', 'System'],
+    ['shell.system', 'System'],
     ['common.light', 'Light'],
     ['common.dark', 'Dark'],
   ]) {
-    assert.ok(preferences.includes(`t('${key}')`))
-    assert.equal(
-      lookupEnglishByChinese(
-        key === 'common.appearance'
-          ? '界面外观'
-          : key === 'common.system'
-            ? '跟随系统'
-            : key === 'common.light'
-              ? '浅色'
-              : '深色',
-      ),
-      translation,
-    )
+    assert.ok(preferences.includes(`t('${key}')`), `missing t('${key}')`)
+    assert.ok(hasCoreKey(key), `missing core locale key: ${key}`)
+    assert.equal(lookupCoreValue('en', key), translation)
   }
   for (const [property, alias] of [
     ['bg', 'bg'],

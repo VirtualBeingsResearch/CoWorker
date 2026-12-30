@@ -213,6 +213,10 @@ export default function AdminApp() {
   useEffect(() => {
     languageRef.current = language
   }, [language])
+  const serverTimezoneRef = useRef(serverTimezone)
+  useEffect(() => {
+    serverTimezoneRef.current = serverTimezone
+  }, [serverTimezone])
   const maintenanceView =
     !pluginPath && section === 'runtime' && params.get('runtime_tab') === 'maintenance'
   const legacyNetworkView = !pluginPath && params.get('section') === 'relay'
@@ -257,7 +261,7 @@ export default function AdminApp() {
       surface: 'admin',
       initialPrincipal: 'admin',
       initialLanguage: toWebLanguage(languageRef.current),
-      initialTimezone: serverTimezone,
+      initialTimezone: serverTimezoneRef.current,
       initialHref: window.location.href,
       navigate: (nextPath, opts) => {
         if (opts?.replace) {
@@ -404,7 +408,7 @@ export default function AdminApp() {
   useEffect(() => {
     const hub = tr('web.hub.title')
     document.title = ready && displayName ? `${displayName} · ${hub}` : hub
-  }, [language, displayName, ready])
+  }, [language, displayName, ready, tr])
   const confirmationName = identity.confirmation_name || ''
   if (!sessionChecked)
     return <AdminLoading message={t('shell.confirming_local_supervision_status')} />

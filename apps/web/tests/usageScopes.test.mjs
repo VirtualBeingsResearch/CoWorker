@@ -26,10 +26,10 @@ test('scope labels cover the canonical scopes and keep legacy fallbacks harmless
   for (const scope of CANONICAL_SCOPES) {
     assert.ok(USAGE_SCOPE_LABELS[scope], `missing label for ${scope}`)
   }
-  assert.equal(USAGE_SCOPE_LABELS['memory_extract'], '记忆提取')
-  assert.equal(USAGE_SCOPE_LABELS['subconscious'], '潜意识')
+  assert.equal(USAGE_SCOPE_LABELS['memory_extract'], 'common.memory_extraction')
+  assert.equal(USAGE_SCOPE_LABELS['subconscious'], 'common.subconscious')
   // Extreme external old data still renders instead of leaking a raw key.
-  assert.equal(USAGE_SCOPE_LABELS['long_term'], '长期记忆')
+  assert.equal(USAGE_SCOPE_LABELS['long_term'], 'common.long_term_memory')
   assert.equal(USAGE_SCOPE_LABELS['mem0'], 'mem0')
 })
 

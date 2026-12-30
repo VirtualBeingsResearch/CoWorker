@@ -165,9 +165,9 @@ export function Maintenance({ confirmationName }: { confirmationName: string }) 
       >
         <div className={ac('danger-list')}>
           <DangerAction
-            title="安全重启 Coworker"
-            description="保存完整短期快照并重启进程。正在运行的 Bubble 会被取消，页面连接会短暂断开。"
-            button="安全重启"
+            title="runtime.safely_restart_coworker"
+            description="runtime.save_a_full_short_term_snapshot_and_restart_the"
+            button="runtime.safe_restart"
             confirmationName={confirmationName}
             onConfirm={() =>
               api('/api/admin/restart', {

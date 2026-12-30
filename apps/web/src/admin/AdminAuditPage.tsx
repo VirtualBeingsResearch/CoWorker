@@ -99,13 +99,13 @@ function trafficActorLabel(
 }
 
 const TRAFFIC_COLUMNS = [
-  '时间',
-  '方向',
-  '搭档端（发 / 收）',
-  '信道',
-  '对端地址',
-  '结果',
-  '来源 / 原因',
+  'common.time',
+  'audit.direction',
+  'audit.partner_sent_received',
+  'common.channel',
+  'audit.counterpart_address',
+  'common.result',
+  'audit.source_reason',
 ] as const
 
 function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string }) {
@@ -157,7 +157,7 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
     }
     if (hasBubble) base.push({ value: 'bubble', label: t('audit.bubbles') })
     return base
-  }, [entries])
+  }, [entries, t])
   const filtered = entries.filter((entry: Json) => {
     if (direction && entry.direction !== direction) return false
     if (status && entry.status !== status) return false

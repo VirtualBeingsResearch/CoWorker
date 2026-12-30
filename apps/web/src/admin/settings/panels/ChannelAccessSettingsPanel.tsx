@@ -28,27 +28,27 @@ const RULE_FIELDS: RuleField[] = [
 
 const RULE_FIELD_META: Record<RuleField, RuleFieldMeta> = {
   inbound_allow: {
-    label: '入站允许列表',
-    hint: '非空时，仅接受匹配项；空列表表示不启用允许限制。',
-    tag: '入站放行',
+    label: 'settings.inbound_allow_list',
+    hint: 'settings.when_non_empty_only_matching_entries_are',
+    tag: 'settings.inbound_allowed',
     tone: 'success',
   },
   inbound_deny: {
-    label: '入站拒绝列表',
-    hint: '匹配项始终拒绝，即使同时命中允许列表。',
-    tag: '入站拦截',
+    label: 'settings.inbound_deny_list',
+    hint: 'settings.matching_entries_are_always_denied_even_if_they',
+    tag: 'settings.inbound_blocked',
     tone: 'danger',
   },
   outbound_allow: {
-    label: '出站允许列表',
-    hint: '非空时，仅可向匹配项发送；空列表表示不启用允许限制。',
-    tag: '出站放行',
+    label: 'settings.outbound_allow_list',
+    hint: 'settings.when_non_empty_messages_may_be_sent_only_to',
+    tag: 'settings.outbound_allowed',
     tone: 'accent',
   },
   outbound_deny: {
-    label: '出站拒绝列表',
-    hint: '匹配项不会出现在模型连接列表中，也不能直接发送。',
-    tag: '出站拦截',
+    label: 'settings.outbound_deny_list',
+    hint: 'settings.matching_entries_are_hidden_from_the_model',
+    tag: 'settings.outbound_blocked',
     tone: 'neutral',
   },
 }

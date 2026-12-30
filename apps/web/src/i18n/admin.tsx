@@ -146,7 +146,7 @@ export function AppearanceSwitch({ className = '' }: { className?: string } = {}
       className={className}
       labels={{
         appearance: t('common.appearance'),
-        system: t('common.system'),
+        system: t('shell.system'),
         light: t('common.light'),
         dark: t('common.dark'),
       }}

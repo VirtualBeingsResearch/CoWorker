@@ -371,7 +371,9 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const CustomSettingsPanel = panelRegistration?.component
   const channelNote = CHANNEL_NOTES[group]
   const panelTitle =
-    group === 'channel_access' ? '信道访问控制（Inbound / Outbound 白黑名单）' : GROUP_LABELS[group]
+    group === 'channel_access'
+      ? 'settings.channel_access_control_inbound_outbound_allow'
+      : GROUP_LABELS[group]
   const saveBar = (
     <StickyActionBar
       className={ac('settings-save-bar')}

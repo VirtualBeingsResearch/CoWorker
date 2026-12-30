@@ -28,15 +28,15 @@ import { usePageChrome } from './pageChrome'
 import { api, Empty, Field, Loading, Panel, useLoad } from './primitives'
 
 const SYSTEM_PROMPT_VARIABLE_DESCRIPTIONS: Record<string, string> = {
-  IDENTITY: '姓名、位置与人格身份',
-  ENVIRONMENT: '操作系统、Node.js 运行时、目录与时区',
-  INSTINCTS: '内置本能与新生指引',
-  GUIDELINES: '通用行为与记忆指引',
-  LANGUAGE_POLICY: '参与者回复语言策略',
-  THINKING: 'thinking.md 中的可选思维内容',
-  CHANNELS: '当前信道的可选操作指引',
-  SKILLS: '已加载 Skill 的可选注册表',
-  PALACES: '已加载 Palace 的可选注册表',
+  IDENTITY: 'identity.name_location_and_personality_identity',
+  ENVIRONMENT: 'identity.operating_system_node_js_runtime_directory_and',
+  INSTINCTS: 'identity.built_in_instincts_and_newborn_guidance',
+  GUIDELINES: 'common.general_behavior_and_memory_guidance',
+  LANGUAGE_POLICY: 'common.participant_reply_language_policy',
+  THINKING: 'common.optional_thinking_content_from_thinking_md',
+  CHANNELS: 'common.optional_guidance_for_active_channels',
+  SKILLS: 'common.optional_registry_of_loaded_skills',
+  PALACES: 'common.optional_registry_of_loaded_palaces',
 }
 
 const MAIN_FIELDS = ['name', 'current_location', 'personality'] as const

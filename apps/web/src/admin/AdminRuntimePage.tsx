@@ -309,8 +309,8 @@ function Tasks({
     ['all', t('runtime.all_count', { count: data.tasks.length })],
   ]
   const note = spriteId
-    ? '展示该精灵自己的任务板，与它的 task 工具实时共享。'
-    : '任务说明与执行细节会和 Coworker 的 task 工具实时共享。'
+    ? 'runtime.this_sprites_own_task_board_shared_live_with'
+    : 'runtime.task_descriptions_and_execution_details_are'
   return (
     <>
       {readOnly && (
@@ -1011,10 +1011,10 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       ? t('runtime.continue_searching_earlier_logs')
       : t('runtime.view_earlier_records')
   const emptyHistoryText = searchContinuation
-    ? '这个扫描窗口里没有符合条件的记录；继续向更早的日志查找。'
+    ? 'runtime.no_matching_record_appeared_in_this_scan_window'
     : filteredResults
-      ? '当前筛选条件下没有匹配的日志。'
-      : '这里还没有交互日志。'
+      ? 'runtime.no_logs_match_the_current_filters'
+      : 'runtime.there_are_no_interaction_logs_yet'
   return (
     <Panel
       className={ac('runtime-log-panel')}

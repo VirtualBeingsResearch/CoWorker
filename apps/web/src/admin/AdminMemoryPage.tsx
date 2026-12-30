@@ -174,39 +174,39 @@ const MEMORY_ROLE: Record<string, string> = {
 }
 
 const MESSAGE_FILTERS = [
-  { id: 'all', label: '全部' },
-  { id: 'user', label: '消息' },
-  { id: 'assistant', label: '搭档' },
-  { id: 'tool', label: '工具' },
+  { id: 'all', label: 'common.all' },
+  { id: 'user', label: 'memory.messages' },
+  { id: 'assistant', label: 'common.coworker' },
+  { id: 'tool', label: 'memory.tools' },
 ] as const
 
 type MessageFilter = (typeof MESSAGE_FILTERS)[number]['id']
 
 const MEMORY_SOURCE: Record<string, string> = {
-  file: '文件投递',
+  file: 'memory.file_delivery',
   rest: 'REST API',
   websocket: 'WebSocket',
-  wecom: '企业微信',
-  weixin: '微信 Claw',
+  wecom: 'memory.wecom',
+  weixin: 'common.weixin_claw',
   telegram: 'Telegram',
-  coworker_desktop: '桌面端',
+  coworker_desktop: 'common.desktop',
   codex: 'Codex',
-  bubble: '气泡',
-  alarm: '触发器提醒',
-  main: '主线',
-  sprite: '精灵',
-  code_job: '代码任务',
-  task_reminder: '任务提醒',
-  system: '系统',
-  并行思考: '并行思考',
-  system_recovery: '系统恢复',
-  system_error: '系统错误',
-  skill_warning: '技能提醒',
-  tick: '自主循环',
-  model_switch: '模型切换',
-  auto_recall: '自动回忆',
-  compress_memory: '记忆压缩',
-  sleep_interrupt: '唤醒消息',
+  bubble: 'memory.bubble',
+  alarm: 'memory.trigger_reminder',
+  main: 'common.primary',
+  sprite: 'common.sprite',
+  code_job: 'memory.code_task',
+  task_reminder: 'common.task_reminder',
+  system: 'memory.system',
+  并行思考: 'memory.parallel_thinking',
+  system_recovery: 'memory.system_recovery',
+  system_error: 'memory.system_error',
+  skill_warning: 'memory.skill_reminder',
+  tick: 'memory.autonomous_loop',
+  model_switch: 'memory.model_switch',
+  auto_recall: 'common.automatic_recall',
+  compress_memory: 'common.memory_compression',
+  sleep_interrupt: 'memory.wake_message',
 }
 
 function memorySourceName(
@@ -784,9 +784,9 @@ function ShortTermMemoryView({
                     )}
                     <div className={ac('danger-list memory-maintenance')}>
                       <DangerAction
-                        title="全量压缩短期记忆"
+                        title="memory.compress_all_short_term_memory"
                         description="把当前短期消息压缩进记忆树，释放上下文空间。执行期间会产生模型调用。"
-                        button="开始压缩"
+                        button="memory.start_compression"
                         confirmationName={confirmationName}
                         onConfirm={async () => {
                           await api(withSpriteQuery('/api/admin/memory/compress', spriteId), {
@@ -1433,7 +1433,7 @@ function BubbleRecord({
     }
   }
   const recordRef = useRef<HTMLElement>(null)
-  const messages = useMemo(() => (events ? bubbleHistoryMessages(events, t) : null), [events])
+  const messages = useMemo(() => (events ? bubbleHistoryMessages(events, t) : null), [events, t])
   const fetchHistory = useCallback(async () => {
     if (events) return
     setHistoryError('')
@@ -1448,7 +1448,7 @@ function BubbleRecord({
     } catch (error) {
       setHistoryError(error instanceof Error ? error.message : t('common.could_not_load_history'))
     }
-  }, [bubble.id, bubble.log_id, events, scope, spriteId])
+  }, [bubble.id, bubble.log_id, events, scope, spriteId, t])
   const loadHistory = async () => {
     const next = !open
     setOpen(next)

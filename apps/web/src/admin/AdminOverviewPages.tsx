@@ -446,7 +446,7 @@ export function UsageAnalyticsPage({
       })
     }
     return entries
-  }, [hostName, sprites])
+  }, [hostName, sprites, t])
   const subjectMeta = usage.data?.subject
   const switchSubject = useCallback(
     (next: string) => {
@@ -468,7 +468,7 @@ export function UsageAnalyticsPage({
         />
       </div>
     ),
-    [subject, subjectOptions, switchSubject],
+    [subject, subjectOptions, switchSubject, t],
   )
   return (
     <AdminUsageAnalytics

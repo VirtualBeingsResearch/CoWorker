@@ -7,9 +7,9 @@
 export type SpriteStatus = 'active' | 'sleeping' | 'archived'
 
 export const SPRITE_STATUS_LABEL: Record<SpriteStatus, string> = {
-  active: '活跃',
-  sleeping: '休眠',
-  archived: '已归档',
+  active: 'common.active',
+  sleeping: 'common.sleeping',
+  archived: 'common.archived',
 }
 
 /** An external conversation the sprite answers in the main line's place. */
@@ -205,54 +205,54 @@ export function spriteMessageText(content: unknown): string {
 export const SPRITE_ID_PATTERN = /^spr_[A-Za-z0-9_-]{1,80}$/
 
 export const SPRITE_TASK_STATUS_LABEL: Record<string, string> = {
-  pending: '待处理',
-  in_progress: '进行中',
-  completed: '已完成',
-  cancelled: '已取消',
+  pending: 'common.pending',
+  in_progress: 'common.in_progress',
+  completed: 'common.completed',
+  cancelled: 'common.cancelled',
 }
 export const SPRITE_BUBBLE_STATUS_LABEL: Record<string, string> = {
-  running: '运行中',
-  waiting: '等待输入',
-  done: '完成',
-  error: '失败',
-  cancelled: '已取消',
-  timeout: '超时',
-  interrupted: '已中断',
-  promoted: '已升格',
+  running: 'common.running',
+  waiting: 'common.waiting_for_input',
+  done: 'common.done',
+  error: 'common.failed',
+  cancelled: 'common.cancelled',
+  timeout: 'common.timed_out',
+  interrupted: 'common.interrupted',
+  promoted: 'sprites.promoted',
 }
 export const SPRITE_LOG_TYPE_LABEL: Record<string, string> = {
-  message_in: '收到消息',
-  message_tick: '自主轮次',
-  thinking_start: '开始思考',
-  llm_response: '模型回复',
-  tool_call: '调用工具',
-  tool_result: '工具结果',
-  system_prompt: '系统提示词',
-  memory_compression: '压缩记忆',
-  task_reminder: '任务提醒',
-  auto_recall: '自动回忆',
-  palace_injection: '注入 Palace',
-  pin_reinjected: '回注重点',
-  subconscious_spawned: '启动潜意识',
-  subconscious_done: '潜意识完成',
-  summary_llm_response: '摘要模型回复',
-  vision_llm_response: '视觉模型回复',
-  long_term_llm_response: '长期记忆模型回复',
+  message_in: 'common.message_received',
+  message_tick: 'sprites.autonomous_turn',
+  thinking_start: 'sprites.thinking_started',
+  llm_response: 'sprites.model_reply',
+  tool_call: 'sprites.tool_call',
+  tool_result: 'common.tool_result',
+  system_prompt: 'sprites.system_prompt',
+  memory_compression: 'sprites.compressing_memory',
+  task_reminder: 'common.task_reminder',
+  auto_recall: 'common.automatic_recall',
+  palace_injection: 'sprites.palace_injected',
+  pin_reinjected: 'sprites.pins_re_injected',
+  subconscious_spawned: 'sprites.subconscious_started',
+  subconscious_done: 'sprites.subconscious_done',
+  summary_llm_response: 'sprites.summary_model_reply',
+  vision_llm_response: 'sprites.vision_model_reply',
+  long_term_llm_response: 'sprites.long_term_memory_model_reply',
 }
 
 /** What each template variable of a sprite's prompt stands for. */
 export const SPRITE_PROMPT_VARIABLE_DESCRIPTIONS: Record<string, string> = {
-  OVERLAY: '专属定位与边界：照看者或主线的补充要求',
-  IDENTITY: '名字与职责',
-  PARTNERSHIP: '与宿主主线的关系和汇报方式',
-  GUIDELINES: '通用行为与记忆指引',
-  AUTHORIZATION: '可用的工具、可写的范围与接手的会话',
-  THINKING: 'thinking.md 中的可选思维内容',
-  ENVIRONMENT: '操作系统、运行时、目录与时区',
-  LANGUAGE_POLICY: '参与者回复语言策略',
-  CHANNELS: '当前信道的可选操作指引',
-  SKILLS: '已加载 Skill 的可选注册表',
-  PALACES: '已加载 Palace 的可选注册表',
+  OVERLAY: 'sprites.overlay_and_boundaries_what_the_caretaker_or',
+  IDENTITY: 'sprites.name_and_responsibility',
+  PARTNERSHIP: 'sprites.how_it_relates_to_and_reports_to_its_host',
+  GUIDELINES: 'common.general_behavior_and_memory_guidance',
+  AUTHORIZATION: 'sprites.available_tools_writable_range_and_handed_over',
+  THINKING: 'common.optional_thinking_content_from_thinking_md',
+  ENVIRONMENT: 'sprites.operating_system_runtime_directories_and_time',
+  LANGUAGE_POLICY: 'common.participant_reply_language_policy',
+  CHANNELS: 'common.optional_guidance_for_active_channels',
+  SKILLS: 'common.optional_registry_of_loaded_skills',
+  PALACES: 'common.optional_registry_of_loaded_palaces',
 }
 
 /** The console's wording for a refusal the server named by code. */

@@ -597,7 +597,7 @@ function SpriteCreateForm({
       },
       ...sources.providers.map((name) => ({ value: name, label: name })),
     ],
-    [sources.activeProvider, sources.providers],
+    [sources.activeProvider, sources.providers, t],
   )
 
   const effectiveProvider = draft.provider || sources.activeProvider

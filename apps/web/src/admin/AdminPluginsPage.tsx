@@ -26,25 +26,25 @@ import { api, Loading, Panel, useLoad } from './primitives'
 function stateBadge(state: PluginLifecycleState): { label: string; tone: TagTone } {
   switch (state) {
     case 'active':
-      return { label: '运行中', tone: 'success' }
+      return { label: 'common.running', tone: 'success' }
     case 'disabled':
-      return { label: '已停用', tone: 'neutral' }
+      return { label: 'plugins.disabled_2', tone: 'neutral' }
     case 'waiting_deps':
-      return { label: '等待依赖', tone: 'warning' }
+      return { label: 'plugins.waiting_for_dependencies', tone: 'warning' }
     case 'starting':
-      return { label: '启动中', tone: 'info' }
+      return { label: 'plugins.starting', tone: 'info' }
     case 'stopping':
-      return { label: '停止中', tone: 'warning' }
+      return { label: 'plugins.stopping', tone: 'warning' }
     case 'degraded':
-      return { label: '异常降级', tone: 'danger' }
+      return { label: 'plugins.degraded', tone: 'danger' }
     case 'failed':
-      return { label: '运行失败', tone: 'danger' }
+      return { label: 'plugins.failed', tone: 'danger' }
     case 'rejected':
-      return { label: '已拒载', tone: 'danger' }
+      return { label: 'plugins.rejected', tone: 'danger' }
     case 'stopped':
-      return { label: '已停止', tone: 'neutral' }
+      return { label: 'plugins.stopped', tone: 'neutral' }
     default:
-      return { label: '已注册', tone: 'neutral' }
+      return { label: 'plugins.registered', tone: 'neutral' }
   }
 }
 

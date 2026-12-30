@@ -3,28 +3,28 @@ import type { UsageModelStats, UsageProviderModelStats, UsageWindowStats } from 
 export type UsageWindowKey = 'today' | 'last_7_days' | 'last_30_days' | 'lifetime'
 
 export const USAGE_WINDOWS: Array<{ key: UsageWindowKey; label: string }> = [
-  { key: 'today', label: '今日' },
-  { key: 'last_7_days', label: '7日' },
-  { key: 'lifetime', label: '累计' },
+  { key: 'today', label: 'common.today' },
+  { key: 'last_7_days', label: 'common.n_7_days' },
+  { key: 'lifetime', label: 'common.all_time' },
 ]
 
 export const ADMIN_USAGE_WINDOWS: Array<{ key: UsageWindowKey; label: string }> = [
-  { key: 'today', label: '今日' },
-  { key: 'last_7_days', label: '7日' },
-  { key: 'last_30_days', label: '30日' },
-  { key: 'lifetime', label: '累计' },
+  { key: 'today', label: 'common.today' },
+  { key: 'last_7_days', label: 'common.n_7_days' },
+  { key: 'last_30_days', label: 'common.n_30_days' },
+  { key: 'lifetime', label: 'common.all_time' },
 ]
 
 export const USAGE_SCOPE_LABELS: Record<string, string> = {
-  main: '主线',
-  summary: '摘要',
-  vision: '视觉',
+  main: 'common.primary',
+  summary: 'common.summary',
+  vision: 'common.vision',
   bubble: 'Bubble',
-  subconscious: '潜意识',
-  memory_extract: '记忆提取',
-  long_term: '长期记忆',
+  subconscious: 'common.subconscious',
+  memory_extract: 'common.memory_extraction',
+  long_term: 'common.long_term_memory',
   mem0: 'mem0',
-  unknown: '未分类',
+  unknown: 'common.uncategorized',
 }
 
 export const USAGE_SCOPE_ORDER = [

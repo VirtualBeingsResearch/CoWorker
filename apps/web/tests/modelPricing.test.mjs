@@ -137,7 +137,7 @@ test('suggests common localized currencies while retaining custom codes', () => 
   assert.match(editableComboboxCss, /\.root > \.input\s*\{[^}]*inline-size: 100%/)
   assert.doesNotMatch(forms, /provider-price-card-heading/)
   assert.match(forms, /provider-price-remove/)
-  assert.match(forms, /可选择常用币种，也可输入其他三字母代码/)
+  assert.match(forms, /settings\.choose_a_common_currency_or_enter_another_three/)
 })
 
 test('keeps multi-currency spend compact and links summaries to pricing', () => {
