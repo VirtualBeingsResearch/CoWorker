@@ -98,15 +98,7 @@ function bootstrapFieldVisible(group: string, key: string) {
  */
 const BOOTSTRAP_CONFIG_UI_HIDDEN_GROUPS = new Set(['web_search'])
 
-const BOOTSTRAP_MANAGED_GROUPS_FALLBACK = [
-  'admin',
-  'api',
-  'desktop_updates',
-  'llm',
-  'telegram',
-  'wecom',
-  'weixin',
-]
+const BOOTSTRAP_MANAGED_GROUPS_FALLBACK = ['admin', 'api', 'desktop_updates', 'llm']
 
 function bootstrapConfigurationGroups(configuration: Json, managedGroups: ReadonlySet<string>) {
   const visible = Object.keys(configuration).filter((group) => !managedGroups.has(group))

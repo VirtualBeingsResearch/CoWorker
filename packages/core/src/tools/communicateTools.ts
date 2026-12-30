@@ -138,7 +138,11 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
         if (items.every((info) => info.compact_label)) {
           // A channel that asked for compact rows renders one line per
           // connection, without the activity footer.
-          lines.push(...items.map((info) => `${info.participant_id} · ${info.display_name ?? ''}`))
+          lines.push(
+            ...items.map(
+              (info) => `${info.participant_id} · ${info.compact_label ?? info.display_name ?? ''}`,
+            ),
+          )
           continue
         }
         lines.push(`${channel}:`)

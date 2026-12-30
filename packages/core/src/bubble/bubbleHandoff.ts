@@ -105,12 +105,19 @@ export class BubbleHandoffMatcher {
   private readonly participantPatterns: string[]
   private readonly streamTransports: Set<string>
   private readonly channelMeta: ChannelMetadataQuery | undefined
+  private readonly useChannelDefaults: boolean
 
   constructor(
     options: {
       participantMatches?: string[]
       streamTransports?: string[]
       channelMeta?: ChannelMetadataQuery
+      /**
+       * Whether channel descriptor defaults (`defaultHandoffTransparency`)
+       * apply. Defaults to `true`; pass `false` when the operator explicitly
+       * overrode `bubble_handoff_transparency_participant_matches`.
+       */
+      useChannelDefaults?: boolean
     } = {},
   ) {
     const rawPatterns = options.participantMatches ?? [
@@ -124,6 +131,7 @@ export class BubbleHandoffMatcher {
     }
     this.participantPatterns = normalized
     this.channelMeta = options.channelMeta
+    this.useChannelDefaults = options.useChannelDefaults ?? true
 
     const rawTransports = options.streamTransports ?? [
       ...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS,
@@ -136,8 +144,11 @@ export class BubbleHandoffMatcher {
     if (this.participantPatterns.some((pat) => fnmatchRegex(pat).test(participantId))) {
       return true
     }
-    // Descriptor-driven transparency for live channel participants.
-    if (this.channelMeta?.hasDefaultHandoffTransparency(participantId)) return true
+    // Descriptor-driven transparency for live channel participants unless
+    // explicitly overridden by the operator's participant-match configuration.
+    if (this.useChannelDefaults && this.channelMeta?.hasDefaultHandoffTransparency(participantId)) {
+      return true
+    }
     if (isDesktopParticipant(participantId)) return false
     return Boolean(options.streamTransport && this.streamTransports.has(options.streamTransport))
   }

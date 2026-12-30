@@ -59,6 +59,7 @@ const DEFAULT_EFFECT_TIMEOUT_MS = 5_000
 
 const RESERVED_SHORTCUT_NAMES = new Set<string>([
   'pluginId',
+  'trustTier',
   'instanceId',
   'logger',
   'signal',
@@ -1517,6 +1518,7 @@ export class CoworkerPluginHost {
 
     const baseCtx: PluginHostContext = {
       pluginId: scopeName ? `${record.id}:${scopeName}` : record.id,
+      trustTier: record.plugin.manifest.trustTier,
       instanceId,
       logger: pluginLogger,
       signal: cordisCtx.fiber.signal,

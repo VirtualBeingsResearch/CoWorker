@@ -916,6 +916,9 @@ export function createApp(options: ServerAppOptions): Hono {
         }
         throw err
       }
+      if (result.status === 'denied') {
+        return accessDenied(result.accessChannel, message.sender_id)
+      }
       if (result.status === 'empty') {
         log.debug(`Dropped empty inbound message from ${message.sender_id} via ${inboundChannel}`)
       }
@@ -1732,20 +1735,35 @@ export function createApp(options: ServerAppOptions): Hono {
     const throttleMs = 500
     const lastSentAt = new Map<string, number>()
     const trailing = new Map<string, NodeJS.Timeout>()
+    const pendingReports = new Map<
+      string,
+      Parameters<typeof webUiRegistry.emitChannelStatusChanged>[1]
+    >()
     options.channels.onHealthChange((channelId, report) => {
       const now = Date.now()
       const last = lastSentAt.get(channelId) ?? 0
       if (now - last >= throttleMs) {
+        const existingTimer = trailing.get(channelId)
+        if (existingTimer) {
+          clearTimeout(existingTimer)
+          trailing.delete(channelId)
+        }
+        pendingReports.delete(channelId)
         lastSentAt.set(channelId, now)
         webUiRegistry!.emitChannelStatusChanged(channelId, report)
         return
       }
+      // Keep the latest report within the throttle window so rapid transitions
+      // (e.g. degraded -> error -> healthy) emit the newest state, never stale data.
+      pendingReports.set(channelId, report)
       if (trailing.has(channelId)) return
       const timer = setTimeout(
         () => {
           trailing.delete(channelId)
+          const latest = pendingReports.get(channelId) ?? report
+          pendingReports.delete(channelId)
           lastSentAt.set(channelId, Date.now())
-          webUiRegistry!.emitChannelStatusChanged(channelId, report)
+          webUiRegistry!.emitChannelStatusChanged(channelId, latest)
         },
         throttleMs - (now - last),
       )

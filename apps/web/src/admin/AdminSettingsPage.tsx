@@ -182,7 +182,7 @@ function ChannelStatusRow({
   return (
     <div className={ac('channel-status-row')}>
       {channelEntries.map((entry) => {
-        const SummaryCard = entry.contribution.SummaryCard ?? DefaultChannelSummaryCard
+        const CustomSummaryCard = entry.contribution.SummaryCard
         return (
           <PluginErrorBoundary
             key={entry.contribution.channelId}
@@ -193,7 +193,14 @@ function ChannelStatusRow({
             }}
             onOpenPlugins={() => navigate(sectionHref('plugins'))}
           >
-            <SummaryCard pluginId={entry.pluginId} />
+            {CustomSummaryCard ? (
+              <CustomSummaryCard pluginId={entry.pluginId} />
+            ) : (
+              <DefaultChannelSummaryCard
+                channelId={entry.contribution.channelId}
+                detail={accessRulesDetail(t, draft.channel_access, entry.contribution.channelId)}
+              />
+            )}
           </PluginErrorBoundary>
         )
       })}

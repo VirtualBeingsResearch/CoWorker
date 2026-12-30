@@ -14,6 +14,7 @@ import {
   type CoworkerPlugin,
   type Dispose,
   type PluginHostContext,
+  type PluginTrustTier,
 } from '@coworker/plugin-sdk'
 import type { ChannelRegistry } from './shared/registry.js'
 import type { ChannelStorageLocations } from './shared/registry.js'
@@ -50,38 +51,59 @@ export interface ChannelProviderOptions {
   }[]
 }
 
-function createChannelServiceFromRegistry(registry: ChannelRegistry): ChannelServiceContract {
-  return {
-    async register(descriptor, adapter) {
-      registry.registerDescriptor(descriptor, adapter, { trustTier: 'builtin' })
-      if (registry.isStarted()) {
+interface CallerAwareChannelService extends ChannelServiceContract {
+  registerForCaller?(
+    descriptor: ChannelDescriptor,
+    adapter: ChannelAdapter,
+    caller: { readonly pluginId: string; readonly trustTier: PluginTrustTier },
+    options?: RegisterChannelOptions,
+  ): Promise<Dispose>
+}
+
+function createChannelServiceFromRegistry(registry: ChannelRegistry): CallerAwareChannelService {
+  const registerWithMeta = async (
+    descriptor: ChannelDescriptor,
+    adapter: ChannelAdapter,
+    meta: { readonly trustTier: PluginTrustTier; readonly pluginId: string | null },
+  ): Promise<Dispose> => {
+    registry.registerDescriptor(descriptor, adapter, meta)
+    if (registry.isStarted()) {
+      try {
+        await registry.startOne(descriptor.id)
+      } catch (error) {
+        if (registry.get(descriptor.id) === adapter) {
+          registry.unregister(descriptor.id)
+        }
+        throw error
+      }
+    }
+    let disposePromise: Promise<void> | null = null
+    return () => {
+      if (disposePromise) return disposePromise
+      disposePromise = (async () => {
+        if (registry.get(descriptor.id) !== adapter) return
         try {
-          await registry.startOne(descriptor.id)
-        } catch (error) {
+          await registry.stopOne(descriptor.id)
+        } finally {
+          // A failed stop must not leave a zombie adapter registered: the
+          // caller-bound dispose always revokes the registration if still owned.
           if (registry.get(descriptor.id) === adapter) {
             registry.unregister(descriptor.id)
           }
-          throw error
         }
-      }
-      let disposePromise: Promise<void> | null = null
-      return () => {
-        if (disposePromise) return disposePromise
-        disposePromise = (async () => {
-          if (registry.get(descriptor.id) !== adapter) return
-          try {
-            await registry.stopOne(descriptor.id)
-          } finally {
-            // A failed stop must not leave a zombie adapter registered: the
-            // caller-bound dispose always revokes the registration if still owned.
-            if (registry.get(descriptor.id) === adapter) {
-              registry.unregister(descriptor.id)
-            }
-          }
-        })()
-        return disposePromise
-      }
-    },
+      })()
+      return disposePromise
+    }
+  }
+
+  return {
+    register: (descriptor, adapter) =>
+      registerWithMeta(descriptor, adapter, { trustTier: 'builtin', pluginId: null }),
+    registerForCaller: (descriptor, adapter, caller) =>
+      registerWithMeta(descriptor, adapter, {
+        trustTier: caller.trustTier,
+        pluginId: caller.pluginId,
+      }),
     listDescriptors: () => registry.listChannelDescriptors(),
     listStatuses: (): ChannelStatusSnapshot[] => registry.listStatuses(),
   }
@@ -89,15 +111,15 @@ function createChannelServiceFromRegistry(registry: ChannelRegistry): ChannelSer
 
 /**
  * Provides `channels:registry` via `provideBound` so channel registrations are
- * checked against caller liveness before mutating the registry, await channel
- * startup when already running, automatically revoke with the caller, and
- * contribute their prompt instructions under the single prompt rail.
+ * checked against caller liveness and trust tier before mutating the registry,
+ * await channel startup when already running, automatically revoke with the
+ * caller, and contribute their prompt instructions under the single prompt rail.
  */
 export function provideChannelService(
   ctx: PluginHostContext,
-  service: ChannelServiceContract,
+  service: CallerAwareChannelService,
 ): string {
-  ctx.services.provideBound(
+  ctx.services.provideBound<ChannelServiceContract>(
     CHANNEL_SERVICE,
     (callerCtx) => ({
       register: async (descriptor, adapter, options) => {
@@ -107,24 +129,47 @@ export function provideChannelService(
             `Cannot call "channels.register" on inactive context "${callerCtx.pluginId}"`,
           )
         }
-        const dispose = await service.register(descriptor, adapter, options)
+        const trustTier: PluginTrustTier =
+          callerCtx.trustTier ?? (callerCtx.pluginId.startsWith('builtin:') ? 'builtin' : 'local')
+        const disposeChannel = service.registerForCaller
+          ? await service.registerForCaller(
+              descriptor,
+              adapter,
+              { pluginId: callerCtx.pluginId, trustTier },
+              options,
+            )
+          : await service.register(descriptor, adapter, options)
         if (!callerCtx.isLive()) {
-          await dispose()
+          await disposeChannel()
           throw new PluginHostError(
             'inactive_context',
             `Context "${callerCtx.pluginId}" became inactive while starting channel "${descriptor.id}"`,
           )
         }
         const prompt = options?.promptInstructions
-        if (prompt) {
-          callerCtx.extensionPoints.contribute(
-            PROMPT_INSTRUCTIONS_EXTENSION_POINT,
-            { id: 'channel:' + descriptor.id, resolve: prompt },
-            { key: 'channel:' + descriptor.id, priority: options?.promptPriority ?? 0 },
-          )
+        const disposePrompt = prompt
+          ? callerCtx.extensionPoints.contribute(
+              PROMPT_INSTRUCTIONS_EXTENSION_POINT,
+              { id: 'channel:' + descriptor.id, resolve: prompt },
+              { key: 'channel:' + descriptor.id, priority: options?.promptPriority ?? 0 },
+            )
+          : undefined
+        let combinedDispose: Promise<void> | null = null
+        const revokeAll: Dispose = () => {
+          if (combinedDispose) return combinedDispose
+          combinedDispose = (async () => {
+            try {
+              await disposePrompt?.()
+            } finally {
+              await disposeChannel()
+            }
+          })()
+          return combinedDispose
         }
-        return callerCtx.effect(() => dispose, `channel:${descriptor.id}`)
+        return callerCtx.effect(() => revokeAll, `channel:${descriptor.id}`)
       },
+      listDescriptors: () => service.listDescriptors(),
+      listStatuses: () => service.listStatuses(),
     }),
     { shortcut: CHANNEL_SERVICE_SHORTCUT },
   )

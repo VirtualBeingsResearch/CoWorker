@@ -190,7 +190,10 @@ export interface ChannelAdapter {
   start(ctx: ChannelRuntimeContext): Promise<void>
   stop(): Promise<void>
   send(message: OutboundChannelMessage): Promise<string | void>
-  status(): Omit<ChannelStatusSnapshot, 'id' | 'pluginId' | 'displayName' | 'updatedAt'> & {
+  status(): Omit<
+    ChannelStatusSnapshot,
+    'id' | 'name' | 'pluginId' | 'displayName' | 'updatedAt'
+  > & {
     readonly name?: string
   }
   capabilitiesFor?(participantId: string): ChannelCapabilities

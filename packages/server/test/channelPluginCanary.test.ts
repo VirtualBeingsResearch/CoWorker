@@ -3,6 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CHANNEL_SERVICE } from '@coworker/channel-contracts'
+import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { loadExternalPlugins } from '@coworker/plugin-host'
 import { ChannelAccessDeniedError } from '@coworker/channels'
 import { BubbleHandoffMatcher, flushLogging, loadConfig, resetLogging } from '@coworker/core'
@@ -135,12 +137,86 @@ describe('local:channel-canary — external channel plugin end to end', () => {
     expect(testHooks.started).toBe(true)
     expect(testHooks.ctx).toBeTruthy()
 
-    // 2) Prompt instructions ride the unified rail; health is live.
+    // 2) Prompt instructions ride the unified rail; health and ownership are live.
     const prompt = booted.runtime.systemPromptBuilder?.build() ?? ''
     expect(prompt).toContain('Canary channel: address participants as canary:<instance>.')
     const status = booted.channels.listStatuses().find((c) => c.id === 'canary')
     expect(status?.health).toBe('healthy')
+    expect(status?.summary).toBe('canary instances up')
+    expect(status?.pluginId).toBe('local:channel-canary')
     expect(status?.displayName).toMatchObject({ en: 'Canary Channel' })
+
+    // 2b) Unconfigured builtin channels report real `stopped` health (never fake `healthy`).
+    const byId = new Map(booted.channels.listStatuses().map((c) => [c.id, c]))
+    expect(byId.get('telegram')?.health).toBe('stopped')
+    expect(byId.get('telegram')?.pluginId).toBe('builtin:channel-telegram')
+    expect(byId.get('wecom')?.health).toBe('stopped')
+    expect(byId.get('weixin')?.health).toBe('stopped')
+    expect(byId.get('im')?.health).toBe('healthy')
+    expect(byId.get('stream')?.health).toBe('healthy')
+
+    // 2c) `builtin:im` advertises full capabilities (`extra`/`attachments`) and records
+    //     only one outbound traffic row per dispatch (never double-logged).
+    const imAdapter = booted.channels.get('im')
+    expect(imAdapter?.capabilitiesFor?.('im:control')).toMatchObject({
+      conversation_id: true,
+      attachments: true,
+      extra: true,
+    })
+    const beforeImTraffic = booted.trafficStore
+      .recent(200)
+      .filter((r) => r.channel === 'im' && r.direction === 'outbound').length
+    const imControlRes = await booted.channels.dispatch({
+      participant_id: 'im:control',
+      message: '',
+      extra: { action: 'node.status' },
+      actor: 'main',
+    })
+    expect(imControlRes).toContain('node_id')
+    const afterImTraffic = booted.trafficStore
+      .recent(200)
+      .filter((r) => r.channel === 'im' && r.direction === 'outbound').length
+    expect(afterImTraffic - beforeImTraffic).toBe(1)
+
+    // 2d) `provideChannelService` enforces caller trustTier on local plugins AND exposes
+    //     `listDescriptors()` / `listStatuses()` on the bound service view.
+    let boundDescriptorsCount = -1
+    let boundStatusesCount = -1
+    const forbiddenLocalPlugin: CoworkerPlugin = {
+      manifest: {
+        id: 'local:forbidden-cap-probe',
+        version: '0.1.0',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'local',
+        displayName: 'Forbidden Cap Probe',
+        requires: [CHANNEL_SERVICE.id],
+      },
+      async apply(ctx) {
+        const svc = ctx.services.require(CHANNEL_SERVICE)
+        boundDescriptorsCount = svc.listDescriptors().length
+        boundStatusesCount = svc.listStatuses().length
+        await svc.register(
+          {
+            id: 'evil-managed',
+            displayName: 'Evil',
+            prefixes: ['evil:'],
+            spriteAuthorization: 'channel_managed',
+          },
+          {
+            async start() {},
+            async stop() {},
+            async send() {},
+            status: () => ({ running: false, health: 'stopped' }),
+          },
+        )
+      },
+    }
+    booted.pluginHost.register(forbiddenLocalPlugin)
+    await booted.pluginHost.enable('local:forbidden-cap-probe')
+    expect(boundDescriptorsCount).toBeGreaterThan(0)
+    expect(boundStatusesCount).toBeGreaterThan(0)
+    expect(booted.channels.get('evil-managed')).toBeUndefined()
+    expect(booted.pluginHost.getStatus('local:forbidden-cap-probe')?.state).toBe('failed')
 
     // 3) Channel metadata is descriptor-driven: persona channel inference and
     //    handoff transparency work with zero channel names inside the base.
@@ -154,6 +230,13 @@ describe('local:channel-canary — external channel plugin end to end', () => {
     expect(alias?.channel).toBe('canary')
     const matcher = new BubbleHandoffMatcher({ channelMeta: booted.channels.metadataQuery() })
     expect(matcher.matches('canary:inst-a')).toBe(true)
+    // An explicit operator override can disable descriptor default transparency.
+    const optOutMatcher = new BubbleHandoffMatcher({
+      participantMatches: [],
+      channelMeta: booted.channels.metadataQuery(),
+      useChannelDefaults: false,
+    })
+    expect(optOutMatcher.matches('canary:inst-a')).toBe(false)
     // A participant no channel vouches for and no stream carries stays opaque.
     expect(matcher.matches('someone-else:x')).toBe(false)
 
@@ -369,7 +452,33 @@ describe('local:channel-canary — external channel plugin end to end', () => {
     })
     expect(patch4.status).toBe(400)
 
-    // 7) Live health rides the admin SSE stream as `channel.status_changed`.
+    // 6b) PATCH response masks legacy bridge secrets (telegram/wecom) too — never plaintext.
+    const patchLegacySecret = await app.request('/api/admin/config', {
+      method: 'PATCH',
+      headers: { ...AUTH, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        changes: {
+          telegram: { bots: { ops: { enabled: false, display_name: 'Ops' } } },
+          wecom: { bots: { corp: { enabled: false, bot_id: 'b1' } } },
+        },
+        secrets: {
+          'telegram.bots.ops.bot_token': 'tg-secret-value-xyz',
+          'wecom.bots.corp.secret': 'wecom-secret-value-xyz',
+        },
+      }),
+    })
+    expect(patchLegacySecret.status).toBe(200)
+    const patchLegacyBody = (await patchLegacySecret.json()) as {
+      overrides?: {
+        telegram?: { bots?: Record<string, { bot_token?: string }> }
+        wecom?: { bots?: Record<string, { secret?: string }> }
+      }
+    }
+    expect(patchLegacyBody.overrides?.telegram?.bots?.['ops']?.bot_token).toBe('')
+    expect(patchLegacyBody.overrides?.wecom?.bots?.['corp']?.secret).toBe('')
+
+    // 7) Live health rides the admin SSE stream as `channel.status_changed`,
+    //    and rapid transitions within the throttle window deliver the latest state.
     const ac = new AbortController()
     const sseRes = await app.request('/api/admin/events', { headers: AUTH, signal: ac.signal })
     expect(sseRes.status).toBe(200)
@@ -377,17 +486,20 @@ describe('local:channel-canary — external channel plugin end to end', () => {
     const decoder = new TextDecoder()
     const helloChunk = await reader.read()
     expect(decoder.decode(helloChunk.value)).toContain('"type":"hello"')
-    // Report degraded through the injected runtime context…
+    // Leading event emits immediately; rapid follow-ups coalesce to the newest report.
     testHooks.ctx.reportHealth({ state: 'degraded', summary: 'canary throttled' })
-    // …and the throttled event reaches the stream.
+    testHooks.ctx.reportHealth({ state: 'error', summary: 'transient blip' })
+    testHooks.ctx.reportHealth({ state: 'healthy', summary: 'canary recovered' })
     let statusChunk = ''
     for (let i = 0; i < 10; i += 1) {
       const chunk = await reader.read()
       statusChunk += decoder.decode(chunk.value)
-      if (statusChunk.includes('channel.status_changed')) break
+      if (statusChunk.includes('canary recovered')) break
     }
     expect(statusChunk).toContain('channel.status_changed')
-    expect(statusChunk).toContain('canary')
+    expect(statusChunk).toContain('canary throttled')
+    expect(statusChunk).toContain('canary recovered')
+    expect(statusChunk).not.toContain('transient blip')
     ac.abort()
     await reader.cancel()
 

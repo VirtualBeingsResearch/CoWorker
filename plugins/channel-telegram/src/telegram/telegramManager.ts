@@ -170,6 +170,21 @@ export class TelegramChannelManager implements ChannelAdapter {
     await inst.channel.stop().catch(() => {})
   }
 
+  private publishHealth(): void {
+    if (!this.context) return
+    const accounts = Object.keys(this.configuredBots).length
+    const configuredActive = Object.values(this.configuredBots).filter(
+      (entry) => entry.enabled !== false && Boolean(entry.bot_token?.trim()),
+    ).length
+    const active = this.activeInstances.size
+    const state =
+      !this.started || active === 0 ? 'stopped' : active < configuredActive ? 'degraded' : 'healthy'
+    this.context.reportHealth({
+      state,
+      metrics: { accounts, active },
+    })
+  }
+
   async start(context: ChannelRuntimeContext): Promise<void> {
     this.stopPromise = null
     this.context = context
@@ -185,17 +200,23 @@ export class TelegramChannelManager implements ChannelAdapter {
     for (const [instanceId, entry] of Object.entries(this.configuredBots)) {
       await this.startInstance(instanceId, entry)
     }
+    this.publishHealth()
   }
 
   async stop(): Promise<void> {
     if (this.stopPromise) return this.stopPromise
     const run = (async () => {
+      const ctx = this.context
       this.started = false
       this.context = null
       this.rootSignal = null
       for (const instanceId of [...this.activeInstances.keys()]) {
         await this.stopInstance(instanceId)
       }
+      ctx?.reportHealth({
+        state: 'stopped',
+        metrics: { accounts: Object.keys(this.configuredBots).length, active: 0 },
+      })
     })()
     const tracked = run.finally(() => {
       if (this.stopPromise === tracked) {
@@ -261,8 +282,10 @@ export class TelegramChannelManager implements ChannelAdapter {
         }
         await this.startInstance(instanceId, desired)
       }
+      this.publishHealth()
     } catch (error) {
       this.configuredBots = prevBots
+      this.publishHealth()
       throw error
     }
   }

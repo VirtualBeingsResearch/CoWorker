@@ -521,8 +521,11 @@ export class StreamHub {
       try {
         gate.checkAccess(participantId, { source: 'websocket' })
       } catch (err) {
-        this.handleDeniedFrame(ws, participantId, err)
-        return
+        if (err instanceof ChannelAccessDeniedError) {
+          this.handleDeniedFrame(ws, participantId, err.channel)
+          return
+        }
+        throw err
       }
       this.recordReceived(participantId)
       return
@@ -541,11 +544,14 @@ export class StreamHub {
         attachments,
       })
     } catch (err) {
-      this.handleDeniedFrame(ws, participantId, err)
-      return
+      if (err instanceof ChannelAccessDeniedError) {
+        this.handleDeniedFrame(ws, participantId, err.channel)
+        return
+      }
+      throw err
     }
     if (result.status === 'denied') {
-      this.handleDeniedFrame(ws, participantId, null)
+      this.handleDeniedFrame(ws, participantId, result.accessChannel)
       return
     }
     if (result.status === 'empty') {
@@ -557,17 +563,10 @@ export class StreamHub {
 
   /**
    * Sends the localized rejection notice, records the outbound notice row, and
-   * closes the socket. The denied *inbound* row is already recorded by the
-   * registry gate (or arrived as a denied verdict).
+   * closes the socket. The denied *inbound* row and log line are already
+   * recorded by the registry gate before control reaches here.
    */
-  private handleDeniedFrame(ws: WebSocket, participantId: string, err: unknown): void {
-    const policyChannel = err instanceof ChannelAccessDeniedError ? err.channel : 'stream'
-    log.info(
-      tr('channel.access.inbound_denied', {
-        channel: policyChannel,
-        participant: participantId,
-      }),
-    )
+  private handleDeniedFrame(ws: WebSocket, participantId: string, policyChannel: string): void {
     let noticeSent = false
     if (ws.readyState === WebSocket.OPEN) {
       try {
@@ -861,6 +860,8 @@ export class StreamChannelAdapter implements ChannelAdapter {
 
   private desktopRegistry?: DesktopRegistry
   private runtimeContext: ChannelRuntimeContext | null = null
+  private started = false
+  private unsubscribeConnections: (() => void) | null = null
 
   constructor(
     private readonly hub: StreamHub,
@@ -941,6 +942,16 @@ export class StreamChannelAdapter implements ChannelAdapter {
    */
   async start(ctx: ChannelRuntimeContext): Promise<void> {
     this.runtimeContext = ctx
+    this.started = true
+    const publishConnected = (connected: number) => {
+      ctx.reportHealth({
+        state: 'healthy',
+        metrics: { connected },
+      })
+    }
+    this.unsubscribeConnections?.()
+    this.unsubscribeConnections = this.hub.onConnectionsChange((ids) => publishConnected(ids.size))
+    publishConnected(this.hub.connectedParticipants().length)
     const registry = this.registry
     if (!registry) {
       log.warn('stream channel started without a registry: inbound frames are not gated')
@@ -978,6 +989,9 @@ export class StreamChannelAdapter implements ChannelAdapter {
   }
 
   async stop(): Promise<void> {
+    this.started = false
+    this.unsubscribeConnections?.()
+    this.unsubscribeConnections = null
     this.hub.setInboundGate(null)
     this.runtimeContext = null
   }
@@ -1036,8 +1050,8 @@ export class StreamChannelAdapter implements ChannelAdapter {
   } {
     return {
       name: this.name,
-      running: true,
-      health: 'healthy',
+      running: this.started,
+      health: this.started ? 'healthy' : 'stopped',
       details: { connected: this.hub.connectedParticipants().length },
     }
   }

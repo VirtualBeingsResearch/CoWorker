@@ -910,6 +910,28 @@ export class WeComChannelManager {
 
   private stopPromise: Promise<void> | null = null
 
+  private publishHealth(lastError?: string): void {
+    if (!this.context) return
+    const accounts = Object.keys(this.configuredBots).length
+    const active = this.instances.size
+    const authenticated = [...this.instances.values()].filter((i) => i.conn.isAuthenticated).length
+    let state: 'healthy' | 'degraded' | 'error' | 'stopped'
+    if (!this.started || active === 0) {
+      state = 'stopped'
+    } else if (authenticated === active) {
+      state = 'healthy'
+    } else if (authenticated > 0) {
+      state = 'degraded'
+    } else {
+      state = lastError ? 'error' : 'degraded'
+    }
+    this.context.reportHealth({
+      state,
+      ...(lastError && state !== 'healthy' ? { error: lastError } : {}),
+      metrics: { accounts, active, authenticated },
+    })
+  }
+
   async start(context: ChannelRuntimeContext): Promise<void> {
     this.stopPromise = null
     this.context = context
@@ -925,16 +947,26 @@ export class WeComChannelManager {
     for (const [instanceId, entry] of Object.entries(this.configuredBots)) {
       this.startInstance(instanceId, entry)
     }
+    this.publishHealth()
   }
 
   async stop(): Promise<void> {
     if (this.stopPromise) return this.stopPromise
     const run = (async () => {
+      const ctx = this.context
       this.started = false
       this.inboundHandler = null
       this.context = null
       const ids = [...this.instances.keys()]
       await Promise.all(ids.map((instanceId) => this.stopInstance(instanceId)))
+      ctx?.reportHealth({
+        state: 'stopped',
+        metrics: {
+          accounts: Object.keys(this.configuredBots).length,
+          active: 0,
+          authenticated: 0,
+        },
+      })
     })()
     const tracked = run.finally(() => {
       if (this.stopPromise === tracked) {
@@ -991,6 +1023,7 @@ export class WeComChannelManager {
       if (!this.started || !this.inboundHandler) return
       this.startInstance(instanceId, cfg)
     }
+    this.publishHealth()
   }
 
   /** The channel state directory (Python `memory.db_path`), from the host context. */
@@ -1076,12 +1109,15 @@ export class WeComChannelManager {
         : undefined,
       onAuthenticated: () => {
         log.info(`authenticated instance=${instanceId} bot=${botId}`)
+        this.publishHealth()
       },
       onDisconnected: (reason) => {
         log.warn(`disconnected instance=${instanceId}: ${reason}`)
+        this.publishHealth()
       },
       onError: (err) => {
         log.error(`error instance=${instanceId}:`, err)
+        this.publishHealth(err.message)
       },
       onMessageFrame: async (frame) => {
         await this.handleInboundFrame(inst, frame)

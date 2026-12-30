@@ -1279,8 +1279,10 @@ function writePluginConfigValue(
   const rest = secretPath.slice(PLUGIN_CONFIG_PREFIX.length)
   let target: { pluginId: string; rel: string } | null = null
   for (const descriptor of descriptors) {
-    if (rest.startsWith(`${descriptor.pluginId}.`)) {
-      target = { pluginId: descriptor.pluginId, rel: rest.slice(descriptor.pluginId.length + 1) }
+    if (!rest.startsWith(`${descriptor.pluginId}.`)) continue
+    const rel = rest.slice(descriptor.pluginId.length + 1)
+    if (secretTemplateMatches(descriptor.relPath.split('.'), rel.split('.'))) {
+      target = { pluginId: descriptor.pluginId, rel }
       break
     }
   }
@@ -1974,7 +1976,7 @@ async function patchAdminConfig(
 
   const redactedOverrides = deepClone(sparse)
   redactPluginSecretsInRoot(redactedOverrides, hooks.pluginSecretDescriptors)
-  redactStandardSecretsInOverrides(redactedOverrides)
+  redactStandardSecretsInOverrides(redactedOverrides, bridgeSecretPaths(hooks.pluginSectionBridges))
 
   const requiresRestart = [...restartReasons].sort()
   hooks.onRestartReasons?.(requiresRestart)

@@ -191,7 +191,10 @@ function ChannelRowName({ channel }: { readonly channel: string }) {
   const { t } = useAdminI18n()
   const displayName = useChannelDisplayName(channel)
   const statuses = useChannelStatuses()
-  const live = statuses.some((status) => status.id === channel)
+  // `desktop` is a policy namespace owned by the `stream` fallback channel.
+  const live = statuses.some(
+    (status) => status.id === channel || (channel === 'desktop' && status.id === 'stream'),
+  )
   return (
     <>
       <b>{displayName ?? channel}</b>

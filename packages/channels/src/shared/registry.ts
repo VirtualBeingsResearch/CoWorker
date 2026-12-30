@@ -60,9 +60,10 @@ function localizeChannelText(text: ChannelLocalizedText, locale: 'zh-CN' | 'en')
   return typeof text === 'string' ? text : (text[locale] ?? text.en)
 }
 
-/** Trust-tier metadata every descriptor-based registration must carry. */
+/** Trust-tier and ownership metadata every descriptor-based registration carries. */
 export interface ChannelRegistrationMeta {
   readonly trustTier: PluginTrustTier
+  readonly pluginId?: string | null
 }
 
 /** What is already registered, as the registration guard sees it. */
@@ -159,6 +160,7 @@ interface ChannelEntry {
   descriptor: ChannelDescriptor
   adapter: ChannelAdapter
   trustTier: PluginTrustTier
+  pluginId: string | null
   /** The registry-driven legacy adapter this entry wraps, when registered as one. */
   legacy?: LegacyChannelAdapter
   /** Abort controller of the running channel (set by `startOne`). */
@@ -376,7 +378,12 @@ export class ChannelRegistry {
     meta: ChannelRegistrationMeta,
   ): void {
     assertChannelRegistration(descriptor, meta.trustTier, this.registrationSnapshot())
-    this.entries.set(descriptor.id, { descriptor, adapter, trustTier: meta.trustTier })
+    this.entries.set(descriptor.id, {
+      descriptor,
+      adapter,
+      trustTier: meta.trustTier,
+      pluginId: meta.pluginId ?? null,
+    })
     this.reportHealth(descriptor.id, { state: 'stopped' })
   }
 
@@ -438,6 +445,7 @@ export class ChannelRegistry {
       },
       adapter: legacyAdapterBridge(this, adapter),
       trustTier: 'builtin',
+      pluginId: null,
       legacy: adapter,
     })
     this.reportHealth(adapter.name, { state: 'stopped' })
@@ -462,7 +470,14 @@ export class ChannelRegistry {
 
   /** Legacy-shaped status rows (name/running/details) for existing clients. */
   listStatus(): { name: string; running: boolean; details?: Record<string, unknown> }[] {
-    return [...this.entries.values()].map((entry) => entry.adapter.status())
+    return [...this.entries.values()].map((entry) => {
+      const status = entry.adapter.status()
+      return {
+        name: status.name ?? entry.descriptor.id,
+        running: status.running === true,
+        ...(status.details !== undefined ? { details: status.details } : {}),
+      }
+    })
   }
 
   /** Runtime status of every registered channel in the contract shape. */
@@ -474,13 +489,25 @@ export class ChannelRegistry {
       return {
         id: entry.descriptor.id,
         name: entry.descriptor.id,
-        pluginId: null,
+        pluginId: entry.pluginId,
         displayName: entry.descriptor.displayName,
         running: legacyStatus.running === true,
-        health: health?.state ?? 'stopped',
-        ...(health?.summary !== undefined ? { summary: health.summary } : {}),
-        ...(health?.error !== undefined ? { error: health.error } : {}),
-        ...(health?.metrics !== undefined ? { metrics: health.metrics } : {}),
+        health: health?.state ?? legacyStatus.health ?? 'stopped',
+        ...(health?.summary !== undefined
+          ? { summary: health.summary }
+          : legacyStatus.summary !== undefined
+            ? { summary: legacyStatus.summary }
+            : {}),
+        ...(health?.error !== undefined
+          ? { error: health.error }
+          : legacyStatus.error !== undefined
+            ? { error: legacyStatus.error }
+            : {}),
+        ...(health?.metrics !== undefined
+          ? { metrics: health.metrics }
+          : legacyStatus.metrics !== undefined
+            ? { metrics: legacyStatus.metrics }
+            : {}),
         details: legacyStatus.details,
         updatedAt: now,
       }
@@ -914,10 +941,30 @@ export class ChannelRegistry {
     if (!entry || entry.controller) return
     const controller = new AbortController()
     entry.controller = controller
+    let reportedDuringStart = false
+    const baseCtx = this.buildContext(entry)
+    const trackedCtx: ChannelRuntimeContext = {
+      ...baseCtx,
+      reportHealth: (report) => {
+        reportedDuringStart = true
+        baseCtx.reportHealth(report)
+      },
+    }
     this.reportHealth(id, { state: 'degraded', summary: 'starting' })
     try {
-      await entry.adapter.start(this.buildContext(entry))
-      this.reportHealth(id, { state: 'healthy' })
+      await entry.adapter.start(trackedCtx)
+      // Preserve whatever health the adapter explicitly reported during start()
+      // (including summaries, metrics, or a `stopped` state when zero accounts
+      // are configured); fall back to `adapter.status()` only when silent.
+      if (!reportedDuringStart) {
+        const status = entry.adapter.status()
+        this.reportHealth(id, {
+          state: status.health ?? (status.running ? 'healthy' : 'stopped'),
+          ...(status.summary !== undefined ? { summary: status.summary } : {}),
+          ...(status.error !== undefined ? { error: status.error } : {}),
+          ...(status.metrics !== undefined ? { metrics: status.metrics } : {}),
+        })
+      }
     } catch (err) {
       entry.controller = undefined
       this.reportHealth(id, {

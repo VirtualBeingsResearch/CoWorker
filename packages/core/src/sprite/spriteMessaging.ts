@@ -777,19 +777,15 @@ export function createSpriteCommunicateAdapter(options: {
           workspace_root: request.workspace_root ?? options.workspaceRoot ?? '',
         })
       }
-      const routed = await external?.send({
-        ...request,
-        actor: spriteActor,
-        actor_name: manifest.name,
-        workspace_root: request.workspace_root ?? options.workspaceRoot ?? '',
-      })
-      if (routed !== null && routed !== undefined) {
-        return routed
-      }
       return deliverSpriteToExternal(
         manifest,
         options.host,
-        request,
+        {
+          ...request,
+          ...(request.workspace_root || options.workspaceRoot
+            ? { workspace_root: request.workspace_root ?? options.workspaceRoot }
+            : {}),
+        },
         options.resolveWebChatReply?.(participant, request.conversation_id ?? null) ??
           NOT_A_WEB_CHAT_REPLY,
       )
@@ -817,23 +813,27 @@ export function createSpriteCommunicateAdapter(options: {
           .list()
           .filter((peer) => peer.id !== options.spriteId && peer.status !== 'archived'),
       )
-      // The host external dispatcher (the channel registry) already includes
-      // every registered channel — IM now among them — so its rows are the
-      // only external source here.
-      const externalRows = ((await options.host.external.listConnections?.()) ?? []).filter(
-        (connection) => {
-          const participant = connection.participant_id.trim()
-          if (
-            !participant ||
-            isHostControlParticipant(participant) ||
-            parseInternalAddress(participant)
-          ) {
-            return false
-          }
-          if (spriteMayMessage(manifest, participant)) return true
-          return options.resolveWebChatReply?.(participant, null)?.allowed === true
-        },
-      )
+      // The unified external bus scopes `channel_managed` connections (e.g. IM)
+      // to this sprite actor; `host_allowlist` channels still filter through
+      // the sprite's allow-list, handover bindings, and direct Web Chat threads.
+      const spriteActor = spriteParticipantId(manifest.id)
+      const external = options.getExternalDispatch?.() ?? null
+      const rawExternalRows = external
+        ? await external.listConnections(spriteActor)
+        : ((await options.host.external.listConnections?.()) ?? [])
+      const externalRows = rawExternalRows.filter((connection) => {
+        const participant = connection.participant_id.trim()
+        if (
+          !participant ||
+          isHostControlParticipant(participant) ||
+          parseInternalAddress(participant)
+        ) {
+          return false
+        }
+        if (external?.spriteAuthorizationFor(participant) === 'channel_managed') return true
+        if (spriteMayMessage(manifest, participant)) return true
+        return options.resolveWebChatReply?.(participant, null)?.allowed === true
+      })
       return mergeConnections([main, ...peers], externalRows)
     },
   }

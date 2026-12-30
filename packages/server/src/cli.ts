@@ -407,7 +407,9 @@ export function runConfigCheck(config: RuntimeConfig): {
   embedderName: string
   providers: string[]
 } {
-  const layers = buildEffectiveConfig(config, '')
+  const layers = buildEffectiveConfig(config, '', process.env, {
+    pluginSectionBridges: createLegacyConfigBridgeSet().bridges,
+  })
   // Read-only: the model-ID migration is applied in memory only.
   const modelMigration = migrateLegacyModelIds(config, layers.effective, {
     overrides: layers.overrides,
@@ -554,7 +556,9 @@ export async function createRuntimeFromConfig(
   pinLegacyMemoryBackend(config, process.env, (message) => {
     pinnedBackendNotice = message
   })
-  const layers = buildEffectiveConfig(config, '')
+  const layers = buildEffectiveConfig(config, '', process.env, {
+    pluginSectionBridges: createLegacyConfigBridgeSet().bridges,
+  })
   const modelMigration = migrateLegacyModelIds(config, layers.effective, {
     overrides: layers.overrides,
   })
@@ -1171,11 +1175,19 @@ export async function createRuntimeFromConfig(
   const handoffTransports = Array.isArray(effAgent['bubble_handoff_transparency_stream_transports'])
     ? effAgent['bubble_handoff_transparency_stream_transports'].map((x) => String(x))
     : [...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS]
+  const explicitHandoffMatches =
+    Boolean(process.env['AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES']?.trim()) ||
+    Object.prototype.hasOwnProperty.call(
+      asRec(overrides['agent']),
+      'bubble_handoff_transparency_participant_matches',
+    )
   const handoffMatcher = new BubbleHandoffMatcher({
     participantMatches: handoffMatches,
     streamTransports: handoffTransports,
-    // Descriptors decide the transparency defaults for live channels.
+    // Descriptors decide the transparency defaults unless the user explicitly
+    // overrode `bubble_handoff_transparency_participant_matches`.
     channelMeta,
+    useChannelDefaults: !explicitHandoffMatches,
   })
   // The sprite host is created after the runtime; the adapter resolves it on
   // every send, so `sprite:<id>` routing becomes live as soon as it exists.

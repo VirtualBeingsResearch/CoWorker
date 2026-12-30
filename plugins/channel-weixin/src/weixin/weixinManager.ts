@@ -633,12 +633,41 @@ export class WeixinChannelManager {
     this.syncAccountPollers()
   }
 
+  private publishHealth(lastError?: string): void {
+    if (!this.context) return
+    const accounts = this.connections.size
+    const active = this.accountAborts.size
+    const degraded = this.pollingDegraded.size
+    let state: 'healthy' | 'degraded' | 'error' | 'stopped'
+    if (this.stopped || !this.enabled || active === 0) {
+      state = 'stopped'
+    } else if (degraded >= active) {
+      state = 'error'
+    } else if (degraded > 0) {
+      state = 'degraded'
+    } else {
+      state = 'healthy'
+    }
+    this.context.reportHealth({
+      state,
+      ...(lastError && state !== 'healthy' ? { error: lastError } : {}),
+      metrics: {
+        accounts,
+        active,
+        ...(degraded > 0 ? { degraded } : {}),
+      },
+    })
+  }
+
   private syncAccountPollers(): void {
     for (const ac of this.accountAborts.values()) {
       ac.abort()
     }
     this.accountAborts.clear()
-    if (this.stopped || !this.enabled || !this.onInbound) return
+    if (this.stopped || !this.enabled || !this.onInbound) {
+      this.publishHealth()
+      return
+    }
     for (const conn of this.connections.values()) {
       if (!conn.enabled || !conn.token) continue
       const ac = new AbortController()
@@ -650,6 +679,7 @@ export class WeixinChannelManager {
         })
       this.pollerTasks.add(task)
     }
+    this.publishHealth()
   }
 
   /**
@@ -806,6 +836,7 @@ export class WeixinChannelManager {
         await this.pollAccountOnce(conn, signal)
         if (this.pollingDegraded.delete(conn.bot_instance_id)) {
           log.info(tr('channel.weixin.poll_recovered', { account: conn.bot_instance_id }))
+          this.publishHealth()
         }
       } catch (err) {
         if (signal.aborted) break
@@ -817,8 +848,12 @@ export class WeixinChannelManager {
           account: conn.bot_instance_id,
           error: '',
         })
-        if (firstFailure) log.warn(failed, err)
-        else log.debug(failed, err)
+        if (firstFailure) {
+          log.warn(failed, err)
+          this.publishHealth(describeError(err))
+        } else {
+          log.debug(failed, err)
+        }
         await this.pauseBeforeRetry(signal)
       }
     }

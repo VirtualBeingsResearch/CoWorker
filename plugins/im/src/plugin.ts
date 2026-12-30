@@ -126,8 +126,10 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         }
       }
 
+      // Outbound traffic is recorded by the unified `ChannelRegistry.dispatch`,
+      // so `ImToolService` does not duplicate outbound audit rows; inbound IM
+      // frames still record through `ImAttentionBridge` above.
       const imTools = new ImToolService({
-        traffic: recordTraffic,
         resolveContext: (actor) =>
           im.actors().includes(actor)
             ? {
@@ -148,11 +150,25 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
       // The IM channel rides the unified registry: descriptor routing
       // (`peer:`/`room:` prefixes plus its address matcher), `channel_access`
       // policy, and traffic audit all come from the host.
+      let running = false
       const imAdapter: ChannelAdapter = {
         async start(context) {
           runtimeContext.current = context
+          running = true
+          context.reportHealth({
+            state: 'healthy',
+            summary: im.publicIdentity.node_id,
+          })
         },
-        async stop() {},
+        async stop() {
+          running = false
+          runtimeContext.current = null
+        },
+        capabilitiesFor: () => ({
+          conversation_id: true,
+          attachments: true,
+          extra: true,
+        }),
         async send(message) {
           // The IM runtime authenticates its own actors: `main` and sprites
           // send as themselves; anything else (system notices, bubbles) goes
@@ -182,8 +198,8 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         },
         status: () => ({
           name: imDescriptor.id,
-          running: true,
-          health: 'healthy',
+          running,
+          health: running ? 'healthy' : 'stopped',
           details: { node_id: im.publicIdentity.node_id },
         }),
         listConnections: (context) => imTools.listConnections(context?.actor ?? 'main'),

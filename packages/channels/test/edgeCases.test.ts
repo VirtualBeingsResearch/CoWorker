@@ -437,4 +437,50 @@ describe('@coworker/channels edge cases', () => {
     expect(closed[1]).toEqual(['other', tr('channel.progress.channel_stopped')])
     expect(coordinator.livePlaceholders().some((p) => p.handle)).toBe(false)
   })
+
+  it('preserves explicit health reported during start() and honors stopped status when silent', async () => {
+    const registry = new ChannelRegistry()
+    registry.registerDescriptor(
+      { id: 'explicit', displayName: 'Explicit', prefixes: ['exp:'] },
+      {
+        async start(ctx) {
+          ctx.reportHealth({ state: 'degraded', summary: 'warming up', metrics: { active: 1 } })
+        },
+        async stop() {},
+        async send() {},
+        status: () => ({ running: true, health: 'healthy' }),
+      },
+      { trustTier: 'local', pluginId: 'local:explicit-channel' },
+    )
+    registry.registerDescriptor(
+      { id: 'idle', displayName: 'Idle', prefixes: ['idle:'] },
+      {
+        async start() {},
+        async stop() {},
+        async send() {},
+        status: () => ({ running: false, health: 'stopped' }),
+      },
+      { trustTier: 'builtin', pluginId: 'builtin:idle-channel' },
+    )
+
+    await registry.startAll(async () => {})
+    const byId = new Map(registry.listStatuses().map((s) => [s.id, s]))
+
+    // Explicit report during start() is preserved intact (summary + metrics + state).
+    expect(byId.get('explicit')).toMatchObject({
+      id: 'explicit',
+      pluginId: 'local:explicit-channel',
+      health: 'degraded',
+      summary: 'warming up',
+      metrics: { active: 1 },
+    })
+    // Silent adapter with running:false stays stopped instead of being forced healthy.
+    expect(byId.get('idle')).toMatchObject({
+      id: 'idle',
+      pluginId: 'builtin:idle-channel',
+      running: false,
+      health: 'stopped',
+    })
+    expect(registry.listStatus().map((s) => s.name)).toEqual(['explicit', 'idle'])
+  })
 })
