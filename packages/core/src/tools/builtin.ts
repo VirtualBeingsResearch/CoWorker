@@ -212,11 +212,19 @@ function globToRegExp(glob: string): RegExp {
   }
 }
 
+function isIgnoredWalkDir(parentDir: string, entryName: string): boolean {
+  if (IGNORED_DIR_NAMES.has(entryName)) return true
+  const parent = IS_WINDOWS ? path.basename(parentDir).toLowerCase() : path.basename(parentDir)
+  const child = IS_WINDOWS ? entryName.toLowerCase() : entryName
+  return parent === '.coworker' && child === 'tool_script'
+}
+
 /**
- * Recursively walks regular files under `root`, skipping `node_modules`, `.git`
- * and directories that cannot be read. Symlinks are only followed to regular
- * files whose real location stays inside `root`; linked directories are never
- * descended into. A callback returning `'stop'` ends the walk.
+ * Recursively walks regular files under `root`, skipping `node_modules`,
+ * `.git`, `.coworker/tool_script` runtime spill bundles (unless targeted
+ * directly), and directories that cannot be read. Symlinks are only followed
+ * to regular files whose real location stays inside `root`; linked directories
+ * are never descended into. A callback returning `'stop'` ends the walk.
  */
 async function walkFiles(
   root: string,
@@ -233,7 +241,7 @@ async function walkFiles(
   for (const entry of entries) {
     const fullPath = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      if (IGNORED_DIR_NAMES.has(entry.name)) continue
+      if (isIgnoredWalkDir(dir, entry.name)) continue
       if (await walkFiles(root, fullPath, onFile)) return true
       continue
     }

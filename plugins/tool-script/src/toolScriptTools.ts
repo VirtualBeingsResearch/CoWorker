@@ -120,6 +120,10 @@ interface CapturedOutput {
 
 /** In-memory prefix kept for previews; larger streams are spooled to disk. */
 const STREAM_HEAD_LIMIT = 64 * 1024
+/** In-memory suffix kept so truncated error/stderr previews preserve the tail. */
+const STREAM_TAIL_LIMIT = 8 * 1024
+/** Minimum output_limit at which truncated previews reserve tail space for diagnostics/results. */
+const TAIL_RESERVE_MIN_LIMIT = 120
 /** Best-effort fallback when a spool file cannot be created. */
 const STREAM_FALLBACK_LIMIT = 1024 * 1024
 /** Blocked calls listed in `[script_errors]`; the summary always counts all of them. */
@@ -130,6 +134,31 @@ const DEFAULT_OUTPUT_LIMIT = 8_000
 const DEFAULT_SPILL_MAX_FILES = 50
 const DEFAULT_SPILL_TTL_MS = 7 * 24 * 60 * 60 * 1000
 const DEFAULT_MAX_REFUSED_CALLS = 100
+/** Timestamped run-bundle directory names (`YYMMDD-HHMMSS-<6-hex>`). */
+const SPILL_BUNDLE_NAME = /^\d{6}-\d{6}-[a-f0-9]{6}$/
+/** Legacy single-file spills pruned alongside run bundles. */
+const LEGACY_SPILL_FILE_NAME = /^(?:[a-f0-9]{12}|run-.+)\.log$/
+
+interface SpillFileRecord {
+  name: string
+  format: 'json' | 'text'
+  chars: number
+  lines: number
+  bytes: number
+  outline?: string
+}
+
+interface SpillBundleFiles {
+  stdout?: SpillFileRecord
+  result?: SpillFileRecord
+  stderr?: SpillFileRecord
+  error?: SpillFileRecord
+}
+
+interface SpillBundle {
+  dir: string
+  files: SpillBundleFiles
+}
 
 class ScriptAbortError extends Error {
   constructor() {
@@ -178,13 +207,18 @@ function copyFileContents(sourceFd: number, targetFd: number): void {
 }
 
 /**
- * Captures one script stream. The first 64 KiB stay in memory for previews; the
- * rest is appended to a spool file so a spilled body can be written in full
- * without ever holding the whole stream in memory.
+ * Captures one script stream. The first 64 KiB stay in memory for previews and
+ * the last 8 KiB stay for diagnostic tails; larger streams are spooled to disk
+ * so a spilled payload can be written in full without holding the whole stream
+ * in memory.
  */
 class StreamCapture {
   head = ''
+  tail = ''
   total = 0
+  bytes = 0
+  private newlineCount = 0
+  private endedWithNewline = false
   private fd: number | null = null
   private spoolPath: string | null = null
   private spoolFailed = false
@@ -196,8 +230,20 @@ class StreamCapture {
   ) {}
 
   append(chunk: string): void {
-    if (this.disposed) return
+    if (this.disposed || chunk.length === 0) return
     this.total += chunk.length
+    this.bytes += Buffer.byteLength(chunk, 'utf8')
+    for (let i = 0; i < chunk.length; i++) {
+      if (chunk.charCodeAt(i) === 10) this.newlineCount += 1
+    }
+    this.endedWithNewline = chunk.charCodeAt(chunk.length - 1) === 10
+    if (chunk.length >= STREAM_TAIL_LIMIT) {
+      this.tail = sliceSafeTail(chunk, STREAM_TAIL_LIMIT)
+    } else if (this.tail.length + chunk.length <= STREAM_TAIL_LIMIT) {
+      this.tail += chunk
+    } else {
+      this.tail = sliceSafeTail(this.tail + chunk, STREAM_TAIL_LIMIT)
+    }
     if (this.fd !== null) {
       writeSync(this.fd, chunk)
       return
@@ -213,13 +259,17 @@ class StreamCapture {
       // the first 64 KiB as the preview even when the very first chunk is huge.
       writeSync(this.fd, prefix)
       writeSync(this.fd, chunk)
-      this.head = (prefix + chunk).slice(0, STREAM_HEAD_LIMIT)
+      this.head = sliceSafeHead(prefix + chunk, STREAM_HEAD_LIMIT)
       return
     }
     // The OS rejected a spool file; keep a bounded prefix and mark the loss.
     this.spoolFailed = true
     const room = STREAM_FALLBACK_LIMIT - this.head.length
-    if (room > 0) this.head += chunk.slice(0, room)
+    if (room > 0) this.head += sliceSafeHead(chunk, room)
+  }
+
+  get lineCount(): number {
+    return this.total === 0 ? 0 : this.newlineCount + (this.endedWithNewline ? 0 : 1)
   }
 
   get lost(): boolean {
@@ -356,12 +406,124 @@ function valueType(value: unknown): string {
   return typeof value
 }
 
-function resultText(result: unknown): string {
-  if (typeof result === 'string') return result
+function sliceSafeHead(text: string, max: number): string {
+  if (max <= 0) return ''
+  if (text.length <= max) return text
+  let end = max
+  const lastCode = text.charCodeAt(end - 1)
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) end -= 1
+  return text.slice(0, end)
+}
+
+function sliceSafeTail(text: string, max: number): string {
+  if (max <= 0) return ''
+  if (text.length <= max) return text
+  let start = text.length - max
+  const firstCode = text.charCodeAt(start)
+  if (firstCode >= 0xdc00 && firstCode <= 0xdfff) start += 1
+  return text.slice(start)
+}
+
+function countLines(text: string): number {
+  if (text.length === 0) return 0
+  let newlines = 0
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) newlines += 1
+  }
+  return newlines + (text.charCodeAt(text.length - 1) === 10 ? 0 : 1)
+}
+
+function formatSpillStamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const yy = String(date.getFullYear()).slice(-2)
+  return (
+    `${yy}${pad(date.getMonth() + 1)}${pad(date.getDate())}-` +
+    `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
+  )
+}
+
+function formatKeyLabel(key: string): string {
+  const clean = key.replace(/\s+/g, ' ').trim()
+  return clean.length <= 28 ? clean : `${sliceSafeHead(clean, 27)}…`
+}
+
+function summarizeObjectKeys(record: Record<string, unknown>, annotateValues: boolean): string {
+  const keys = Object.keys(record)
+  if (keys.length === 0) return '{}'
+  const maxKeys = 8
+  const shown: string[] = []
+  for (const key of keys.slice(0, maxKeys)) {
+    const label = formatKeyLabel(key)
+    if (!annotateValues) {
+      shown.push(label)
+      continue
+    }
+    const value = record[key]
+    if (Array.isArray(value)) {
+      shown.push(`${label}[${value.length}]`)
+    } else if (isPlainRecord(value)) {
+      shown.push(`${label}{${Object.keys(value).length}}`)
+    } else {
+      shown.push(label)
+    }
+  }
+  if (keys.length > maxKeys) {
+    shown.push(`+${keys.length - maxKeys}`)
+  }
+  return `{${shown.join(', ')}}`
+}
+
+function summarizeJsonShape(value: unknown): string {
+  let outline: string
+  if (value === null) {
+    outline = 'null'
+  } else if (Array.isArray(value)) {
+    if (value.length === 0) {
+      outline = 'array[0]'
+    } else {
+      const first = value[0]
+      if (isPlainRecord(first)) {
+        outline = `array[${value.length}] of object ${summarizeObjectKeys(first, false)}`
+      } else if (Array.isArray(first)) {
+        outline = `array[${value.length}] of array`
+      } else {
+        outline = `array[${value.length}] of ${valueType(first)}`
+      }
+    }
+  } else if (isPlainRecord(value)) {
+    outline = `object ${summarizeObjectKeys(value, true)}`
+  } else {
+    outline = typeof value
+  }
+  return outline.length <= 160 ? outline : `${sliceSafeHead(outline, 159)}…`
+}
+
+function formatResult(result: unknown): { text: string; isJson: boolean } {
+  if (typeof result === 'string') return { text: result, isJson: false }
   try {
-    return JSON.stringify(result, null, 2)
+    const text = JSON.stringify(result, null, 2)
+    if (typeof text === 'string') return { text, isJson: true }
+    return { text: String(result), isJson: false }
   } catch {
-    return String(result)
+    return { text: String(result), isJson: false }
+  }
+}
+
+function writePrivateTextFile(filePath: string, content: string): void {
+  const fd = openSync(filePath, 'w', 0o600)
+  try {
+    if (content) writeSync(fd, content)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function writePrivateStreamFile(filePath: string, stream: StreamCapture): void {
+  const fd = openSync(filePath, 'w', 0o600)
+  try {
+    stream.writeTo(fd)
+  } finally {
+    closeSync(fd)
   }
 }
 
@@ -985,7 +1147,9 @@ export class ToolScriptBridge {
       const stderrLen = captured.stderr.total
       const hasStdout = stdoutLen > 0
       const hasStderr = stderrLen > 0
-      const resultValue = captured.hasResult ? resultText(captured.result) : ''
+      const formattedResult = captured.hasResult ? formatResult(captured.result) : null
+      const resultValue = formattedResult ? formattedResult.text : ''
+      const resultIsJson = formattedResult ? formattedResult.isJson : false
       const resultLen = captured.hasResult ? resultValue.length : 0
       const errorLine =
         status !== 'ok' ? errorText || captured.error || tr('tool_result.tool_script.failed') : ''
@@ -1022,14 +1186,14 @@ export class ToolScriptBridge {
       if (emptyBody) preview = noOutput
 
       const duration = Math.max(0, (Date.now() - state.startedAt) / 1000).toFixed(1)
-      const tools = [...state.toolCounts.entries()]
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([name, count]) => `${name}:${count}`)
-        .join(', ')
-      const blocked = [...state.blocked.entries()]
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([reason, count]) => `${reason}:${count}`)
-        .join(',')
+      const sortedToolCounts = [...state.toolCounts.entries()].sort(([left], [right]) =>
+        left.localeCompare(right),
+      )
+      const sortedBlocked = [...state.blocked.entries()].sort(([left], [right]) =>
+        left.localeCompare(right),
+      )
+      const tools = sortedToolCounts.map(([name, count]) => `${name}:${count}`).join(', ')
+      const blocked = sortedBlocked.map(([reason, count]) => `${reason}:${count}`).join(',')
       const footer =
         `\n---\n[script_summary] language=${state.language} status=${status} ` +
         `duration=${duration}s calls=${state.totalCalls} ` +
@@ -1043,28 +1207,45 @@ export class ToolScriptBridge {
       const failures = this.failureSection(state)
       let shown = preview
       if (bodyLen > state.outputLimit) {
+        const previewText = this.buildTruncatedPreview({
+          preview,
+          outputLimit: state.outputLimit,
+          stdoutLen,
+          stderrLen,
+          hasStdout,
+          hasResult: captured.hasResult,
+          hasStderr,
+          resultValue,
+          stderrTail: captured.stderr.tail,
+          errorLine,
+          beforeStderr,
+          beforeError,
+        })
         const saved =
           captured.stdout.lost || captured.stderr.lost
             ? undefined
-            : this.writeSpill(captured, {
+            : this.writeSpill(state, captured, {
+                status,
+                duration,
+                sortedToolCounts,
+                sortedBlocked,
                 hasStdout,
                 hasStderr,
                 hasResult: captured.hasResult,
                 resultValue,
+                resultIsJson,
+                resultOutline: resultIsJson ? summarizeJsonShape(captured.result) : undefined,
                 errorLine,
-                beforeStderr,
-                beforeError,
-                emptyBody,
-                noOutput,
               })
         const notice = saved
           ? tr('tool_result.tool_script.truncated_saved', {
-              shown: state.outputLimit,
+              shown: previewText.length,
               total: bodyLen,
-              path: saved,
+              path: saved.dir,
+              files: this.formatSpillFileLines(saved.files),
             })
-          : tr('tool_result.tool_script.truncated', { shown: state.outputLimit, total: bodyLen })
-        shown = `${preview.slice(0, state.outputLimit)}\n${notice}`
+          : tr('tool_result.tool_script.truncated', { shown: previewText.length, total: bodyLen })
+        shown = `${previewText}\n${notice}`
       }
 
       const recalled = [...state.recalledMemoryIds]
@@ -1099,101 +1280,310 @@ export class ToolScriptBridge {
   }
 
   /**
-   * Persists an over-limit body next to the workspace so the model can page
-   * through it with `read_file`. Streams are copied from their spool files, so
-   * the dump is not bounded by the in-memory preview.
+   * Builds the inline preview for an over-limit run while keeping total length
+   * within `outputLimit`. When `stdout` or `stderr` pushes errors, `stderr`
+   * diagnostics, or a return value past `outputLimit`, reserves up to 35% of
+   * the budget for a diagnostic/result tail so the model sees why a script
+   * failed or what it returned without an extra turn.
+   */
+  private buildTruncatedPreview(params: {
+    preview: string
+    outputLimit: number
+    stdoutLen: number
+    stderrLen: number
+    hasStdout: boolean
+    hasResult: boolean
+    hasStderr: boolean
+    resultValue: string
+    stderrTail: string
+    errorLine: string
+    beforeStderr: number
+    beforeError: number
+  }): string {
+    const {
+      preview,
+      outputLimit,
+      stdoutLen,
+      stderrLen,
+      hasStdout,
+      hasResult,
+      hasStderr,
+      resultValue,
+      stderrTail,
+      errorLine,
+      beforeStderr,
+      beforeError,
+    } = params
+    const stderrEnd = hasStderr ? beforeStderr + (beforeStderr > 0 ? 2 : 0) + 9 + stderrLen : 0
+    const errorEnd = errorLine ? beforeError + (beforeError > 0 ? 1 : 0) + errorLine.length : 0
+    const stderrTruncated = hasStderr && stderrEnd > outputLimit
+    const errorTruncated = errorLine.length > 0 && errorEnd > outputLimit
+    const resultHiddenByStdout = hasStdout && hasResult && stdoutLen >= outputLimit
+
+    if (
+      outputLimit < TAIL_RESERVE_MIN_LIMIT ||
+      (!stderrTruncated && !errorTruncated && !resultHiddenByStdout)
+    ) {
+      return sliceSafeHead(preview, outputLimit)
+    }
+
+    const separator = '\n...\n'
+    const maxTailBudget = Math.max(40, Math.floor((outputLimit - separator.length) * 0.35))
+    let remainingTail = maxTailBudget
+
+    const headAlreadyStartsWithStderr = !hasStdout && !hasResult && hasStderr
+    const stderrHeader = headAlreadyStartsWithStderr ? '' : '[stderr]\n'
+
+    let errorChunk = ''
+    let stderrChunk = ''
+    if (errorTruncated && stderrTruncated) {
+      // Share the tail budget fairly so a verbose stack trace cannot starve
+      // stderr, while short stderr returns unused space to the error text.
+      const sep = 1
+      const usable = Math.max(0, remainingTail - sep)
+      const stderrMaxNeeded = stderrHeader.length + stderrTail.length
+      const errorShare = Math.max(
+        Math.min(errorLine.length, Math.floor(usable * 0.55)),
+        usable - stderrMaxNeeded,
+      )
+      const errorBudget = Math.min(errorLine.length, Math.max(0, errorShare))
+      errorChunk = sliceSafeHead(errorLine, errorBudget)
+      const stderrAvail = usable - errorChunk.length - stderrHeader.length
+      if (stderrAvail > 0) {
+        const tailText = sliceSafeTail(stderrTail, stderrAvail)
+        if (tailText) stderrChunk = `${stderrHeader}${tailText}`
+      }
+      remainingTail -= errorChunk.length + (stderrChunk ? stderrChunk.length + sep : 0)
+    } else if (errorTruncated && remainingTail > 0) {
+      errorChunk = sliceSafeHead(errorLine, remainingTail)
+      remainingTail -= errorChunk.length
+    } else if (stderrTruncated && remainingTail > 0) {
+      const avail = remainingTail - stderrHeader.length
+      if (avail > 0) {
+        const tailText = sliceSafeTail(stderrTail, avail)
+        if (tailText) {
+          stderrChunk = `${stderrHeader}${tailText}`
+          remainingTail -= stderrChunk.length
+        }
+      }
+    }
+
+    let resultChunk = ''
+    if (resultHiddenByStdout && resultValue.length > 0 && remainingTail > 0) {
+      const nextSep = stderrChunk ? 2 : errorChunk ? 1 : 0
+      const header = '[result]\n'
+      const avail = remainingTail - nextSep - header.length
+      if (avail > 0) {
+        const snippet = sliceSafeHead(resultValue, avail)
+        if (snippet) resultChunk = `${header}${snippet}`
+      }
+    }
+
+    const tailParts: string[] = []
+    if (resultChunk) tailParts.push(resultChunk)
+    if (stderrChunk) tailParts.push(stderrChunk)
+    let tail = tailParts.join('\n\n')
+    if (errorChunk) {
+      tail = tail ? `${tail}\n${errorChunk}` : errorChunk
+    }
+    if (!tail) return sliceSafeHead(preview, outputLimit)
+
+    const headBudget = outputLimit - separator.length - tail.length
+    if (headBudget <= 0) return sliceSafeHead(tail, outputLimit)
+    return `${sliceSafeHead(preview, headBudget)}${separator}${tail}`
+  }
+
+  private formatSpillFileLines(files: SpillBundleFiles): string {
+    const lines: string[] = []
+    for (const entry of [files.stdout, files.result, files.stderr, files.error]) {
+      if (!entry) continue
+      if (entry.format === 'json' && entry.outline) {
+        lines.push(
+          tr('tool_result.tool_script.spill_file_entry_json', {
+            name: entry.name,
+            chars: entry.chars,
+            lines: entry.lines,
+            outline: entry.outline,
+          }),
+        )
+      } else {
+        lines.push(
+          tr('tool_result.tool_script.spill_file_entry', {
+            name: entry.name,
+            chars: entry.chars,
+            lines: entry.lines,
+          }),
+        )
+      }
+    }
+    lines.push(tr('tool_result.tool_script.spill_meta_entry'))
+    return lines.join('\n')
+  }
+
+  /**
+   * Persists an over-limit run as a timestamped directory bundle split by
+   * stream (`stdout.log`, `result.json`/`result.txt`, `stderr.log`,
+   * `error.txt`, plus `meta.json`) so each stream stays cleanly parseable and
+   * streams are copied from spool files without full-output RAM buffering.
    */
   private writeSpill(
+    state: ScriptRunState,
     captured: CapturedOutput,
     meta: {
+      status: ScriptStatus
+      duration: string
+      sortedToolCounts: Array<[string, number]>
+      sortedBlocked: Array<[ScriptFailureReason, number]>
       hasStdout: boolean
       hasStderr: boolean
       hasResult: boolean
       resultValue: string
+      resultIsJson: boolean
+      resultOutline?: string
       errorLine: string
-      beforeStderr: number
-      beforeError: number
-      emptyBody: boolean
-      noOutput: string
     },
-  ): string | undefined {
-    let fd: number | null = null
-    let file: string | null = null
+  ): SpillBundle | undefined {
+    let bundleDir: string | null = null
     try {
       mkdirSync(this.spillDir, { recursive: true })
+      const stamp = formatSpillStamp(new Date(state.startedAt))
       for (let attempt = 0; attempt < 5; attempt++) {
-        const candidate = path.join(this.spillDir, `${randomBytes(6).toString('hex')}.log`)
+        const candidate = path.join(this.spillDir, `${stamp}-${randomBytes(3).toString('hex')}`)
         try {
-          fd = openSync(candidate, 'wx', 0o600)
-          file = candidate
+          mkdirSync(candidate, { mode: 0o700 })
+          bundleDir = candidate
           break
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
         }
       }
-      if (fd === null || file === null) return undefined
-      if (meta.hasStdout) captured.stdout.writeTo(fd)
-      if (meta.hasResult) {
-        if (meta.hasStdout) writeSync(fd, '\n')
-        writeSync(fd, meta.resultValue)
-      }
-      if (meta.hasStderr) {
-        if (meta.beforeStderr > 0) writeSync(fd, '\n\n')
-        writeSync(fd, '[stderr]\n')
-        captured.stderr.writeTo(fd)
-      }
-      if (meta.errorLine) {
-        if (meta.beforeError > 0) writeSync(fd, '\n')
-        writeSync(fd, meta.errorLine)
-      }
-      if (meta.emptyBody) writeSync(fd, meta.noOutput)
-      closeSync(fd)
-      fd = null
-      this.pruneSpills(file)
-      return file
-    } catch {
-      if (fd !== null) {
-        try {
-          closeSync(fd)
-        } catch {
-          // Best effort.
+      if (bundleDir === null) return undefined
+
+      const files: SpillBundleFiles = {}
+      if (meta.hasStdout) {
+        writePrivateStreamFile(path.join(bundleDir, 'stdout.log'), captured.stdout)
+        files.stdout = {
+          name: 'stdout.log',
+          format: 'text',
+          chars: captured.stdout.total,
+          lines: captured.stdout.lineCount,
+          bytes: captured.stdout.bytes,
         }
       }
-      if (file !== null) {
+      if (meta.hasResult) {
+        const name = meta.resultIsJson ? 'result.json' : 'result.txt'
+        writePrivateTextFile(path.join(bundleDir, name), meta.resultValue)
+        files.result = {
+          name,
+          format: meta.resultIsJson ? 'json' : 'text',
+          chars: meta.resultValue.length,
+          lines: countLines(meta.resultValue),
+          bytes: Buffer.byteLength(meta.resultValue, 'utf8'),
+          ...(meta.resultOutline ? { outline: meta.resultOutline } : {}),
+        }
+      }
+      if (meta.hasStderr) {
+        writePrivateStreamFile(path.join(bundleDir, 'stderr.log'), captured.stderr)
+        files.stderr = {
+          name: 'stderr.log',
+          format: 'text',
+          chars: captured.stderr.total,
+          lines: captured.stderr.lineCount,
+          bytes: captured.stderr.bytes,
+        }
+      }
+      if (meta.errorLine) {
+        writePrivateTextFile(path.join(bundleDir, 'error.txt'), meta.errorLine)
+        files.error = {
+          name: 'error.txt',
+          format: 'text',
+          chars: meta.errorLine.length,
+          lines: countLines(meta.errorLine),
+          bytes: Buffer.byteLength(meta.errorLine, 'utf8'),
+        }
+      }
+
+      const manifest = {
+        schema_version: 1,
+        language: state.language,
+        status: meta.status,
+        started_at: new Date(state.startedAt).toISOString(),
+        duration_seconds: Number(meta.duration),
+        calls: {
+          total: state.totalCalls,
+          ok: state.okCount,
+          error: state.errorCount,
+          tools: Object.fromEntries(meta.sortedToolCounts),
+          ...(meta.sortedBlocked.length > 0
+            ? { blocked: Object.fromEntries(meta.sortedBlocked) }
+            : {}),
+        },
+        emitted_blocks: {
+          count: state.contentBlocks.length,
+          bytes: state.contentBytes,
+        },
+        ...(meta.errorLine ? { error: meta.errorLine } : {}),
+        ...(state.failures.length > 0
+          ? {
+              failures: state.failures.map((failure) => ({
+                name: failure.name,
+                reason: failure.reason,
+                message: oneLine(failure.message),
+              })),
+            }
+          : {}),
+        files,
+      }
+      writePrivateTextFile(
+        path.join(bundleDir, 'meta.json'),
+        `${JSON.stringify(manifest, null, 2)}\n`,
+      )
+      this.pruneSpills(bundleDir)
+      return { dir: bundleDir, files }
+    } catch {
+      if (bundleDir !== null) {
         try {
-          unlinkSync(file)
+          rmSync(bundleDir, { recursive: true, force: true })
         } catch {
-          // The partial file is harmless runtime debris.
+          // A partial bundle directory is harmless runtime debris.
         }
       }
       return undefined
     }
   }
 
-  /** Keeps spill files bounded by both count and age; best effort only. */
+  /** Keeps spill bundles (and legacy spill logs) bounded by count and age; best effort only. */
   private pruneSpills(keepPath: string): void {
     try {
       const now = Date.now()
-      const entries = readdirSync(this.spillDir)
-        .filter((name) => /^(?:[a-f0-9]{12}|run-.+)\.log$/.test(name))
-        .map((name) => {
-          const full = path.join(this.spillDir, name)
+      const entries = readdirSync(this.spillDir, { withFileTypes: true })
+        .filter(
+          (entry) =>
+            (entry.isDirectory() && SPILL_BUNDLE_NAME.test(entry.name)) ||
+            (entry.isFile() && LEGACY_SPILL_FILE_NAME.test(entry.name)),
+        )
+        .map((entry) => {
+          const full = path.join(this.spillDir, entry.name)
           try {
-            return { full, mtime: statSync(full).mtimeMs }
+            return { full, isDir: entry.isDirectory(), mtime: statSync(full).mtimeMs }
           } catch {
             return null
           }
         })
-        .filter((entry): entry is { full: string; mtime: number } => entry !== null)
+        .filter((entry): entry is { full: string; isDir: boolean; mtime: number } => entry !== null)
         .sort((left, right) => right.mtime - left.mtime)
       entries.forEach((entry, index) => {
         if (entry.full === keepPath) return
         const fresh = index < this.spillMaxFiles && now - entry.mtime < this.spillTtlMs
         if (fresh) return
         try {
-          unlinkSync(entry.full)
+          if (entry.isDir) {
+            rmSync(entry.full, { recursive: true, force: true })
+          } else {
+            unlinkSync(entry.full)
+          }
         } catch {
-          // A model may be reading it; leaving one file is harmless.
+          // A model may be reading it; leaving one entry is harmless.
         }
       })
     } catch {

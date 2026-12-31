@@ -431,6 +431,56 @@ describe('file tools aligned with Python file_tools.py (T1)', () => {
     expect(single).toContain(tr('tool_result.file.grep_output_limit', { limit: 3000 }))
     expect(single.split('\n').at(-1)).toHaveLength(3000)
   })
+
+  it('skips .coworker/tool_script during workspace-wide walks unless targeted directly', async () => {
+    const root = tempDir('skip-spills')
+    mkdirSync(path.join(root, '.coworker', 'tool_script', '261231-213000-abcdef'), {
+      recursive: true,
+    })
+    mkdirSync(path.join(root, '.coworker', 'skills', 'demo'), { recursive: true })
+    writeFileSync(
+      path.join(root, '.coworker', 'tool_script', '261231-213000-abcdef', 'result.json'),
+      '{"secret":"SPILL-NEEDLE"}\n',
+      'utf8',
+    )
+    writeFileSync(
+      path.join(root, '.coworker', 'skills', 'demo', 'SKILL.md'),
+      'SKILL-NEEDLE\n',
+      'utf8',
+    )
+    writeFileSync(path.join(root, 'app.txt'), 'APP-NEEDLE\n', 'utf8')
+    const { findFiles, grepFiles } = toolsFor(root)
+
+    // Workspace-wide searches skip runtime spill bundles while keeping .coworker/skills searchable.
+    const foundWorkspace = text(await findFiles.execute({ pattern: '*' }, {}))
+    expect(foundWorkspace).toContain('app.txt')
+    expect(foundWorkspace).toContain('.coworker/skills/demo/SKILL.md')
+    expect(foundWorkspace).not.toContain('tool_script')
+
+    const greppedWorkspace = text(await grepFiles.execute({ pattern: 'NEEDLE' }, {}))
+    expect(greppedWorkspace).toContain('app.txt')
+    expect(greppedWorkspace).toContain('.coworker/skills/demo/SKILL.md')
+    expect(greppedWorkspace).not.toContain('SPILL-NEEDLE')
+
+    // Explicitly targeting .coworker/tool_script (or a bundle inside it) still works.
+    const foundExplicit = text(
+      await findFiles.execute({ pattern: '*.json', root: '.coworker/tool_script' }, {}),
+    )
+    expect(foundExplicit).toContain('261231-213000-abcdef/result.json')
+
+    const greppedExplicit = text(
+      await grepFiles.execute({ pattern: 'SPILL-NEEDLE', path: '.coworker/tool_script' }, {}),
+    )
+    expect(greppedExplicit).toContain('261231-213000-abcdef/result.json:1>')
+
+    const greppedBundle = text(
+      await grepFiles.execute(
+        { pattern: 'SPILL-NEEDLE', path: '.coworker/tool_script/261231-213000-abcdef' },
+        {},
+      ),
+    )
+    expect(greppedBundle).toContain('result.json:1>')
+  })
 })
 
 describe('file tools confine every path to the workspace and extra roots', () => {

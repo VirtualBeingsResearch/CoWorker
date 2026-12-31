@@ -429,7 +429,7 @@ describe('tool_script governance', () => {
     expect(body).toContain('status=aborted')
   })
 
-  it('truncates the body to output_limit and saves the full text to a readable file', async () => {
+  it('truncates the body to output_limit and saves a run bundle split by stream', async () => {
     const harness = makeHarness()
     const out = await harness.script.execute({
       code: `console.log('x'.repeat(5000))`,
@@ -437,21 +437,42 @@ describe('tool_script governance', () => {
     })
     const body = text(out)
     const dir = path.join(harness.cwd, '.coworker', 'tool_script')
-    const files = readdirSync(dir)
-    expect(files).toHaveLength(1)
-    const saved = path.join(dir, files[0]!)
+    const bundles = readdirSync(dir)
+    expect(bundles).toHaveLength(1)
+    expect(bundles[0]).toMatch(/^\d{6}-\d{6}-[a-f0-9]{6}$/)
+    const bundleDir = path.join(dir, bundles[0]!)
+    const files = readdirSync(bundleDir).sort()
+    expect(files).toEqual(['meta.json', 'stdout.log'])
+    const expectedFiles = [
+      tr('tool_result.tool_script.spill_file_entry', {
+        name: 'stdout.log',
+        chars: 5001,
+        lines: 1,
+      }),
+      tr('tool_result.tool_script.spill_meta_entry'),
+    ].join('\n')
     const notice = tr('tool_result.tool_script.truncated_saved', {
       shown: 100,
       total: 5001,
-      path: saved,
+      path: bundleDir,
+      files: expectedFiles,
     })
     expect(body).toContain(notice)
     expect(body.indexOf('[script_summary]')).toBeGreaterThan(body.indexOf(notice))
     expect(body).toContain('language=js status=ok')
-    const full = readFileSync(saved, 'utf8')
-    expect(full).toContain('x'.repeat(5000))
+    const full = readFileSync(path.join(bundleDir, 'stdout.log'), 'utf8')
     expect(full).toBe('x'.repeat(5000) + '\n')
-    expect(path.basename(saved)).toMatch(/^[a-f0-9]{12}\.log$/)
+    const meta = JSON.parse(readFileSync(path.join(bundleDir, 'meta.json'), 'utf8'))
+    expect(meta).toMatchObject({
+      schema_version: 1,
+      language: 'js',
+      status: 'ok',
+      calls: { total: 0, ok: 0, error: 0, tools: {} },
+      emitted_blocks: { count: 0, bytes: 0 },
+      files: {
+        stdout: { name: 'stdout.log', format: 'text', chars: 5001, lines: 1, bytes: 5001 },
+      },
+    })
   })
 
   it('spills output larger than the in-memory preview without truncating the file', async () => {
@@ -464,23 +485,30 @@ describe('tool_script governance', () => {
     expect(isError(out)).toBe(false)
     expect(text(out)).toContain('x'.repeat(80))
     const dir = path.join(harness.cwd, '.coworker', 'tool_script')
-    const files = readdirSync(dir)
-    expect(files).toHaveLength(1)
-    const full = readFileSync(path.join(dir, files[0]!), 'utf8')
+    const bundles = readdirSync(dir)
+    expect(bundles).toHaveLength(1)
+    const full = readFileSync(path.join(dir, bundles[0]!, 'stdout.log'), 'utf8')
     expect(full.length).toBeGreaterThan(1_100_000)
     expect(full).toContain(marker)
     expect(full).not.toContain(tr('tool_result.tool_script.output_truncated'))
   })
 
-  it('prunes old spill files by age and count', async () => {
+  it('prunes old spill bundles and legacy log files by age and count', async () => {
     const spillDir = path.join(tempDir(), 'spills')
     mkdirSync(spillDir, { recursive: true })
-    const old = path.join(spillDir, 'run-old.log')
-    const fresh = path.join(spillDir, 'run-fresh.log')
-    writeFileSync(old, 'old', 'utf8')
-    writeFileSync(fresh, 'fresh', 'utf8')
+    const oldLog = path.join(spillDir, 'run-old.log')
+    const oldBundle = path.join(spillDir, '250101-000000-abcdef')
+    const freshHexLog = path.join(spillDir, 'a1b2c3d4e5f6.log')
+    const unrelatedDir = path.join(spillDir, 'keep-custom')
+    mkdirSync(oldBundle, { recursive: true })
+    mkdirSync(unrelatedDir, { recursive: true })
+    writeFileSync(oldLog, 'old', 'utf8')
+    writeFileSync(path.join(oldBundle, 'meta.json'), '{}', 'utf8')
+    writeFileSync(freshHexLog, 'fresh', 'utf8')
+    writeFileSync(path.join(unrelatedDir, 'note.txt'), 'keep', 'utf8')
     const tenMinutesAgo = new Date(Date.now() - 10 * 60_000)
-    utimesSync(old, tenMinutesAgo, tenMinutesAgo)
+    utimesSync(oldLog, tenMinutesAgo, tenMinutesAgo)
+    utimesSync(oldBundle, tenMinutesAgo, tenMinutesAgo)
     const harness = makeHarness({
       script: { spillDir, spillMaxFiles: 2, spillTtlMs: 60_000 },
     })
@@ -490,10 +518,11 @@ describe('tool_script governance', () => {
     })
     expect(isError(out)).toBe(false)
     const names = readdirSync(spillDir).sort()
-    expect(names).toHaveLength(2)
-    expect(names).toContain('run-fresh.log')
+    expect(names).toContain('a1b2c3d4e5f6.log')
+    expect(names).toContain('keep-custom')
     expect(names).not.toContain('run-old.log')
-    expect(names.some((name) => /^[a-f0-9]{12}\.log$/.test(name))).toBe(true)
+    expect(names).not.toContain('250101-000000-abcdef')
+    expect(names.filter((name) => /^\d{6}-\d{6}-[a-f0-9]{6}$/.test(name))).toHaveLength(1)
   })
 
   it('accepts timeout as an alias of timeout_seconds', async () => {
@@ -562,7 +591,7 @@ describe('tool_script stdout isolation', () => {
     expect(body).toContain('parent-result')
   })
 
-  it('spills to a path the workspace read_file tool can open', async () => {
+  it('spills to a bundle path the workspace read_file tool can open', async () => {
     const cwd = tempDir()
     const registry = new ToolRegistry()
     for (const tool of createFileTools(cwd)) registry.register(tool)
@@ -572,13 +601,19 @@ describe('tool_script stdout isolation', () => {
       output_limit: 40,
     })
     expect(isError(out)).toBe(false)
-    const files = readdirSync(path.join(cwd, '.coworker', 'tool_script'))
-    expect(files).toHaveLength(1)
+    const bundles = readdirSync(path.join(cwd, '.coworker', 'tool_script'))
+    expect(bundles).toHaveLength(1)
+    const bundleDir = path.join(cwd, '.coworker', 'tool_script', bundles[0]!)
     const read = await registry.invoke('read-spill', 'read_file', {
-      path: path.join(cwd, '.coworker', 'tool_script', files[0]!),
+      path: path.join(bundleDir, 'stdout.log'),
     })
     expect(read.is_error).toBe(false)
     expect(read.content).toContain('z'.repeat(1000))
+    const readMeta = await registry.invoke('read-meta', 'read_file', {
+      path: path.join(bundleDir, 'meta.json'),
+    })
+    expect(readMeta.is_error).toBe(false)
+    expect(JSON.parse(readMeta.content).files.stdout.name).toBe('stdout.log')
   })
 })
 
@@ -1480,17 +1515,127 @@ describe('tool script expanded scope capabilities', () => {
     expect(isError(out)).toBe(true)
     expect(out).toMatchObject({ content_blocks: [{ type: 'text', text: text(out) }, ...blocks] })
   })
-  it('keeps a spilled JSON return value parseable without execution metadata', async () => {
+  it('keeps spilled JSON results parseable in result.json even alongside stdout and stderr', async () => {
     const harness = makeHarness()
-    const value = { note: 'debug', body: '正文\n'.repeat(1000) }
-    await harness.script.execute({ code: `return ${JSON.stringify(value)}`, output_limit: 40 })
+    const value = {
+      note: 'debug',
+      rows: ['r0', 'r1', 'r2'],
+      body: '正文\n'.repeat(1000),
+    }
+    const out = await harness.script.execute({
+      code: `console.log('stdout-banner'); console.error('stderr-warn'); return ${JSON.stringify(value)}`,
+      output_limit: 40,
+    })
     const dir = path.join(harness.cwd, '.coworker', 'tool_script')
-    const full = readFileSync(path.join(dir, readdirSync(dir)[0]!), 'utf8')
-    expect(JSON.parse(full)).toEqual(value)
-    expect(full).not.toContain('[script_summary]')
+    const bundleDir = path.join(dir, readdirSync(dir)[0]!)
+    expect(readdirSync(bundleDir).sort()).toEqual([
+      'meta.json',
+      'result.json',
+      'stderr.log',
+      'stdout.log',
+    ])
+    const resultFull = readFileSync(path.join(bundleDir, 'result.json'), 'utf8')
+    expect(JSON.parse(resultFull)).toEqual(value)
+    expect(resultFull).not.toContain('[script_summary]')
+    expect(readFileSync(path.join(bundleDir, 'stdout.log'), 'utf8')).toBe('stdout-banner\n')
+    expect(readFileSync(path.join(bundleDir, 'stderr.log'), 'utf8')).toBe('stderr-warn\n')
+    const meta = JSON.parse(readFileSync(path.join(bundleDir, 'meta.json'), 'utf8'))
+    expect(meta.files.result.outline).toBe('object {note, rows[3], body}')
+    expect(text(out)).toContain('result.json')
+    expect(text(out)).toContain('object {note, rows[3], body}')
+    expect(text(out)).toContain('stdout.log')
+    expect(text(out)).toContain('stderr.log')
   })
 
-  it('uses unique short filenames for concurrent spills and leaves unrelated files alone', async () => {
+  it('writes plain string return values to result.txt and reports bilingual bundle notices', async () => {
+    const harness = makeHarness()
+    const zhOut = await withLocale('zh-CN', () =>
+      harness.script.execute({
+        code: `return 'line\\n'.repeat(500)`,
+        output_limit: 40,
+      }),
+    )
+    const dir = path.join(harness.cwd, '.coworker', 'tool_script')
+    const firstBundle = path.join(dir, readdirSync(dir)[0]!)
+    expect(readdirSync(firstBundle).sort()).toEqual(['meta.json', 'result.txt'])
+    expect(readFileSync(path.join(firstBundle, 'result.txt'), 'utf8')).toBe('line\n'.repeat(500))
+    expect(text(zhOut)).toContain('result.txt')
+    expect(text(zhOut)).toContain('字符')
+
+    const enOut = await withLocale('en', () =>
+      harness.script.execute({
+        code: `return Array.from({ length: 120 }, (_, i) => ({ id: i, title: 'item-' + i }))`,
+        output_limit: 80,
+      }),
+    )
+    expect(text(enOut)).toContain('result.json')
+    expect(text(enOut)).toContain('array[120] of object {id, title}')
+    expect(text(enOut)).toContain('meta.json: execution summary and file index')
+  })
+
+  it('preserves stderr tail and error message in inline previews when stdout overflows', async () => {
+    const harness = makeHarness()
+    const out = await harness.script.execute({
+      code: `console.log('S'.repeat(5000)); console.error('E'.repeat(10000) + 'STDERR-TAIL-NEEDLE'); throw new Error('BOOM-ROOT-CAUSE')`,
+      output_limit: 400,
+    })
+    expect(isError(out)).toBe(true)
+    const body = text(out)
+    const noticeStart = body.search(/\n\[(?:输出已截断|output truncated)/)
+    expect(noticeStart).toBeGreaterThan(0)
+    const previewPart = body.slice(0, noticeStart)
+    expect(previewPart.length).toBeLessThanOrEqual(400)
+    expect(previewPart).toContain('STDERR-TAIL-NEEDLE')
+    expect(previewPart).toContain('BOOM-ROOT-CAUSE')
+    const dir = path.join(harness.cwd, '.coworker', 'tool_script')
+    const bundleDir = path.join(dir, readdirSync(dir)[0]!)
+    expect(readdirSync(bundleDir).sort()).toEqual([
+      'error.txt',
+      'meta.json',
+      'stderr.log',
+      'stdout.log',
+    ])
+    expect(readFileSync(path.join(bundleDir, 'error.txt'), 'utf8')).toContain('BOOM-ROOT-CAUSE')
+    const meta = JSON.parse(readFileSync(path.join(bundleDir, 'meta.json'), 'utf8'))
+    expect(meta.status).toBe('error')
+    expect(meta.error).toContain('BOOM-ROOT-CAUSE')
+  })
+
+  it('preserves stderr tail without duplicating the header when stderr alone overflows', async () => {
+    const harness = makeHarness()
+    const out = await harness.script.execute({
+      code: `console.error('HEAD-MARK-' + 'E'.repeat(10000) + '-TAIL-MARK'); throw new Error('STDERR-ONLY-BOOM')`,
+      output_limit: 300,
+    })
+    expect(isError(out)).toBe(true)
+    const body = text(out)
+    const noticeStart = body.search(/\n\[(?:输出已截断|output truncated)/)
+    expect(noticeStart).toBeGreaterThan(0)
+    const previewPart = body.slice(0, noticeStart)
+    expect(previewPart.length).toBeLessThanOrEqual(300)
+    expect(previewPart).toContain('HEAD-MARK-')
+    expect(previewPart).toContain('-TAIL-MARK')
+    expect(previewPart).toContain('STDERR-ONLY-BOOM')
+    expect(previewPart.match(/\[stderr\]/g)).toHaveLength(1)
+  })
+
+  it('surfaces a concise return value in inline previews when verbose stdout overflows', async () => {
+    const harness = makeHarness()
+    const out = await harness.script.execute({
+      code: `console.log('L'.repeat(5000)); return { ok: true, found: 7 }`,
+      output_limit: 300,
+    })
+    expect(isError(out)).toBe(false)
+    const body = text(out)
+    const noticeStart = body.search(/\n\[(?:输出已截断|output truncated)/)
+    expect(noticeStart).toBeGreaterThan(0)
+    const previewPart = body.slice(0, noticeStart)
+    expect(previewPart.length).toBeLessThanOrEqual(300)
+    expect(previewPart).toContain('[result]')
+    expect(previewPart).toContain('"found": 7')
+  })
+
+  it('uses unique timestamped bundle directories for concurrent spills and leaves unrelated files alone', async () => {
     const harness = makeHarness({ script: { spillMaxFiles: 50 } })
     const dir = path.join(harness.cwd, '.coworker', 'tool_script')
     mkdirSync(dir, { recursive: true })
@@ -1501,9 +1646,9 @@ describe('tool script expanded scope capabilities', () => {
       ),
     )
     expect(results.every((result) => !isError(result))).toBe(true)
-    const files = readdirSync(dir).filter((name) => /^[a-f0-9]{12}\.log$/.test(name))
-    expect(files).toHaveLength(12)
-    expect(new Set(files).size).toBe(12)
+    const bundles = readdirSync(dir).filter((name) => /^\d{6}-\d{6}-[a-f0-9]{6}$/.test(name))
+    expect(bundles).toHaveLength(12)
+    expect(new Set(bundles).size).toBe(12)
     expect(readFileSync(path.join(dir, 'notes.log'), 'utf8')).toBe('keep')
   })
 
