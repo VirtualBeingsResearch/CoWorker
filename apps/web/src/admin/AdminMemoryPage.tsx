@@ -835,7 +835,7 @@ function ShortTermMemoryView({
                 }
               >
                 {(trigger) => (
-                  <button {...trigger} type="button" className={ac('hub-icon-button')}>
+                  <button {...trigger} type="button" className={ac('hub-maintenance-trigger')}>
                     <ArchiveRestore size={14} />
                     <span>{t('memory.memory_maintenance')}</span>
                     <ChevronDown size={13} />

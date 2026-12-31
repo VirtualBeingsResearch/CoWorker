@@ -2923,9 +2923,11 @@ html:not([data-input-modality='pointer']) .transport-list-editor input:focus-vis
 }
 .hub-pin .hub-icon-button.pin-delete { border-color: transparent; background: transparent; }
 
-/* The maintenance menu hangs from the band's right end instead of the old card corner. */
-.hub-memory-band .memory-maintenance-menu { position: relative; top: auto; right: auto; }
-.hub-memory-band .memory-maintenance-menu > summary { flex: 0 0 auto; white-space: nowrap; }
+/* Text trigger for the maintenance popover: the 30px band and tokens of hub-icon-button, but the width follows the label. */
+.hub-maintenance-trigger { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-sm); color: var(--cw-alias-muted); background: var(--cw-alias-panel); font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+@media (hover: hover) {
+  .hub-maintenance-trigger:hover { color: var(--cw-alias-text); background: var(--cw-alias-hover); }
+}
 
 /* ── Message stream (right column) ───────────────────────────────────────── */
 
