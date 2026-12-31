@@ -22,7 +22,6 @@ import {
   createSystemTools,
   DEFAULT_PROVIDER_MODELS,
   defaultModelForType,
-  foldLegacyWeComConfig,
   InteractionLogger,
   InteractionLogStore,
   loadConfig,
@@ -343,8 +342,6 @@ describe('@coworker/core', () => {
       expect(cfg.api.corsOrigins).toEqual(['http://localhost:8000', 'http://127.0.0.1:8000'])
       expect(cfg.memory.shortTermMaxTokens).toBe(64000)
       expect(cfg.agent.idleSleepSeconds).toBe(45)
-      expect(cfg.weixin.enabled).toBe(true)
-      expect(cfg.weixin.maxDownloadMb).toBe(200)
       expect(cfg.memory.compressRatio).toBe(0.3)
       expect(cfg.memory.contextBudgetWarnThreshold).toBe(0.19)
       expect(cfg.llm.visionThinking).toBe(true)
@@ -444,16 +441,44 @@ describe('@coworker/core', () => {
     }
   })
 
-  it('reconciles WeCom legacy layers, sparsifies admin overrides, and loads runtime model config', async () => {
-    const baseWecom = foldLegacyWeComConfig({
-      enabled: true,
-      bot_id: 'bot-1',
-      secret: 'sec-1',
-      ws_url: '',
-      bots: {},
-    })
+  it('reconciles configured legacy layers, sparsifies admin overrides, and loads runtime model config', async () => {
+    // The WeCom reconciler and the channel map paths live with the assembly's
+    // legacy config bridges now; core runs any reconciler it is given and
+    // keeps the whole-map tables it is told are atomic.
+    const LEGACY_WECOM_FLAT_FIELDS = ['enabled', 'bot_id', 'secret', 'ws_url'] as const
+    const isJsonObject = (v: unknown): v is Record<string, unknown> =>
+      typeof v === 'object' && v !== null && !Array.isArray(v)
+    const reconcileWecomLayers = (
+      mergedSection: Record<string, unknown>,
+      overridesSection: Record<string, unknown>,
+    ): Record<string, unknown> => {
+      const mergedBots = mergedSection['bots']
+      const overrideBots = overridesSection['bots']
+      if (!isJsonObject(mergedBots) || !isJsonObject(overrideBots)) return mergedSection
+      const flat: Record<string, unknown> = {}
+      for (const key of LEGACY_WECOM_FLAT_FIELDS) {
+        if (key in mergedSection) {
+          flat[key] = mergedSection[key]
+          delete mergedSection[key]
+        }
+      }
+      if (!('default' in overrideBots)) {
+        delete mergedBots['default']
+      } else if (Object.keys(flat).length > 0 && isJsonObject(mergedBots['default'])) {
+        const target = mergedBots['default']
+        for (const [k, v] of Object.entries(flat)) {
+          if (v === '' || v === null || v === undefined) continue
+          target[k] = v
+        }
+      }
+      return mergedSection
+    }
+
     const merged = mergeConfigLayers(
-      { wecom: baseWecom, agent: { idle_sleep_seconds: 30, passive_mode: false } },
+      {
+        wecom: { enabled: true, bot_id: 'bot-1', secret: 'sec-1', ws_url: '', bots: {} },
+        agent: { idle_sleep_seconds: 30, passive_mode: false },
+      },
       {
         wecom: {
           bots: {
@@ -462,6 +487,9 @@ describe('@coworker/core', () => {
           },
         },
         agent: { idle_sleep_seconds: 30, passive_mode: true },
+      },
+      {
+        reconcilers: [{ section: 'wecom', reconcile: reconcileWecomLayers }],
       },
     )
     const bots = (merged['wecom'] as Record<string, unknown>)['bots'] as Record<
@@ -485,6 +513,7 @@ describe('@coworker/core', () => {
         agent: { idle_sleep_seconds: 30, passive_mode: false },
         telegram: { bots: { default: { enabled: true, bot_token: 'tok-1' } } },
       },
+      new Set(['api.communication_tokens', 'channel_access', 'telegram.bots']),
     )
     expect(sparse['agent']).toEqual({ passive_mode: true })
     // Atomic bot map must keep equal siblings (default) alongside changed ones (extra)
@@ -675,7 +704,7 @@ describe('@coworker/core', () => {
     }
 
     // sleep(0) blocked when passive_mode=false, allowed when runtime.state.passive_mode flips to true
-    const blockedSleep = await tools.invoke('s1', 'sleep', { seconds: 0 })
+    const blockedSleep = await tools.invoke('s1', 'sleep', { state: 'idle', seconds: 0 })
     expect(blockedSleep.content).toContain('sleep(0)')
     expect(blockedSleep.content).toContain('不会进入等待')
     runtime.state.passive_mode = true
@@ -685,7 +714,7 @@ describe('@coworker/core', () => {
       conversation_id: 'c1',
       source: 'telegram',
     })
-    const wokenSleep = await tools.invoke('s2', 'sleep', { seconds: 0 })
+    const wokenSleep = await tools.invoke('s2', 'sleep', { state: 'idle', seconds: 0 })
     expect(wokenSleep.content).not.toContain('不会进入等待')
 
     // Enqueue 2nd distinct conversation to cross concurrency_hint_threshold=2
@@ -967,6 +996,144 @@ describe('@coworker/core', () => {
       }
       expect(savedUsage.schema_version).toBe(11)
       expect(savedUsage.checkpoint.seq).toBe(42)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('folds legacy subconscious:<mode>, long_term, and mem0 scope keys into canonical buckets without double counting', () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-usage-legacy-'))
+    try {
+      const usagePath = path.join(tmp, 'usage_stats.json')
+      const legacyBucket = {
+        llm_calls: 2,
+        tracked_calls: 2,
+        input_tokens: 20,
+        output_tokens: 4,
+        tool_calls: 1,
+        tool_successes: 1,
+        skill_load_attempts: 1,
+        skill_load_successes: 1,
+        bubble_runs: 1,
+        bubble_done: 1,
+        thinking_calls: 1,
+        thinking_seconds: 3,
+      }
+      writeFileSync(
+        usagePath,
+        JSON.stringify({
+          schema_version: 11,
+          updated_at: '2026-10-29T16:00:00.000Z',
+          checkpoint: { seq: 0 },
+          checkpoints: {},
+          pending_thinking_starts: {},
+          pending_tool_calls: {},
+          compression_tracking_since: null,
+          bubble_history: { scanned: false },
+          lifetime: { llm_calls: 2, tracked_calls: 2, input_tokens: 20, output_tokens: 4 },
+          days: {
+            '2026-10-29': { llm_calls: 2, tracked_calls: 2, input_tokens: 20, output_tokens: 4 },
+          },
+          hours: {
+            '2026-10-29T15:00:00': {
+              llm_calls: 2,
+              tracked_calls: 2,
+              input_tokens: 20,
+              output_tokens: 4,
+            },
+          },
+          lifetime_by_scope: {
+            'subconscious:explore': legacyBucket,
+            'subconscious:audit': legacyBucket,
+            long_term: legacyBucket,
+            mem0: legacyBucket,
+          },
+          days_by_scope: {
+            '2026-10-29': {
+              'subconscious:explore': legacyBucket,
+              long_term: legacyBucket,
+            },
+          },
+          hours_by_scope: {
+            '2026-10-29T15:00:00': {
+              'subconscious:audit': legacyBucket,
+              mem0: legacyBucket,
+            },
+          },
+        }),
+        'utf8',
+      )
+
+      const usage = new UsageStatsStore(usagePath)
+      const rep = usage.report()
+
+      // All legacy per-mode subconscious counts fold into one bucket, zero loss.
+      const sub = rep.lifetime.by_scope['subconscious']!
+      expect(sub.llm_calls).toBe(4)
+      expect(sub.input_tokens).toBe(40)
+      expect(sub.output_tokens).toBe(8)
+      expect(sub.tool_calls).toBe(2)
+      expect(sub.skill_load_attempts).toBe(2)
+      expect(sub.bubble_runs).toBe(2)
+      // Both retired memory scopes fold into `memory_extract`.
+      const extract = rep.lifetime.by_scope['memory_extract']!
+      expect(extract.llm_calls).toBe(4)
+      expect(extract.input_tokens).toBe(40)
+      // The schema-version-11 file keeps no legacy keys after the fold.
+      for (const key of Object.keys(rep.lifetime.by_scope)) {
+        expect(key.startsWith('subconscious:')).toBe(false)
+        expect(['long_term', 'mem0']).not.toContain(key)
+      }
+      // Top-level totals stay untouched, so nothing counts twice.
+      expect(rep.lifetime.llm_calls).toBe(2)
+      expect(rep.lifetime.input_tokens).toBe(20)
+      // The same fold applies to the day and hour windows of the legacy data.
+      const range = usage.report({ startDate: '2026-10-29', endDate: '2026-10-29' }).selected_range!
+      expect(range.stats.llm_calls).toBe(2)
+      expect(range.stats.by_scope['subconscious']?.llm_calls).toBe(2)
+      expect(range.stats.by_scope['memory_extract']?.llm_calls).toBe(2)
+      expect(range.daily[0]?.by_scope['subconscious']?.llm_calls).toBe(2)
+      // Exactly one intraday hour carries the folded legacy scope counts
+      // (`start_time` is UTC, the persisted hour key is local — compare by
+      // content, not by wall clock).
+      const hoursWithSub = (range.intraday ?? []).filter(
+        (item) => (item.by_scope['subconscious']?.llm_calls ?? 0) > 0,
+      )
+      expect(hoursWithSub).toHaveLength(1)
+      expect(hoursWithSub[0]!.by_scope['subconscious']?.llm_calls).toBe(2)
+      expect(hoursWithSub[0]!.by_scope['memory_extract']?.llm_calls).toBe(2)
+      // Querying through a legacy key resolves the canonical bucket.
+      expect(usage.averageThinkingSeconds('subconscious:explore', 'prov', 'm')).toBe(3)
+
+      // New writes through legacy keys land in the canonical buckets too.
+      usage.recordLlmCall({
+        scope: 'subconscious:explore',
+        provider: 'prov',
+        model: 'm',
+        usage: { input_tokens: 5, output_tokens: 1 },
+      })
+      usage.recordToolCall({ toolName: 'lookup', isError: false, scope: 'long_term' })
+      usage.recordSkillLoad({ skillName: 'digest', mode: 'automatic', scope: 'mem0' })
+      usage.recordBubbleOutcome({ scope: 'subconscious:audit', status: 'done', cycles: 1 })
+      usage.close()
+
+      const saved = JSON.parse(readFileSync(usagePath, 'utf8')) as {
+        lifetime_by_scope: Record<string, unknown>
+        days_by_scope: Record<string, Record<string, unknown>>
+      }
+      for (const key of Object.keys(saved.lifetime_by_scope)) {
+        expect(key.startsWith('subconscious:')).toBe(false)
+        expect(['long_term', 'mem0']).not.toContain(key)
+      }
+      const reloaded = new UsageStatsStore(usagePath)
+      const rep2 = reloaded.report()
+      expect(rep2.lifetime.by_scope['subconscious']?.llm_calls).toBe(5)
+      expect(rep2.lifetime.by_scope['subconscious']?.tool_calls).toBe(2)
+      expect(rep2.lifetime.by_scope['subconscious']?.bubble_runs).toBe(3)
+      expect(rep2.lifetime.by_scope['memory_extract']?.llm_calls).toBe(4)
+      expect(rep2.lifetime.by_scope['memory_extract']?.tool_calls).toBe(3)
+      expect(rep2.lifetime.by_scope['memory_extract']?.automatic_skill_loads).toBe(1)
+      reloaded.close()
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

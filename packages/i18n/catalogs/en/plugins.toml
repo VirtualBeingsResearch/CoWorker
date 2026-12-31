@@ -1,0 +1,4 @@
+[api.plugins]
+unavailable = "Plugin host is not enabled"
+not_found = "Plugin not found: {{id}}"
+action_failed = "Plugin action failed: {{error}}"

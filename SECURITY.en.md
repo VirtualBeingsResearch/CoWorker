@@ -58,6 +58,31 @@ For the current v0.x releases:
   Access on the hostname Desktop uses.
 - Keep `.env`, `providers.json`, runtime data, logs, exported configuration, and desktop credentials
   out of commits and vulnerability reports.
+- **Plugin frontend trust boundaries and isolation** (see the [Runtime Plugin System](docs/development/plugins.en.md)):
+  - **External local plugins (Node + same-origin browser trust)**: external plugins are disabled by
+    default and require both `COWORKER_ALLOW_EXTERNAL_PLUGINS=1` (or
+    `PLUGINS__ALLOW_EXTERNAL=true`) and explicit absolute paths or installed package specifiers in
+    `plugins.external`. Tier 2 embedded ESM plugins execute in the **same browser origin** as the
+    host SPA and hold the same DOM, storage, and admin API authority, mirroring the same-process
+    Node trust boundary.
+  - **Dual-surface `surface × principal` isolation**: the server filters UI manifests strictly by
+    `(surface, principal)` (`public` / `admin` × `anonymous` / `authenticated` / `admin`).
+    `GET /api/public/plugins/ui-manifest` never returns `admin`-only plugin IDs, schemas, or asset
+    tokens. Tier 2 bundles exposed on `public` can be downloaded by anonymous visitors and must never
+    contain secrets or private data.
+  - **Capability Path asset serving (`/api/plugin-assets/:token/*`)**: the server mints 192-bit
+    high-entropy in-memory tokens per `(pluginId, surface, rev)` and revokes them immediately (returning
+    `404`) when a plugin leaves `active`. File resolution enforces both lexical (`path.resolve`) and
+    physical (`realpathSync`) confinement to block traversal and symlink escapes. Tier 2 uses a
+    strict MIME allowlist that forbids `.html` (preventing same-origin HTML XSS) and always sets
+    `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+  - **Tier 3 standalone pages and CSP (`/p/:slug/*`)**: standalone HTML responses include a strict
+    default `Content-Security-Policy` (`default-src 'self'; script-src 'self'; style-src 'self'
+    'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors
+    'none'`). Custom per-plugin CSP overrides should avoid weakening `script-src` or removing
+    `frame-ancestors 'none'`.
+  - **Release mismatch protection**: when the server's advertised `release` fingerprint changes,
+    the browser host refuses to mix old and new ESM modules and prompts the user to reload.
 
 Reports about authentication bypasses, command or path traversal, secret disclosure, unsafe update
 handling, Relay cross-instance access, header-boundary confusion, ban bypasses, and escapes from

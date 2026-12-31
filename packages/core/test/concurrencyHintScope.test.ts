@@ -41,13 +41,25 @@ describe('what counts as a concurrent conversation', () => {
     }
   })
 
-  it('excludes internal producers', () => {
+  it('excludes internal producers including attention notices and internal participants', () => {
     const hints = tracker()
     expect(
       hints.observe([
         event('system', null, 'alarm'),
         event('tg:1', 'c1', 'task_reminder'),
         event('tg:2', 'c2', 'tick'),
+        event('attention:feedback', null, 'attention_feedback'),
+        event('attention:digest', null, 'attention_digest'),
+        event('attention:tray', null, 'attention_tray'),
+        event('sprite:spr_1', null, 'sprite'),
+      ]),
+    ).toBeNull()
+
+    // One real IM room plus attention:feedback must NOT look like 2 concurrent conversations.
+    expect(
+      hints.observe([
+        event('room:abc@im_host', null, 'im'),
+        event('attention:feedback', null, 'attention_feedback'),
       ]),
     ).toBeNull()
   })

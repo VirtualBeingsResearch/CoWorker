@@ -27,22 +27,40 @@ pnpm test
 # Run API conformance tests
 pnpm run conformance
 
+# Full local verification (version:check / build / typecheck / lint / format:check / test / conformance)
+pnpm run verify
+
+# CI-equivalent verification (adds web:test and packages/server/public/ freshness check)
+pnpm run verify:ci
+
+# Clean build outputs (never touches packages/server/public/, data/, or outbox/)
+pnpm run build:clean
+
+# Validate startup environment (tsx source check; use node packages/server/dist/cli.js --check for built dist)
+pnpm run server:check
+
 # Optional: install local offline Chroma vector memory for host dev (container bundles it)
 uv sync --extra chroma
 ```
+
+`pnpm run verify` runs `version:check`, `build`, `typecheck`, `lint`, `format:check`, `test`, and `conformance` in order and stops at the first failure. `pnpm run verify:ci` appends `web:test` and `web:build-freshness` (9 steps in total); `web:build-freshness` hashes `packages/server/public/`, runs `pnpm run web:build`, and compares the resulting directory tree — if the output changed (the committed bundle was stale), the step fails and asks you to review and commit the refreshed bundle. `pnpm run build:clean` removes the `dist` and `tsconfig.tsbuildinfo` outputs of `packages/*` and `plugins/*` plus root `*.tsbuildinfo` files (`--dry-run` lists the targets) and never touches `packages/server/public/`, `data/`, or `outbox/`. `pnpm run server:check` validates the source startup environment through tsx; `node packages/server/dist/cli.js --check` validates the built `dist`, so the two validate different things.
 
 Tests set `COWORKER_IGNORE_DOTENV=1` so they do not read a `.env` file in the
 repository root. Clear that variable in a test that needs to exercise dotenv
 loading.
 
 The repository uses **Node.js 24+** and **pnpm 10.19+** (`node:sqlite` requires Node 24+).
-The administration interface build output is written to `packages/server/public/`, which is served as static assets by `@coworker/server`:
+The administration interface source lives in `apps/web/` (`@coworker/web`), sharing the root `pnpm-lock.yaml`, ESLint, and Prettier configuration with the rest of the workspace; shared UI lives in `packages/ui` (`@coworker/ui`, see [CoWorker Shared UI](ui.en.md)), the IM protocol and runtime live in `packages/im-proto` and `packages/im-runtime`, and the DSH IM plugin lives in `packages/dsh-plugin`. Running `pnpm install --frozen-lockfile` at the repository root installs every workspace dependency; to install or refresh only Web dependencies, run `pnpm install --frozen-lockfile --filter @coworker/web...`. `web:dev`, `web:demo`, `web:test`, and `web:build` forward to `apps/web/` through `pnpm --filter @coworker/web run ...`, and `web:strings` refreshes `apps/web/src/i18n/hub.generated.json`:
 
 ```bash
-npm ci --prefix web
-npm --prefix web run build
+pnpm run test:ui
+pnpm run web:test
+pnpm run web:build
+pnpm run dsh:build
 git status --short -- packages/server/public
 ```
+
+The administration interface build output is written to `packages/server/public/`, which is served as static assets by `@coworker/server` and committed to the repository. The Web build is deterministic and its text output uses LF line endings (enforced by the root `.gitattributes`). `pnpm run verify:ci` verifies that the committed bundle matches a fresh `pnpm run web:build` and sets `COWORKER_BROWSER_TEST_REQUIRED=1` and `WEB_BROWSER_TEST_REQUIRED=1` so browser suites under `packages/ui/test/browser`, `packages/dsh-plugin/test/*.browser.test.ts`, and `apps/web/tests` fail instead of skipping when Chromium is missing.
 
 On Debian or Ubuntu, use `pnpm run browser:install --with-deps chromium` if the required browser system libraries are missing.
 
@@ -55,14 +73,14 @@ Install Docker Desktop (or a compatible container runtime) and the VS Code Dev C
 extension, then run **Dev Containers: Reopen in Container** from the repository. The first build:
 
 - installs Node.js 24, pnpm 10.19.0, Python 3.13/uv, and FFmpeg;
-- installs optional Chroma dependencies and Playwright Chromium with Linux system libraries;
+- installs optional Chroma dependencies and Playwright Chromium (for `plugins/tool-browser`) with Linux system libraries;
 - configures no port forwarding by default; to open it from the host browser, forward `8000` (CoWorker API) manually in the VS Code Ports view — VS Code may also auto-forward ports it detects listening in the container.
 
-The source checkout remains bind-mounted from the host. After creation, `pnpm install --frozen-lockfile && pnpm run build` runs automatically, and you can run the `pnpm ...`, `npm ...`, and test commands from this guide directly. Run **Dev Containers: Rebuild Container** after dependency or lockfile changes to refresh the cached layers.
+The source checkout remains bind-mounted from the host. After creation, `pnpm install --frozen-lockfile && pnpm run build` runs automatically, and you can run the `pnpm ...` and test commands from this guide directly. Run **Dev Containers: Rebuild Container** after dependency or lockfile changes to refresh the cached layers.
 
-The Dev Container is a Linux environment. It supports TypeScript, Web, and desktop frontend tests,
-but cannot build or validate macOS-specific Tauri `.app`/`.dmg` artifacts, signing, or
-notarization. Continue to perform those tasks on macOS or a matching CI runner.
+The Dev Container is a Linux environment. It supports the TypeScript runtime, Web console, DSH plugin, and Relay
+tests. The repository no longer ships a Tauri/Rust desktop client or macOS-specific packaging
+workflow.
 
 ### Develop with the offline image
 

@@ -1,0 +1,25 @@
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 20px;
+  border-bottom: var(--cw-hairline-width) solid var(--cw-alias-border);
+  background: var(--cw-alias-panel);
+  color: var(--cw-alias-text);
+  font-size: 13px;
+}
+
+.message {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.meta {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  font-weight: 400;
+}

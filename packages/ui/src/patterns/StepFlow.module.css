@@ -1,0 +1,80 @@
+.list {
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  list-style: none;
+  font-size: var(--cw-text-sm);
+}
+
+.inline > .item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cw-alias-muted);
+}
+
+.inline > .item[data-cw-step-status='current'],
+.inline > .item[data-cw-step-status='done'] {
+  color: var(--cw-alias-text);
+}
+
+.inline > .item[data-cw-step-status='failed'] {
+  color: var(--cw-alias-danger);
+}
+
+.cards {
+  display: grid;
+  gap: 8px;
+  list-style-position: inside;
+}
+
+.cards > .item {
+  min-inline-size: 0;
+  padding: 16px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
+  border-radius: var(--cw-radius-xl);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
+}
+
+.cards > .item::marker {
+  color: var(--cw-alias-muted);
+  font-weight: 500;
+}
+
+.cards > .item > h2 {
+  display: inline;
+}
+
+.marker {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--cw-alias-hover);
+  color: var(--cw-alias-muted);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.item[data-cw-step-status='current'] > .marker {
+  color: var(--cw-alias-accent);
+}
+
+.item[data-cw-step-status='done'] > .marker {
+  color: var(--cw-alias-status-success);
+}
+
+.item[data-cw-step-status='failed'] > .marker {
+  color: var(--cw-alias-danger);
+}

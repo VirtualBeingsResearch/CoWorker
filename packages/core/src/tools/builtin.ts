@@ -16,6 +16,12 @@ export interface FileToolsOptions {
    * against the workspace root.
    */
   extraRoots?: string[]
+  /**
+   * Treat `workspaceRoot` as the base for relative paths instead of a hard
+   * boundary. Absolute paths and `..` may then leave it. Sprites use this so
+   * their suggested working directory is guidance, not an access limit.
+   */
+  allowOutsideWorkspace?: boolean
   /** Threshold overrides, mainly so tests can exercise the limits cheaply. */
   limits?: { findMaxScan?: number }
   /**
@@ -95,17 +101,20 @@ function canonicalPath(fullPath: string): { path: string; existed: boolean } {
 /**
  * Confines file operations to a set of allowed roots. Paths are checked after
  * resolving symlinks and canonical casing, so neither `..` segments nor links
- * can escape, and a lowercase drive letter on Windows is not mistaken for an
- * escape.
+ * can escape unless outside-workspace access is explicitly enabled for an
+ * advisory workspace. A lowercase drive letter on Windows is not mistaken for
+ * an escape.
  */
 export class RootResolver {
   private readonly roots: string[]
   private readonly knownRoots = new Map<string, string>()
   private readonly writeDenied: FileWriteDenial[]
+  private readonly allowOutsideWorkspace: boolean
 
-  constructor(roots: string[], writeDenied: FileWriteDenial[] = []) {
+  constructor(roots: string[], writeDenied: FileWriteDenial[] = [], allowOutsideWorkspace = false) {
     this.roots = roots.map((root) => path.resolve(root))
     this.writeDenied = writeDenied
+    this.allowOutsideWorkspace = allowOutsideWorkspace
   }
 
   private rootKey(root: string): string {
@@ -124,6 +133,7 @@ export class RootResolver {
       throw new Error(tr('tool_result.file.path_outside', { path: targetPath }))
     }
     const canonical = canonicalPath(path.resolve(workspace, targetPath)).path
+    if (this.allowOutsideWorkspace) return canonical
     const candidate = comparablePath(canonical)
     if (this.roots.some((root) => isUnder(candidate, this.rootKey(root)))) {
       return canonical
@@ -257,14 +267,16 @@ async function statOrNull(fullPath: string): Promise<Stats | null> {
  * File tools (`read_file`, `write_file`, `list_directory`, `find_files`,
  * `grep_files`) aligned with Python's `tools/file_tools.py`.
  *
- * Unlike Python, which may touch any absolute path, every path must stay inside
- * `workspaceRoot` or one of `options.extraRoots`.
+ * By default every path must stay inside `workspaceRoot` or one of
+ * `options.extraRoots`; `allowOutsideWorkspace` makes the workspace an
+ * advisory base for runtimes whose path boundary is prompt guidance only.
  */
 export function createFileTools(workspaceRoot: string, options: FileToolsOptions = {}): Tool[] {
   const limits = { findMaxScan: 50_000, ...options.limits }
   const resolver = new RootResolver(
     [workspaceRoot, ...(options.extraRoots ?? [])],
     options.writeDenied ?? [],
+    options.allowOutsideWorkspace ?? false,
   )
 
   // Serializes writes (in particular patch mode's read-modify-write) so two

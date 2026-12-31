@@ -8,7 +8,6 @@ import {
   Identity,
   InboxWatcher,
   PersonStore,
-  relayRouteAllowed,
   ShortTermMemory,
   SystemPromptBuilder,
 } from '../src/index.js'
@@ -92,22 +91,6 @@ describe('@coworker/core edge cases', () => {
     monitor.onCycle()
     expect(monitor.snapshot?.over_budget).toBe(true)
     expect(inbox.size).toBe(1)
-  })
-
-  it('enforces Relay route allowlist and blocks path traversal segments', () => {
-    expect(relayRouteAllowed('GET', '/status')).toBe(true)
-    expect(relayRouteAllowed('POST', '/messages')).toBe(true)
-    expect(relayRouteAllowed('GET', '/v1/models')).toBe(true)
-    expect(relayRouteAllowed('POST', '/v1/chat/completions')).toBe(true)
-    expect(relayRouteAllowed('POST', '/api/communicate/register')).toBe(true)
-    expect(relayRouteAllowed('DELETE', '/api/communicate/register/reg_1')).toBe(true)
-    expect(relayRouteAllowed('GET', '/sse/client-1')).toBe(true)
-    expect(relayRouteAllowed('GET', '/api/desktop-updates/darwin/aarch64/0.4.9')).toBe(true)
-    expect(relayRouteAllowed('GET', '/api/desktop-updates/assets/0.4.9/app.dmg')).toBe(true)
-
-    expect(relayRouteAllowed('GET', '/api/admin/config')).toBe(false)
-    expect(relayRouteAllowed('GET', '/api/desktop-updates/assets/../0.4.9/app.dmg')).toBe(false)
-    expect(relayRouteAllowed('GET', '/sse/a%2Fb')).toBe(false)
   })
 
   it('creates, binds, merges, and persists PersonStore records cleanly', () => {

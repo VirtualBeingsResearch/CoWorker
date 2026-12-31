@@ -1,6 +1,7 @@
 import { existsSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMainModule } from './lib/execTool.mjs'
 import {
   BUILD_STAMP_VERSION,
   buildStampPath,
@@ -44,8 +45,7 @@ export function main(argv: string[] = process.argv.slice(2), root: string = ROOT
   return 2
 }
 
-const isEntrypoint =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const isEntrypoint = isMainModule(import.meta.url)
 if (isEntrypoint) {
   process.exitCode = main()
 }

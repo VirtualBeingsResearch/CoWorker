@@ -143,7 +143,7 @@ pnpm run check
 docker stop coworker
 docker rename coworker coworker-before-upgrade
 docker pull ghcr.io/virtualbeingsresearch/coworker:offline
-docker run --name coworker \
+docker run --init --name coworker \
   --volumes-from coworker-before-upgrade \
   -p 127.0.0.1:8000:8000 \
   -e API__HOST=0.0.0.0 \

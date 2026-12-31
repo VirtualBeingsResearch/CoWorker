@@ -1,0 +1,75 @@
+/* Structured surface on the Modal primitive. The size attribute also lifts
+   specificity above the base modal sheet so the frame keeps its layout. */
+.dialog[data-cw-modal][data-cw-dialog-size] {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  max-block-size: calc(100dvb - 2rem);
+}
+
+.dialog[data-cw-modal][data-cw-dialog-size='sm'] {
+  inline-size: min(26rem, calc(100% - 2rem));
+}
+
+.dialog[data-cw-modal][data-cw-dialog-size='md'] {
+  inline-size: min(36rem, calc(100% - 2rem));
+}
+
+.dialog[data-cw-modal][data-cw-dialog-size='lg'] {
+  inline-size: min(56rem, calc(100% - 2rem));
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 18px 20px 14px;
+  border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+.copy {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.eyebrow {
+  display: block;
+  margin-block-end: 2px;
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+}
+
+.title {
+  margin: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.description {
+  margin: 4px 0 0;
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+}
+
+.body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  padding: 16px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 14px 20px;
+  border-block-start: var(--cw-hairline-width) solid var(--cw-alias-border);
+}

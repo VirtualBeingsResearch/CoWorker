@@ -43,12 +43,16 @@ function makeWorkspace(): string {
   write('packages/server/tsconfig.json', '{"extends":"../../tsconfig.base.json"}\n')
   write('packages/server/src/cli.ts', 'console.log("cli")\n')
   write('packages/server/src/other.ts', 'export const other = 1\n')
+  write('plugins/tool-browser/package.json', '{"name":"@coworker/plugin-tool-browser"}\n')
+  write('plugins/tool-browser/src/index.ts', 'export const tool = "browser"\n')
+  write('plugins/tool-browser/locales/en.json', '{"title":"Browser"}\n')
+  write('plugins/tool-browser/locales/zh-CN.json', '{"title":"浏览器"}\n')
   // None of these feed `pnpm run build`.
   write('packages/server/test/cli.test.ts', 'it("does nothing", () => {})\n')
   write('packages/server/public/index.html', '<html></html>\n')
   write('packages/server/dist/cli.js', 'console.log("compiled")\n')
   write('docs/guide.md', '# Guide\n')
-  write('web/src/main.ts', 'console.log("web")\n')
+  write('apps/web/src/main.ts', 'console.log("web")\n')
   return root
 }
 
@@ -68,6 +72,10 @@ const BUILD_INPUTS = [
   'packages/server/src/cli.ts',
   'packages/server/src/other.ts',
   'packages/server/tsconfig.json',
+  'plugins/tool-browser/locales/en.json',
+  'plugins/tool-browser/locales/zh-CN.json',
+  'plugins/tool-browser/package.json',
+  'plugins/tool-browser/src/index.ts',
 ]
 
 const BUILT_AT = '2026-01-01T00:00:00.000Z'
@@ -82,6 +90,15 @@ describe('build stamp', () => {
     expect(listBuildInputs(root)).toEqual([...BUILD_INPUTS].sort())
   })
 
+  it('includes tool plugin packages and locales in the build inputs', () => {
+    const root = makeWorkspace()
+    const inputs = listBuildInputs(root)
+    expect(inputs).toContain('plugins/tool-browser/package.json')
+    expect(inputs).toContain('plugins/tool-browser/src/index.ts')
+    expect(inputs).toContain('plugins/tool-browser/locales/en.json')
+    expect(inputs).toContain('plugins/tool-browser/locales/zh-CN.json')
+  })
+
   it('changes with a build input and with nothing else', () => {
     const root = makeWorkspace()
     const edit = (rel: string, content: string) =>
@@ -91,7 +108,7 @@ describe('build stamp', () => {
 
     for (const file of [
       'docs/guide.md',
-      'web/src/main.ts',
+      'apps/web/src/main.ts',
       'packages/server/public/index.html',
       'packages/server/test/cli.test.ts',
       'packages/server/dist/cli.js',
@@ -103,6 +120,8 @@ describe('build stamp', () => {
     let previous = before
     const changes: Array<[string, string]> = [
       ['packages/server/src/cli.ts', 'console.log("changed")\n'],
+      ['plugins/tool-browser/src/index.ts', 'export const tool = "browser-v2"\n'],
+      ['plugins/tool-browser/locales/zh-CN.json', '{"title":"浏览器工具"}\n'],
       ['packages/i18n/catalogs/en/common.toml', 'hello = "Hi"\n'],
       ['pnpm-lock.yaml', 'lockfileVersion: 9\n# changed\n'],
     ]

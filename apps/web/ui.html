@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN" data-cw-theme="web">
+  <head>
+    <meta charset="UTF-8" />
+    <script>
+      // First-paint theme from the URL so a shared link never flashes the wrong theme.
+      (() => {
+        const params = new URLSearchParams(location.search);
+        const theme = params.get('theme') === 'dsh' ? 'dsh' : 'web';
+        const scheme = params.get('scheme');
+        const root = document.documentElement;
+        const systemDark = matchMedia('(prefers-color-scheme: dark)').matches;
+        const resolved = scheme === 'light' || scheme === 'dark' ? scheme : systemDark ? 'dark' : 'light';
+        root.dataset.cwTheme = theme;
+        if (theme === 'web') root.dataset.cwColor = resolved;
+        root.style.colorScheme = resolved;
+      })();
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <title>共享组件演示站</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/ui-demo/main.tsx"></script>
+  </body>
+</html>

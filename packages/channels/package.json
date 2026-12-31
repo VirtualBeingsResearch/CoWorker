@@ -1,6 +1,6 @@
 {
   "name": "@coworker/channels",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "type": "module",
   "exports": {
@@ -14,8 +14,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@coworker/channel-contracts": "workspace:*",
     "@coworker/contracts": "workspace:*",
     "@coworker/core": "workspace:*",
-    "grammy": "^1.35.0"
+    "@coworker/plugin-sdk": "workspace:*"
   }
 }

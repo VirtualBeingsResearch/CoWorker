@@ -14,16 +14,23 @@ import {
   renderDesktopInbound,
   resolveAttachmentMeta,
   saveInboundAttachment,
+  ChannelAccessDeniedError,
   type ChannelProgressCoordinator,
   type ChannelRegistry,
   type ChannelTrafficStore,
-  type OpenAIChannel,
-  type TelegramChannelManager,
-  type WeComChannelManager,
-  type WeixinChannelManager,
 } from '@coworker/channels'
-import type { AgentRuntime, CommunicationTokenRegistry } from '@coworker/core'
+import type {
+  AgentRuntime,
+  AttentionControl,
+  AttentionMode,
+  AttentionRouter,
+  AttentionRuleInput,
+  CommunicationTokenRegistry,
+  MailboxStore,
+} from '@coworker/core'
 import {
+  isAttentionMode,
+  isAttentionRoute,
   type AlarmStore,
   type BubbleManager,
   getLogger,
@@ -36,50 +43,47 @@ import {
   parseInternalAddress,
   readIdentityField,
   readIdentitySnapshot,
-  type RelayClient,
+  getPublicUnreadSummaries,
   RuntimeEventCollector,
   type RuntimeConfig,
   type SpriteManager,
   spriteParticipantId,
   type SubconsciousScheduler,
   type TriggerRuntimeConfig,
-  type TunnelManager,
   type WebhookTriggerSource,
-  type WebSearchProviderConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
+import { PluginHostError, type ConfigApplyResult } from '@coworker/plugin-sdk'
 import { runMigrationPreflight } from '@coworker/migrate'
-import { buildEffectiveConfig, resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
+import type { CoworkerPluginHost } from '@coworker/plugin-host'
+import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
+import {
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+  STATUS_FIELDS_EXTENSION_POINT,
+  type StatusVisibility,
+  type WebSearchProviderConfig,
+} from '@coworker/server-contracts'
+import type { ServerPluginDispatchers } from './plugins/serverRuntimeDispatchers.js'
+import {
+  buildReleaseInfoFromEntry,
+  WebUiRegistry,
+  type WebReleaseInfo,
+} from './plugins/webUiRegistry.js'
+import { adminTokenMatches } from './routes/admin/helpers.js'
 import type { AdminAuditStore } from './auditLog.js'
+import type { PluginSectionBridge } from './adminConfigSnapshot.js'
 import {
   listAllBackupEntries,
   memoryDbDirOf,
   resolveBackupSearchDirs,
   restoreEmergencyBackup,
 } from './backupHelpers.js'
-import { buildAssetFileResponse } from './desktopAssetResponse.js'
 import {
-  buildDesktopVersionStatistics,
-  buildPublishedReleaseManifest,
-  buildRuntimeSpec,
-  DesktopReleaseStore,
-  DesktopReleaseStoreError,
-  DesktopUpdateSyncService,
-  enqueueDesktopUpdateChecks,
-  InvalidReleaseDataError,
-  isNewerVersion,
-  normalizeVersion,
-  parseDesktopUpdatesConfig,
-  ReleaseExistsError,
-  ReleaseNotFoundError,
-  summarizeDesktopRelease,
-  UnsafePathError,
-} from './desktopUpdates.js'
+  buildRuntimeDiagnostics,
+  mergeRuntimeDiagnosticContributions,
+} from './runtimeDiagnostics.js'
 import type { MemoryMigrationCoordinator } from './memorySetup.js'
-import { createOpenAICompatRouter } from './openaiCompat.js'
-import { desktopUpdateAssetUrl } from './requestUrls.js'
-import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { mountStaticSpa } from './staticSpa.js'
 import {
   formatSseData,
@@ -100,6 +104,25 @@ const PROFILE_README_MAX_CHARS = 200
 const LOG_HISTORY_LIMIT_RANGE = { fallback: 40, min: 0, max: 200 }
 const LOG_HISTORY_DAYS_RANGE = { fallback: 1, min: 1, max: 30 }
 const LOG_HISTORY_LINES_RANGE = { fallback: 2000, min: 0, max: 20_000 }
+
+/** Keys the `/status` route owns itself; plugin contributions may never shadow them. */
+const RESERVED_STATUS_KEYS = new Set<string>([
+  'status',
+  'node_id',
+  'is_running',
+  'is_sleeping',
+  'provider',
+  'model',
+  'cycle_count',
+  'setup_mode',
+  'error_state',
+  'communication_token_configured',
+  'authenticated',
+  'identity',
+  'providers',
+  'model_config',
+  'usage_stats',
+])
 
 /** Read the model-authored profile readme and decide whether it is due for a refresh. */
 function readProfileReadme(readmePath: string): { readme: string | null; needsUpdate: boolean } {
@@ -155,16 +178,15 @@ export interface ServerAppOptions {
   desktopDispatcher?: DesktopDispatcher
   channels?: ChannelRegistry
   progressCoordinator?: ChannelProgressCoordinator
-  openaiChannel?: OpenAIChannel
-  telegramManager?: TelegramChannelManager
-  wecomManager?: WeComChannelManager
-  weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
   sprites?: SpriteManager
   /** Online memory migration coordinator; one backed by `runtime.memory` is created when omitted. */
   memoryMigration?: MemoryMigrationCoordinator
+  mailbox?: MailboxStore
+  attentionRouter?: AttentionRouter
+  attentionControl?: AttentionControl
   auditStore?: AdminAuditStore
   trafficStore?: ChannelTrafficStore
   interactionLogStore?: InteractionLogStore
@@ -182,15 +204,26 @@ export interface ServerAppOptions {
     subconsciousDir?: string
     logsDir?: string
   }
-  relayClient?: RelayClient
-  tunnelManager?: TunnelManager
-  desktopReleaseStore?: DesktopReleaseStore
-  desktopUpdateSync?: DesktopUpdateSyncService
-  getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
-  onWebSearchChange?: (next: WebSearchProviderConfig) => void
+  pluginHost?: CoworkerPluginHost
+  pluginDispatchers?: ServerPluginDispatchers
+  webUiRegistry?: WebUiRegistry
+  releaseInfo?: WebReleaseInfo
+  onWebSearchChange?: (
+    next: WebSearchProviderConfig,
+  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
+  /** Plugin id owning the web-search config; enables result reporting. */
+  webSearchPluginId?: string
+  /** Legacy section -> plugin config bridges applied on hot patches. */
+  pluginSectionBridges?: readonly PluginSectionBridge[]
+  /**
+   * Reserved `/status` extension-point keys and the sole plugin allowed to
+   * contribute each (assembly-injected; e.g. `{ node_id: IM_PLUGIN_ID }`).
+   */
+  statusFieldReservedKeyOwners?: Record<string, string>
+  /** Top-level config groups the legacy bridges manage (bootstrap payload). */
+  legacyManagedConfigGroups?: readonly string[]
   onBubbleThinkingChange?: (thinking: boolean) => void
-  onDesktopUpdatesChange?: (section: Record<string, unknown>) => Promise<void> | void
 }
 
 /**
@@ -241,11 +274,27 @@ async function readWebhookBody(
   }
 }
 
-function setupRequestAllowed(method: string, pathname: string): boolean {
+function setupRequestAllowed(
+  method: string,
+  pathname: string,
+  allowLegacyImRoutes = true,
+): boolean {
+  if (
+    allowLegacyImRoutes &&
+    ((method === 'POST' && pathname === '/a2a') ||
+      (method === 'GET' && pathname === '/a2a/stream') ||
+      (method === 'POST' && pathname === '/a2a/ack'))
+  ) {
+    return true
+  }
   if (
     (method === 'GET' || method === 'HEAD') &&
     (pathname === '/admin' ||
       pathname === '/admin/' ||
+      pathname.startsWith('/admin/') ||
+      pathname === '/api/admin/plugins/ui-manifest' ||
+      pathname === '/api/admin/events' ||
+      pathname.startsWith('/api/plugin-assets/') ||
       pathname === '/favicon.png' ||
       pathname === '/health' ||
       pathname.startsWith('/assets/'))
@@ -309,26 +358,17 @@ export function createApp(options: ServerAppOptions): Hono {
 
   // Until the first model connection is configured, every route outside the setup
   // allow-list redirects to the console (Python `set_setup_required` is unconditional).
+  // Public plugin routes (`allowBeforeSetup`) answer for themselves: the
+  // OpenAI-compatible endpoint returns a `503 setup_required` JSON error from
+  // its own handler via `SERVER_RUNTIME_INFO_SERVICE.isSetupMode()`.
   app.use('*', async (c, next) => {
-    if (!runtime.state.setup_mode || setupRequestAllowed(c.req.method, c.req.path)) {
+    if (
+      !runtime.state.setup_mode ||
+      setupRequestAllowed(c.req.method, c.req.path, !options.pluginHost) ||
+      Boolean(options.pluginDispatchers?.publicHttp.isAllowedBeforeSetup(c.req.method, c.req.path))
+    ) {
       await next()
       return
-    }
-    if (c.req.path.startsWith('/v1')) {
-      if (c.req.method === 'OPTIONS') {
-        await next()
-        return
-      }
-      return c.json(
-        {
-          error: {
-            message: tr('api.openai.setup_required'),
-            type: 'invalid_request_error',
-            code: 'setup_required',
-          },
-        },
-        503,
-      )
     }
     c.header('Cache-Control', 'no-store')
     return c.redirect('/admin', 303)
@@ -347,6 +387,11 @@ export function createApp(options: ServerAppOptions): Hono {
           'Content-Type',
           'X-Coworker-Conversation-Id',
           'X-Coworker-Trigger-Token',
+          'X-IM-Node-Id',
+          'X-IM-Timestamp',
+          'X-IM-Signature',
+          'X-IM-Pair-Token-Id',
+          'X-IM-Pair-Proof',
         ],
       }),
     )
@@ -361,6 +406,18 @@ export function createApp(options: ServerAppOptions): Hono {
       return { ok: false, status: 503, detail: tr('api.auth.communication_token_unconfigured') }
     }
     return { ok: false, status: 401, detail: tr('api.auth.communication_token_invalid') }
+  }
+
+  /**
+   * Communication-token guard for the room/mailbox/attention routes that Relay
+   * is allowed to forward. The route policy and token policy intentionally
+   * mirror each other.
+   */
+  function communicationEndpointAuth(c: Context): Response | null {
+    if (!tokens.isExplicit && !isRelayRequest(c)) return null
+    const auth = requireCommunicationAuth(c.req.header('authorization'))
+    if (auth.ok) return null
+    return c.json({ detail: auth.detail }, auth.status)
   }
 
   function modelConfigPayload(): Record<string, unknown> {
@@ -396,17 +453,68 @@ export function createApp(options: ServerAppOptions): Hono {
   app.get('/status', (c) => {
     const s = runtime.state
     const lifecycle = s.is_sleeping ? 'sleeping' : s.is_running ? 'running' : 'idle'
+    // Extension-point-driven status fields. Every builtin-trusted contributor
+    // may publish fields per visibility branch; core-owned keys are reserved
+    // and claims on them are ignored, so a plugin can never override the
+    // lifecycle/safety fields below. Duplicate keys resolve first-wins.
+    const statusFieldEntries = options.pluginHost
+      ? options.pluginHost.extensionPoints.listEntries(STATUS_FIELDS_EXTENSION_POINT)
+      : []
+    const isBuiltinContributor = (pluginId: string): boolean =>
+      options.pluginHost?.getStatus(pluginId)?.trustTier === 'builtin'
+    // Reserved keys have exactly one assembly-named owner (e.g. `node_id` for
+    // the IM owner); other plugins cannot claim or shadow them because they
+    // are in `RESERVED_STATUS_KEYS`.
+    const reservedKeyOwner = (key: string): string | null =>
+      options.statusFieldReservedKeyOwners?.[key] ?? null
+    const resolveReservedNode = (visibility: StatusVisibility): unknown => {
+      const owner = reservedKeyOwner('node_id')
+      if (!owner) return undefined
+      for (const entry of statusFieldEntries) {
+        if (entry.pluginId !== owner) continue
+        const contribution = entry.contribution
+        if (contribution.key !== 'node_id' || !contribution.visibility.includes(visibility)) {
+          continue
+        }
+        if (!isBuiltinContributor(entry.pluginId)) continue
+        try {
+          return contribution.resolve()
+        } catch {
+          return undefined
+        }
+      }
+      return undefined
+    }
+    const extensionStatusFields = (visibility: StatusVisibility): Record<string, unknown> => {
+      const out: Record<string, unknown> = {}
+      for (const entry of statusFieldEntries) {
+        const contribution = entry.contribution
+        if (!contribution.visibility.includes(visibility)) continue
+        if (!isBuiltinContributor(entry.pluginId)) continue
+        if (RESERVED_STATUS_KEYS.has(contribution.key)) continue
+        if (contribution.key in out) continue
+        try {
+          out[contribution.key] = contribution.resolve()
+        } catch {
+          // A failing contribution stays absent rather than failing /status.
+        }
+      }
+      return out
+    }
+    const nodeId = (visibility: StatusVisibility) => resolveReservedNode(visibility)
 
     if (tokens.isExplicit) {
       const authenticated = tokens.matches(c.req.header('authorization'))
       if (!authenticated) {
         return c.json({
           status: lifecycle,
+          node_id: nodeId('public_unauthenticated'),
           is_running: s.is_running,
           is_sleeping: s.is_sleeping,
           setup_mode: s.setup_mode,
           communication_token_configured: true,
           authenticated: false,
+          ...extensionStatusFields('public_unauthenticated'),
         })
       }
       const displayName =
@@ -418,6 +526,7 @@ export function createApp(options: ServerAppOptions): Hono {
         provider: s.current_provider,
         model: s.current_model,
         cycle_count: s.cycle_count,
+        node_id: nodeId('public_authenticated'),
         setup_mode: s.setup_mode,
         error_state: s.error_state ?? null,
         communication_token_configured: true,
@@ -426,6 +535,7 @@ export function createApp(options: ServerAppOptions): Hono {
         providers: runtime.brain.listProviders(),
         model_config: modelConfigPayload(),
         ...(usageSnap ? { usage_stats: usageSnap } : {}),
+        ...extensionStatusFields('public_authenticated'),
       })
     }
 
@@ -438,12 +548,14 @@ export function createApp(options: ServerAppOptions): Hono {
       provider: s.current_provider,
       model: s.current_model,
       cycle_count: s.cycle_count,
+      node_id: nodeId('no_token'),
       setup_mode: s.setup_mode,
       error_state: s.error_state ?? null,
       ...(displayName ? { identity: { name: displayName } } : {}),
       providers: runtime.brain.listProviders(),
       model_config: modelConfigPayload(),
       ...(usageSnap ? { usage_stats: usageSnap } : {}),
+      ...extensionStatusFields('no_token'),
     })
   })
 
@@ -532,30 +644,6 @@ export function createApp(options: ServerAppOptions): Hono {
     return c.json({ sprites })
   })
 
-  /**
-   * Policy namespace governing a non-Desktop REST inbound message.
-   *
-   * Python routes `/messages` through the channel that owns `sender_id` and checks
-   * that channel's rules; participants without a more specific owner fall back to
-   * the generic `stream` channel, so `{"stream": {"inbound_deny": [...]}}` applies.
-   */
-  const restInboundAccessChannel = (senderId: string): string => {
-    let owner: string | null = null
-    if (options.channels) {
-      try {
-        const { adapter } = options.channels.resolveParticipant(senderId)
-        owner = (adapter ?? options.channels.fallbackChannel)?.name ?? null
-      } catch {
-        owner = null
-      }
-    }
-    return owner && owner !== 'stream'
-      ? owner
-      : senderId.startsWith('coworker-desktop:')
-        ? 'desktop'
-        : 'stream'
-  }
-
   app.post('/messages', async (c) => {
     let rawBody: unknown
     try {
@@ -572,6 +660,13 @@ export function createApp(options: ServerAppOptions): Hono {
       message.sender_id.startsWith('coworker-desktop:') ||
       (message.message_id !== undefined && message.message_id !== null) ||
       (message.type !== undefined && message.type !== null)
+    const accessDenied = (channel: string, participant: string) =>
+      c.json(
+        {
+          detail: tr('api.message.channel_access_denied', { channel, participant }),
+        },
+        403,
+      )
 
     // Ordinary REST inbound is protected once a communication token is configured,
     // and every request relayed through the end-to-end encrypted tunnel is forced
@@ -614,25 +709,17 @@ export function createApp(options: ServerAppOptions): Hono {
           400,
         )
       }
-      const accessChannel = restInboundAccessChannel(senderId)
-      if (options.channels && !options.channels.access.allows(accessChannel, 'inbound', senderId)) {
-        trafficStore?.record({
-          direction: 'inbound',
-          channel: accessChannel,
-          participant_id: senderId,
-          status: 'denied',
-          source: 'rest',
-          reason: 'policy',
-        })
-        return c.json(
-          {
-            detail: tr('api.message.channel_access_denied', {
-              channel: accessChannel,
-              participant: senderId,
-            }),
-          },
-          403,
-        )
+      if (options.channels) {
+        // One gate for every REST inbound: the registry records the denied
+        // traffic row itself before the typed error surfaces here.
+        try {
+          options.channels.checkInboundAccess(senderId, { source: 'rest' })
+        } catch (err) {
+          if (err instanceof ChannelAccessDeniedError) {
+            return accessDenied(err.channel, senderId)
+          }
+          throw err
+        }
       }
       const target = spriteParticipantId(spriteId)
       const manifest = options.sprites.getManifest(spriteId)
@@ -696,28 +783,18 @@ export function createApp(options: ServerAppOptions): Hono {
       if (message.payload === null || message.payload === undefined) {
         return c.json({ detail: tr('api.message.payload_required') }, 422)
       }
-      const desktopDenied =
-        options.channels &&
-        (!options.channels.access.allows('desktop', 'inbound', message.sender_id) ||
-          !options.channels.access.allows('coworker_desktop', 'inbound', message.sender_id))
-      if (desktopDenied) {
-        trafficStore?.record({
-          direction: 'inbound',
-          channel: 'coworker_desktop',
-          participant_id: message.sender_id,
-          status: 'denied',
-          source: 'coworker_desktop',
-          reason: 'policy',
-        })
-        return c.json(
-          {
-            detail: tr('api.message.channel_access_denied', {
-              channel: 'desktop',
-              participant: message.sender_id,
-            }),
-          },
-          403,
-        )
+      if (options.channels) {
+        // The registry gate resolves the Desktop policy namespace
+        // (`descriptor.accessChannelFor`) instead of the duplicated
+        // desktop/coworker_desktop pair this handler used to check.
+        try {
+          options.channels.checkInboundAccess(message.sender_id, { source: 'coworker_desktop' })
+        } catch (err) {
+          if (err instanceof ChannelAccessDeniedError) {
+            return accessDenied(err.channel, message.sender_id)
+          }
+          throw err
+        }
       }
       if (!desktopDedup.remember(message.message_id)) {
         log.debug(`Duplicate desktop message_id ${message.message_id} ignored`, {
@@ -739,28 +816,15 @@ export function createApp(options: ServerAppOptions): Hono {
         })
       }
     } else {
-      const accessChannel = restInboundAccessChannel(message.sender_id)
-      if (
-        options.channels &&
-        !options.channels.access.allows(accessChannel, 'inbound', message.sender_id)
-      ) {
-        trafficStore?.record({
-          direction: 'inbound',
-          channel: accessChannel,
-          participant_id: message.sender_id,
-          status: 'denied',
-          source: 'rest',
-          reason: 'policy',
-        })
-        return c.json(
-          {
-            detail: tr('api.message.channel_access_denied', {
-              channel: accessChannel,
-              participant: message.sender_id,
-            }),
-          },
-          403,
-        )
+      if (options.channels) {
+        try {
+          options.channels.checkInboundAccess(message.sender_id, { source: 'rest' })
+        } catch (err) {
+          if (err instanceof ChannelAccessDeniedError) {
+            return accessDenied(err.channel, message.sender_id)
+          }
+          throw err
+        }
       }
     }
 
@@ -835,31 +899,59 @@ export function createApp(options: ServerAppOptions): Hono {
     }
 
     const inboundChannel = isDesktop ? 'coworker_desktop' : 'rest'
-    // A message that carries neither text nor an attachment is not a message.
-    // The caller is acknowledged as usual, so an integration that posts an
-    // empty body keeps working, but nothing reaches the model as an empty turn.
-    const deliverable = hasInboundContent(effectiveContent, savedAttachments)
-    trafficStore?.record({
-      direction: 'inbound',
-      channel: isDesktop ? 'coworker_desktop' : restInboundAccessChannel(message.sender_id),
-      participant_id: message.sender_id,
-      conversation_id: message.conversation_id ?? null,
-      status: 'received',
-      source: inboundChannel,
-      ...(deliverable ? {} : { reason: 'empty' }),
-    })
-
-    if (deliverable) {
-      runtime.enqueue({
-        sender_id: message.sender_id,
-        content: effectiveContent,
-        conversation_id: message.conversation_id ?? null,
-        source: inboundChannel,
-        ...(savedAttachments.length > 0 ? { attachments: savedAttachments } : {}),
-        raw: rawBody as Record<string, unknown>,
-      })
+    if (options.channels) {
+      // Unified submission through the channel registry: access was
+      // pre-checked above; the gate owns the empty-frame filter, the traffic
+      // row, and the activity bookkeeping for every inbound transport.
+      let result: Awaited<ReturnType<ChannelRegistry['submitInbound']>>
+      try {
+        result = await options.channels.submitInbound({
+          participant_id: message.sender_id,
+          conversation_id: message.conversation_id ?? null,
+          content: effectiveContent,
+          source: inboundChannel,
+          ...(savedAttachments.length > 0 ? { attachments: savedAttachments } : {}),
+        })
+      } catch (err) {
+        // Requests racing the channel startup answer 503 instead of 500.
+        if (err instanceof PluginHostError && err.code === 'channels_not_started') {
+          return c.json({ detail: tr('api.message.channels_not_started') }, 503)
+        }
+        throw err
+      }
+      if (result.status === 'denied') {
+        return accessDenied(result.accessChannel, message.sender_id)
+      }
+      if (result.status === 'empty') {
+        log.debug(`Dropped empty inbound message from ${message.sender_id} via ${inboundChannel}`)
+      }
     } else {
-      log.debug(`Dropped empty inbound message from ${message.sender_id} via ${inboundChannel}`)
+      // No registry wired (embedded harnesses): the legacy inline delivery.
+      // A message that carries neither text nor an attachment is not a message.
+      // The caller is acknowledged as usual, so an integration that posts an
+      // empty body keeps working, but nothing reaches the model as an empty turn.
+      const deliverable = hasInboundContent(effectiveContent, savedAttachments)
+      trafficStore?.record({
+        direction: 'inbound',
+        channel: isDesktop ? 'coworker_desktop' : 'stream',
+        participant_id: message.sender_id,
+        conversation_id: message.conversation_id ?? null,
+        status: 'received',
+        source: inboundChannel,
+        ...(deliverable ? {} : { reason: 'empty' }),
+      })
+      if (deliverable) {
+        runtime.enqueue({
+          sender_id: message.sender_id,
+          content: effectiveContent,
+          conversation_id: message.conversation_id ?? null,
+          source: inboundChannel,
+          ...(savedAttachments.length > 0 ? { attachments: savedAttachments } : {}),
+          raw: rawBody as Record<string, unknown>,
+        })
+      } else {
+        log.debug(`Dropped empty inbound message from ${message.sender_id} via ${inboundChannel}`)
+      }
     }
 
     if (message.message_id) {
@@ -1265,42 +1357,18 @@ export function createApp(options: ServerAppOptions): Hono {
   })
 
   app.get('/api/debug/tasks', (c) => {
-    return c.json(
-      buildRuntimeDiagnostics({
-        runtime,
-        channels: options.channels,
-        progressCoordinator: options.progressCoordinator ?? options.channels?.progress ?? undefined,
-        bubbles: options.bubbles,
-        relayClient: options.relayClient,
-        tunnelManager: options.tunnelManager,
-        currentRequestName: 'api-debug-tasks',
-      }),
+    const result = buildRuntimeDiagnostics({
+      runtime,
+      channels: options.channels,
+      progressCoordinator: options.progressCoordinator ?? options.channels?.progress ?? undefined,
+      bubbles: options.bubbles,
+      currentRequestName: 'api-debug-tasks',
+    })
+    const entries = options.pluginHost?.extensionPoints.listEntries(
+      RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
     )
+    return c.json(mergeRuntimeDiagnosticContributions(result, entries ?? []))
   })
-
-  const fallbackDuDir = path.join(config.dataDir, 'desktop_updates')
-  let liveDuCfg = parseDesktopUpdatesConfig(
-    buildEffectiveConfig(options.inheritedConfig ?? config, options.adminToken ?? '').effective[
-      'desktop_updates'
-    ],
-    fallbackDuDir,
-  )
-  const desktopReleaseStore = options.desktopReleaseStore ?? new DesktopReleaseStore(liveDuCfg.dir)
-  const desktopUpdateSync =
-    options.desktopUpdateSync ??
-    new DesktopUpdateSyncService(desktopReleaseStore, buildRuntimeSpec(liveDuCfg))
-  desktopUpdateSync.onReleasePublished ??= (version) => {
-    enqueueDesktopUpdateChecks(streamHub, version)
-  }
-
-  const handleDesktopUpdatesChange = async (section: Record<string, unknown>) => {
-    liveDuCfg = parseDesktopUpdatesConfig(section, liveDuCfg.dir)
-    if (options.onDesktopUpdatesChange) {
-      await options.onDesktopUpdatesChange(section)
-    } else {
-      await desktopUpdateSync.reconfigure(buildRuntimeSpec(liveDuCfg))
-    }
-  }
 
   function tokensMatchConstantTime(supplied: string, expected: string): boolean {
     const a = createHash('sha256').update(supplied, 'utf8').digest()
@@ -1308,17 +1376,22 @@ export function createApp(options: ServerAppOptions): Hono {
     return timingSafeEqual(a, b)
   }
 
-  function requireDesktopAdminAuth(
+  /**
+   * Local administration guard for attention-control writes. The administrator
+   * token is the only credential; `DESKTOP_UPDATES__ADMIN_TOKEN` remains a
+   * legacy fallback for installations that predate `ADMIN__TOKEN`.
+   */
+  function requireAdminAuth(
     authHeader: string | undefined,
   ): { ok: true } | { ok: false; status: 401 | 403 | 503; detail: string } {
     const candidates = [
-      liveDuCfg.admin_token,
       options.adminToken ?? config.admin.token ?? process.env['ADMIN__TOKEN'] ?? '',
+      process.env['DESKTOP_UPDATES__ADMIN_TOKEN'] ?? '',
     ]
       .map((t) => t.trim())
       .filter(Boolean)
     if (candidates.length === 0) {
-      return { ok: false, status: 503, detail: tr('api.auth.desktop_token_unconfigured') }
+      return { ok: false, status: 503, detail: tr('api.auth.admin_token_unconfigured') }
     }
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return { ok: false, status: 401, detail: tr('api.auth.bearer_token_missing') }
@@ -1330,45 +1403,208 @@ export function createApp(options: ServerAppOptions): Hono {
     return { ok: true }
   }
 
-  function requireFeedAuth(
-    authHeader: string | undefined,
-  ): { ok: true } | { ok: false; status: 401 | 403 | 404; detail: string } {
-    const token = liveDuCfg.feed_token
-    if (!token) {
-      return { ok: false, status: 404, detail: tr('api.desktop.feed_disabled') }
-    }
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return { ok: false, status: 401, detail: tr('api.auth.invalid_bearer') }
-    }
-    const supplied = authHeader.slice('Bearer '.length).trim()
-    if (!tokensMatchConstantTime(supplied, token)) {
-      return { ok: false, status: 403, detail: tr('api.auth.forbidden') }
-    }
-    return { ok: true }
-  }
+  const isValidAttentionOwner = (owner: string): boolean =>
+    owner === 'main' || /^sprite:[a-z0-9][a-z0-9_-]{0,47}$/.test(owner)
 
-  function desktopStoreErrorResponse(err: unknown): {
-    status: 400 | 404 | 409 | 422
-    detail: string
-  } {
-    if (err instanceof ReleaseNotFoundError) return { status: 404, detail: err.message }
-    if (err instanceof ReleaseExistsError) return { status: 409, detail: err.message }
-    if (err instanceof UnsafePathError) return { status: 400, detail: err.message }
-    if (err instanceof InvalidReleaseDataError) return { status: 422, detail: err.message }
-    return {
-      status: 400,
-      detail: err instanceof Error ? err.message : String(err),
+  const attentionOwnerExists = (owner: string): boolean => {
+    try {
+      options.attentionControl?.inspectOwner(owner)
+      return Boolean(options.attentionControl)
+    } catch {
+      return false
     }
   }
 
-  /** Absolute updater asset link; requests relayed through Relay get the public Relay base. */
-  function desktopAssetUrl(
-    c: { req: { url: string; header: (k: string) => string | undefined } },
-    version: string,
-    filename: string,
-  ): string {
-    return desktopUpdateAssetUrl(c.req.url, (name) => c.req.header(name), version, filename)
+  const jsonObjectBody = async (c: Context): Promise<Record<string, unknown> | null> => {
+    const raw = await c.req.json().catch(() => null)
+    return raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : null
   }
+
+  function mutationError(c: Context, err: unknown): Response {
+    return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+  }
+
+  app.get('/api/mailbox/unread', (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.mailbox) return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+    const owner = c.req.query('owner')?.trim() || 'main'
+    if (!isValidAttentionOwner(owner)) {
+      return c.json({ detail: tr('room.api.mailbox_owner_invalid') }, 400)
+    }
+    return c.json({
+      owner_id: owner,
+      channels: getPublicUnreadSummaries(options.mailbox, owner),
+    })
+  })
+
+  app.get('/api/attention/snapshot', (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.attentionControl) {
+      if (!options.attentionRouter) {
+        return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+      }
+      return c.json({
+        owners: options.attentionRouter
+          .listOwners()
+          .map((owner) => owner.scorer.inspect())
+          .sort((a, b) => a.owner_id.localeCompare(b.owner_id)),
+        generated_at: new Date().toISOString(),
+      })
+    }
+    return c.json({
+      owners: options.attentionControl.snapshot(),
+      generated_at: options.attentionControl.generatedAt(),
+    })
+  })
+
+  app.post('/api/admin/attention/:owner_id/lock', async (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.attentionControl) {
+      return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+    }
+    const owner = c.req.param('owner_id') ?? ''
+    if (!isValidAttentionOwner(owner) || !attentionOwnerExists(owner)) {
+      return c.json({ detail: tr('room.api.invalid_owner', { owner }) }, 404)
+    }
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const channel = typeof body['channel_key'] === 'string' ? body['channel_key'].trim() : ''
+    if (!channel) return c.json({ detail: tr('room.api.channel_required') }, 422)
+    const rawMode = body['mode']
+    if (rawMode !== undefined && rawMode !== null && !isAttentionMode(rawMode)) {
+      return c.json({ detail: tr('attention.control.mode_invalid') }, 422)
+    }
+    try {
+      const inspection = options.attentionControl.setL0Lock(
+        owner,
+        channel,
+        rawMode === undefined || rawMode === null ? null : (rawMode as AttentionMode),
+        typeof body['reason'] === 'string' ? body['reason'] : undefined,
+      )
+      return c.json(inspection)
+    } catch (err) {
+      return mutationError(c, err)
+    }
+  })
+
+  app.post('/api/admin/attention/:owner_id/policy', async (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.attentionControl) {
+      return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+    }
+    const owner = c.req.param('owner_id') ?? ''
+    if (!isValidAttentionOwner(owner) || !attentionOwnerExists(owner)) {
+      return c.json({ detail: tr('room.api.invalid_owner', { owner }) }, 404)
+    }
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    let changed = false
+    const patch: {
+      channel_key?: string
+      mode?: AttentionMode
+      active_focus?: string[]
+      rule?: AttentionRuleInput
+      remove_rule_id?: string
+    } = {}
+    if (body['channel_key'] !== undefined) {
+      if (typeof body['channel_key'] !== 'string' || !body['channel_key'].trim()) {
+        return c.json({ detail: tr('room.api.channel_required') }, 422)
+      }
+      patch.channel_key = body['channel_key'].trim()
+      changed = true
+    }
+    if (body['mode'] !== undefined) {
+      if (!isAttentionMode(body['mode'])) {
+        return c.json({ detail: tr('attention.control.mode_invalid') }, 422)
+      }
+      patch.mode = body['mode']
+      changed = true
+    }
+    if (body['active_focus'] !== undefined) {
+      if (
+        !Array.isArray(body['active_focus']) ||
+        body['active_focus'].some((item) => typeof item !== 'string')
+      ) {
+        return c.json({ detail: tr('attention.control.focus_invalid') }, 422)
+      }
+      patch.active_focus = (body['active_focus'] as string[]).map((item) => item.trim())
+      changed = true
+    }
+    if (body['rule'] !== undefined) {
+      const rawRule = body['rule']
+      if (!rawRule || typeof rawRule !== 'object' || Array.isArray(rawRule)) {
+        return c.json({ detail: tr('attention.control.rule_invalid') }, 422)
+      }
+      const record = rawRule as Record<string, unknown>
+      if (
+        (record['kind'] !== 'keyword' &&
+          record['kind'] !== 'sender' &&
+          record['kind'] !== 'channel') ||
+        typeof record['pattern'] !== 'string' ||
+        !record['pattern'].trim()
+      ) {
+        return c.json({ detail: tr('attention.control.rule_invalid') }, 422)
+      }
+      if (record['route'] !== undefined && !isAttentionRoute(record['route'])) {
+        return c.json({ detail: tr('attention.control.rule_invalid') }, 422)
+      }
+      patch.rule = {
+        kind: record['kind'],
+        pattern: record['pattern'].trim(),
+        ...(typeof record['id'] === 'string' && record['id'].trim()
+          ? { id: record['id'].trim() }
+          : {}),
+        ...(record['delta'] !== undefined ? { delta: Number(record['delta']) } : {}),
+        ...(record['route'] !== undefined && isAttentionRoute(record['route'])
+          ? { route: record['route'] }
+          : {}),
+        ...(record['enabled'] === false ? { enabled: false } : {}),
+      }
+      changed = true
+    }
+    if (body['remove_rule_id'] !== undefined) {
+      if (typeof body['remove_rule_id'] !== 'string') {
+        return c.json({ detail: tr('attention.control.rule_invalid') }, 422)
+      }
+      patch.remove_rule_id = body['remove_rule_id'].trim()
+      changed = true
+    }
+    if (!changed) return c.json({ detail: tr('attention.control.set_nothing') }, 422)
+    try {
+      return c.json(options.attentionControl.updatePolicy(owner, patch))
+    } catch (err) {
+      return mutationError(c, err)
+    }
+  })
+
+  app.post('/api/admin/attention/:owner_id/rollback', async (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.attentionControl) {
+      return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+    }
+    const owner = c.req.param('owner_id') ?? ''
+    if (!isValidAttentionOwner(owner) || !attentionOwnerExists(owner)) {
+      return c.json({ detail: tr('room.api.invalid_owner', { owner }) }, 404)
+    }
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const version = Number(body['version'])
+    if (!Number.isFinite(version) || !Number.isInteger(version) || version < 1) {
+      return c.json({ detail: tr('room.api.version_required') }, 422)
+    }
+    try {
+      return c.json(options.attentionControl.adminRollback(owner, version))
+    } catch (err) {
+      return mutationError(c, err)
+    }
+  })
 
   app.post('/api/communicate/register', async (c) => {
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
@@ -1426,265 +1662,6 @@ export function createApp(options: ServerAppOptions): Hono {
       }
       return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
     }
-  })
-
-  app.post('/api/desktop-updates/releases', async (c) => {
-    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
-    const rawVersion = typeof body?.['version'] === 'string' ? body['version'] : ''
-    if (!rawVersion.trim()) return c.json({ detail: tr('api.desktop.version_semver') }, 422)
-    try {
-      const normalized = normalizeVersion(rawVersion)
-      const release = await desktopReleaseStore.createRelease(normalized, {
-        notes: typeof body?.['notes'] === 'string' ? body['notes'] : '',
-        pub_date: typeof body?.['pub_date'] === 'string' ? body['pub_date'] : '',
-      })
-      return c.json(release)
-    } catch (err) {
-      if (err instanceof UnsafePathError) {
-        return c.json({ detail: tr('api.desktop.version_semver') }, 422)
-      }
-      const mapped = desktopStoreErrorResponse(err)
-      return c.json({ detail: mapped.detail }, mapped.status)
-    }
-  })
-
-  app.get('/api/desktop-updates/releases', async (c) => {
-    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    try {
-      const releases = await desktopReleaseStore.listReleases()
-      const latest = await desktopReleaseStore.readLatest()
-      return c.json({
-        latest_version: latest?.version ?? null,
-        releases: releases.map(summarizeDesktopRelease),
-      })
-    } catch (err) {
-      const mapped = desktopStoreErrorResponse(err)
-      return c.json({ detail: mapped.detail }, mapped.status)
-    }
-  })
-
-  app.get('/api/desktop-updates/releases/:version', async (c) => {
-    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    try {
-      const normalized = normalizeVersion(c.req.param('version'))
-      return c.json(await desktopReleaseStore.readRelease(normalized))
-    } catch (err) {
-      const mapped = desktopStoreErrorResponse(err)
-      return c.json({ detail: mapped.detail }, mapped.status)
-    }
-  })
-
-  app.post('/api/desktop-updates/releases/:version/assets', async (c) => {
-    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    try {
-      const normalized = normalizeVersion(c.req.param('version'))
-      const form = await c.req.formData()
-      const platform = String(form.get('platform') ?? '')
-      const signature = String(form.get('signature') ?? '')
-      const kind = String(form.get('kind') ?? 'updater')
-      const fileEntry = form.get('file')
-      if (!(fileEntry instanceof File)) {
-        return c.json({ detail: 'file upload is required' }, 422)
-      }
-      const bytes = new Uint8Array(await fileEntry.arrayBuffer())
-      const updated = await desktopReleaseStore.uploadAsset(normalized, {
-        platform,
-        signature,
-        kind,
-        filename: fileEntry.name || '',
-        content: bytes,
-      })
-      return c.json(updated)
-    } catch (err) {
-      const mapped = desktopStoreErrorResponse(err)
-      return c.json({ detail: mapped.detail }, mapped.status)
-    }
-  })
-
-  const handlePublishOrRollback = async (c: {
-    req: {
-      url: string
-      header: (k: string) => string | undefined
-      param: (k: string) => string
-      json: () => Promise<unknown>
-    }
-    json: (data: unknown, status?: number) => Response
-  }) => {
-    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
-    const rawPlatforms = body?.['platforms']
-    const platforms = Array.isArray(rawPlatforms) ? rawPlatforms.map((p) => String(p)) : null
-    try {
-      const normalized = normalizeVersion(c.req.param('version'))
-      const result = await desktopReleaseStore.publishRelease(normalized, platforms)
-      const latestPlatforms: Record<string, { url: string; signature: string }> = {}
-      for (const [platform, asset] of Object.entries(result.latest.platforms)) {
-        latestPlatforms[platform] = {
-          url: desktopAssetUrl(c, result.latest.version, asset.file),
-          signature: asset.signature,
-        }
-      }
-      return c.json({
-        version: result.latest.version,
-        notes: result.latest.notes,
-        pub_date: result.latest.pub_date,
-        platforms: latestPlatforms,
-        push: enqueueDesktopUpdateChecks(streamHub, result.latest.version),
-      })
-    } catch (err) {
-      const mapped = desktopStoreErrorResponse(err)
-      return c.json({ detail: mapped.detail }, mapped.status)
-    }
-  }
-
-  app.post('/api/desktop-updates/releases/:version/publish', handlePublishOrRollback)
-  app.post('/api/desktop-updates/releases/:version/rollback', handlePublishOrRollback)
-
-  app.get('/api/desktop-updates/feed/v1/releases', async (c) => {
-    const auth = requireFeedAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    const rawLimit = Number(c.req.query('limit') ?? '20')
-    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.trunc(rawLimit))) : 20
-    try {
-      const all = await desktopReleaseStore.listReleases()
-      const payload = {
-        schema_version: 1,
-        releases: all
-          .filter((r) => r.published === true)
-          .slice(0, limit)
-          .map((r) => {
-            const src = r.source && typeof r.source === 'object' ? r.source : {}
-            return {
-              id: r.version,
-              version: r.version,
-              notes: String(r.notes ?? ''),
-              pub_date: String(r.pub_date || r.updated_at || ''),
-              prerelease: Boolean((src as Record<string, unknown>)['prerelease']),
-              manifest_url: `/api/desktop-updates/feed/v1/releases/${encodeURIComponent(r.version)}`,
-            }
-          }),
-      }
-      const digest = createHash('sha256').update(JSON.stringify(payload)).digest('hex')
-      const etag = `"sha256:${digest}"`
-      if (c.req.header('if-none-match') === etag) {
-        return new Response(null, { status: 304, headers: { ETag: etag } })
-      }
-      return new Response(JSON.stringify(payload), {
-        status: 200,
-        headers: { 'content-type': 'application/json', ETag: etag },
-      })
-    } catch (err) {
-      const mapped = desktopStoreErrorResponse(err)
-      return c.json({ detail: mapped.detail }, mapped.status)
-    }
-  })
-
-  app.get('/api/desktop-updates/feed/v1/releases/:version', async (c) => {
-    const auth = requireFeedAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    try {
-      const normalized = normalizeVersion(c.req.param('version'))
-      const release = await desktopReleaseStore.readRelease(normalized)
-      if (release.published !== true) {
-        return c.json({ detail: tr('api.desktop.release_missing') }, 404)
-      }
-      const payload = await buildPublishedReleaseManifest(desktopReleaseStore, release)
-      const etag = `"${payload.release.revision}"`
-      if (c.req.header('if-none-match') === etag) {
-        return new Response(null, { status: 304, headers: { ETag: etag } })
-      }
-      return new Response(JSON.stringify(payload), {
-        status: 200,
-        headers: { 'content-type': 'application/json', ETag: etag },
-      })
-    } catch (err) {
-      const mapped = desktopStoreErrorResponse(err)
-      return c.json({ detail: mapped.detail }, mapped.status)
-    }
-  })
-
-  const serveDesktopAsset = async (c: Context) => {
-    try {
-      const normalized = normalizeVersion(c.req.param('version') ?? '')
-      const release = await desktopReleaseStore.readRelease(normalized)
-      if (release.published !== true) {
-        const auth = requireDesktopAdminAuth(c.req.header('authorization'))
-        if (!auth.ok) {
-          if (!c.req.header('authorization')) {
-            return c.json({ detail: tr('api.desktop.update_asset_missing') }, 404)
-          }
-          return c.json({ detail: auth.detail }, auth.status)
-        }
-      }
-      const assetFile = desktopReleaseStore.assetPath(normalized, c.req.param('filename') ?? '')
-      if (!existsSync(assetFile) || !statSync(assetFile).isFile()) {
-        return c.json({ detail: tr('api.desktop.update_asset_missing') }, 404)
-      }
-      // Same headers as Python's `FileResponse`: media type, ETag, Last-Modified, Range.
-      return buildAssetFileResponse({
-        filePath: assetFile,
-        range: c.req.header('range'),
-        ifRange: c.req.header('if-range'),
-        head: c.req.method === 'HEAD',
-      })
-    } catch (err) {
-      if (err instanceof DesktopReleaseStoreError) {
-        const mapped = desktopStoreErrorResponse(err)
-        return c.json({ detail: mapped.detail }, mapped.status)
-      }
-      return c.json({ detail: tr('api.desktop.update_asset_missing') }, 404)
-    }
-  }
-  // A GET route also answers HEAD, as Starlette's `Route` does.
-  app.on(['GET', 'HEAD'], '/api/desktop-updates/assets/:version/:filename', serveDesktopAsset)
-
-  app.get('/api/desktop-updates/statistics', async (c) => {
-    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    const latest = await desktopReleaseStore.readLatest().catch(() => null)
-    const latestVersion = latest?.version ? String(latest.version).trim() || null : null
-    return c.json(
-      buildDesktopVersionStatistics(
-        streamHub.registrationRecords(),
-        new Set(streamHub.connectedParticipants()),
-        latestVersion,
-      ),
-    )
-  })
-
-  app.get('/api/desktop-updates/:target/:arch/:current_version', async (c) => {
-    const latest = await desktopReleaseStore.readLatest().catch(() => null)
-    if (
-      !latest ||
-      !latest.version ||
-      !isNewerVersion(latest.version, c.req.param('current_version'))
-    ) {
-      return new Response(null, { status: 204 })
-    }
-    const platform = `${c.req.param('target')}-${c.req.param('arch')}`
-    const asset = latest.platforms?.[platform]
-    if (!asset) return new Response(null, { status: 204 })
-    let filename = String(asset.file ?? '')
-    if (!filename) {
-      const rel = await desktopReleaseStore.readReleaseOrNone(latest.version).catch(() => null)
-      filename = String(rel?.platforms?.[platform]?.file ?? '')
-    }
-    const url = filename ? desktopAssetUrl(c, latest.version, filename) : String(asset.url ?? '')
-    const signature = String(asset.signature ?? '')
-    if (!url || !signature) return new Response(null, { status: 204 })
-    return c.json({
-      version: latest.version,
-      pub_date: latest.pub_date ?? '',
-      url,
-      signature,
-      notes: latest.notes ?? '',
-    })
   })
 
   // External webhook callbacks. These routes are deliberately independent of
@@ -1746,14 +1723,134 @@ export function createApp(options: ServerAppOptions): Hono {
   app.post('/api/triggers/webhook/:token', handleWebhook)
   app.post('/api/triggers/webhook', handleWebhook)
 
-  app.route(
-    '/v1',
-    createOpenAICompatRouter({
-      runtime,
-      tokens,
-      openaiChannel: options.openaiChannel,
-    }),
-  )
+  const webUiRegistry =
+    options.webUiRegistry ??
+    (options.pluginHost
+      ? new WebUiRegistry({
+          pluginHost: options.pluginHost,
+          ...(options.releaseInfo ? { releaseInfo: options.releaseInfo } : {}),
+        })
+      : undefined)
+  // Live channel health rides the admin event stream as throttled
+  // `channel.status_changed` events, so the console workbench shows real
+  // run states without polling.
+  if (webUiRegistry && options.channels) {
+    const throttleMs = 500
+    const lastSentAt = new Map<string, number>()
+    const trailing = new Map<string, NodeJS.Timeout>()
+    const pendingReports = new Map<
+      string,
+      Parameters<typeof webUiRegistry.emitChannelStatusChanged>[1]
+    >()
+    options.channels.onHealthChange((channelId, report) => {
+      const now = Date.now()
+      const last = lastSentAt.get(channelId) ?? 0
+      if (now - last >= throttleMs) {
+        const existingTimer = trailing.get(channelId)
+        if (existingTimer) {
+          clearTimeout(existingTimer)
+          trailing.delete(channelId)
+        }
+        pendingReports.delete(channelId)
+        lastSentAt.set(channelId, now)
+        webUiRegistry!.emitChannelStatusChanged(channelId, report)
+        return
+      }
+      // Keep the latest report within the throttle window so rapid transitions
+      // (e.g. degraded -> error -> healthy) emit the newest state, never stale data.
+      pendingReports.set(channelId, report)
+      if (trailing.has(channelId)) return
+      const timer = setTimeout(
+        () => {
+          trailing.delete(channelId)
+          const latest = pendingReports.get(channelId) ?? report
+          pendingReports.delete(channelId)
+          lastSentAt.set(channelId, Date.now())
+          webUiRegistry!.emitChannelStatusChanged(channelId, latest)
+        },
+        throttleMs - (now - last),
+      )
+      timer.unref?.()
+      trailing.set(channelId, timer)
+    })
+  }
+  const releaseInfo = options.releaseInfo ?? webUiRegistry?.release ?? buildReleaseInfoFromEntry()
+  const resolvedAdminToken = (options.adminToken ?? process.env['ADMIN__TOKEN'] ?? '').trim()
+
+  app.get('/api/public/plugins/ui-manifest', (c) => {
+    const principal =
+      tokens.isExplicit && tokens.matches(c.req.header('authorization'))
+        ? 'authenticated'
+        : 'anonymous'
+    c.header('Cache-Control', 'no-store')
+    if (!webUiRegistry) {
+      return c.json({
+        webApiVersion: 1,
+        surface: 'public',
+        principal,
+        release: releaseInfo,
+        plugins: [],
+      })
+    }
+    return c.json(webUiRegistry.buildManifest({ surface: 'public', principal }))
+  })
+
+  app.get('/api/plugin-assets/:token/*', (c) => {
+    if (!webUiRegistry) return c.text('Not Found', 404)
+    const token = c.req.param('token') ?? ''
+    if (!token) return c.text('Not Found', 404)
+    // Inspect the raw request URL pathname before framework normalization so
+    // dot-segment traversals (`/../`) are rejected explicitly.
+    let rawPathname: string
+    try {
+      rawPathname = new URL(c.req.raw.url).pathname
+    } catch {
+      return c.text('Not Found', 404)
+    }
+    const prefix = `/api/plugin-assets/${token}/`
+    const prefixIndex = rawPathname.indexOf(prefix)
+    const relPath =
+      prefixIndex >= 0
+        ? rawPathname.slice(prefixIndex + prefix.length)
+        : c.req.path.replace(/^\/api\/plugin-assets\/[^/]+\/?/, '')
+    return webUiRegistry.serveAsset(token, relPath)
+  })
+
+  const handleStandalonePage = async (c: Context, next: () => Promise<void>) => {
+    if (!webUiRegistry) return c.text('Not Found', 404)
+    const slug = c.req.param('slug') ?? ''
+    const auth = c.req.header('authorization')
+    const principal =
+      resolvedAdminToken &&
+      auth?.startsWith('Bearer ') &&
+      adminTokenMatches(auth.slice('Bearer '.length), resolvedAdminToken)
+        ? 'admin'
+        : tokens.isExplicit && tokens.matches(auth)
+          ? 'authenticated'
+          : 'anonymous'
+    let rawPathname: string
+    try {
+      rawPathname = new URL(c.req.raw.url).pathname
+    } catch {
+      return c.text('Not Found', 404)
+    }
+    const basePrefix = `/p/${slug}`
+    const relPath =
+      rawPathname.length > basePrefix.length && rawPathname.startsWith(`${basePrefix}/`)
+        ? rawPathname.slice(basePrefix.length + 1)
+        : ''
+    const response = webUiRegistry.serveStandalonePage(slug, relPath, principal)
+    if (response) return response
+    if (!path.extname(relPath) && webUiRegistry.hasPublicClientBundle(principal)) {
+      await next()
+      return
+    }
+    return c.text('Not Found', 404)
+  }
+
+  app.get('/p/:slug', handleStandalonePage)
+  app.get('/p/:slug/*', handleStandalonePage)
+
   app.route(
     '/api/admin',
     createAdminRouter({
@@ -1764,10 +1861,6 @@ export function createApp(options: ServerAppOptions): Hono {
       streamHub,
       channels: options.channels,
       progressCoordinator: options.progressCoordinator,
-      openaiChannel: options.openaiChannel,
-      telegramManager: options.telegramManager,
-      wecomManager: options.wecomManager,
-      weixinManager: options.weixinManager,
       alarms: options.alarms,
       bubbles: options.bubbles,
       subconscious: options.subconscious,
@@ -1780,16 +1873,42 @@ export function createApp(options: ServerAppOptions): Hono {
       workspaceRoot: options.workspaceRoot,
       adminToken: options.adminToken,
       resolvedDirs: options.resolvedDirs,
-      relayClient: options.relayClient,
-      tunnelManager: options.tunnelManager,
-      desktopUpdateSync,
-      getTunnelUrl: options.getTunnelUrl,
+      pluginHost: options.pluginHost,
+      pluginDispatchers: options.pluginDispatchers,
+      webUiRegistry,
+      releaseInfo,
       onWebSearchChange: options.onWebSearchChange,
+      webSearchPluginId: options.webSearchPluginId,
+      pluginSectionBridges: options.pluginSectionBridges,
+      legacyManagedConfigGroups: options.legacyManagedConfigGroups,
       onBubbleThinkingChange: options.onBubbleThinkingChange,
-      onDesktopUpdatesChange: handleDesktopUpdatesChange,
     }),
   )
   mountStaticSpa(app, options.webDistDir)
+  if (options.pluginDispatchers) {
+    const publicHttp = options.pluginDispatchers.publicHttp
+    app.all('*', async (c, next) => {
+      if (publicHttp.size === 0) {
+        await next()
+        return
+      }
+      const bindings = c.env as
+        | {
+            incoming?: { socket?: { remoteAddress?: string } }
+            server?: { incoming?: { socket?: { remoteAddress?: string } } }
+          }
+        | undefined
+      const remoteAddress =
+        bindings?.incoming?.socket?.remoteAddress ??
+        bindings?.server?.incoming?.socket?.remoteAddress
+      const response = await publicHttp.dispatch(c.req.raw, {
+        pathname: c.req.path,
+        ...(remoteAddress ? { remoteAddress } : {}),
+      })
+      if (response) return response
+      await next()
+    })
+  }
 
   return app
 }

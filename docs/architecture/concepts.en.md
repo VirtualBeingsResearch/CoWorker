@@ -55,14 +55,14 @@ internally by mem0, model providers, or other third-party libraries are not copi
 
 ## Main tools
 
-The following tools are registered by default at startup:
+The following tools are registered by default at startup (Web, Browser, and Code tools are managed by default-enabled built-in plugins and can be toggled live in Plugin Management):
 
 - File tools: `read_file`, `write_file`, `list_directory`, `find_files`, `grep_files`
 - Web tools: `search_web` (DDGS, Bocha, Zhipu, Zhipu Coding Plan, Qianfan, DeepSeek, LinkAI, AnySearch, Serply, Tavily, SearXNG, and Keenable, switchable from the administration page), `fetch_url` (a call occupies the main line for at most one second; when it has not returned by then it continues in the background and its result arrives later as an asynchronous message, without repeating the same request; a bubble has no inbox to deliver to, so inside one both tools wait for the result instead)
 - Browser tools: `browser_open`, `browser_screenshot`, `browser_action`, `browser_get_content`, `browser_close`, `browser_list_sessions` (a session belongs to the thread that opened it: a bubble cannot use a session of the main line or of another bubble, and `browser_list_sessions` lists only its own)
-- Code tools: `execute_code`, `get_code_result`, `kill_code_job` (`execute_code` waits at most two seconds by default; `block=true` applies only in bubble context and is ignored on the main line. `get_code_result` returns only the current state and does not wait; a wait is done by calling `sleep` and retrying. On Windows, shell jobs run in PowerShell (PowerShell 7 when it is installed, otherwise Windows PowerShell 5.1, which does not support `&&` or `||`), and PowerShell writes UTF-8; use `cmd /c` when cmd syntax is needed. Python jobs start in UTF-8 mode, so their output is not garbled; batch files saved in the system code page (such as GBK) are then misread and need to be saved as UTF-8.)
+- Code tools: `execute_code`, `get_code_result`, `kill_code_job` (`execute_code` waits at most two seconds by default; `block=true` applies only in bubble context and is ignored on the main line. `get_code_result` returns only the current state and does not wait; a wait is done by calling `sleep(state="waiting")` and retrying. On Windows, shell jobs run in PowerShell (PowerShell 7 when it is installed, otherwise Windows PowerShell 5.1, which does not support `&&` or `||`), and PowerShell writes UTF-8; use `cmd /c` when cmd syntax is needed. Python jobs start in UTF-8 mode, so their output is not garbled; batch files saved in the system code page (such as GBK) are then misread and need to be saved as UTF-8.)
 - Memory tools: `query_memory` (unified search: `query` searches long-term memory; `start`/`end` recall or filter a time window; `query` can be combined with `start`/`end`; on the `file` backend, which has no search engine, it returns the readable directories and the Markdown layout instead), `manage_memory`, `clear_short_term_memory` (manually compress all primary memory without deleting it), `manage_pinned_context`
-- System tools: `sleep`, `breathe`, `switch_model`, `get_context`, `restart_self`
+- System tools: `sleep` (requires `state` to distinguish `idle` standby from `waiting` for async tools or replies, unified with attention gating and append-only tray updates), `breathe`, `switch_model`, `get_context`, `restart_self`
 - Trigger tools: `set_alarm`, `list_alarms`, `cancel_alarm` (unified triggers; `list_alarms` filters by `status` and `kind`, and `cancel_alarm` accepts `action` `cancel`, `pause`, or `resume`)
 - Communication tools: `communicate`, `list_connections`
 - Person tools (optional sub-mechanism, disabled with `MEMORY__PERSONA_ENABLED=false`): `persona` (`bind` attaches a communication address to a known or new person and records address notes, `note` records person-level personalized notes, `card` reads the rendered card framework, `merge` merges duplicate people)
@@ -86,18 +86,18 @@ independent `TriggerStore` and `TriggerEngine`; each record combines a fixed tri
 (`trigger`), governance policy (`policy`), and runtime state (`state`), and passes the same policy
 gate and wake-up path into that runtime's inbox.
 
-| `trigger.kind` | Condition |
-|---|---|
-| `time` | An absolute time, with an optional fixed `repeat_seconds` interval |
-| `cron` | A cron expression plus an optional IANA timezone |
-| `message` | Participant, conversation, source, or text/regex matching on inbound messages |
-| `no_reply` | No reply from the named participant by a deadline; a reply disarms it |
-| `idle` | A silence period globally or for one participant |
-| `lifecycle` | `startup`, task status, bubble terminal state, or code-job completion |
-| `file` | File creation, modification, or deletion under workspace paths, with optional content matching |
-| `webhook` | An external HTTP callback authenticated by a one-time token |
-| `http_poll` | A scheduled HTTP probe with `GET`/`HEAD`/`POST`, headers, response extraction, and `diff`/`match` decisions |
-| `command_probe` | A controlled subprocess command probe judged by exit code or stdout |
+| `trigger.kind`  | Condition                                                                                                   |
+| --------------- | ----------------------------------------------------------------------------------------------------------- |
+| `time`          | An absolute time, with an optional fixed `repeat_seconds` interval                                          |
+| `cron`          | A cron expression plus an optional IANA timezone                                                            |
+| `message`       | Participant, conversation, source, or text/regex matching on inbound messages                               |
+| `no_reply`      | No reply from the named participant by a deadline; a reply disarms it                                       |
+| `idle`          | A silence period globally or for one participant                                                            |
+| `lifecycle`     | `startup`, task status, bubble terminal state, or code-job completion                                       |
+| `file`          | File creation, modification, or deletion under workspace paths, with optional content matching              |
+| `webhook`       | An external HTTP callback authenticated by a one-time token                                                 |
+| `http_poll`     | A scheduled HTTP probe with `GET`/`HEAD`/`POST`, headers, response extraction, and `diff`/`match` decisions |
+| `command_probe` | A controlled subprocess command probe judged by exit code or stdout                                         |
 
 Every source shares the same policy fields: `max_fires`, `expires_at` with `on_expire`,
 `cooldown_seconds`, `debounce_ms`, and an optional `active_window`
@@ -138,17 +138,33 @@ coworker/
 ├── .coworker/palaces/       # Memory palaces (domain orientation cards)
 ├── examples/                # API and WebSocket examples
 ├── scripts/                 # TypeScript maintenance and release scripts
+├── pnpm-workspace.yaml      # pnpm workspace definition: packages/*, plugins/*, and apps/*
 ├── packages/
+│   ├── plugin-sdk/          # Zero-dependency, runtime-agnostic plugin SDK contracts (@coworker/plugin-sdk, API v2)
+│   ├── plugin-host/         # Isomorphic Cordis 4 runtime adapter (./node & ./browser), lifecycles, extension points, and event bus
+│   ├── server-contracts/    # Server cross-package contracts (routes, host env paths, status, candidates, diagnostics)
 │   ├── contracts/           # Shared types and Zod schemas
 │   ├── i18n/                # Domain TOML catalogs (en / zh-CN) and translator
+│   ├── logging/             # Shared logger (@coworker/logging)
 │   ├── memory/              # Short-term memory, file/Chroma long-term backends, SQLite, indexes
-│   ├── core/                # Agent loop, multi-provider LLM, tools, identity, subconscious
+│   ├── core/                # Agent loop, multi-provider LLM, tool scopes, identity, subconscious
 │   ├── migrate/             # Legacy persistence migration utilities
-│   ├── channels/            # Telegram, WeCom, Weixin, OpenAI, and Desktop Bridge adapters
+│   ├── channels/            # Shared channel layer (shared/* state and access policy, desktop/*)
 │   ├── conformance/         # TypeScript API/interop conformance harness
-│   └── server/              # Hono HTTP/WS API, admin routes, static SPA bundle, CLI
-├── web/                     # Web admin frontend source (built into packages/server/public/)
-├── apps/                    # Coworker Desktop and Relay (Rust / Go)
+│   └── server/              # Hono HTTP/WS API, admin routes, SPA static bundle, and CLI
+├── plugins/                 # Business plugins (builtin:*, layer 4 of the plugin architecture)
+│   ├── channel-weixin/      # Weixin Claw channel plugin
+│   ├── channel-telegram/    # Telegram channel plugin
+│   ├── channel-wecom/       # WeCom channel plugin
+│   ├── channel-openai-compat/ # OpenAI-compatible /v1 endpoint and call_client_tool
+│   ├── im/                  # IM protocol, rooms, and the Attention bridge
+│   ├── net-relay/           # Outbound E2EE relay client
+│   ├── net-tunnel/          # Cloudflare tunnel supervision
+│   ├── net-tailscale/       # Tailscale endpoint discovery
+│   └── tool-*/              # Browser, code-exec, and web-search tool plugins
+├── apps/
+│   ├── web/                 # Web admin frontend source, pnpm workspace project @coworker/web (built into packages/server/public/)
+│   └── coworker-relay/      # Relay (Go)
 └── data/                    # Runtime data, created or written after startup
     ├── inbox/               # Incoming file messages
     ├── outbox/              # Outgoing file messages
@@ -209,9 +225,10 @@ and `.coworker/palaces` bases.
 
 A sprite does not receive the main line's `<tick>` by default and does not enable periodic
 `explore`, `meta`, or other free-form subconscious modes. It wakes only for a message from the main
-line, a peer sprite, an authorized external participant, or a human caretaker, or when one of its own
-triggers fires. After the transaction it calls `sleep` and returns to dormancy, making no model calls
-while idle. The only subconscious capability kept by default is pre-compression `summarize`, which
+line, a peer sprite, an authorized external participant, or a human caretaker; when one of its own
+triggers fires; or when its own task board changes. After the transaction it calls `sleep` and
+returns to dormancy, making no model calls while idle. The only subconscious capability kept by
+default is pre-compression `summarize`, which
 distills experience before short-term memory is compressed. An individual sprite can enable
 `enable_periodic_subconscious` explicitly from the console when periodic reflection is wanted.
 
@@ -220,7 +237,7 @@ distills experience before short-term memory is compressed. An individual sprite
 - **Internal collaboration** reuses `communicate`: the main-line address is `main`, and each sprite's
   canonical address is `sprite:<id>`. Main↔sprite and sprite↔sprite messages reuse the existing
   inboxes, attachments, and interaction logs instead of adding duplicate communication tools.
-- **Foreground direct chat**: the Web/Desktop console talks to any sprite through
+- **Foreground direct chat**: the Web console talks to any sprite through
   `POST /messages` with `target: "sprite:<id>"`. A caretaker message wakes a sleeping sprite and is
   delivered to its inbox; participants are recorded in `web_chat_participants.json`, so replies keep
   working after a restart. This is a first-party foreground channel and is not limited by the
@@ -319,13 +336,15 @@ Palaces live at `.coworker/palaces/<name>/PALACE.md` and use a structure similar
 ---
 name: product-bug
 when_to_attach: A user reports a defect or unexpected behavior in the example product and it must be verified and filed as a bug
-critical_skills: [bug-create]             # Load the complete body when spawning a bubble
-related_skills: [issue-tracker, product-config]  # List names on the card; load on demand with get_skill
-memory_tags: [product, bug]                # Recall matching long-term memories by tag
+critical_skills: [bug-create] # Load the complete body when spawning a bubble
+related_skills: [issue-tracker, product-config] # List names on the card; load on demand with get_skill
+memory_tags: [product, bug] # Recall matching long-term memories by tag
 ---
 
 # Domain orientation card (thin, ≤ ~800 tokens)
+
 # Keep only orientation: domain mental model, common mistakes, pointers, and when to ask questions.
+
 # Put procedures in skills and facts in mem0—the card only tells the model what it is doing and where to find the rest.
 ```
 

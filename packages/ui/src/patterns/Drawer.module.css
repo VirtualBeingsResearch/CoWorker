@@ -1,0 +1,72 @@
+/* Edge-anchored full-height surface on the Modal primitive. The drawer
+   attributes lift specificity above the base modal sheet. */
+.drawer[data-cw-modal][data-cw-drawer-side] {
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  max-block-size: 100%;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.drawer[data-cw-modal][data-cw-drawer-side='end'] {
+  inline-size: min(var(--drawer-inline-size, 36rem), 100%);
+  margin-block: 0;
+  margin-inline: auto 0;
+  border-radius: var(--cw-radius-xl) 0 0 var(--cw-radius-xl);
+  corner-shape: var(--cw-corner-shape);
+}
+
+.drawer[data-cw-modal][data-cw-drawer-side='start'] {
+  inline-size: min(var(--drawer-inline-size, 36rem), 100%);
+  margin-block: 0;
+  margin-inline: 0 auto;
+  border-radius: 0 var(--cw-radius-xl) var(--cw-radius-xl) 0;
+  corner-shape: var(--cw-corner-shape);
+}
+
+.drawer[data-cw-modal][data-cw-drawer-size='sm'] {
+  --drawer-inline-size: 24rem;
+}
+
+.drawer[data-cw-modal][data-cw-drawer-size='md'] {
+  --drawer-inline-size: 36rem;
+}
+
+.drawer[data-cw-modal][data-cw-drawer-size='lg'] {
+  --drawer-inline-size: 46rem;
+}
+
+.header {
+  flex: 0 0 auto;
+  padding: 18px 20px 14px;
+  border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+.body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  padding: 16px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 14px 20px;
+  border-block-start: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+@media (max-width: 600px) {
+  .drawer[data-cw-modal][data-cw-drawer-side] {
+    inline-size: 100%;
+    border-radius: 0;
+  }
+}

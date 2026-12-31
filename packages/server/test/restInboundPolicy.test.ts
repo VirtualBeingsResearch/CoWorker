@@ -8,7 +8,7 @@ import {
   resetLogging,
 } from '@coworker/core'
 import { createApp } from '../src/app.js'
-import { createHarness } from './helpers/runtimeHarness.js'
+import { createHarness, mountApp } from './helpers/runtimeHarness.js'
 
 const jsonHeaders = { 'content-type': 'application/json' }
 
@@ -27,6 +27,7 @@ function postMessage(
 describe('REST /messages inbound policy namespace and relay authentication', () => {
   const cleanups: Array<() => Promise<void>> = []
   afterEach(async () => {
+    await flushLogging()
     resetLogging()
     while (cleanups.length > 0) await cleanups.pop()?.()
   })
@@ -257,15 +258,10 @@ describe('setup-mode redirect is always wired', () => {
     const harness = await createHarness({ setupMode: true, adminToken: 'adm-setup' })
     cleanups.push(() => harness.close())
     // No `enforceSetupRedirect` style opt-in: production wiring is the default.
-    const app = createApp({
-      config: harness.config,
-      runtime: harness.runtime,
-      tokens: harness.tokens,
-      streamHub: harness.streamHub,
-      channels: harness.channels,
-      trafficStore: harness.traffic,
-      adminToken: 'adm-setup',
-    })
+    // `/v1` is plugin-owned: the dispatcher carries `allowBeforeSetup` and the
+    // OpenAI-style `503 setup_required` gate, so it must be mounted for the
+    // plugin-owned behavior to show.
+    const app = mountApp(harness, { adminToken: 'adm-setup' })
     const auth = { authorization: 'Bearer comm-tok' }
 
     for (const [method, pathname] of [
@@ -330,15 +326,7 @@ describe('setup-mode redirect is always wired', () => {
   it('leaves routes alone and serves /v1/models once setup is complete', async () => {
     const harness = await createHarness()
     cleanups.push(() => harness.close())
-    const app = createApp({
-      config: harness.config,
-      runtime: harness.runtime,
-      tokens: harness.tokens,
-      streamHub: harness.streamHub,
-      channels: harness.channels,
-      trafficStore: harness.traffic,
-      openaiChannel: harness.openaiChannel,
-    })
+    const app = mountApp(harness)
     const status = await app.request('/status')
     expect(status.status).toBe(200)
     const models = await app.request('/v1/models', {

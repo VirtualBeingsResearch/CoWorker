@@ -10,7 +10,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { loadConfig, MockLLMProvider } from '@coworker/core'
+import { flushLogging, loadConfig, MockLLMProvider, resetLogging } from '@coworker/core'
 import { createRuntimeFromConfig } from '../src/cli.js'
 import {
   listAllBackupEntries,
@@ -36,7 +36,10 @@ async function waitUntil(condition: () => boolean, timeoutMs: number): Promise<b
 describe('emergency backup locations', () => {
   const cleanups: Array<() => Promise<void>> = []
   afterEach(async () => {
+    await flushLogging()
     while (cleanups.length > 0) await cleanups.pop()?.()
+    await flushLogging()
+    resetLogging()
   })
 
   it('resolves the snapshot directory and both search directories', () => {

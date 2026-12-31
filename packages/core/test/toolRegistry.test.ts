@@ -8,6 +8,7 @@ import {
   RestartRequestedError,
   ToolRegistry,
   ToolRegistrationError,
+  ToolScopeRegistry,
   type Tool,
 } from '../src/tools/registry.js'
 
@@ -280,5 +281,269 @@ describe('ToolRegistry error reporting is localized (T12)', () => {
       ['first', 5],
       ['second', 5],
     ])
+  })
+
+  it('keeps scoped() views live-synced with parent register/unregister while preserving replacements and intercepts', async () => {
+    const parent = new ToolRegistry({ blocked_parent: 'no parent' })
+    parent.registerMany([
+      echoTool('keep', 'parent-keep'),
+      echoTool('replace_me', 'parent-orig'),
+      echoTool('removable', 'parent-removable'),
+      echoTool('blocked_parent', 'never'),
+    ])
+
+    const view = parent.scoped({
+      replacements: [echoTool('replace_me', 'child-override'), echoTool('child_only', 'child')],
+      intercepts: { keep: 'blocked in child' },
+    })
+
+    // Parent adds a new tool AFTER scoped() was created -> existing view sees it immediately!
+    parent.register(echoTool('late_added', 'fresh'))
+    expect(view.get('late_added')).toBeDefined()
+    expect(view.definitions().map((d) => d.name)).toContain('late_added')
+    expect((await view.invoke('1', 'late_added', {})).content).toBe('fresh')
+
+    // Parent unregisters `removable` -> existing view immediately loses it!
+    parent.unregister('removable')
+    expect(view.get('removable')).toBeUndefined()
+    expect(view.definitions().map((d) => d.name)).not.toContain('removable')
+    expect((await view.invoke('2', 'removable', {})).is_error).toBe(true)
+
+    // Child replacement survives even if parent unregisters original, and intercepts stay intact.
+    expect((await view.invoke('3', 'replace_me', {})).content).toBe('child-override')
+    expect((await view.invoke('4', 'keep', {})).content).toBe('blocked in child')
+    expect((await view.invoke('5', 'blocked_parent', {})).content).toBe('no parent')
+    expect((await view.invoke('6', 'child_only', {})).content).toBe('child')
+  })
+
+  it('ToolScopeRegistry manages main/sprite/bubble tool factories with double-end idempotent teardown', async () => {
+    const scopeRegistry = new ToolScopeRegistry()
+    const mainTools = new ToolRegistry()
+    const spriteTools = new ToolRegistry()
+    const bubbleTools = new ToolRegistry()
+    const disposedScopes: string[] = []
+
+    const mainHandle = scopeRegistry.openScope({ kind: 'main', scopeId: 'main' }, mainTools)
+    const spriteHandle = scopeRegistry.openScope({ kind: 'sprite', scopeId: 'sp1' }, spriteTools)
+
+    const unregisterFactory = scopeRegistry.registerFactory((scope) => ({
+      tools: [echoTool(`scoped_${scope.kind}`, `${scope.kind}:${scope.scopeId}`)],
+      dispose: () => {
+        disposedScopes.push(`${scope.kind}:${scope.scopeId}`)
+      },
+    }))
+
+    // Existing open scopes received the factory immediately.
+    expect(mainTools.get('scoped_main')).toBeDefined()
+    expect(spriteTools.get('scoped_sprite')).toBeDefined()
+
+    // Newly opened bubble scope also receives active factories.
+    const bubbleHandle = scopeRegistry.openScope({ kind: 'bubble', scopeId: 'b1' }, bubbleTools)
+    expect(bubbleTools.get('scoped_bubble')).toBeDefined()
+
+    // Closing bubble scope disposes ONLY bubble's resources.
+    await bubbleHandle.dispose()
+    expect(bubbleTools.get('scoped_bubble')).toBeUndefined()
+    expect(disposedScopes).toEqual(['bubble:b1'])
+
+    // Concurrent scope close + factory unregister runs each disposer strictly once!
+    await Promise.all([spriteHandle.dispose(), unregisterFactory(), mainHandle.dispose()])
+    expect(mainTools.get('scoped_main')).toBeUndefined()
+    expect(spriteTools.get('scoped_sprite')).toBeUndefined()
+    expect([...disposedScopes].sort()).toEqual(['bubble:b1', 'main:main', 'sprite:sp1'])
+  })
+
+  it('ToolScopeRegistry allows overriding inherited parent tools and rolls back atomically on partial attach failure', async () => {
+    const scopeRegistry = new ToolScopeRegistry()
+    const mainTools = new ToolRegistry()
+    mainTools.register(echoTool('browser_open', 'main-browser'))
+
+    const bubbleTools = mainTools.scoped()
+    const bubbleHandle = scopeRegistry.openScope(
+      { kind: 'bubble', scopeId: 'b-shadow' },
+      bubbleTools,
+    )
+
+    // Register a scoped factory that overrides parent's `browser_open` in bubble scope.
+    const unregisterBrowser = scopeRegistry.registerFactory((scope) =>
+      scope.kind === 'bubble'
+        ? { tools: [echoTool('browser_open', `bubble-browser:${scope.scopeId}`)] }
+        : null,
+    )
+
+    expect((await mainTools.invoke('1', 'browser_open', {})).content).toBe('main-browser')
+    expect((await bubbleTools.invoke('2', 'browser_open', {})).content).toBe(
+      'bubble-browser:b-shadow',
+    )
+
+    // Unregistering the scoped factory cleanly restores the parent's tool in the child view.
+    await unregisterBrowser()
+    expect((await bubbleTools.invoke('3', 'browser_open', {})).content).toBe('main-browser')
+
+    // Partial failure rollback in registerFactory(): 2nd scope fails -> 1st scope rolls back & factory is not kept.
+    const otherTools = new ToolRegistry()
+    otherTools.register(echoTool('dup_local', 'existing-local'))
+    const otherHandle = scopeRegistry.openScope({ kind: 'sprite', scopeId: 'sp-dup' }, otherTools)
+    const rolledBack: string[] = []
+    expect(() =>
+      scopeRegistry.registerFactory((scope) => ({
+        tools: [echoTool('dup_local', `from:${scope.scopeId}`)],
+        dispose: () => {
+          rolledBack.push(`${scope.kind}:${scope.scopeId}`)
+        },
+      })),
+    ).toThrow(/already registered/)
+    // Both the already-attached bubble binding and the colliding sprite bundle must be disposed!
+    expect(bubbleTools.get('dup_local')).toBeUndefined()
+    expect([...rolledBack].sort()).toEqual(['bubble:b-shadow', 'sprite:sp-dup'])
+
+    // Partial failure rollback in openScope(): 2nd factory throws -> 1st factory rolls back & scope key stays free.
+    const openRolledBack: string[] = []
+    const unregGood = scopeRegistry.registerFactory((scope) =>
+      scope.scopeId === 'b-fail-open'
+        ? {
+            tools: [echoTool('good_tool', 'ok')],
+            dispose: () => {
+              openRolledBack.push('good')
+            },
+          }
+        : null,
+    )
+    let shouldFail = true
+    const unregFlaky = scopeRegistry.registerFactory((scope) => {
+      if (scope.scopeId === 'b-fail-open' && shouldFail) {
+        throw new Error('factory boom')
+      }
+      return null
+    })
+
+    const flakyTools = new ToolRegistry()
+    expect(() =>
+      scopeRegistry.openScope({ kind: 'bubble', scopeId: 'b-fail-open' }, flakyTools),
+    ).toThrow(/factory boom/)
+    expect(flakyTools.get('good_tool')).toBeUndefined()
+    expect(openRolledBack).toEqual(['good'])
+
+    // Scope key was rolled back, so reopening after fixing the factory succeeds cleanly.
+    shouldFail = false
+    const reopened = scopeRegistry.openScope({ kind: 'bubble', scopeId: 'b-fail-open' }, flakyTools)
+    expect(flakyTools.get('good_tool')).toBeDefined()
+
+    await reopened.dispose()
+    await unregFlaky()
+    await unregGood()
+    await otherHandle.dispose()
+    await bubbleHandle.dispose()
+  })
+
+  it('ToolScopeRegistry shares in-flight async disposal so concurrent callers both await completion once', async () => {
+    const scopeRegistry = new ToolScopeRegistry()
+    const mainTools = new ToolRegistry()
+    let disposeCalls = 0
+    let finished = false
+    let releaseDispose!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseDispose = resolve
+    })
+
+    const unregisterFactory = scopeRegistry.registerFactory(() => ({
+      tools: [echoTool('slow_tool', 'ok')],
+      dispose: async () => {
+        disposeCalls += 1
+        await gate
+        finished = true
+      },
+    }))
+
+    const handle = scopeRegistry.openScope({ kind: 'main', scopeId: 'main' }, mainTools)
+    expect(mainTools.has('slow_tool')).toBe(true)
+
+    // Start scope disposal first, then immediately unregister the factory while disposal is still pending.
+    let scopeResolved = false
+    let factoryResolved = false
+    const pScope = handle.dispose().then(() => {
+      scopeResolved = true
+    })
+    // Tool is already removed synchronously before the async bundle teardown finishes.
+    expect(mainTools.has('slow_tool')).toBe(false)
+
+    const pFactory = unregisterFactory().then(() => {
+      factoryResolved = true
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(disposeCalls).toBe(1)
+    expect(scopeResolved).toBe(false)
+    expect(factoryResolved).toBe(false)
+    expect(finished).toBe(false)
+
+    releaseDispose()
+    await Promise.all([pScope, pFactory])
+    expect(disposeCalls).toBe(1)
+    expect(finished).toBe(true)
+    expect(scopeResolved).toBe(true)
+    expect(factoryResolved).toBe(true)
+  })
+
+  it('rejects captured tool references on plugin unload or scope close and coalesces concurrent factory unregisters', async () => {
+    const scopeRegistry = new ToolScopeRegistry()
+    const mainTools = new ToolRegistry()
+    mainTools.register({
+      textModelOnly: true,
+      definition: { name: 'text_only_helper', description: 'text', parameters: { type: 'object' } },
+      execute: async () => 'text-ok',
+    })
+    let seenToolNames: ReadonlySet<string> | undefined
+    let releaseDispose!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseDispose = resolve
+    })
+    let disposeCalls = 0
+    const unregisterFactory = scopeRegistry.registerFactory((scope) => {
+      seenToolNames = scope.toolNames?.()
+      return {
+        tools: [echoTool('guarded_tool', 'live')],
+        dispose: async () => {
+          disposeCalls += 1
+          await gate
+        },
+      }
+    })
+    const handle = scopeRegistry.openScope({ kind: 'main', scopeId: 'main' }, mainTools)
+    // `toolNames()` includes textModelOnly tools as well.
+    expect(seenToolNames?.has('text_only_helper')).toBe(true)
+
+    const captured = mainTools.get('guarded_tool')!
+    expect(await captured.execute({}, {})).toBe('live')
+
+    // Two concurrent unregisterFactory calls must both await the same async disposal.
+    let firstDone = false
+    let secondDone = false
+    const p1 = unregisterFactory().then(() => {
+      firstDone = true
+    })
+    const p2 = unregisterFactory().then(() => {
+      secondDone = true
+    })
+    // Captured tool fails fast immediately upon plugin unload even while scope stays open!
+    await expect(captured.execute({}, {})).rejects.toThrow(/owning plugin was unloaded/i)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(firstDone).toBe(false)
+    expect(secondDone).toBe(false)
+
+    releaseDispose()
+    await Promise.all([p1, p2])
+    expect(disposeCalls).toBe(1)
+    expect(firstDone).toBe(true)
+    expect(secondDone).toBe(true)
+
+    // Scope-close liveness rejection still works on newly attached tools too.
+    const unregister2 = scopeRegistry.registerFactory(() => ({
+      tools: [echoTool('scope_guarded', 'ok')],
+    }))
+    const captured2 = mainTools.get('scope_guarded')!
+    await handle.dispose()
+    await expect(captured2.execute({}, {})).rejects.toThrow(/tool scope was closed/i)
+    await unregister2()
   })
 })

@@ -1,0 +1,61 @@
+/* Zero-specificity defaults allow host frame wrappers (SettingsCard, Panel) to
+   keep their design geometry while sharing the SectionCard structure. */
+:where(.card) {
+  display: grid;
+  gap: 14px;
+  min-inline-size: 0;
+}
+
+:where(.header) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+:where(.heading) {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+:where(.title) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+:where(.description) {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+  overflow-wrap: anywhere;
+}
+
+:where(.action) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+:where(.body) {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+:where(.footer) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-block-start: 10px;
+  border-block-start: var(--cw-hairline-width) solid var(--cw-alias-border);
+}

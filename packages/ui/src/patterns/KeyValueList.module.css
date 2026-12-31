@@ -1,0 +1,35 @@
+.list {
+  display: grid;
+  gap: 4px 12px;
+  margin: 0;
+}
+.list[data-cw-key-value-layout='inline'] {
+  grid-template-columns: fit-content(9rem) minmax(0, 1fr);
+}
+.list[data-cw-key-value-layout='inline'] > .entry {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  gap: inherit;
+}
+:where(.list[data-cw-key-value-layout='cards']) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 8px;
+}
+:where(.list[data-cw-key-value-layout='cards'] > .entry) {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 8px 10px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-panel);
+}
+.term {
+  color: var(--cw-alias-muted);
+}
+.value {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

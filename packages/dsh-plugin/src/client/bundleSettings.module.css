@@ -1,0 +1,47 @@
+.settings {
+  box-sizing: border-box;
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.settings *,
+.settings *::before,
+.settings *::after {
+  box-sizing: inherit;
+}
+
+.card {
+  padding: 16px 18px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
+  border-radius: var(--cw-radius-lg);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.nodeId {
+  color: var(--cw-alias-muted);
+  font-family: var(--cw-font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

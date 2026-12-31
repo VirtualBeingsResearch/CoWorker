@@ -208,10 +208,13 @@ fi
 # are left alone.
 ts_build_stamp="$state_path/.ts-build-stamp"
 
+# Use `ls-tree` instead of multi-argument `rev-parse HEAD:<path>`, which aborts
+# at the first missing path and silently drops later trees (for example
+# `packages`, `plugins`, or `scripts` in minimal/older checkouts).
 ts_source_state() {
   {
-    git -C "$workspace_path" rev-parse HEAD:package.json HEAD:pnpm-lock.yaml HEAD:packages HEAD:scripts 2>/dev/null
-    git -C "$workspace_path" status --porcelain -- package.json pnpm-lock.yaml packages scripts 2>/dev/null
+    git -C "$workspace_path" ls-tree HEAD -- package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json packages plugins scripts 2>/dev/null || true
+    git -C "$workspace_path" status --porcelain -- package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json packages plugins scripts 2>/dev/null || true
   } | sha256sum | cut -d' ' -f1
 }
 
@@ -234,7 +237,7 @@ ensure_typescript_build() {
     return 0
   fi
   echo "Building the TypeScript runtime to match the workspace source"
-  if ! (cd "$workspace_path" && pnpm install --frozen-lockfile && pnpm run build); then
+  if ! (cd "$workspace_path" && pnpm install --frozen-lockfile --filter "./packages/*" --filter "./plugins/*" && pnpm run build); then
     echo "TypeScript build failed; refusing to start a runtime that may not match the workspace source" >&2
     exit 1
   fi

@@ -4,15 +4,24 @@ import os from 'node:os'
 import path from 'node:path'
 import { serve } from '@hono/node-server'
 import { afterEach, describe, expect, it } from 'vitest'
-import { loadConfig, MockLLMProvider, ShortTermMemory } from '@coworker/core'
+import {
+  flushLogging,
+  loadConfig,
+  MockLLMProvider,
+  resetLogging,
+  ShortTermMemory,
+} from '@coworker/core'
 import { createApp } from '../../src/app.js'
 import { createRuntimeFromConfig, runConfigCheck } from '../../src/cli.js'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
+  await flushLogging()
   while (cleanups.length > 0) {
     await cleanups.pop()!()
   }
+  await flushLogging()
+  resetLogging()
 })
 
 describe('E2E: Full HTTP lifecycle, SPA serving, backups/backfill, and JSON persistence restart', () => {
@@ -64,17 +73,9 @@ describe('E2E: Full HTTP lifecycle, SPA serving, backups/backfill, and JSON pers
       desktopDispatcher: booted.desktopDispatcher,
       channels: booted.channels,
       progressCoordinator: booted.progressCoordinator,
-      openaiChannel: booted.openaiChannel,
-      telegramManager: booted.telegramManager,
-      wecomManager: booted.wecomManager,
-      weixinManager: booted.weixinManager,
       alarms: booted.alarms,
       bubbles: booted.bubbles,
       subconscious: booted.subconscious,
-      relayClient: booted.relayClient,
-      tunnelManager: booted.tunnelManager,
-      desktopReleaseStore: booted.desktopReleaseStore,
-      desktopUpdateSync: booted.desktopUpdateSync,
       auditStore: booted.auditStore,
       trafficStore: booted.trafficStore,
       interactionLogStore: booted.interactionLogStore,

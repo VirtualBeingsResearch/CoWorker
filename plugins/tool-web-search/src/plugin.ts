@@ -1,0 +1,168 @@
+import {
+  TOOL_SERVICE,
+  coworkerVersion,
+  type ScopedToolFactory,
+  type ToolScopeContext,
+} from '@coworker/core'
+import {
+  PLUGIN_API_VERSION,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
+import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
+import { createWebTools, type WebSearchProviderConfig } from './webTools.js'
+
+export const TOOL_WEB_SEARCH_PLUGIN_ID = 'builtin:tool-web-search'
+
+const WEB_SEARCH_SECRET_PATHS = [
+  'bochaApiKey',
+  'zhipuApiKey',
+  'zhipuPrimeApiKey',
+  'deepseekApiKey',
+  'qianfanApiKey',
+  'linkaiApiKey',
+  'anysearchApiKey',
+  'serplyApiKey',
+  'tavilyApiKey',
+  'keenableApiKey',
+  'llmZhipuApiKey',
+  'llmDeepseekApiKey',
+] as const
+
+const webSearchPluginConfigSchema: PluginConfigSchema<WebSearchProviderConfig> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) {
+      return { ok: true, value: {} }
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'web_search plugin configuration must be an object' }
+    }
+    const rec = raw as Record<string, unknown>
+    if (
+      rec['strategy'] !== undefined &&
+      rec['strategy'] !== 'auto' &&
+      rec['strategy'] !== 'fixed'
+    ) {
+      return { ok: false, reason: 'strategy must be "auto" or "fixed"' }
+    }
+    if (
+      rec['timeoutSeconds'] !== undefined &&
+      (typeof rec['timeoutSeconds'] !== 'number' ||
+        !Number.isFinite(rec['timeoutSeconds']) ||
+        rec['timeoutSeconds'] <= 0)
+    ) {
+      return { ok: false, reason: 'timeoutSeconds must be a positive finite number' }
+    }
+    for (const listKey of ['providerOrder', 'disabledProviders'] as const) {
+      const value = rec[listKey]
+      if (
+        value !== undefined &&
+        (!Array.isArray(value) || value.some((item) => typeof item !== 'string'))
+      ) {
+        return { ok: false, reason: `${listKey} must be an array of strings` }
+      }
+    }
+    return { ok: true, value: { ...rec } as WebSearchProviderConfig }
+  },
+}
+
+export interface ToolWebSearchPluginOptions {
+  /**
+   * Optional live reader of the effective `web_search` configuration section.
+   * When omitted, the plugin reads its SDK v2 configuration via `ctx.config.get()`
+   * and tracks live updates through `ctx.config.onUpdate()` without re-registering tools.
+   */
+  readonly getSearchConfig?: () => WebSearchProviderConfig
+  /** Fetch implementation used by the tools; defaults to `globalThis.fetch`. */
+  readonly fetchImpl?: typeof fetch
+  /** Overrides the manifest version; defaults to the workspace version. */
+  readonly version?: string
+}
+
+/**
+ * The scoped factory the plugin registers, with the live configuration
+ * reader and fetch implementation baked in. Exported so tests and embedders
+ * can attach the very same bundle builder through their own registry.
+ */
+export function createWebSearchScopeFactory(
+  options: ToolWebSearchPluginOptions = {},
+): ScopedToolFactory {
+  return (scope) => createScopeBundle(scope, options)
+}
+
+/**
+ * Builds one scope's web tools. A bubble has no inbox of its own and keeps
+ * the parent line's `search_web` / `fetch_url` (a slow call simply blocks
+ * there), so no per-bubble bundle is attached and the scope binding stays
+ * free of resources.
+ */
+function createScopeBundle(
+  scope: ToolScopeContext,
+  options: ToolWebSearchPluginOptions,
+): { tools: ReturnType<typeof createWebTools>; dispose: () => void } | undefined {
+  if (scope.kind === 'bubble') return undefined
+  const scopeAbort = new AbortController()
+  return {
+    tools: createWebTools(options.getSearchConfig ?? {}, options.fetchImpl ?? globalThis.fetch, {
+      inbox: scope.inbox ?? null,
+      signal: scopeAbort.signal,
+    }),
+    dispose: () => {
+      scopeAbort.abort()
+    },
+  }
+}
+
+/**
+ * Built-in web-search tool plugin (`builtin:tool-web-search`). Registers a
+ * scoped factory so the main line and every sprite carry live-configured
+ * `search_web` / `fetch_url` tools; disabling the plugin removes them from
+ * all domains.
+ */
+export function createToolWebSearchPlugin(
+  options: ToolWebSearchPluginOptions = {},
+): CoworkerPlugin<WebSearchProviderConfig> {
+  return {
+    manifest: {
+      id: TOOL_WEB_SEARCH_PLUGIN_ID,
+      version: options.version ?? coworkerVersion(),
+      apiVersion: PLUGIN_API_VERSION,
+      trustTier: 'builtin',
+      displayName: 'Web Search Tools',
+      description: 'search_web / fetch_url backed by the configured web_search providers',
+      requires: [TOOL_SERVICE.id],
+      secretConfigPaths: [...WEB_SEARCH_SECRET_PATHS],
+      defaultEnabled: true,
+    },
+    configSchema: webSearchPluginConfigSchema,
+    apply(ctx) {
+      const tools = ctx.services.require(TOOL_SERVICE)
+      if (!tools.registerScopedFactory) {
+        throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')
+      }
+      let liveConfig: WebSearchProviderConfig = ctx.config.get()
+      ctx.config.onUpdate((next) => {
+        liveConfig = next
+      })
+      const getSearchConfig = options.getSearchConfig ?? (() => liveConfig)
+      tools.registerScopedFactory(
+        createWebSearchScopeFactory({
+          ...options,
+          getSearchConfig,
+        }),
+      )
+      const clientBundle = resolvePluginWebBundle(import.meta.url, {
+        devEntry: 'plugins/tool-web-search/src/web/index.tsx',
+      })
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'settings',
+          surface: 'admin',
+          clientBundle,
+        },
+        { key: 'settings' },
+      )
+    },
+  }
+}

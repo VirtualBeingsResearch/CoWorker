@@ -1,0 +1,21 @@
+.palette[data-cw-modal] { inline-size: min(37rem, calc(100% - 2rem)); }
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 10px; }
+.heading h2 { margin: 0; font-size: var(--cw-text-md); font-weight: 500; }
+.searchRow { display: flex; align-items: center; gap: 8px; }
+.searchIcon { display: inline-flex; flex: none; color: var(--cw-alias-muted); }
+.search { inline-size: 100%; }
+.results { list-style: none; margin: 8px 0 0; padding: 2px; max-block-size: min(44vh, 24rem); overflow: auto; }
+.command { inline-size: 100%; justify-content: start; text-align: start; white-space: normal; }
+.command > span { flex: 1; }
+.command small, .empty { color: var(--cw-alias-muted); font-size: var(--cw-text-sm); }

@@ -1,0 +1,200 @@
+import { createRequire } from 'node:module'
+import {
+  type ChannelAdapter,
+  type ChannelDescriptor,
+  CHANNEL_SERVICE,
+} from '@coworker/channel-contracts'
+import { tr } from '@coworker/i18n'
+import {
+  PLUGIN_API_VERSION,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
+import {
+  ADMIN_HTTP_SERVICE,
+  resolvePluginWebBundle,
+  WEB_UI_EXTENSION_POINT,
+} from '@coworker/server-contracts'
+import { WEIXIN_PLUGIN_CONFIG_DEFAULTS, type WeixinPluginRuntimeConfig } from './config.js'
+import { WeixinChannelManager } from './weixin/weixinManager.js'
+
+export { WEIXIN_PLUGIN_CONFIG_DEFAULTS, weixinConfigFromSection } from './config.js'
+export type { WeixinPluginRuntimeConfig } from './config.js'
+
+export const WEIXIN_PLUGIN_ID = 'builtin:channel-weixin'
+
+const require = createRequire(import.meta.url)
+
+function weixinPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
+
+const weixinConfigSchema: PluginConfigSchema<WeixinPluginRuntimeConfig> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) {
+      return { ok: true, value: { ...WEIXIN_PLUGIN_CONFIG_DEFAULTS } }
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'weixin plugin configuration must be an object' }
+    }
+    const rec = raw as Record<string, unknown>
+    const numberField = (key: string, fallback: number): number | string => {
+      const value = rec[key]
+      if (value === undefined) return fallback
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 1) {
+        return `${key} must be a finite number >= 1`
+      }
+      return value
+    }
+    const enabled =
+      rec['enabled'] === undefined ? WEIXIN_PLUGIN_CONFIG_DEFAULTS.enabled : rec['enabled']
+    if (typeof enabled !== 'boolean') {
+      return { ok: false, reason: 'enabled must be a boolean' }
+    }
+    const maxDownloadMb = numberField('maxDownloadMb', WEIXIN_PLUGIN_CONFIG_DEFAULTS.maxDownloadMb)
+    if (typeof maxDownloadMb === 'string') return { ok: false, reason: maxDownloadMb }
+    const maxUploadMb = numberField('maxUploadMb', WEIXIN_PLUGIN_CONFIG_DEFAULTS.maxUploadMb)
+    if (typeof maxUploadMb === 'string') return { ok: false, reason: maxUploadMb }
+    const uploadTimeoutSeconds = numberField(
+      'uploadTimeoutSeconds',
+      WEIXIN_PLUGIN_CONFIG_DEFAULTS.uploadTimeoutSeconds,
+    )
+    if (typeof uploadTimeoutSeconds === 'string') {
+      return { ok: false, reason: uploadTimeoutSeconds }
+    }
+    return {
+      ok: true,
+      value: { enabled, maxDownloadMb, maxUploadMb, uploadTimeoutSeconds },
+    }
+  },
+}
+
+export interface WeixinPluginOptions {
+  readonly dataDir: string
+  /** Directory for channel state files; `<dataDir>/memory` unless set. */
+  readonly stateDir?: string
+  readonly workspaceRoot?: string
+  /** Overrides the manifest version; defaults to the plugin package version. */
+  readonly version?: string
+}
+
+export const weixinDescriptor: ChannelDescriptor = {
+  id: 'weixin',
+  displayName: { 'zh-CN': '微信 Claw', en: 'Weixin Claw' },
+  prefixes: ['weixin:'],
+  requiresKnownParticipant: true,
+  controlParticipants: ['weixin:control'],
+  defaultHandoffTransparency: true,
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+  })
+}
+
+/** JSON body of a POST, or `{}` when the request carried none. */
+async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
+  return (await request.json().catch(() => ({}))) as Record<string, unknown>
+}
+
+/**
+ * Weixin iLink channel plugin. Registration into the channel registry is
+ * caller-bound: stopping this plugin revokes the channel and its long-poll
+ * accounts. The QR-pairing management surface is registered directly on the
+ * admin HTTP service under the plugin-owned `/channels/weixin` prefix.
+ */
+export function createWeixinPlugin(
+  options: WeixinPluginOptions,
+): CoworkerPlugin<WeixinPluginRuntimeConfig> {
+  return {
+    manifest: {
+      id: WEIXIN_PLUGIN_ID,
+      version: options.version ?? weixinPluginVersion(),
+      apiVersion: PLUGIN_API_VERSION,
+      trustTier: 'builtin',
+      displayName: 'Weixin Claw Channel',
+      description: 'Weixin iLink long-polling channel adapter and QR pairing management',
+      requires: [CHANNEL_SERVICE.id, ADMIN_HTTP_SERVICE.id],
+      defaultEnabled: true,
+    },
+    configSchema: weixinConfigSchema,
+    async apply(ctx) {
+      const channels = ctx.services.require(CHANNEL_SERVICE)
+      const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
+      const live = ctx.config.get()
+      const manager: ChannelAdapter & {
+        reconfigure(config: WeixinPluginRuntimeConfig): void
+        managementSnapshot(): unknown
+        executeManagementCommand(command: string, body: Record<string, unknown>): Promise<unknown>
+      } = new WeixinChannelManager({
+        dataDir: options.dataDir,
+        stateDir: options.stateDir,
+        workspaceRoot: options.workspaceRoot,
+        enabled: live.enabled,
+        maxDownloadMb: live.maxDownloadMb,
+        maxUploadMb: live.maxUploadMb,
+        uploadTimeoutSeconds: live.uploadTimeoutSeconds,
+      })
+
+      // The channels provider wraps registration in a caller-bound effect, so
+      // the adapter and its admin routes are revoked with this context.
+      await channels.register(weixinDescriptor, manager, {
+        promptInstructions: () => tr('prompt.channel.weixin'),
+      })
+      ctx.config.onUpdate((next) => {
+        manager.reconfigure(next)
+      })
+
+      // The pairing management surface keeps its historic URLs:
+      // `/api/admin/channels/weixin/management` (snapshot) and
+      // `/api/admin/channels/weixin/management/:command` (execute).
+      adminHttp.registerRoute({
+        method: 'GET',
+        path: '/channels/weixin/management',
+        handler: () => json(manager.managementSnapshot()),
+      })
+      adminHttp.registerRoute({
+        method: 'POST',
+        path: '/channels/weixin/management/:command',
+        handler: async ({ request, params, audit }) => {
+          const command = params['command'] ?? ''
+          const body = await readJsonBody(request)
+          try {
+            const result = await manager.executeManagementCommand(command, body ?? {})
+            audit?.(`channel.weixin.${command}`, 'weixin')
+            return json(result)
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            audit?.(`channel.weixin.${command}`, 'weixin', 'failed', msg)
+            return json({ detail: msg }, 400)
+          }
+        },
+      })
+
+      const clientBundle = resolvePluginWebBundle(import.meta.url, {
+        devEntry: 'plugins/channel-weixin/src/web/index.tsx',
+      })
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'channel',
+          surface: 'admin',
+          clientBundle,
+          channelMeta: {
+            channelId: 'weixin',
+            labelKey: 'channel.label',
+            iconName: 'MessagesSquare',
+          },
+          locales: {
+            'zh-CN': { 'channel.label': '微信 Claw' },
+            en: { 'channel.label': 'Weixin Claw' },
+          },
+        },
+        { key: 'channel' },
+      )
+    },
+  }
+}

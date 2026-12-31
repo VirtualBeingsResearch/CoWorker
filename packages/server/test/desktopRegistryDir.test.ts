@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { loadConfig } from '@coworker/core'
+import { flushLogging, loadConfig, resetLogging } from '@coworker/core'
 import {
   buildInheritedConfig,
   defaultDesktopRegistryDir,
@@ -21,7 +21,10 @@ const DESKTOP_SNAPSHOT = {
 describe('Desktop registry directory', () => {
   const cleanups: Array<() => Promise<void>> = []
   afterEach(async () => {
+    await flushLogging()
     while (cleanups.length > 0) await cleanups.pop()?.()
+    await flushLogging()
+    resetLogging()
   })
 
   it('defaults to the Python layout and honours a configured directory', () => {

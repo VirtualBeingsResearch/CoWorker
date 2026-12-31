@@ -28,6 +28,7 @@ export function resolveWebDistDir(explicitDir?: string): string | null {
   }
   const here = path.dirname(fileURLToPath(import.meta.url))
   const candidates = [
+    path.resolve(here, 'public'),
     path.resolve(here, '../public'),
     path.resolve(here, '../../public'),
     path.resolve(process.cwd(), 'packages/server/public'),
@@ -88,7 +89,7 @@ async function loadAsset(filePath: string): Promise<StaticAsset | null> {
 async function sendStaticFile(filePath: string, cacheControl: string): Promise<Response> {
   const asset = await loadAsset(filePath)
   if (!asset) return new Response('Not Found', { status: 404 })
-  return new Response(asset.bytes, {
+  return new Response(asset.bytes as unknown as ConstructorParameters<typeof Response>[0], {
     status: 200,
     headers: {
       'content-type': asset.contentType,
@@ -99,7 +100,7 @@ async function sendStaticFile(filePath: string, cacheControl: string): Promise<R
 }
 
 /**
- * Mounts the built `web/` SPA (`/`, `/index.html`, `/admin`, `/assets/*`, `/favicon.png`)
+ * Mounts the built `apps/web/` SPA (`/`, `/index.html`, `/admin`, `/assets/*`, `/favicon.png`)
  * cleanly with strict path-traversal protection.
  */
 export function mountStaticSpa(app: Hono, webDistDir?: string): void {
@@ -112,6 +113,8 @@ export function mountStaticSpa(app: Hono, webDistDir?: string): void {
   app.get('/index.html', serveIndex)
   app.get('/admin', serveIndex)
   app.get('/admin/*', serveIndex)
+  app.get('/p/:slug', serveIndex)
+  app.get('/p/:slug/*', serveIndex)
 
   app.get('/favicon.png', () =>
     sendStaticFile(path.join(root, 'favicon.png'), 'public, max-age=86400'),

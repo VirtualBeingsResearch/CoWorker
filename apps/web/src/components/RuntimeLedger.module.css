@@ -1,0 +1,280 @@
+/* ============================================================= */
+/*  RUNTIME LEDGER — 状态页背面的实时运行账本                         */
+/*  时间 / 事件类型胶囊 / 单行内容；类型动效留在入场与结算瞬间。        */
+/* ============================================================= */
+.ledger {
+  --ink: var(--fg);
+  --faint: var(--muted);
+  --ledger-in: var(--sky);
+  --ledger-out: var(--lime);
+  --ledger-success: var(--lime);
+  --ledger-error: var(--danger);
+  --ledger-skill: var(--amber);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  isolation: isolate;
+  /* 不自带 border-radius / overflow：圆角裁切由父级 .status-ledger 账本卡统一负责，避免双层边缘 */
+}
+
+/* 账本自带卡片头部，滚动区顶部不再需要羽化浮层。 */
+@keyframes ledger-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--ledger-out) 50%, transparent); }
+  70%,100% { box-shadow: 0 0 0 9px color-mix(in oklch, var(--ledger-out) 0%, transparent); }
+}
+
+/* —— 日志流 —— */
+:where(.ledger) .ledger-feed-wrap { position: relative; z-index: 2; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+:where(.ledger) .ledger-feed {
+  flex: 1; min-height: 0; overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  display: flex; flex-direction: column;
+  /* 行间距与滚动性能交给行自身的发丝线，滚动层不再做遮罩/羽化重绘。 */
+  will-change: scroll-position;
+}
+:where(.ledger) .ledger-empty {
+  margin: auto; font-family: var(--font-mono); font-size: 11px; color: var(--faint);
+}
+
+/* 回到最新药丸 —— 仅在上滑看历史且有未读时出现 */
+.ledger .jump-btn {
+  position: absolute; left: 50%; bottom: 10px; z-index: 4;
+  transform: translateX(-50%) translateY(10px);
+  display: inline-flex; align-items: center; gap: 7px;
+  font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.04em;
+  padding: 5px 12px; border-radius: 999px; corner-shape: round; cursor: pointer; color: var(--ink);
+  background: color-mix(in srgb, var(--cw-alias-panel) 92%, transparent);
+  border: var(--cw-hairline-width) solid color-mix(in oklch, var(--ledger-in) 38%, var(--border));
+  box-shadow: 0 8px 20px -8px color-mix(in oklch, var(--web-shadow-ink) 45%, transparent);
+  backdrop-filter: blur(3px);
+  opacity: 0; pointer-events: none;
+  transition: opacity .22s ease, transform .22s ease;
+}
+.ledger .jump-btn.show { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+.ledger .jump-btn .dot { width: 6px; height: 6px; border-radius: 50%; corner-shape: round; background: var(--ledger-out); animation: ledger-pulse 1.6s ease-out infinite; }
+.ledger .jump-btn b { font-weight: 500; color: var(--ledger-in); }
+.ledger .jump-btn .arr { font-size: 11px; }
+
+/* —— 单条日志（基行）—— */
+.ledger .le {
+  position: relative;
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: 64px max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 12px 20px;
+  border: 0;
+  border-block-end: var(--cw-hairline-width) solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+.ledger .le:last-child { border-block-end: 0; }
+.ledger .le-time {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.ledger .le-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  block-size: 24px;
+  padding-inline: 10px;
+  border-radius: var(--cw-radius-sm);
+  color: var(--cw-alias-muted);
+  background: var(--cw-alias-field);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.ledger .le-chip[data-tone='accent'] { color: var(--ledger-in); background: var(--cw-alias-selected); }
+.ledger .le-chip[data-tone='success'] {
+  color: var(--cw-alias-status-success);
+  background: color-mix(in oklch, var(--cw-alias-status-success) 14%, var(--cw-alias-panel));
+}
+.ledger .le-chip[data-tone='warning'] {
+  color: var(--cw-alias-status-warning);
+  background: color-mix(in oklch, var(--cw-alias-status-warning) 16%, var(--cw-alias-panel));
+}
+.ledger .le-chip[data-tone='danger'] {
+  color: var(--ledger-error);
+  background: color-mix(in oklch, var(--ledger-error) 12%, var(--cw-alias-panel));
+}
+.ledger .le-chip-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  flex: none;
+  border-radius: 999px;
+  corner-shape: round;
+  background: currentColor;
+}
+.ledger .le-body { display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; }
+.ledger .le-text {
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ledger .le-duration {
+  flex: none;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+}
+.ledger .le-duration::before { content: '·'; margin-inline-end: 6px; }
+
+/* —— 入场与结算动效（图标与呼吸光晕随单行账本一起退休）—— */
+@keyframes le-in-soft { from { opacity: 0; } to { opacity: 1; } }
+.ledger .le.msg_in { animation: le-in-left .5s cubic-bezier(.2,.9,.25,1) both; }
+@keyframes le-in-left { from { opacity: 0; transform: translateX(-34px); } to { opacity: 1; transform: translateX(0); } }
+.ledger .le.msg_in::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in oklch, var(--ledger-in) 26%, transparent) 50%, transparent 70%);
+  transform: translateX(-120%); animation: le-sweep 1s ease-out .15s 1;
+}
+@keyframes le-sweep { to { transform: translateX(120%); } }
+.ledger .le.msg_out { animation: le-in-right .5s cubic-bezier(.2,.9,.25,1) both; }
+@keyframes le-in-right { from { opacity: 0; transform: translateX(26px); } to { opacity: 1; transform: translateX(0); } }
+.ledger .le:is(.thinking, .sleep.active, .tool_call) { animation: le-in-soft .4s ease both; }
+.ledger .le.thinking.done { animation: le-in-soft .35s ease both; }
+.ledger .le.sleep.done { animation: le-in-soft .35s ease both; }
+.ledger .le.raw { animation: le-in-soft .6s ease both; }
+.ledger .dots::after { content: ""; animation: le-dots 1.3s steps(4,end) infinite; }
+@keyframes le-dots { 0%{content:"";} 25%{content:"·";} 50%{content:"··";} 75%{content:"···";} }
+
+.ledger .le.tool_ok { animation: tool-pop .5s cubic-bezier(.2,1.5,.4,1) both; }
+@keyframes tool-pop { 0% { opacity: 0; transform: scale(.82); } 60% { transform: scale(1.04); } 100% { opacity: 1; transform: scale(1); } }
+.ledger .le.tool_ok::after {
+  content: ""; position: absolute; left: 30px; top: 50%; width: 14px; height: 14px;
+  border-radius: 50%;
+  corner-shape: round; border: 2px solid var(--ledger-success); transform: translate(-50%,-50%) scale(.4);
+  opacity: .9; animation: tool-ripple .8s ease-out .1s 1 forwards; pointer-events: none;
+}
+@keyframes tool-ripple { to { transform: translate(-50%,-50%) scale(3.4); opacity: 0; } }
+/* 原地结算已有调用 → 柔和确认 pop（不闪透明） */
+.ledger .le.tool_ok.resolved { animation: tool-resolve .5s cubic-bezier(.2,1.4,.4,1); }
+@keyframes tool-resolve { 0% { transform: scale(.94); } 55% { transform: scale(1.05); } 100% { transform: scale(1); } }
+
+.ledger .le.tool_err { animation: tool-shake .5s cubic-bezier(.36,.07,.19,.97) both, tool-flash 1s ease-out both; }
+@keyframes tool-shake {
+  0%,100% { transform: translateX(0); }
+  15% { transform: translateX(-6px); } 30% { transform: translateX(5px); }
+  45% { transform: translateX(-4px); } 60% { transform: translateX(3px); } 75% { transform: translateX(-2px); }
+}
+@keyframes tool-flash { 0% { background: color-mix(in oklch, var(--ledger-error) 25%, transparent); } 100% { background: transparent; } }
+
+.ledger .le.skill_load { animation: le-in-soft .4s ease both, skill-glow 1.1s ease-out .1s 1; }
+@keyframes skill-glow {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--ledger-skill) 0%, transparent); }
+  30% { box-shadow: 0 0 0 2px color-mix(in oklch, var(--ledger-skill) 34%, transparent), 0 6px 20px -6px color-mix(in oklch, var(--ledger-skill) 42%, transparent); }
+  100% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--ledger-skill) 0%, transparent); }
+}
+
+/* 首次加载的历史行：跳过滑入/弹跳动效，只保留快速淡入（骨架→内容切换更丝滑）*/
+.ledger .le.no-anim { animation: le-in-soft 0.18s ease both !important; transform: none !important; }
+.ledger .le.no-anim::after { animation: none !important; opacity: 0 !important; transform: none !important; }
+
+/* 骨架屏 —— 布局与 .le 完全对齐，shimmer 从左向右扫过 */
+:where(.ledger) .ledger-skeleton {
+  flex: 1; display: flex; flex-direction: column;
+  pointer-events: none;
+}
+:where(.ledger) .sk-row {
+  display: grid;
+  grid-template-columns: 64px 96px minmax(0, 1fr);
+  gap: 14px;
+  min-height: 48px;
+  padding: 12px 20px;
+  border: 0;
+  border-block-end: var(--cw-hairline-width) solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  align-items: center;
+  opacity: 0; animation: sk-in 0.32s ease both; animation-delay: var(--sk-delay, 0s);
+}
+:where(.ledger) .sk-row:last-child { border-block-end: 0; }
+@keyframes sk-in { to { opacity: 1; } }
+:where(.ledger) .sk-bone {
+  height: 8px; border-radius: 999px; corner-shape: round;
+  background: var(--border);
+  position: relative; overflow: hidden;
+}
+:where(.ledger) .sk-bone::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--cw-alias-hover) 90%, transparent) 50%, transparent 100%);
+  animation: sk-shimmer 1.7s ease-in-out infinite;
+  animation-delay: var(--sk-delay, 0s);
+}
+@keyframes sk-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+:where(.ledger) .sk-time { inline-size: 56px; }
+:where(.ledger) .sk-icon {
+  inline-size: 76px;
+  block-size: 22px;
+  border-radius: var(--cw-radius-sm);
+  justify-self: start;
+}
+:where(.ledger) .sk-text { block-size: 10px; }
+
+/* —— 消息到达的巨型 emoji 冲屏 takeover —— */
+.ledger .hero {
+  position: absolute; left: 50%; top: 50%; z-index: 5; pointer-events: none;
+  font-size: clamp(110px, 22vw, 190px); line-height: 1;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 16px 34px color-mix(in oklch, var(--web-shadow-ink) 40%, transparent));
+  will-change: transform, opacity;
+}
+.ledger .hero.in { animation: hero-in 1.15s cubic-bezier(.2,.85,.25,1) 1 forwards; }
+@keyframes hero-in {
+  0% { transform: translate(-50%,-50%) scale(.08) rotate(-22deg); opacity: 0; }
+  20% { transform: translate(-50%,-50%) scale(1.28) rotate(9deg); opacity: 1; }
+  34% { transform: translate(-50%,-50%) scale(1.08) rotate(-6deg); }
+  48% { transform: translate(-50%,-50%) scale(1.2) rotate(4deg); }
+  64% { transform: translate(-50%,-50%) scale(1.13) rotate(0deg); opacity: 1; }
+  100% { transform: translate(-50%, 60px) scale(.16) rotate(0deg); opacity: 0; }
+}
+.ledger .hero.out { animation: hero-out 1s cubic-bezier(.45,0,.2,1) 1 forwards; }
+@keyframes hero-out {
+  0% { transform: translate(-50%,-50%) scale(.18) rotate(-8deg); opacity: 0; }
+  18% { transform: translate(-50%,-50%) scale(1.32) rotate(-14deg); opacity: 1; }
+  34% { transform: translate(-50%,-50%) scale(1.16) rotate(-20deg); }
+  100% { transform: translate(230%,-230%) scale(.4) rotate(34deg); opacity: 0; }
+}
+.ledger .hero-flash {
+  position: absolute; inset: 0; z-index: 4; pointer-events: none; opacity: 0;
+  background: radial-gradient(circle at 50% 50%, var(--fc, var(--ledger-in)), transparent 60%);
+  mix-blend-mode: screen; animation: hero-flash .7s ease-out 1;
+}
+@keyframes hero-flash { 0% { opacity: 0; } 14% { opacity: .34; } 100% { opacity: 0; } }
+.ledger .hero-shock {
+  position: absolute; left: 50%; top: 50%; z-index: 4; width: 80px; height: 80px; margin: -40px 0 0 -40px;
+  border-radius: 50%;
+  corner-shape: round; border: 4px solid var(--fc, var(--ledger-in)); pointer-events: none; opacity: .9;
+  animation: hero-shock .8s cubic-bezier(.2,.7,.3,1) 1 forwards;
+}
+@keyframes hero-shock { 0% { transform: scale(.2); opacity: .9; } 100% { transform: scale(8); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.ledger) .sk-bone::after,
+  .ledger .dots::after,
+  .ledger .le:is(.thinking, .sleep.active, .tool_call, .skill_load) { animation: none; }
+  /* 巨型 emoji 冲屏与冲击波整体隐藏（清理由定时器负责，不依赖 animationend） */
+  .ledger .hero, .ledger .hero-shock { animation: none; opacity: 0; }
+  .ledger .hero-flash { animation: none; }
+}
+
+@media (max-width: 460px) {
+  .ledger .le { grid-template-columns: 56px max-content minmax(0, 1fr); gap: 8px; padding-inline: 14px; }
+  :where(.ledger) .sk-row { grid-template-columns: 56px 84px minmax(0, 1fr); gap: 8px; padding-inline: 14px; }
+}

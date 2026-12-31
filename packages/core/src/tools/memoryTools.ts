@@ -15,8 +15,8 @@ import {
   type ResolvedMemoryRelation,
 } from '@coworker/memory'
 import type { Brain } from '../brain.js'
-import type { MemoryTreeNode } from '../memoryTree.js'
-import type { ShortTermMemory } from '../shortTerm.js'
+import type { MemoryTreeNode } from '../context/memoryTree.js'
+import type { ShortTermMemory } from '../context/shortTerm.js'
 import { getLogger } from '../logger.js'
 import { PAGE_CHAR_LIMIT, paginateText } from './paginate.js'
 import type { Tool, ToolExecuteOutput } from './registry.js'

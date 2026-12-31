@@ -1,0 +1,9 @@
+/* Consume the host's preferred master track without changing its responsive overrides. */
+:where(.layout) {
+  display: grid;
+  grid-template-columns: var(--cw-master-detail-master-track, minmax(0, 16rem)) minmax(0, 1fr);
+}
+
+:where(.pane) {
+  min-inline-size: 0;
+}

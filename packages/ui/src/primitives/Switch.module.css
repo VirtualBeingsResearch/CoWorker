@@ -1,0 +1,80 @@
+.control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  min-block-size: var(--cw-control-md);
+  cursor: pointer;
+}
+
+.input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  clip-path: inset(50%);
+}
+
+.track {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  flex: none;
+  inline-size: 36px;
+  block-size: 20px;
+  padding: 2px;
+  border: var(--cw-hairline-width) solid transparent;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--cw-alias-switch-track);
+}
+
+.track::after {
+  content: '';
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--cw-alias-switch-thumb);
+}
+
+.input:checked + .track {
+  justify-content: flex-end;
+  background: var(--cw-alias-action-fill);
+}
+
+.input:checked + .track::after {
+  background: var(--cw-alias-action-text);
+}
+
+:global(html:not([data-input-modality='pointer'])) .input:focus-visible:not([data-cw-automatic-focus]) + .track {
+  border-color: var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 2px;
+}
+
+.control:has(.input:disabled) {
+  cursor: default;
+  opacity: 0.5;
+}
+
+@media (pointer: coarse) {
+  .control[data-cw-switch] {
+    min-block-size: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .track {
+    forced-color-adjust: none;
+    border-color: ButtonText;
+    background: Canvas;
+  }
+  .input:checked + .track {
+    background: Highlight;
+  }
+  :global(html:not([data-input-modality='pointer'])) .input:focus-visible:not([data-cw-automatic-focus]) + .track {
+    --cw-focus-ring-color: Highlight;
+  }
+}

@@ -1,24 +1,36 @@
 import { getLogger } from './logger.js'
 import path from 'node:path'
 import type { ContentBlock, MemoryRecord } from '@coworker/contracts'
+import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import type { GraphEdge, MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import { ModelCallSuspendedError, type Brain, type LlmUsageEvent } from './brain.js'
-import { classifyCycleError, type ClassifiedCycleError, type CycleErrorCategory } from './errors.js'
-import { ConcurrencyHintTracker, type ConcurrencyHintTrackerOptions } from './concurrencyHint.js'
-import { ContextBudgetMonitor } from './contextBudget.js'
-import { InboxWatcher, type InboxWatcherOptions } from './inboxWatcher.js'
-import { atomicWriteJsonSync } from './jsonPersistence.js'
-import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
-import type { PersonStore } from './persona.js'
-import type { InteractionLogger, InteractionLogStore } from './interactionLog.js'
-import { ShortTermMemory, compressionUsageFields, createCompressionUsage } from './shortTerm.js'
-import { createBubbleMessageRouter, type Bubble } from './bubble.js'
-import type { InboundInterceptor } from './inboxWatcher.js'
-import type { BubbleManager } from './subconscious.js'
-import type { SubconsciousScheduler } from './subconsciousScheduler.js'
-import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
-import type { TaskRecord, TaskStore } from './taskStore.js'
+import {
+  classifyCycleError,
+  type ClassifiedCycleError,
+  type CycleErrorCategory,
+} from './runtime/errors.js'
+import {
+  ConcurrencyHintTracker,
+  type ConcurrencyHintTrackerOptions,
+} from './runtime/concurrencyHint.js'
+import { ContextBudgetMonitor } from './context/contextBudget.js'
+import { InboxWatcher, type InboxWatcherOptions } from './runtime/inboxWatcher.js'
+import { atomicWriteJsonSync } from './runtime/jsonPersistence.js'
+import { buildContentBlocks, type IncomingEvent } from './context/incomingContent.js'
+import type { PersonStore } from './context/persona.js'
+import type { InteractionLogger, InteractionLogStore } from './context/interactionLog.js'
+import {
+  ShortTermMemory,
+  compressionUsageFields,
+  createCompressionUsage,
+} from './context/shortTerm.js'
+import { createBubbleMessageRouter, type Bubble } from './bubble/bubble.js'
+import type { InboundInterceptor } from './runtime/inboxWatcher.js'
+import type { BubbleManager } from './subconscious/subconscious.js'
+import type { SubconsciousScheduler } from './subconscious/subconsciousScheduler.js'
+import { TICK_TAG, type SystemPromptBuilder } from './context/systemPrompt.js'
+import type { TaskChangeEvent, TaskRecord, TaskStore } from './runtime/taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
 import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
 import { TriggerEngine } from './triggers/engine.js'
@@ -33,8 +45,14 @@ import { IdleTriggerSource } from './triggers/idleSource.js'
 import { LifecycleTriggerSource } from './triggers/lifecycleSource.js'
 import { FileWatchTriggerSource } from './triggers/fileWatchSource.js'
 import type { TriggerDeliveryPayload, TriggerRuntimeConfig } from './triggers/types.js'
-import type { CodeJobRunner } from './tools/codeTools.js'
-import type { UsageStatsStore } from './usageStats.js'
+import type { CodeJobEventSource } from './triggers/codeJobEvents.js'
+import type { UsageStatsStore } from './runtime/usageStats.js'
+import type {
+  SleepExitOutcome,
+  SleepState,
+  SleepTransitionEvent,
+  SleepTransitionSource,
+} from './attention/types.js'
 
 const log = getLogger('core.agent')
 /** The memory-tree work this module starts on behalf of `memory/short_term.py`. */
@@ -64,6 +82,9 @@ const INTERNAL_EVENT_SOURCES = new Set([
   'system',
   'alarm',
   'tick',
+  'attention_digest',
+  'attention_feedback',
+  'attention_tray',
   'task_reminder',
   'progress_reminder',
   'progress_expired',
@@ -88,6 +109,7 @@ function isExternalUserParticipant(participantId: string, source?: string): bool
     pid === 'system' ||
     pid === 'alarm' ||
     pid === 'main' ||
+    pid.startsWith('attention:') ||
     pid.startsWith('bubble:') ||
     pid.startsWith('sprite:')
   ) {
@@ -132,6 +154,7 @@ interface PendingReplyParticipant {
 export interface AgentState {
   is_running: boolean
   is_sleeping: boolean
+  sleep_state?: SleepState | null
   paused: boolean
   passive_mode: boolean
   tick: boolean
@@ -200,15 +223,27 @@ export interface AgentRuntimeOptions {
   alarms?: AlarmStore
   tasks?: TaskStore
   persons?: PersonStore
+  /**
+   * Live channel metadata (implemented by the `ChannelRegistry` and injected by
+   * the server assembly) used to localize external channel source labels.
+   * Bare runtimes fall back to generic source-id inference.
+   */
+  channelMeta?: ChannelMetadataQuery
   usageStats?: UsageStatsStore
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
   interactionLog?: InteractionLogger
-  /** Root of the workspace `file` triggers may watch; defaults to the process cwd. */
+  /** Root used to resolve relative paths and start tools; defaults to the process cwd. */
   workspaceRoot?: string
-  /** Runner whose finished jobs feed `code_job_done` lifecycle triggers. */
-  codeRunner?: CodeJobRunner | null
-  /** Paths this runtime's file watcher must not observe (sprite state and peers). */
+  /** Treat workspaceRoot as an advisory base for file tools and file triggers. */
+  allowOutsideWorkspace?: boolean
+  /**
+   * Source of finished code jobs feeding `code_job_done` lifecycle triggers.
+   * The code-execution plugin publishes the jobs of this runtime's tool scope
+   * here; the runtime never sees the concrete runner.
+   */
+  codeJobs?: CodeJobEventSource | null
+  /** Additional paths this runtime's file watcher must not observe. */
   blockedPaths?: readonly string[]
   /** Runtime data directory, used to recognize self-triggering files. */
   dataDir?: string
@@ -259,8 +294,8 @@ export class AgentRuntime {
   readonly commandProbeSource: CommandProbeTriggerSource | null
   /** Root passed to file triggers and to tools that need a workspace. */
   readonly workspaceRoot: string
-  /** Code job runner of this runtime, when one was supplied. */
-  readonly codeRunner: CodeJobRunner | null
+  /** Finished-job source of this runtime's tool scope, when one was supplied. */
+  readonly codeJobs: CodeJobEventSource | null
   readonly tasks: TaskStore | null
   readonly persons: PersonStore | null
   readonly usageStats: UsageStatsStore | null
@@ -287,16 +322,26 @@ export class AgentRuntime {
   private contextErrors = 0
   private overflowRecoveryAttempts = 0
   private consecutiveNoToolResponses = 0
+  /** One-shot `<heartbeat>` a manual resume adds to its next round. */
+  private manualTickPending = false
   private serializeChain: Promise<unknown> = Promise.resolve()
   private loopAbort: AbortController | null = null
   private loopPromise: Promise<void> | null = null
   private compressPromise: Promise<void> | null = null
   private compressRetryAtMs = 0
-  private taskWatcherTimer: NodeJS.Timeout | null = null
   private readonly taskReminderIntervalCycles: number
   private readonly taskReminderSeconds: number
   private lastTaskReminderCycle = 0
   private lastTaskReminderTimeMs = Date.now()
+  /**
+   * A failed attempt holds the pre-request reminder until a retry succeeds,
+   * so retries during backoff do not accumulate reminder notices.
+   */
+  private taskReminderRetryHold = false
+  /** The failed first attempt already appended its reminder since the last success. */
+  private taskReminderInjectedSinceSuccess = false
+  /** Unsubscribes the task-board change watcher that wakes a sleeping agent. */
+  private unsubscribeTaskChanges: (() => void) | null = null
   /** The active model the context was last told about (`AgentState` in `loop.py`). */
   private announcedModel: { provider: string; model: string } = { provider: '', model: '' }
   private treeRebalancePromise: Promise<void> | null = null
@@ -311,6 +356,9 @@ export class AgentRuntime {
   private onUserErrorNoticeCallback: ((notice: UserErrorNotice) => Promise<void> | void) | null =
     null
   private readonly pendingReplyParticipants = new Map<string, PendingReplyParticipant>()
+  private readonly closeHooks: Array<() => void> = []
+  private readonly sleepStateListeners = new Set<(event: SleepTransitionEvent) => void>()
+  private readonly beforeCycleListeners = new Set<() => void>()
   private _isThinking = false
   private _activeToolCallId: string | null = null
   private onActivityInterruptedCallback:
@@ -320,8 +368,11 @@ export class AgentRuntime {
   readonly startupReason: 'start' | 'restart' | 'bootstrap'
   /** The model the agent runs on came from the restored snapshot. */
   readonly restoredSnapshotModel: boolean
+  /** Live channel metadata used to localize external channel sources. */
+  private readonly channelMeta: ChannelMetadataQuery | undefined
 
   constructor(options: AgentRuntimeOptions) {
+    this.channelMeta = options.channelMeta
     this.brain = options.brain
     this.memory = options.memory
     this.tools = options.tools ?? new ToolRegistry()
@@ -351,7 +402,7 @@ export class AgentRuntime {
     )
     this.identity = { name: options.identityName ?? '' }
     this.workspaceRoot = path.resolve(options.workspaceRoot?.trim() || process.cwd())
-    this.codeRunner = options.codeRunner ?? null
+    this.codeJobs = options.codeJobs ?? null
     this.alarms = options.alarms ?? null
     this.triggerEngine = this.alarms
       ? new TriggerEngine({
@@ -381,7 +432,7 @@ export class AgentRuntime {
         {
           tasks: options.tasks,
           bubbles: options.bubbles?.store,
-          codeJobs: options.codeRunner ?? undefined,
+          codeJobs: options.codeJobs ?? undefined,
         },
         this.triggerEngine,
       )
@@ -389,6 +440,7 @@ export class AgentRuntime {
       this.fileWatchSource = new FileWatchTriggerSource({
         workspaceRoot: this.workspaceRoot,
         sink: this.triggerEngine,
+        allowOutsideWorkspace: options.allowOutsideWorkspace,
         blockedPaths: options.blockedPaths,
         dataDir: options.dataDir,
         logsDirs: options.logsDirs,
@@ -451,6 +503,8 @@ export class AgentRuntime {
     this.lastCompressGeneration = this.shortTerm.compressGeneration
     this.onRestartRequestedCallback = options.onRestartRequested ?? null
     this.tasks = options.tasks ?? null
+    this.unsubscribeTaskChanges =
+      this.tasks?.onTaskChange((event) => this.handleTaskChange(event)) ?? null
     this.taskReminderIntervalCycles = Math.max(
       0,
       Math.trunc(options.taskReminderIntervalCycles ?? 10),
@@ -531,6 +585,7 @@ export class AgentRuntime {
     this.state = {
       is_running: true,
       is_sleeping: false,
+      sleep_state: null,
       paused: options.paused ?? false,
       passive_mode: options.passiveMode ?? false,
       tick: options.tick ?? true,
@@ -877,7 +932,14 @@ export class AgentRuntime {
     return cancelled
   }
 
-  resume(): void {
+  /**
+   * Wakes a paused or resting loop. `tick: true` opens the next round with one
+   * `<heartbeat>`, the main line's own idle signal, so a loop that has no idle
+   * tick of its own still gets a prompt for that one round; a round that already
+   * has messages skips it.
+   */
+  resume(options: { tick?: boolean } = {}): void {
+    if (options.tick) this.manualTickPending = true
     this.state.paused = false
     this.bubbles?.store.setPaused(false)
     this.brain.resumeMainCalls()
@@ -938,15 +1000,6 @@ export class AgentRuntime {
     // Dropped files keep queueing up while the loop rests or waits for setup.
     this.inboxWatcher.start()
 
-    if (this.tasks) {
-      // Open tasks wake a sleeping agent periodically.
-      this.taskWatcherTimer = setInterval(
-        () => this.taskWatcherTick(),
-        this.taskReminderSeconds * 1000,
-      )
-      this.taskWatcherTimer.unref?.()
-    }
-
     if (this.triggerEngine) {
       this.triggerEngine.start()
     }
@@ -990,6 +1043,10 @@ export class AgentRuntime {
             this.resetErrorCounters()
             continue
           }
+          // Failed attempts retry executeSingleCycle without incrementing
+          // cycle_count. Do not let each retry run the pre-request reminder
+          // again; the retry that eventually succeeds catches up below.
+          this.taskReminderRetryHold = true
           await this.handleCycleError(err, ac.signal)
         }
       }
@@ -1000,7 +1057,6 @@ export class AgentRuntime {
 
   async stopLoop(): Promise<void> {
     this.inboxWatcher.stop()
-    this.stopTaskWatcher()
     this.triggerEngine?.stop()
     if (this.loopAbort) {
       this.loopAbort.abort(new Error('AgentLoop stopping'))
@@ -1123,19 +1179,21 @@ export class AgentRuntime {
    * first. Completed and cancelled tasks are purged on the same cadence
    * (`loop.py:_task_reminder`). The task board pin already lists the tasks, so
    * the reminder only says how many are open.
+   *
+   * Returns whether a reminder was actually appended.
    */
-  private taskReminder(): void {
-    if (!this.tasks) return
+  private taskReminder(): boolean {
+    if (!this.tasks) return false
     const cycleDue =
       this.state.cycle_count - this.lastTaskReminderCycle >= this.taskReminderIntervalCycles
     const timeDue = Date.now() - this.lastTaskReminderTimeMs >= this.taskReminderSeconds * 1000
-    if (!cycleDue && !timeDue) return
+    if (!cycleDue && !timeDue) return false
     this.lastTaskReminderCycle = this.state.cycle_count
     this.lastTaskReminderTimeMs = Date.now()
     const purged = this.tasks.purgeCompleted()
     if (purged > 0) log.debug(`Auto-purged ${purged} completed tasks`)
     const active = this.activeTasks()
-    if (active.length === 0) return
+    if (active.length === 0) return false
     this.shortTerm.append({
       role: 'user',
       content: tr('loop.task_reminder', { count: active.length }),
@@ -1143,6 +1201,41 @@ export class AgentRuntime {
     })
     this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'cycle')
     log.debug(`Task reminder injected: ${active.length} active tasks`)
+    return true
+  }
+
+  /**
+   * Wakes a sleeping agent only when the task board actually changes, and
+   * names the changed task. The passage of time never does this: an unchanged
+   * task set does not interrupt rest or the `sleep` tool.
+   */
+  private handleTaskChange(event: TaskChangeEvent): void {
+    if (!this.state.is_sleeping) return
+    const added = event.previousStatus === null
+    const deleted = event.status === 'deleted'
+    const change = tr(
+      added
+        ? 'loop.task_change_added'
+        : deleted
+          ? 'loop.task_change_deleted'
+          : 'loop.task_change_updated',
+    )
+    const status = deleted
+      ? (event.previousStatus ?? 'deleted')
+      : !added && event.previousStatus !== event.status
+        ? `${event.previousStatus} → ${event.status}`
+        : event.status
+    this.inboxWatcher.push({
+      participant_id: 'system',
+      content: tr('loop.task_change_wakeup', {
+        change,
+        id: event.taskId,
+        status,
+        description: event.description,
+      }),
+      source: 'task_reminder',
+    })
+    log.debug(`Task change interrupted sleep: ${event.taskId} (${event.status})`)
   }
 
   /**
@@ -1173,30 +1266,6 @@ export class AgentRuntime {
       content: tr(noticeKey, { provider: current.provider, model: current.model }),
       source: 'model_switch',
     })
-  }
-
-  /** Wakes a sleeping agent for its open tasks (`loop.py:_task_watcher`). Runs
-   * every `taskReminderSeconds`; the notice goes through the inbox, so a
-   * paused agent keeps it queued until it resumes.
-   */
-  private taskWatcherTick(): void {
-    if (!this.tasks || !this.state.is_sleeping) return
-    const active = this.activeTasks()
-    if (active.length === 0) return
-    this.inboxWatcher.push({
-      participant_id: 'system',
-      content: tr('loop.task_wakeup', { count: active.length }),
-      source: 'task_reminder',
-    })
-    this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'sleep_interrupt')
-    log.debug(`Task watcher interrupted sleep: ${active.length} active tasks`)
-  }
-
-  private stopTaskWatcher(): void {
-    if (this.taskWatcherTimer) {
-      clearInterval(this.taskWatcherTimer)
-      this.taskWatcherTimer = null
-    }
   }
 
   private injectPersonaCards(batch: IncomingEvent[]): void {
@@ -1320,10 +1389,68 @@ export class AgentRuntime {
     )
   }
 
+  private runBeforeCycleHooks(): void {
+    for (const listener of [...this.beforeCycleListeners]) {
+      try {
+        listener()
+      } catch (err) {
+        log.warn('Before-cycle hook failed:', err)
+      }
+    }
+  }
+
+  onBeforeCycle(listener: () => void): () => void {
+    this.beforeCycleListeners.add(listener)
+    return () => {
+      this.beforeCycleListeners.delete(listener)
+    }
+  }
+
+  onSleepStateChange(listener: (event: SleepTransitionEvent) => void): () => void {
+    this.sleepStateListeners.add(listener)
+    return () => {
+      this.sleepStateListeners.delete(listener)
+    }
+  }
+
+  notifySleepEnter(state: SleepState, source: SleepTransitionSource): void {
+    this.state.is_sleeping = true
+    this.state.sleep_state = state
+    const event: SleepTransitionEvent = { kind: 'enter', state, source }
+    for (const listener of [...this.sleepStateListeners]) {
+      try {
+        listener(event)
+      } catch (err) {
+        log.warn('Sleep enter listener failed:', err)
+      }
+    }
+  }
+
+  notifySleepExit(
+    previousState: SleepState,
+    outcome: SleepExitOutcome,
+    source: SleepTransitionSource,
+  ): void {
+    this.state.is_sleeping = false
+    this.state.sleep_state = null
+    const event: SleepTransitionEvent = { kind: 'exit', previousState, outcome, source }
+    for (const listener of [...this.sleepStateListeners]) {
+      try {
+        listener(event)
+      } catch (err) {
+        log.warn('Sleep exit listener failed:', err)
+      }
+    }
+  }
+
   private async executeSingleCycle(
     signal: AbortSignal | undefined,
     continuousMode: boolean,
   ): Promise<{ content: string; hadToolCalls: boolean; shouldRest: boolean }> {
+    // A manual resume's heartbeat is for one round only: a round that already
+    // has messages does not need it, so the flag is consumed either way.
+    const manualTick = this.manualTickPending
+    this.manualTickPending = false
     this.brain.resumeMainCalls()
     this.syncTaskPins()
     const reinjectedPins = this.shortTerm.reinjectMissingPins()
@@ -1336,6 +1463,22 @@ export class AgentRuntime {
         })),
       )
     }
+    const beforeHookLen = this.shortTerm.all().length
+    this.runBeforeCycleHooks()
+    const injectedTrayMessages = this.shortTerm
+      .all()
+      .slice(beforeHookLen)
+      .filter((msg) => msg.source === 'attention_tray')
+    const fullTrayInjectedThisCycle = injectedTrayMessages.length > 0
+    for (const msg of injectedTrayMessages) {
+      if (typeof msg.content === 'string') {
+        this.interactionLog?.logMessageIn({
+          participant_id: 'attention:tray',
+          content: msg.content,
+          source: 'attention_tray',
+        })
+      }
+    }
 
     const pending = this.inboxWatcher.getPending()
     const batch = pending.slice(0, this.inboxBatchMax)
@@ -1344,7 +1487,10 @@ export class AgentRuntime {
     }
 
     if (batch.length > 0) {
-      for (const evt of batch) {
+      const effectiveBatch = fullTrayInjectedThisCycle
+        ? batch.filter((evt) => evt.source !== 'attention_tray')
+        : batch
+      for (const evt of effectiveBatch) {
         if (isExternalUserParticipant(evt.participant_id, evt.source)) {
           this.trackPendingReplyParticipant(
             evt.participant_id,
@@ -1360,42 +1506,65 @@ export class AgentRuntime {
           conversation_id: evt.conversation_id,
         })
       }
-      this.injectPersonaCards(batch)
-      const content = buildContentBlocks(batch)
-      const sources = [...new Set(batch.map((e) => e.source))].sort().join(' + ')
-      this.shortTerm.append({
-        role: 'user',
-        content,
-        source: sources,
-      })
-      if (this.bubbles) {
-        // Conversations an active bubble has taken over do not count.
-        const concurrencyHint = this.concurrencyHints.observe(batch, this.bubbles.store)
-        if (concurrencyHint) {
-          this.shortTerm.append({
-            role: 'user',
-            content: tr('loop.concurrency_hint', { count: concurrencyHint.count }),
-            source: 'concurrency_hint',
-          })
-          log.info(`Injected concurrency hint for ${concurrencyHint.count} active conversation(s)`)
+      const trayEvents = effectiveBatch.filter((evt) => evt.source === 'attention_tray')
+      const nonTrayEvents = effectiveBatch.filter((evt) => evt.source !== 'attention_tray')
+      if (nonTrayEvents.length > 0) {
+        this.injectPersonaCards(nonTrayEvents)
+        const content = buildContentBlocks(nonTrayEvents, this.channelMeta)
+        const sources = [...new Set(nonTrayEvents.map((e) => e.source))].sort().join(' + ')
+        this.shortTerm.append({
+          role: 'user',
+          content,
+          source: sources,
+        })
+        if (this.bubbles) {
+          // Conversations an active bubble has taken over do not count.
+          const concurrencyHint = this.concurrencyHints.observe(nonTrayEvents, this.bubbles.store)
+          if (concurrencyHint) {
+            this.shortTerm.append({
+              role: 'user',
+              content: tr('loop.concurrency_hint', { count: concurrencyHint.count }),
+              source: 'concurrency_hint',
+            })
+            log.info(
+              `Injected concurrency hint for ${concurrencyHint.count} active conversation(s)`,
+            )
+          }
         }
       }
-      if (batch.length > 1) {
-        const participants = new Set(batch.map((e) => e.participant_id))
+      for (const trayEvent of trayEvents) {
+        this.shortTerm.append({
+          role: 'user',
+          content: trayEvent.content,
+          source: 'attention_tray',
+        })
+      }
+      if (effectiveBatch.length > 1) {
+        const participants = new Set(effectiveBatch.map((e) => e.participant_id))
         log.debug(
-          `Processing ${batch.length} batched messages from ${participants.size} participant(s)`,
+          `Processing ${effectiveBatch.length} batched messages from ${participants.size} participant(s)`,
           { participants: [...participants] },
         )
-      } else {
-        log.debug(`Processing message from ${batch[0]!.participant_id}`)
+      } else if (effectiveBatch.length === 1) {
+        log.debug(`Processing message from ${effectiveBatch[0]!.participant_id}`)
       }
-      const combinedText = batch
-        .map((e) => e.content)
-        .filter(Boolean)
-        .join(' ')
-      await this.autoRecall(combinedText, signal)
+      if (nonTrayEvents.length > 0) {
+        const combinedText = nonTrayEvents
+          .map((e) => e.content)
+          .filter(Boolean)
+          .join(' ')
+        await this.autoRecall(combinedText, signal)
+      }
     }
-    this.taskReminder()
+
+    // Put a due reminder in front of the model request, as `loop.py` does. It
+    // must not be appended after the response: a cycle that then rests would
+    // leave the notice looking like it was delivered while the agent slept.
+    // Skip this once an attempt failed; the successful retry catches up at
+    // the end of the cycle instead of repeating the reminder on every retry.
+    if (!this.taskReminderRetryHold && this.taskReminder()) {
+      this.taskReminderInjectedSinceSuccess = true
+    }
 
     if (this.shortTerm.compressGeneration !== this.lastCompressGeneration) {
       this.lastCompressGeneration = this.shortTerm.compressGeneration
@@ -1426,7 +1595,7 @@ export class AgentRuntime {
     const lastMsg = allMsgs.at(-1)
     if (
       continuousMode &&
-      this.state.tick &&
+      (this.state.tick || manualTick) &&
       batch.length === 0 &&
       reinjectedPins.length === 0 &&
       (!lastAssistant || lastAssistant.stop_reason !== 'tool_use') &&
@@ -1571,7 +1740,6 @@ export class AgentRuntime {
       }
       const recallQuery = response.reasoningContent || response.content
       await this.autoRecall(recallQuery, signal)
-      this.taskReminder()
     } else if (enforceToolRequired && toolDefs.length > 0) {
       this.consecutiveNoToolResponses += 1
       this.shortTerm.append({
@@ -1582,6 +1750,20 @@ export class AgentRuntime {
       log.warn('Model returned no tool call; injected an immediate correction')
     }
 
+    // A successful retry catches up the reminder that was held while the
+    // model was failing. If the failed first attempt had already appended
+    // one, it is still in context: just restart the interval from this
+    // successful cycle so the same reminder is not appended twice.
+    if (this.taskReminderRetryHold) {
+      if (this.taskReminderInjectedSinceSuccess) {
+        this.lastTaskReminderCycle = this.state.cycle_count
+        this.lastTaskReminderTimeMs = Date.now()
+      } else {
+        this.taskReminder()
+      }
+    }
+    this.taskReminderRetryHold = false
+    this.taskReminderInjectedSinceSuccess = false
     this.state.cycle_count += 1
 
     const observedInputTokens = response.usage['input_tokens'] ?? 0
@@ -1974,6 +2156,10 @@ export class AgentRuntime {
     }
 
     this.shortTerm.resetForRecovery()
+    // The reset removed the reminder from the context; let the first
+    // successful retry deliver a fresh one instead of treating it as already
+    // injected.
+    this.taskReminderInjectedSinceSuccess = false
     this.shortTerm.append({
       role: 'user',
       source: 'system_recovery',
@@ -2080,7 +2266,8 @@ export class AgentRuntime {
   }
 
   private async pauseRest(signal: AbortSignal): Promise<void> {
-    this.state.is_sleeping = true
+    this.notifySleepEnter('idle', 'pause')
+    let outcome: SleepExitOutcome = 'aborted'
     try {
       log.info('Agent paused by admin; waiting for resume')
       await new Promise<void>((resolve) => {
@@ -2096,24 +2283,28 @@ export class AgentRuntime {
         this.resumeResolvers.add(finish)
         signal.addEventListener('abort', finish, { once: true })
       })
+      outcome = signal.aborted ? 'aborted' : 'resumed'
     } finally {
-      this.state.is_sleeping = false
+      this.notifySleepExit('idle', outcome, 'pause')
     }
   }
 
   private async rest(signal: AbortSignal): Promise<void> {
-    this.state.is_sleeping = true
+    this.notifySleepEnter('idle', 'rest')
+    let outcome: SleepExitOutcome = 'aborted'
     try {
       if (this.state.passive_mode) {
         // Passive mode only wakes for a real external event. Notices queued
         // without a wake signal (context budget, start-up) wait for it.
         log.debug('Agent entering passive rest; waiting for an external event')
         await this.inboxWatcher.waitForSignal(signal)
+        outcome = signal.aborted ? 'aborted' : 'woken'
         log.debug('Agent woke from passive rest after an external event')
       } else {
         const timeout = this.state.idle_sleep_seconds
         log.debug(`Agent entering rest for ${timeout}s`)
         const woken = await this.inboxWatcher.waitForMessage(timeout * 1000, signal)
+        outcome = signal.aborted ? 'aborted' : woken ? 'woken' : 'timeout'
         log.debug(
           woken
             ? 'Agent woke from rest after an external event'
@@ -2121,8 +2312,17 @@ export class AgentRuntime {
         )
       }
     } finally {
-      this.state.is_sleeping = false
+      this.notifySleepExit('idle', outcome, 'rest')
     }
+  }
+
+  /**
+   * Registers a synchronous cleanup that belongs to this runtime's lifetime
+   * (for example the SQLite mailbox and attention scheduler composed by the
+   * server). Hooks run once when `close` is called, after short-term memory.
+   */
+  addCloseHook(hook: () => void): void {
+    this.closeHooks.push(hook)
   }
 
   close(): void {
@@ -2130,9 +2330,10 @@ export class AgentRuntime {
     this.unsubscribeBrainUsage = null
     this.unsubscribeBrainModelChange?.()
     this.unsubscribeBrainModelChange = null
+    this.unsubscribeTaskChanges?.()
+    this.unsubscribeTaskChanges = null
     this.wakeErrorBackoff(false)
     this.inboxWatcher.stop()
-    this.stopTaskWatcher()
     this.triggerEngine?.stop()
     if (this.loopAbort) {
       this.loopAbort.abort(new Error('AgentRuntime closed'))
@@ -2141,6 +2342,14 @@ export class AgentRuntime {
     this.bubbles?.cancelAll()
     this.syncModelState()
     this.shortTerm.close()
+    const hooks = this.closeHooks.splice(0)
+    for (const hook of hooks) {
+      try {
+        hook()
+      } catch (err) {
+        log.warn('Runtime close hook failed:', err)
+      }
+    }
   }
 }
 

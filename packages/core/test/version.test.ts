@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { coworkerVersion } from '../src/version.js'
+import { coworkerVersion } from '../src/runtime/version.js'
 
 describe('coworkerVersion', () => {
   it('resolves the release version from the nearest package manifest', () => {
