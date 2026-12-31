@@ -41,7 +41,7 @@ import { createPinnedContextTool, createSystemTools } from '../tools/systemTools
 import { createVisionTools } from '../tools/visionTools.js'
 import type { UsageStatsStore } from '../runtime/usageStats.js'
 import type { AgentState } from '../agent.js'
-import { createToolScriptTool } from '../tools/toolScriptTools.js'
+import { createToolInvocationObserver } from '../tools/invocationObserver.js'
 
 const log = getLogger('core.bubbleLoop')
 
@@ -1081,29 +1081,12 @@ export class BubbleMiniLoop {
       this.nestedToolsFactory && !bubble.mode && bubble.depth < BUBBLE_MAX_DEPTH
         ? this.nestedToolsFactory(bubble, stm)
         : []
-    // `tool_script` resolves its registry lazily: the scoped view is created
-    // below, after the replacement list it belongs to.
-    const scopedRegistry: { current: ToolRegistry | null } = { current: null }
     const replacements: Tool[] = [
       ...createTaskTools(taskStore),
       ...(rebuildFileTools
         ? createFileTools(effectiveWorkspaceRoot ?? process.cwd(), {
             extraRoots: [path.resolve(this.logsDir)],
           })
-        : []),
-      ...(this.tools.get('tool_script') !== undefined
-        ? [
-            createToolScriptTool({
-              getRegistry: () => scopedRegistry.current!,
-              cwd: effectiveWorkspaceRoot ?? this.workspaceRoot ?? process.cwd(),
-              pythonCwd: this.workspaceRoot ?? effectiveWorkspaceRoot ?? process.cwd(),
-              scope: bubble.mode ? `subconscious:${bubble.mode}` : 'bubble',
-              interactionLog: ilog,
-              usageStats: this.usageStats ?? null,
-              defaultTimeoutSeconds: 60,
-              maxTimeoutSeconds: 300,
-            }),
-          ]
         : []),
       createPinnedContextTool(stm),
       ...bubbleVisionTools,
@@ -1123,7 +1106,6 @@ export class BubbleMiniLoop {
       // `context_mode` existed or constructed directly by older callers.
       hideIntercepted: bubble.context_mode !== 'full' || bubble.fresh_start,
     })
-    scopedRegistry.current = scopedTools
     // Code-execution and browser-session plugins bind to the bubble's scoped
     // view: their tools replace the inherited ones (same names, same schema
     // slot order) and their bundles die with the scope when the bubble ends.
@@ -1135,6 +1117,11 @@ export class BubbleMiniLoop {
         {
           kind: 'bubble',
           scopeId: bubble.id,
+          toolObserver: createToolInvocationObserver({
+            interactionLog: ilog,
+            usageStats: this.usageStats,
+            scope: bubble.mode ? `subconscious:${bubble.mode}` : 'bubble',
+          }),
           workspaceRoot: effectiveWorkspaceRoot,
           codeHardTimeoutMs: this.codeHardTimeoutMs,
           pythonCwd: inheritedWorkspaceRoot,

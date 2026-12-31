@@ -422,6 +422,7 @@ describe('tsconfig paths stay in step with package exports', () => {
       '@coworker/plugin-sdk',
       '@coworker/plugin-tool-browser',
       '@coworker/plugin-tool-code-exec',
+      '@coworker/plugin-tool-script',
       '@coworker/plugin-tool-web-search',
       '@coworker/server',
       '@coworker/server-contracts',

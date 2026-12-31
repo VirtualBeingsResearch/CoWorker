@@ -55,6 +55,7 @@ const PLUGIN_MANIFESTS = [
   'plugins/net-tunnel/package.json',
   'plugins/tool-browser/package.json',
   'plugins/tool-code-exec/package.json',
+  'plugins/tool-script/package.json',
   'plugins/tool-web-search/package.json',
 ]
 

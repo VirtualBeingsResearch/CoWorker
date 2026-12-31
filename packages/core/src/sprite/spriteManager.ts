@@ -87,7 +87,7 @@ import { createTaskTools, TaskStore } from '../runtime/taskStore.js'
 import { UsageStatsStore } from '../runtime/usageStats.js'
 import { CodeJobEventHub } from '../triggers/codeJobEvents.js'
 import type { WebhookTriggerSource } from '../triggers/webhookSource.js'
-import { createToolScriptTool } from '../tools/toolScriptTools.js'
+import { createToolInvocationObserver } from '../tools/invocationObserver.js'
 
 const log = getLogger('core.spriteManager')
 
@@ -120,9 +120,6 @@ export interface SpriteToolContext {
   skills: MarkdownAssetLoader | null
   palaces: MarkdownAssetLoader | null
   workspaceRoot: string
-  /** The sprite's own log and statistics stores, for nested `tool_script` calls. */
-  interactionLog: InteractionLogger | null
-  usageStats: UsageStatsStore | null
 }
 
 /** Builds additional tools bound to one sprite. Forbidden host tools are filtered. */
@@ -1488,16 +1485,6 @@ export class SpriteManager {
         workspaceRoot: context.workspaceRoot,
         imageMaxDimension: this.options.imageMaxDimension,
       }),
-      createToolScriptTool({
-        getRegistry: () => runtime.tools,
-        cwd: context.workspaceRoot,
-        pythonCwd: this.workspaceRoot,
-        scope: 'main',
-        interactionLog: context.interactionLog,
-        usageStats: context.usageStats,
-        defaultTimeoutSeconds: 30,
-        maxTimeoutSeconds: 60,
-      }),
       ...createBubbleTools({
         store: context.bubbles.store,
         shortTerm: runtime.shortTerm,
@@ -1617,6 +1604,7 @@ export class SpriteManager {
         {
           kind: 'sprite',
           scopeId: spriteParticipantId(manifest.id),
+          toolObserver: createToolInvocationObserver({ interactionLog, usageStats, scope: 'main' }),
           workspaceRoot: workspacePath,
           dataDir: this.dataDir,
           inbox: runtime.inboxWatcher,
@@ -1641,8 +1629,6 @@ export class SpriteManager {
         skills: this.options.skills ?? null,
         palaces: this.options.palaces ?? null,
         workspaceRoot: workspacePath,
-        interactionLog,
-        usageStats,
       }
       const tools = new Map<string, Tool>()
       for (const tool of this.defaultTools(context)) {

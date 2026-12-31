@@ -48,7 +48,7 @@ import {
   createSpriteTools,
   createSystemTools,
   createTaskTools,
-  createToolScriptTool,
+  createToolInvocationObserver,
   createVisionTools,
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES,
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS,
@@ -93,6 +93,7 @@ import {
 } from '@coworker/core'
 import { createToolBrowserPlugin } from '@coworker/plugin-tool-browser'
 import { createToolCodeExecPlugin } from '@coworker/plugin-tool-code-exec'
+import { createToolScriptPlugin } from '@coworker/plugin-tool-script'
 import {
   createToolWebSearchPlugin,
   TOOL_WEB_SEARCH_PLUGIN_ID,
@@ -1269,6 +1270,7 @@ export async function createRuntimeFromConfig(
     {
       kind: 'main',
       scopeId: 'main',
+      toolObserver: createToolInvocationObserver({ interactionLog, usageStats, scope: 'main' }),
       workspaceRoot,
       dataDir: config.dataDir,
       inbox: runtime.inboxWatcher,
@@ -1285,14 +1287,6 @@ export async function createRuntimeFromConfig(
     // Screenshots, attachments, and memory snapshots live in the data
     // directory, so the file tools may read and write there as well.
     ...createFileTools(workspaceRoot, { extraRoots: [config.dataDir] }),
-    createToolScriptTool({
-      getRegistry: () => runtime.tools,
-      cwd: workspaceRoot,
-      pythonCwd: workspaceRoot,
-      scope: 'main',
-      interactionLog,
-      usageStats,
-    }),
     ...createMemoryTools(memory, {
       shortTerm: runtime.shortTerm,
       brain,
@@ -1777,6 +1771,7 @@ export async function createRuntimeFromConfig(
   // one removes its tools from every domain and stops its backing resources.
   pluginHost.register(createToolBrowserPlugin())
   pluginHost.register(createToolCodeExecPlugin())
+  pluginHost.register(createToolScriptPlugin())
   pluginHost.register(createToolWebSearchPlugin())
 
   pluginHost.register(

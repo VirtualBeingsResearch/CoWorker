@@ -373,6 +373,9 @@ importers:
       '@coworker/plugin-tool-code-exec':
         specifier: workspace:*
         version: link:../../plugins/tool-code-exec
+      '@coworker/plugin-tool-script':
+        specifier: workspace:*
+        version: link:../../plugins/tool-script
       '@coworker/plugin-tool-web-search':
         specifier: workspace:*
         version: link:../../plugins/tool-web-search
@@ -819,6 +822,21 @@ importers:
       '@coworker/server-contracts':
         specifier: workspace:*
         version: link:../../packages/server-contracts
+
+  plugins/tool-script:
+    dependencies:
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@coworker/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
+      '@coworker/memory':
+        specifier: workspace:*
+        version: link:../../packages/memory
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
 
   plugins/tool-web-search:
     dependencies:

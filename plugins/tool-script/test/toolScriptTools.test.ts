@@ -20,17 +20,23 @@ import {
   BubbleMiniLoop,
   BubbleStore,
   createFileTools,
-  createToolScriptTool,
   InboxWatcher,
   InteractionLogger,
   MockLLMProvider,
   SpriteManager,
   ToolRegistry,
   UsageStatsStore,
-  TOOL_SCRIPT_FORBIDDEN_TOOLS,
-  TOOL_SCRIPT_WRITE_TOOLS,
   type Tool,
   type ToolContext,
+  ToolScopeRegistry,
+  createScopedToolInvoker,
+  createToolInvocationObserver,
+} from '@coworker/core'
+import {
+  createToolScriptTool,
+  createToolScriptScopeFactory,
+  TOOL_SCRIPT_FORBIDDEN_TOOLS,
+  TOOL_SCRIPT_WRITE_TOOLS,
 } from '../src/index.js'
 import {
   BrowserSessionStore,
@@ -39,7 +45,7 @@ import {
   type BrowserPage,
 } from '@coworker/plugin-tool-browser'
 import { createWebTools } from '@coworker/plugin-tool-web-search'
-import type { ToolScriptToolOptions } from '../src/tools/toolScriptTools.js'
+import type { ToolScriptToolOptions } from '../src/toolScriptTools.js'
 
 const dirs: string[] = []
 
@@ -95,7 +101,7 @@ function makeHarness(
   const registry = options.registry ?? new ToolRegistry()
   const cwd = options.cwd ?? tempDir()
   const script = createToolScriptTool({
-    getRegistry: () => registry,
+    getTools: () => createScopedToolInvoker(registry),
     cwd,
     ...options.script,
   })
@@ -997,8 +1003,16 @@ describe('tool_script runtime integration', () => {
     const dir = tempDir()
     const interactionLog = new InteractionLogger(path.join(dir, 'interactions.jsonl'))
     const usageStats = new UsageStatsStore(path.join(dir, 'usage.json'))
+    const registry = new ToolRegistry()
     const harness = makeHarness({
-      script: { interactionLog, usageStats, scope: 'bubble' },
+      registry,
+      script: {
+        getTools: () =>
+          createScopedToolInvoker(
+            registry,
+            createToolInvocationObserver({ interactionLog, usageStats, scope: 'bubble' }),
+          ),
+      },
     })
     registerBaseTools(harness.registry)
     harness.registry.register(withDefaultContext(harness.script) as Tool)
@@ -1059,9 +1073,8 @@ describe('tool_script bubble integration', () => {
         return ctx.owner ?? 'main'
       },
     })
-    registry.register(
-      createToolScriptTool({ getRegistry: () => registry, cwd: mainDir, scope: 'main' }),
-    )
+    const toolScopes = new ToolScopeRegistry()
+    toolScopes.registerFactory(createToolScriptScopeFactory())
 
     const brain = new Brain('mock', 'm1')
     let turn = 0
@@ -1110,6 +1123,7 @@ describe('tool_script bubble integration', () => {
       bubbleStore: store,
       inboxWatcher: new InboxWatcher(),
       logsDir,
+      toolScopes,
       workspaceRoot: mainDir,
       usageStats,
     }).run()
@@ -1170,7 +1184,10 @@ describe('tool_script sprite integration', () => {
     brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ack'))
     const privateDir = path.join(workspace, 'private')
     mkdirSync(privateDir, { recursive: true })
+    const toolScopes = new ToolScopeRegistry()
+    toolScopes.registerFactory(createToolScriptScopeFactory())
     const manager = new SpriteManager({
+      toolScopes,
       dataDir,
       memory,
       brain,
@@ -1292,7 +1309,7 @@ describe('ToolRegistry support for tool_script', () => {
         return 'ok'
       },
     })
-    expect(registry.names()).toEqual(['probe', 'second'])
+    expect([...registry.toolNames()]).toEqual(['probe', 'second'])
 
     await registry.invoke('call-1', 'probe', {})
     expect(seen?.toolCallId).toBe('call-1')

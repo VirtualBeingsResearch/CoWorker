@@ -39,6 +39,7 @@
       "@coworker/plugin-im": ["./plugins/im/src/index.ts"],
       "@coworker/plugin-tool-browser": ["./plugins/tool-browser/src/index.ts"],
       "@coworker/plugin-tool-code-exec": ["./plugins/tool-code-exec/src/index.ts"],
+      "@coworker/plugin-tool-script": ["./plugins/tool-script/src/index.ts"],
       "@coworker/plugin-tool-web-search": ["./plugins/tool-web-search/src/index.ts"],
       "@coworker/server": ["./packages/server/src/index.ts"],
       "@coworker/server-contracts": ["./packages/server-contracts/src/index.ts"],

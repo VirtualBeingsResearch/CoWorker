@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +8,7 @@ import {
   type BrowserDriver,
   type BrowserPage,
 } from '@coworker/plugin-tool-browser'
+import { TOOL_SCRIPT_PLUGIN_ID } from '@coworker/plugin-tool-script'
 import { TOOL_CODE_EXEC_PLUGIN_ID } from '@coworker/plugin-tool-code-exec'
 import { TOOL_WEB_SEARCH_PLUGIN_ID } from '@coworker/plugin-tool-web-search'
 import {
@@ -36,7 +37,7 @@ afterEach(async () => {
   resetLogging()
 })
 
-describe('builtin tool plugins (browser / code-exec / web-search)', () => {
+describe('builtin tool plugins (browser / code-exec / script / web-search)', () => {
   it('boots as active business plugins, syncs across main and sprite domains, kills running jobs, and bridges web_search config', async () => {
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-tool-plugins-'))
     cleanups.push(() =>
@@ -54,11 +55,12 @@ describe('builtin tool plugins (browser / code-exec / web-search)', () => {
     const booted = await createRuntimeFromConfig(config)
     cleanups.push(() => booted.close())
 
-    // All three tool plugins start active (defaultEnabled, not critical, so a
+    // All four tool plugins start active (defaultEnabled, not critical, so a
     // user may disable them from the plugins console).
     for (const id of [
       TOOL_BROWSER_PLUGIN_ID,
       TOOL_CODE_EXEC_PLUGIN_ID,
+      TOOL_SCRIPT_PLUGIN_ID,
       TOOL_WEB_SEARCH_PLUGIN_ID,
     ]) {
       const status = booted.pluginHost.getStatus(id)
@@ -67,6 +69,7 @@ describe('builtin tool plugins (browser / code-exec / web-search)', () => {
     }
 
     // Create a live sprite so we can verify multi-domain (main + sprite) sync.
+    mkdirSync(path.join(tmp, 'sprite-ws'), { recursive: true })
     const sprite = booted.spriteManager.create({
       name: 'Tool Scope Sprite',
       role: 'Verifies live tool plugin propagation across domains',
@@ -77,6 +80,20 @@ describe('builtin tool plugins (browser / code-exec / web-search)', () => {
       new Set(booted.runtime.tools.definitions().map((definition) => definition.name))
     const spriteToolNames = () =>
       new Set(sprite.runtime.tools.definitions().map((definition) => definition.name))
+
+    expect(mainToolNames()).toContain('tool_script')
+    expect(spriteToolNames()).toContain('tool_script')
+    const scriptResult = await sprite.runtime.tools.invoke('script-plugin', 'tool_script', {
+      code: 'return await tools.task_list({})',
+    })
+    expect(scriptResult.is_error, scriptResult.content).toBe(false)
+    await booted.pluginHost.disable(TOOL_SCRIPT_PLUGIN_ID)
+    expect(mainToolNames()).not.toContain('tool_script')
+    expect(spriteToolNames()).not.toContain('tool_script')
+    expect(mainToolNames()).toContain('execute_code')
+    await booted.pluginHost.enable(TOOL_SCRIPT_PLUGIN_ID)
+    expect(mainToolNames()).toContain('tool_script')
+    expect(spriteToolNames()).toContain('tool_script')
 
     expect(mainToolNames()).toContain('execute_code')
     expect(mainToolNames()).toContain('search_web')

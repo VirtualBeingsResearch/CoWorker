@@ -16,11 +16,15 @@ import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { tr } from '@coworker/i18n'
 import { resolvePython } from '@coworker/memory'
-import type { InteractionLogger } from '../context/interactionLog.js'
-import type { UsageStatsStore } from '../runtime/usageStats.js'
-import { UTF8_ENV, killProcessTree } from '../runtime/processExec.js'
-import { PAGE_CHAR_MAX } from './paginate.js'
-import type { Tool, ToolContext, ToolOutputObject, ToolRegistry } from './registry.js'
+import {
+  UTF8_ENV,
+  killProcessTree,
+  PAGE_CHAR_MAX,
+  type Tool,
+  type ToolContext,
+  type ToolOutputObject,
+  type ScopedToolInvoker,
+} from '@coworker/core'
 
 /** Tools a script may never call, whatever a scoped registry would otherwise allow. */
 export const TOOL_SCRIPT_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
@@ -68,16 +72,12 @@ export const TOOL_SCRIPT_WRITE_TOOLS: ReadonlySet<string> = new Set([
 ])
 
 export interface ToolScriptToolOptions {
-  /** Resolved lazily so a bubble can bind the registry its loop creates later. */
-  getRegistry: () => ToolRegistry
+  /** Resolves the current scope’s governed tool invocation entry point. */
+  getTools: () => ScopedToolInvoker
   /** Working directory of the script subprocess. */
   cwd: string
   /** Project root used to resolve the Python interpreter; `cwd` when omitted. */
   pythonCwd?: string
-  /** Scope reported to `usageStats`; `main` when omitted. */
-  scope?: string
-  interactionLog?: InteractionLogger | null
-  usageStats?: UsageStatsStore | null
   defaultTimeoutSeconds?: number
   maxTimeoutSeconds?: number
   maxCalls?: number
@@ -420,7 +420,6 @@ function recordFailure(
  */
 export class ToolScriptBridge {
   private readonly options: ToolScriptToolOptions
-  private readonly scope: string
   private readonly maxCalls: number
   private readonly maxWriteCalls: number
   private readonly maxConcurrency: number
@@ -434,7 +433,6 @@ export class ToolScriptBridge {
 
   constructor(options: ToolScriptToolOptions) {
     this.options = options
-    this.scope = options.scope ?? 'main'
     this.maxCalls = nonNegativeInt(options.maxCalls, DEFAULT_MAX_CALLS)
     this.maxWriteCalls = nonNegativeInt(options.maxWriteCalls, DEFAULT_MAX_WRITE_CALLS)
     this.maxConcurrency = positiveInt(options.maxConcurrency, DEFAULT_MAX_CONCURRENCY)
@@ -603,6 +601,7 @@ export class ToolScriptBridge {
       }
 
       const handleLine = (line: string): void => {
+        if (settled || doneStatus !== null) return
         const trimmed = line.trim()
         if (!trimmed) return
         let message: Record<string, unknown>
@@ -704,12 +703,13 @@ export class ToolScriptBridge {
       child.stderr?.setEncoding('utf8')
       protocol?.setEncoding('utf8')
       child.stdout?.on('data', (chunk: string) => {
-        captured.stdout.append(chunk)
+        if (!settled) captured.stdout.append(chunk)
       })
       child.stderr?.on('data', (chunk: string) => {
-        captured.stderr.append(chunk)
+        if (!settled) captured.stderr.append(chunk)
       })
       protocol?.on('data', (chunk: string) => {
+        if (settled) return
         frameBuffer += chunk
         let newline = frameBuffer.indexOf('\n')
         while (newline !== -1) {
@@ -802,10 +802,10 @@ export class ToolScriptBridge {
   }
 
   private allowedToolNames(): string[] {
-    const registry = this.options.getRegistry()
+    const registry = this.options.getTools()
     return registry
       .names()
-      .filter((name) => !registry.isIntercepted(name) && !TOOL_SCRIPT_FORBIDDEN_TOOLS.has(name))
+      .filter((name) => registry.isAvailable(name) && !TOOL_SCRIPT_FORBIDDEN_TOOLS.has(name))
   }
 
   private async handleCall(
@@ -864,8 +864,8 @@ export class ToolScriptBridge {
       return
     }
 
-    const registry = this.options.getRegistry()
-    if (registry.isIntercepted(name) || !registry.get(name)) {
+    const registry = this.options.getTools()
+    if (!registry.isAvailable(name)) {
       const rejectedId = `${state.parentCallId}:script:rejected:${state.seq + 1}`
       try {
         const rejected = await registry.invoke(rejectedId, name, args, {
@@ -911,34 +911,16 @@ export class ToolScriptBridge {
     }
 
     try {
-      if (child?.stdin?.destroyed) {
+      if (state.abort.signal.aborted || child?.stdin?.destroyed) {
         fail(tr('tool_result.tool_script.aborted'))
         return
       }
-      this.options.interactionLog?.logToolCall(subCallId, name, args)
       const result = await registry.invoke(subCallId, name, args, {
         signal: state.abort.signal,
         owner: this.ownerOf(state),
         inline: true,
         toolCallId: subCallId,
       })
-      this.options.interactionLog?.logToolResult(subCallId, name, result.content, result.is_error)
-      this.options.usageStats?.recordToolCall({
-        toolName: name,
-        isError: result.is_error,
-        scope: this.scope,
-      })
-      if (name === 'get_skill') {
-        const skillName = String(args['name'] ?? args['skill_name'] ?? '').trim()
-        if (skillName) {
-          this.options.usageStats?.recordSkillLoad({
-            skillName,
-            mode: 'explicit',
-            isError: result.is_error,
-            scope: this.scope,
-          })
-        }
-      }
       for (const memoryId of result.recalled_memory_ids ?? []) {
         state.recalledMemoryIds.add(memoryId)
       }
