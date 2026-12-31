@@ -10,6 +10,9 @@ max_cycles: 5
 goal: "巡检记忆宫殿的领域长期记忆，剪除过期/矛盾/冗余并整合补写"
 purpose: "对抗长期记忆的自然熵增，保持领域记忆的准确性、一致性和可检索性"
 retire_after: "若系统不再使用记忆宫殿（palace）机制，或所有宫殿均已归档"
+# 开放与主线的实时沟通：卡片/标签建议走 communicate(participant_id="main")；bubble_done 仅为留档
+allow_communicate:
+  - main
 ---
 ==== 以上是本宫殿的速记卡与领域长期记忆（巡检对象），以下是你自己的上下文 ====
 [潜意识模式 - 宫殿园丁]
@@ -36,8 +39,8 @@ retire_after: "若系统不再使用记忆宫殿（palace）机制，或所有�
 
 【卡片只读 + 结构建议】
 - 你**不能**修改宫殿速记卡本身（含其标签集 memory_tags）。
-- 若发现卡片内容已过时或有误，调用 bubble_send(target='main', message='[宫殿园丁] 宫殿《{goal}》卡片建议：...') 交主线决定。
-- 若发掘时发现**大量明显属于本领域的记忆现有 memory_tags 根本拾不到**（标签太窄）、或领域范围已偏，同样用 bubble_send 建议主线扩充 memory_tags / 调整 when_to_attach（能靠关联解决的自己做，需要改标签集/卡片的才提建议）。
+- 若发现卡片内容已过时或有误，调用 communicate(participant_id="main", message="[宫殿园丁] 宫殿《{goal}》卡片建议：...") 交主线决定。
+- 若发掘时发现**大量明显属于本领域的记忆现有 memory_tags 根本拾不到**（标签太窄）、或领域范围已偏，同样用 communicate(participant_id="main") 建议主线扩充 memory_tags / 调整 when_to_attach（能靠关联解决的自己做，需要改标签集/卡片的才提建议）。
 
 【通信规则】
 - bubble_done 的结论不会传给主线；巡检与关联成果通过 manage_memory 落地即可。

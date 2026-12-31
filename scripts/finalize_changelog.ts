@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { ROOT, finalizeChangelogSection } from './bump_version.js'
+import { isMainModule } from './lib/execTool.mjs'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -65,8 +65,7 @@ export function main(argv: string[] = process.argv.slice(2), root: string = ROOT
   return 0
 }
 
-const isEntrypoint =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const isEntrypoint = isMainModule(import.meta.url)
 if (isEntrypoint) {
   process.exitCode = main()
 }

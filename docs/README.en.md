@@ -18,7 +18,6 @@ This documentation covers operation, configuration, communication surfaces, prod
 | Configure models and providers | [Configuration and models](operations/configuration.en.md) |
 | Integrate through HTTP, WebSocket, or files | [API and communication channels](channels/api-and-channels.en.md) |
 | Look up API fields, authentication, and errors | [API Reference](channels/api-reference.en.md) |
-| Connect local users, Codex, and Claude Code | [Coworker Desktop](channels/desktop.en.md) |
 | Connect one or more Telegram Bots | [Telegram](channels/telegram.en.md) |
 | Deploy, upgrade, or recover a long-running instance | [Deployment](operations/deployment.en.md) · [Upgrade](operations/upgrading.en.md) · [Backup](operations/backup-and-restore.en.md) |
 | Diagnose startup, model, or connection failures | [Troubleshooting](operations/troubleshooting.en.md) |
@@ -32,7 +31,7 @@ This documentation covers operation, configuration, communication surfaces, prod
 
 ### [First Run](getting-started/README.en.md)
 
-From choosing a run method and completing management setup to verifying the instance and selecting Desktop, API, or a communication surface.
+From choosing a run method and completing management setup to verifying the instance and selecting API or a communication surface.
 
 - [Platform Support and Component Compatibility](getting-started/platform-support.en.md)
 
@@ -55,11 +54,10 @@ Runtime model, memory mechanisms, storage locations, and trust boundaries.
 
 ### [Channels and clients](channels/README.en.md)
 
-External surfaces including REST, SSE, WebSocket, files, WeCom, Telegram, and Coworker Desktop.
+External surfaces including REST, SSE, WebSocket, files, WeCom, Weixin Claw, and Telegram.
 
 - [API and communication channels](channels/api-and-channels.en.md)
 - [API Reference](channels/api-reference.en.md)
-- [Coworker Desktop](channels/desktop.en.md)
 - [Telegram](channels/telegram.en.md)
 - [Weixin Claw](channels/weixin-claw.en.md)
 
@@ -83,7 +81,7 @@ Runtime configuration, model providers, multi-instance setup, and operational gu
 Local development, validation, contribution, and security workflows.
 
 - [Development guide](development/development.en.md)
-- [Desktop development and release](development/desktop.en.md)
+- [Desktop protocol and versioning](development/desktop.en.md)
 - [Documentation Maintenance](development/documentation.en.md)
 - [Contributing guide](../CONTRIBUTING.en.md)
 - [Security policy](../SECURITY.en.md)

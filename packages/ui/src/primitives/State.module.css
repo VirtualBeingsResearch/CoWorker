@@ -1,0 +1,13 @@
+.state {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-inline-size: 0;
+  color: var(--cw-alias-muted);
+  overflow-wrap: anywhere;
+}
+.state[data-align='center'] {
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+}

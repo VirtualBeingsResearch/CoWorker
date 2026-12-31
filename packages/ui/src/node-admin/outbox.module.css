@@ -1,0 +1,148 @@
+/*
+ * Outbox queue and retry-status card: the delivery-backlog summary, its four
+ * metric tiles, the per-peer backlog rows, and the retry/cleanup operations.
+ * The node-admin domain owns these rules; hosts only mount the component and
+ * supply tokens.
+ */
+
+/* Card -------------------------------------------------------------------- */
+
+.card {
+  container: outbox-card / inline-size;
+  min-inline-size: 0;
+}
+
+.headActions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hint {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+/* Metric tiles ------------------------------------------------------------ */
+
+.metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.metric {
+  border: 0;
+  padding: 10px 12px;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-text) 4%, transparent);
+}
+
+.metric > strong {
+  color: var(--cw-alias-text);
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 400;
+}
+
+.metricWarning > strong {
+  color: var(--cw-alias-status-warning);
+}
+
+.metricDanger > strong {
+  color: var(--cw-alias-danger);
+}
+
+/* Per-peer backlog rows --------------------------------------------------- */
+
+.queue {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  list-style: none;
+}
+
+.queueItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  padding: 10px 12px;
+  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-text) 4%, transparent);
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+}
+
+.queueText {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.peerTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 4px;
+  row-gap: 2px;
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.peerName {
+  min-inline-size: 0;
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.peerRef {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.peerDot {
+  flex: none;
+  color: var(--cw-alias-muted);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.peerNodeCode {
+  color: var(--cw-alias-muted);
+  font-family: var(--cw-font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.queueMeta {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.queueAction {
+  flex: none;
+}
+
+/* Narrow hosts: keep the metric tiles readable in two columns. ------------ */
+
+@container outbox-card (max-width: 640px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

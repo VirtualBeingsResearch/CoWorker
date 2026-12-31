@@ -15,8 +15,11 @@ import {
   parseInternalAddress,
   ToolRegistry,
   tr,
+  type AgentRuntime,
   type Bubble,
   type LLMCompleteRequest,
+  type SpriteManifest,
+  type SpriteMessagingRegistry,
 } from '../src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -159,14 +162,14 @@ describe('internal addresses', () => {
 })
 
 describe('bubble communicate scoping', () => {
-  it('lets an unbound bubble report to the main line and nothing else', async () => {
+  it('lets an unbound bubble report to the main line and reach sprites through it', async () => {
     const root = tempDir('owner')
     const { bubble, inbox, requests, results } = await runBubble(
       {
         calls: [
           { participant_id: 'main', message: 'halfway there' },
           { participant_id: 'wecom:single:alice', message: 'not allowed' },
-          { participant_id: 'sprite:spr_other', message: 'not allowed either' },
+          { participant_id: 'sprite:spr_other', message: 'any sprite is reachable' },
         ],
       },
       root,
@@ -187,16 +190,38 @@ describe('bubble communicate scoping', () => {
         }),
       ),
     )
+    // A sprite address dispatches through the inherited communicate tool; in
+    // this harness no sprite registry exists, so the lookup itself fails.
     expect(results.get('c3')).toBe(
-      executionError(
-        tr('tool_result.communicate.internal_forbidden', {
-          participant: 'sprite:spr_other',
-          allowed,
-        }),
-      ),
+      executionError(tr('sprite.messaging.not_found', { sprite: 'sprite:spr_other' })),
     )
     // The identity names the address to copy.
     expect(JSON.stringify(requests[0]!.messages)).toContain("communicate(participant_id='main'")
+  })
+
+  it('carries bubble provenance when a bubble opens a conversation with a sprite', async () => {
+    const sent: Array<Record<string, unknown>> = []
+    const manifest = { id: 'spr_a', name: 'Atlas', status: 'active' } as SpriteManifest
+    const registry: SpriteMessagingRegistry = {
+      list: () => [manifest],
+      getManifest: () => manifest,
+      getRuntime: () =>
+        ({
+          enqueue: (event: Record<string, unknown>) => sent.push(event),
+        }) as unknown as AgentRuntime,
+    }
+    const adapter = createMainCommunicateAdapter({
+      fallback: { send: async () => 'fallback', listConnections: () => [] },
+      getRegistry: () => registry,
+    })
+    await adapter.send({
+      participant_id: 'sprite:spr_a',
+      message: 'anyone there?',
+      actor: 'bubble:bbl_261204180000',
+    })
+    expect(sent[0]).toMatchObject({ sender_id: 'bubble:bbl_261204180000', source: 'bubble' })
+    await adapter.send({ participant_id: 'sprite:spr_a', message: 'from the main line' })
+    expect(sent[1]).toMatchObject({ sender_id: 'main', source: 'main' })
   })
 
   it("routes a sprite's bubble to the sprite, and keeps it away from the main line", async () => {

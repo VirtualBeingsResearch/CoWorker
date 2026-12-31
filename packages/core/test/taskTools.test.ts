@@ -12,7 +12,7 @@ import {
   formatTaskTime,
   formatTaskTimes,
   type TaskUpdateStatus,
-} from '../src/taskStore.js'
+} from '../src/runtime/taskStore.js'
 
 const dirs: string[] = []
 

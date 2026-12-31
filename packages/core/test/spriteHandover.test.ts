@@ -98,6 +98,16 @@ async function harness(): Promise<Harness> {
     maxActiveSprites: 10,
     startLoops: false,
     bubbleStore: store,
+    // Bare runtimes resolve transparency through the descriptors; this test
+    // simulates the wecom descriptor's `defaultHandoffTransparency` flag.
+    channelMeta: {
+      resolveSourceLabel: () => null,
+      inferChannelFromParticipant: (participantId) =>
+        participantId.startsWith('wecom:') ? 'wecom' : null,
+      isControlParticipant: (participantId) => participantId.endsWith(':control'),
+      hasDefaultHandoffTransparency: (participantId) => participantId.startsWith('wecom:'),
+      listDescriptors: () => [],
+    },
     messaging: {
       mainInbox,
       external: {
@@ -652,6 +662,15 @@ describe('the main line runtime routes handed-over conversations', () => {
       workspaceRoot: root,
       hostName: 'Aster',
       startLoops: false,
+      // Simulates the wecom descriptor's `defaultHandoffTransparency` flag.
+      channelMeta: {
+        resolveSourceLabel: () => null,
+        inferChannelFromParticipant: (participantId) =>
+          participantId.startsWith('wecom:') ? 'wecom' : null,
+        isControlParticipant: (participantId) => participantId.endsWith(':control'),
+        hasDefaultHandoffTransparency: (participantId) => participantId.startsWith('wecom:'),
+        listDescriptors: () => [],
+      },
     })
     cleanups.push(async () => manager.stopAll())
     runtime.setSpriteInboundRouter(createSpriteInboundRouter(() => manager))

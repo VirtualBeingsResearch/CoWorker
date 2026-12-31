@@ -27,8 +27,8 @@ execute_code = "在隔离子进程中执行代码，可同步等待或后台运�
 get_code_result = "读取后台代码作业的状态与输出。"
 kill_code_job = "终止后台代码作业。"
 tool_script = """在单个脚本中程序化编排工具调用，适合批量网页调研、文件分析、记忆整理、任务处理与浏览器批量操控：用循环、条件与依赖顺序组合多步调用，用并发扇出加速，并在脚本内过滤、聚合中间大结果后再返回结论。JS（Node.js，默认权限）示例：const r = await tools.fetch_url({url: '...'}); const all = await Promise.all([...]); const names = await tools.list(); 用 return 返回结果，或用 console.log 输出。Python 示例：r = tools.fetch_url({"url": "..."}); all = tools.parallel([("fetch_url", {"url": "..."}), ...]); names = tools.list(); 用 print(...) 输出，或设置 result 变量。每次子调用只接受一个对象参数，写作 tools.<name>({...}) 或 tools.call(name, {...})。tools 上只存在允许的工具名，因此可用 typeof tools.<name> === 'function' 可靠判断；tools.list()、tools.names 与 tools.has(name) 可查看可用工具。子调用失败默认抛出并中止脚本；设置 on_error='return' 可改为返回 {ok:false, is_error:true} 并继续执行。tools.require 始终抛出。被拒绝的调用（配额、禁用、未知）会计入摘要的 blocked=，并列入 [script_errors]。脚本内不能调用 tool_script 自身、生命周期/状态控制、外部通信、嵌套代码作业、泡泡控制与图片块工具；允许的工具以 tools.list() 为准。脚本内工具调用与直接调用遵循相同的拦截、配额和权限；单次脚本最多 50 次调用（其中写操作最多 20 次），并发最多 6。主线/精灵默认 30 秒、最长 60 秒；泡泡默认 60 秒、最长 300 秒。返回主体超过 output_limit 时，完整内容会保存到文件，截断提示中会给出路径。主线上的超长批处理建议派泡泡执行，以免占用主线轮次。"""
-communicate = "向指定通信对象发送消息。participant_id 可以是外部参与者，也可以是内部地址：main（主线）、sprite:<id>（精灵）、bubble:<id>（泡泡）。conversation_id 表示同一对象下的某段会话。attachments 和 extra 的支持情况由目标信道决定。"
-list_connections = "列出所有信道的在线连接与已知通信对象（WS/SSE 流、企微群聊/用户、微信联系人、Desktop actor）。"
+communicate = "向指定通信对象发送消息或执行信道操作。participant_id 可以是 IM 地址（peer:<node>:<actor>、room:<id>@<host>、space:<id>@<host>、invite:<id>、im:control）、外部平台地址，或内部地址（main、sprite:<id>、bubble:<id>、attention:control）。conversation_id 表示同一对象下的某段会话；attachments 和 extra 的具体能力由目标信道决定。"
+list_connections = "列出已连接的 IM 节点、房间、Space 摘要、外部平台连接、已知对象（已授权、接手或已记住的 Web 直聊联系人）与内部搭档（主线与同伴精灵）。"
 read_file = "读取文本文件，支持分页。"
 write_file = "创建、覆盖、追加或定点替换文本文件。"
 list_directory = "列出目录内容。"
@@ -48,7 +48,7 @@ switch_model = "切换当前主模型 Provider 和模型；主线还可以通过
 get_context = "查看当前模型上下文和预算使用情况。"
 restart_self = "保存状态并安全重启 Coworker。"
 clear_short_term_memory = "将当前短期记忆全量压缩进记忆树。压缩在后台执行，工具立即返回，压缩后的上下文从下一轮生效；已有压缩任务时不会重复触发。"
-sleep = "休眠指定秒数，期间仍可被新消息或闹钟唤醒。"
+sleep = "按指定休眠状态（state 必填：idle 空闲待命 / waiting 等待异步工具或回复间隙）休眠指定秒数，期间仍可被可唤醒事件提前唤醒。"
 view_image = "加载图片并直接放入视觉模型上下文。"
 visual_analyze = "使用视觉模型分析图片或视频；结果会返回发起调用的线程。"
 search_web = "搜索互联网并返回结果摘要。可使用 DDGS、博查、智谱、智谱套餐、千帆、DeepSeek、LinkAI、AnySearch、Serply、Tavily、SearXNG 或 Keenable；未配置密钥时使用 DDGS。超过 1 秒仍未返回时转入后台，结果随后作为异步消息送达，不要重复发起同一搜索。"
@@ -315,7 +315,8 @@ details_update_mode = "details 更新模式：replace、append 或 patch；省�
 skill_name = "skill 名称，如 plan。"
 
 [tool_schema.parameter.sleep]
-seconds = "休眠秒数；支持被新消息提前唤醒，允许 0 时可等待下一次外部事件。"
+state = "休眠状态（必填）：idle 表示已结束当前工作、空闲待命；waiting 表示仍在任务中途，等待后台异步工具、泡泡或回复回注。"
+seconds = "休眠秒数；支持被可唤醒事件提前唤醒，允许 0 时可等待下一次可唤醒事件。"
 
 [tool_schema.parameter.switch_model]
 provider = "LLM 提供商实例名；由配置决定，同类型可有多个命名实例。带 sprite_id 时留空表示让该精灵重新跟随主线。"

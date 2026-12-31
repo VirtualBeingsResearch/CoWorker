@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   Brain,
   BubbleManager,
-  CodeJobRunner,
   Identity,
   InboxWatcher,
   MockLLMProvider,
@@ -13,7 +12,6 @@ import {
   SystemPromptBuilder,
   ToolRegistry,
   createBubbleTools,
-  createCodeTools,
   createFileTools,
   tr,
   type Tool,
@@ -59,22 +57,6 @@ describe('tools that had no test coverage', () => {
 
     // A path outside the permitted roots is refused.
     await expect(listDirectory.execute({ path: path.dirname(dir) }, {})).rejects.toThrow()
-  })
-
-  it('kill_code_job reports a job that already finished instead of claiming a kill', async () => {
-    const tools = byName(createCodeTools(new CodeJobRunner(), process.cwd()))
-    const run = JSON.parse(
-      await text(
-        await tools['execute_code']!.execute({ language: 'node', code: 'console.log("done")' }, {}),
-      ),
-    ) as { job_id: string; status: string }
-    expect(run.status).toBe('done')
-
-    const killed = await tools['kill_code_job']!.execute({ job_id: run.job_id }, {})
-    expect(JSON.stringify(killed)).toMatch(/already|finished|completed/i)
-
-    const missing = await tools['kill_code_job']!.execute({ job_id: 'nope' }, {})
-    expect(JSON.stringify(missing)).toContain('not found')
   })
 })
 

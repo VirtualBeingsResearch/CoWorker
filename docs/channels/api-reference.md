@@ -31,7 +31,6 @@
 | `SSE /sse/{participant_id}` | 显式设置令牌后所有连接要求 Bearer；未显式设置时仅 `coworker-desktop:*` 与 Relay 内层请求要求 |
 | Desktop participant、Desktop 注册、Relay 内层请求 | `Authorization: Bearer <API__COMMUNICATION_TOKEN>`（未显式设置时回退管理员令牌） |
 | `/api/admin/*` | 管理员令牌 |
-| Desktop 发布管理 | Desktop update 管理令牌或管理员令牌 |
 
 只有显式设置 `API__COMMUNICATION_TOKEN` 后，普通 REST 消息、完整状态快照、身份档案、运行日志流、
 WebSocket 和 SSE 连接才启用通信 Bearer 校验；未显式设置时这些接口保持旧行为。Desktop 通信未显式设置
@@ -190,10 +189,9 @@ FastAPI 错误通常为：
 普通 `/messages` 没有通用幂等键。只有 Desktop 协议使用 `message_id` 做有界去重；重试会在
 自定义集成中重复产生有副作用的用户消息。
 
-## 管理与发布接口
+## 管理接口
 
-`/api/admin/*` 和 `/api/desktop-updates/*` 会修改配置、恢复状态或发布制品，并按同版本官方
-管理端的契约设计。常规操作的入口是 Web 界面；相关背景见
+`/api/admin/*` 会修改配置或恢复状态，并按同版本官方管理端的契约设计。常规操作的入口是 Web 界面；相关背景见
 [Web 管理后台](../guides/README.md) 和[数据与信任边界](../architecture/data-boundaries.md)。
 
 管理端「思维 / Bubbles」面板通过 `GET /api/admin/bubbles/events` 消费实时泡泡事件流。该
@@ -256,6 +254,7 @@ curl -X POST http://127.0.0.1:8000/api/triggers/webhook \
 | `PUT /api/admin/sprites/:sprite_id/identity` | 修改名字、职责、`system_prompt_overlay` 等身份字段并立即刷新提示词 |
 | `POST /api/admin/sprites/:sprite_id/archive` | 归档精灵并释放运行态 |
 | `POST /api/admin/sprites/:sprite_id/unarchive` | 唤醒已归档精灵 |
+| `POST /api/admin/sprites/:sprite_id/resume` | 唤醒被动休眠中的精灵继续走一轮：这一轮以一次心跳（heartbeat）开场，与主线的空闲信号相同，不投递聊天消息；已归档或未加载时返回 `409` |
 | `POST /api/admin/sprites/:sprite_id/authorize` | 授予或撤销外部通信白名单 |
 | `POST /api/admin/sprites/:sprite_id/transfer` | 把一个参与者会话交给精灵直接处理，body 为 `{ participant_id, conversation_id?, handover_note? }`；会话正由泡泡处理或已属于别的精灵时返回 `409` |
 | `POST /api/admin/sprites/:sprite_id/release` | 把会话收回主线，body 为 `{ participant_id, conversation_id? }` |

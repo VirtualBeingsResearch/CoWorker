@@ -1,0 +1,27 @@
+{
+  "name": "@coworker/plugin-channel-openai-compat",
+  "version": "0.6.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@coworker/channel-contracts": "workspace:*",
+    "@coworker/channels": "workspace:*",
+    "@coworker/contracts": "workspace:*",
+    "@coworker/core": "workspace:*",
+    "@coworker/i18n": "workspace:*",
+    "@coworker/im-runtime": "workspace:*",
+    "@coworker/plugin-sdk": "workspace:*",
+    "@coworker/server-contracts": "workspace:*",
+    "hono": "^5.0.3"
+  }
+}

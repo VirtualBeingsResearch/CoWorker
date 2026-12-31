@@ -2,9 +2,10 @@ import { existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { MemoryRecord, WireMessage } from '@coworker/contracts'
+import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import type { MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
-import type { MarkdownAsset, MarkdownAssetLoader } from '../assets.js'
+import type { MarkdownAsset, MarkdownAssetLoader } from '../runtime/assets.js'
 import { THINKING_EFFORT_LEVELS, normalizeThinkingEffort, type Brain } from '../brain.js'
 import {
   BUBBLE_MAX_DEPTH,
@@ -12,34 +13,33 @@ import {
   type BubbleContextMode,
   type BubbleStore,
   isPlainSchemaObject,
-} from '../bubble.js'
-import type { BubbleHandoffMatcher, HandoffCommunicateAdapter } from '../bubbleHandoff.js'
-import { BubbleHandoffMatcher as DefaultHandoffMatcher } from '../bubbleHandoff.js'
-import { readBubbleLog } from '../bubbleLogIndex.js'
+} from '../bubble/bubble.js'
+import type { BubbleHandoffMatcher, HandoffCommunicateAdapter } from '../bubble/bubbleHandoff.js'
+import { BubbleHandoffMatcher as DefaultHandoffMatcher } from '../bubble/bubbleHandoff.js'
+import { readBubbleLog } from '../bubble/bubbleLogIndex.js'
 import {
   BUBBLE_IDENTITY_PIN_ID,
   BubbleMiniLoop,
   bubbleShortTermOptionsFrom,
   type BubbleNestedToolsFactory,
   type BubbleShortTermOptions,
-} from '../bubbleLoop.js'
+} from '../bubble/bubbleLoop.js'
 import {
   BUBBLE_WORKSPACE_MODES,
   prepareBubbleWorkspace,
   type BubbleWorkspaceMode,
-} from '../bubbleWorkspace.js'
-import type { InboxWatcher } from '../inboxWatcher.js'
-import { estimateMessageTokens, type ShortTermMemory } from '../shortTerm.js'
+} from '../bubble/bubbleWorkspace.js'
+import type { InboxWatcher } from '../runtime/inboxWatcher.js'
+import { estimateMessageTokens, type ShortTermMemory } from '../context/shortTerm.js'
 import {
   MAIN_PARTICIPANT_ID,
   bubbleParticipantId,
   parseBubbleParticipantId,
-} from '../spriteMessaging.js'
-import type { SystemPromptBuilder } from '../systemPrompt.js'
-import type { UsageStatsStore } from '../usageStats.js'
+} from '../sprite/spriteMessaging.js'
+import type { SystemPromptBuilder } from '../context/systemPrompt.js'
+import type { UsageStatsStore } from '../runtime/usageStats.js'
 import { RootResolver } from './builtin.js'
-import type { BrowserSessionStore } from './browserTools.js'
-import type { Tool, ToolRegistry } from './registry.js'
+import type { Tool, ToolRegistry, ToolScopeRegistry } from './registry.js'
 
 const BUBBLE_WAIT_DEFAULT_SECONDS = 60
 const BUBBLE_WAIT_MAX_SECONDS = 600
@@ -624,12 +624,14 @@ export interface BubbleToolsOptions {
   findParticipantOwner?: (participantId: string, conversationId: string | null) => string | null
   liveStreamTransport?: (participantId: string) => string | null
   handoffMatcher?: BubbleHandoffMatcher
+  /** Live channel metadata, threaded into bubble loops for source labels. */
+  channelMeta?: ChannelMetadataQuery
   maintainPlaceholders?: () => Promise<void>
   workspaceRoot?: string
   defaultThinking?: boolean | (() => boolean)
   usageStats?: UsageStatsStore | null
-  /** Browser sessions a bubble closes for itself when it ends. */
-  browserSessions?: BrowserSessionStore | null
+  /** Tool-scope registry a bubble's scope binds through (plugin tool teardown). */
+  toolScopes?: ToolScopeRegistry | null
   /** Longest image edge for the `visual_analyze` a bubble rebuilds on its brain. */
   imageMaxDimension?: number
   /** Hard timeout of the bubbles' code jobs, the main thread's `AGENT__CODE_HARD_TIMEOUT`. */
@@ -691,7 +693,9 @@ export function startBubbleMiniLoop(
     maintainPlaceholders?: () => Promise<void>
     workspaceRoot?: string
     usageStats?: UsageStatsStore | null
-    browserSessions?: BrowserSessionStore | null
+    /** Live channel metadata, threaded into bubble loops for source labels. */
+    channelMeta?: ChannelMetadataQuery
+    toolScopes?: ToolScopeRegistry | null
     imageMaxDimension?: number
     codeHardTimeoutMs?: number
     shortTermOptions?: BubbleShortTermOptions
@@ -718,7 +722,8 @@ export function startBubbleMiniLoop(
     maintainPlaceholders: options.maintainPlaceholders,
     workspaceRoot: options.workspaceRoot,
     usageStats: options.usageStats,
-    browserSessions: options.browserSessions,
+    channelMeta: options.channelMeta,
+    toolScopes: options.toolScopes,
     imageMaxDimension: options.imageMaxDimension,
     codeHardTimeoutMs: options.codeHardTimeoutMs,
     shortTermOptions: options.shortTermOptions,
@@ -779,7 +784,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     maintainPlaceholders,
     workspaceRoot,
     usageStats,
-    browserSessions,
+    toolScopes,
     imageMaxDimension,
     codeHardTimeoutMs,
     shortTermOptions,
@@ -1095,7 +1100,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             maintainPlaceholders,
             workspaceRoot,
             usageStats,
-            browserSessions,
+            toolScopes,
             imageMaxDimension,
             codeHardTimeoutMs,
             shortTermOptions: bubbleShortTermOptions,
@@ -1352,7 +1357,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         maintainPlaceholders,
         workspaceRoot,
         usageStats,
-        browserSessions,
+        toolScopes,
         imageMaxDimension,
         codeHardTimeoutMs,
         shortTermOptions: bubbleShortTermOptions,

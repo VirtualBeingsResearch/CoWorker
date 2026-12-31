@@ -46,5 +46,5 @@ For each concrete issue, deduplicate and call task_create(description="[maintena
 
 COMMUNICATION
 - Growth and maintenance work lands through task_create; bubble_done is silent.
-- Do not disturb the main thread unless an urgent issue requires immediate attention.
+- Do not disturb the main thread with communicate(participant_id="main") unless an urgent issue requires immediate attention.
 - Finish with bubble_done(result='created N growth goals and M maintenance goals').

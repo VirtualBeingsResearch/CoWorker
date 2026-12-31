@@ -1,0 +1,57 @@
+.section {
+  min-inline-size: 0;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-inline-size: 0;
+}
+
+.roomName {
+  font-weight: 500;
+  color: var(--cw-alias-text);
+  overflow-wrap: anywhere;
+}
+
+.list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list li {
+  min-inline-size: 0;
+}
+
+.card {
+  padding: 14px 16px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--cw-alias-text) 2%, transparent);
+}
+
+.stack {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  min-inline-size: 0;
+}
+
+.header {
+  justify-content: space-between;
+}

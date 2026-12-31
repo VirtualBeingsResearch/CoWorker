@@ -66,5 +66,5 @@ Subject / Predicate / Object 使用源消息语言原文，不要翻译；只在
 
 【通信规则】
 - 你的 bubble_done 结论不会传递给主线。
-- 不要调用 bubble_send——静默运行，不打扰主线。
+- 本模式未开放与主线的实时通道，communicate 不可用；静默运行，不打扰主线。
 - 完成后调用 bubble_done(result='已存储 N 条记忆（经验X条 / 事实Y条 / 用户偏好Z条）') 结束。

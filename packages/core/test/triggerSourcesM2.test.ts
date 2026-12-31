@@ -4,16 +4,17 @@ import path from 'node:path'
 import type { FileTriggerSpec, TriggerPolicyInput, TriggerSpec } from '@coworker/contracts'
 import { tr, withLocale } from '@coworker/i18n'
 import { afterEach, describe, expect, it } from 'vitest'
-import { BubbleStore } from '../src/bubble.js'
-import { TaskStore } from '../src/taskStore.js'
-import { CodeJobRunner } from '../src/tools/codeTools.js'
+import { BubbleStore } from '../src/bubble/bubble.js'
+import { TaskStore } from '../src/runtime/taskStore.js'
 import { createAlarmTools } from '../src/tools/alarmTools.js'
 import { TriggerEngine } from '../src/triggers/engine.js'
 import { FileWatchTriggerSource } from '../src/triggers/fileWatchSource.js'
+import { CodeJobEventHub, type CodeJobEventSource } from '../src/triggers/codeJobEvents.js'
 import { LifecycleTriggerSource } from '../src/triggers/lifecycleSource.js'
 import { TriggerStore } from '../src/triggers/store.js'
 import type { TriggerDeliveryPayload } from '../src/triggers/types.js'
 import { TriggerValidationError, validateTriggerSpecForCreate } from '../src/triggers/validation.js'
+import { CodeJobRunner } from '../../../plugins/tool-code-exec/src/index.js'
 import { createHarness, mountApp } from '../../server/test/helpers/runtimeHarness.js'
 
 const ADMIN = { authorization: 'Bearer adm-tok', 'content-type': 'application/json' }
@@ -71,7 +72,7 @@ function removeWorkspace(root: string): void {
 function startLifecycle(options: {
   tasks?: TaskStore
   bubbles?: BubbleStore
-  codeJobs?: CodeJobRunner
+  codeJobs?: CodeJobEventSource
 }): {
   store: TriggerStore
   engine: TriggerEngine
@@ -218,9 +219,13 @@ describe('LifecycleTriggerSource (M2)', () => {
   })
 
   it('fires when a background code job finishes and carries its exit code and output', async () => {
+    // The code-execution plugin publishes finished jobs into the owning
+    // runtime's hub; the lifecycle source only sees the generic contract.
+    const hub = new CodeJobEventHub()
     const runner = new CodeJobRunner()
+    runner.onJobFinished((snapshot) => hub.publish(snapshot))
     cleanups.push(() => runner.killAll())
-    const { store, deliveries } = startLifecycle({ codeJobs: runner })
+    const { store, deliveries } = startLifecycle({ codeJobs: hub })
     record(store, 'job-done', {
       kind: 'lifecycle',
       event: 'code_job_done',
@@ -281,16 +286,24 @@ describe('FileWatchTriggerSource (M2)', () => {
       policy?: TriggerPolicyInput
       message?: string
     }>,
-    options: { blockedPaths?: string[]; defaultDebounceMs?: number } = {},
+    options: {
+      blockedPaths?: string[]
+      defaultDebounceMs?: number
+      allowOutsideWorkspace?: boolean
+    } = {},
   ): FileHarness {
     const root = tempWorkspace()
-    const store = new TriggerStore(':memory:', { workspaceRoot: root })
+    const store = new TriggerStore(':memory:', {
+      workspaceRoot: root,
+      allowOutsideWorkspace: options.allowOutsideWorkspace,
+    })
     const { engine, deliveries } = makeEngine(store)
     const source = new FileWatchTriggerSource({
       workspaceRoot: root,
       sink: engine,
       blockedPaths: options.blockedPaths,
       defaultDebounceMs: options.defaultDebounceMs,
+      allowOutsideWorkspace: options.allowOutsideWorkspace,
     })
     engine.registerSource(source)
     for (const entry of records) {
@@ -354,6 +367,29 @@ describe('FileWatchTriggerSource (M2)', () => {
     await waitFor(() => harness.deliveries.length >= 1, 5_000, 'nested artifact create')
     expect(harness.deliveries[0]?.context).toMatchObject({
       path: 'dist/out.txt',
+      change: 'create',
+    })
+  })
+
+  it('watches a missing file outside an advisory workspace', async () => {
+    const outside = mkdtempSync(path.join(os.tmpdir(), 'coworker-advisory-outside-'))
+    cleanups.push(() => removeWorkspace(outside))
+    const target = path.join(outside, 'later.txt')
+    const harness = startFiles(
+      [
+        {
+          id: 'outside',
+          trigger: { kind: 'file', paths: [target], events: ['create'] },
+          policy: { debounce_ms: 30 },
+        },
+      ],
+      { allowOutsideWorkspace: true },
+    )
+
+    writeFileSync(target, 'created')
+    await waitFor(() => harness.deliveries.length >= 1, 5_000, 'outside file create')
+    expect(harness.deliveries[0]?.context).toMatchObject({
+      absolute_path: target,
       change: 'create',
     })
   })
@@ -507,6 +543,12 @@ describe('FileWatchTriggerSource (M2)', () => {
         path: path.join(root, '..', 'outside.txt'),
       }),
     )
+    expect(
+      validateTriggerSpecForCreate(
+        { kind: 'file', paths: [path.join(root, '..', 'outside.txt')] },
+        { ...options, allowOutsideWorkspace: true },
+      ),
+    ).toEqual({ nextFireAt: null })
 
     for (const denied of [
       'data/memory/alarms.json',

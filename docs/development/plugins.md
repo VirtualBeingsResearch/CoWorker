@@ -1,0 +1,184 @@
+# CoWorker 运行时插件系统
+
+中文 · [English](plugins.en.md)
+
+[← 返回开发与协作](README.md)
+
+CoWorker 前后端统一采用 **「四层业务自治同构架构」**，以原生 `cordis@4.0.0-rc.16` 为底层运行时、以零依赖无业务的 `@coworker/plugin-sdk`（API v2）为契约边界，将业务能力的定义权、界面扩展与资源管理交还给各领域模块。全部 11 个内置业务插件与外部本地插件（`plugins.external`）走完全相同的服务端 Manifest 分发、Capability Path 静态托管、浏览器原生 ESM `import()` 与 W3C Import Map 加载链路，`apps/web` 对内置业务插件保持零静态导入、零业务 ID 硬编码。
+
+## 四层架构
+
+> **最高原则**：新增、修改或删除任何业务能力，都不需要修改 `@coworker/plugin-sdk` 或 `@coworker/plugin-host`。
+
+1. **第一层 · Cordis Runtime（`cordis@4.0.0-rc.16`）**
+   - 仅由 `packages/plugin-host` 精确锁定并封装；全仓其他包及所有 `.d.ts` 公开声明零 Cordis 依赖与泄漏。
+   - 原生承担组件 `Fiber` 实例生命周期、服务能力硬依赖（`inject`）、作用域隔离（`isolate`）、异步配置校验与并发 supersede（`fiber.update` + Standard Schema）、在途任务排空与取消（`fiber.task` / `fiber.signal`）及依赖逆序整体停机（`root.fiber.dispose`）。
+2. **第二层 · CoWorker Plugin SDK / Host（`@coworker/plugin-sdk` + `@coworker/plugin-host`）**
+   - **`@coworker/plugin-sdk`**（`dependencies: {}`、`PLUGIN_API_VERSION = 2`，不兼容 v1，运行时无关/零 `node:*`）：仅提供通用身份、日志、服务（`provide` / `provideBound` / `inject`）、声明式扩展点（`extensionPoints`）、强类型事件（`events`）、嵌套子插件（`plugins.mount`）、配置（`config`）、串行 LIFO 副作用（`effect`）、托管任务（`task`）、隔离作用域（`createScope`）、可选运行时目标声明（`manifest.target?: 'node' | 'browser' | 'isomorphic'`）与空扩展缝 `BusinessContextExtensions`（不包含 Node 文件系统路径）。
+   - **`@coworker/plugin-host`**：以纯同构内核（`coreHost.ts`，零 `node:*`、零 `@coworker/logging`）为基础，对外提供 `./node`（根入口 `.` 默认重导出，接入 `@coworker/logging` 与 `loadExternalPlugins`，默认宿主 `target: 'node'`）与 `./browser`（零 Node 依赖，默认宿主 `target: 'browser'`，轻量控制台日志适配）双入口；承担 Manifest 校验、API v2 与 `manifest.target` 错配强拒载（含嵌套子插件挂载）、外置白名单加载失败诊断、`critical` 基础提供者禁停保护、`plugins.disabled` / `plugins.enabled` 启停意愿持久化、敏感配置路径脱敏快照、有界启动与卸载超时诊断、通用 `ExtensionPointBus`（优先级/归属/稳定 key 排序、校验归责与悬空告警）及 `PluginEventBus`。
+3. **第三层 · 业务能力提供者（各自归属所属包，`critical: true`）**
+   - **`@coworker/core`**（`createCoreProvider` → `builtin:core-provider`）：定义 `core:prompt.instructions`（强制稳定 `key`），提供调用方绑定的 `core:tools`（含实时同步 `ToolRegistry.scoped()` 与三域 `ToolScopeRegistry`）、`core:communicate`、`core:attention` 及可选快捷入口 `ctx.tools` / `ctx.communicate` / `ctx.attention`。
+   - **`@coworker/channels`**（`createChannelProvider` → `builtin:channels-provider`）：提供调用方绑定的 `channels:registry`（热启用时等待 `startOne` 并在失败时回滚）及可选快捷入口 `ctx.channels`。
+   - **`@coworker/i18n`**（`createI18nProvider` → `builtin:i18n-provider`）：提供调用方绑定的 `i18n:registry` 及可选快捷入口 `ctx.i18n`。
+   - **`@coworker/server` + `@coworker/server-contracts`**（`createServerProvider` → `builtin:server-provider`）：契约发布在无实现依赖的 `@coworker/server-contracts`；定义 `server:status.fields`、`server:network.endpoint_candidates`、`server:runtime.diagnostics` 与 **`server:web.ui`（`WEB_UI_EXTENSION_POINT`，含 `resolvePluginWebBundle()` 辅助函数）**，提供调用方绑定的 `server:http`、`server:admin`、`server:upgrades`（支持按所有者交接保留前缀 `reservedOwners`）、`server:host_env`（`NODE_HOST_ENV_SERVICE`，提供全局 `dataDir`、按插件 ID 隔离消毒的 `pluginDataDir` 与 `workspaceRoot`）、`server:runtime_info` 及可选快捷入口 `ctx.http` / `ctx.admin` / `ctx.upgrades` / `ctx.hostEnv` / `ctx.serverInfo`。
+   - **`@coworker/web-contracts` + `builtin:web-provider`**（浏览器端，位于 `apps/web/src/provider/webProvider.ts`）：在公开首页 `/` 与管理中枢 `/admin` 双表面挂载同一套 `@coworker/plugin-host/browser`，定义全部前端 Service 令牌、10 个核心扩展点与 3 类运行时事件（`WEB_CONTRACTS_API_VERSION = 1`）。
+4. **第四层 · 业务插件（前后端同机制装配）**
+   - 消费第三层契约与 SDK 令牌，注册型操作通过 `provideBound` 自动归属调用插件并在停用/重载时自动按 LIFO 撤销；所有业务快捷属性均为可选（`?:`），可与 `ctx.services.require(...)` 互换使用。浏览器端 `plugins/*/src/web/index.tsx` 与服务端 `src/plugin.ts` 同为标准 `CoworkerPlugin`。
+
+## 首批内置业务插件（前后端映射）
+
+| 插件 ID | 源码位置 | 前端形态 | 职责 |
+| :--- | :--- | :--- | :--- |
+| `builtin:tool-browser` | `plugins/tool-browser` | **Tier 1** 声明式 | 托管共享 `BrowserSessionStore` 与全部 `browser_*` 工具；Playwright（可选依赖）随本插件安装，停用即撤下工具并关闭全部会话 |
+| `builtin:tool-code-exec` | `plugins/tool-code-exec` | **Tier 1** 声明式 | 托管 `CodeJobRunner` 与 `execute_code` / `get_code_result` / `kill_code_job`；按 `main` / `sprite` / `bubble` 三域各建独立作业运行器 |
+| `builtin:net-tailscale` | `plugins/net-tailscale` | **Tier 1** 声明式 | 周期探测 Tailscale HTTPS 端点并经 `server:network.endpoint_candidates` 扩展点发布候选 |
+| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | **Tier 1** 声明式 + `channelMeta` | 拥有 `/v1/*` 保留前缀与 `call_client_tool` 三域作用域工具；`api.compat_*` 配置段经插件配置桥接 |
+| `builtin:tool-web-search` | `plugins/tool-web-search` | **Tier 2** 动态 ESM | 托管 `search_web` / `fetch_url`（Readability + linkedom + Turndown 随本插件安装），独立前端设置页与双语字典位于 `src/web/` 与 `locales/` |
+| `builtin:channel-weixin` | `plugins/channel-weixin` | **Tier 2** 动态 ESM | 托管 `WeixinChannelManager`、扫码登录与轮询清理（接入 `ctx.effect`）；经 `ADMIN_CHANNEL_ITEM_EP` 与 `ADMIN_BOOTSTRAP_STEP_EP` 挂载 |
+| `builtin:channel-telegram` | `plugins/channel-telegram` | **Tier 2** 动态 ESM | 托管 `TelegramChannelManager`（grammy 随本插件安装）与多 Bot 实例管理面板；经信道与引导槽位挂载 |
+| `builtin:channel-wecom` | `plugins/channel-wecom` | **Tier 2** 动态 ESM | 托管 `WeComChannelManager`（`ws` 适配随本插件安装）与多 Bot 实例管理面板；经信道与引导槽位挂载 |
+| `builtin:net-relay` | `plugins/net-relay` | **Tier 2** 动态 ESM | 拥有出站 E2EE Relay 会话与 `/api/admin/relay*` 管理路由，提供 `server:relay_status` 与独立前端管理页 |
+| `builtin:net-tunnel` | `plugins/net-tunnel` | **Tier 2** 动态 ESM | 拥有 `cloudflared` 监督器与 `/api/admin/tunnel*` 管理路由（含端点 QR），提供 `server:tunnel_status` 与独立前端管理页 |
+| `builtin:im` | `plugins/im` | **Tier 2** 动态 ESM（复用 `@coworker/ui/node-admin`） | 托管 `ImRuntime`、`ImProtoAttentionBridge`、`ImToolService`、`/a2a*` 与 `/api/admin/im/*`；将 `@coworker/ui/node-admin` 打包进自身 `dist/web/` |
+
+_(注：全部 11 个内置业务插件均已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability`、`turndown`、`@virtualbeings/im-proto` 与 `@coworker/im-runtime`，`@coworker/channels` 仅保留 `shared/*` 与 `desktop/*` 并卸掉 `grammy`，`apps/web` 不再静态导入任何内置业务插件或 `@coworker/ui/{im,node-admin}`。)_
+
+## 前端同构扩展体系（Tier 1 / Tier 2 / Tier 3）
+
+### 三种前端挂载形态
+
+1. **Tier 1 · 声明式配置与展示元数据（零前端代码）**
+   - Node 侧向 `server:web.ui` 贡献 `declarativeConfig` 与/或 `channelMeta`、`locales`；宿主用 `@coworker/ui/patterns` 的 `SchemaForm` 自动渲染设置侧栏、表单卡片、字段搜索、`hotReload` 标记、`SettingsOverrideStrip` 环境变量覆盖提示、`secret` 脱敏输入与 `visibleWhen` 条件显隐。
+   - **新外部插件强制使用 `binding: { mode: 'plugin_config', pluginId }`**（持久化至 `plugins.config.<pluginId>`；字段级 `clear_overrides` 与 `SettingsOverrideStrip` 覆盖提示同样适用）；`legacy_group` 仅用于既有内置插件兼容顶层历史配置段。
+   - **消息信道插件零前端代码接入工作台**：声明式配置带 `settingsGroup: 'channels'`（可选 `channelMeta.channelId`）时，Tier 1 表单自动挂入管理端「消息信道」Tab，并由宿主 `DefaultChannelSummaryCard` 展示 `GET /api/admin/channels` + SSE `channel.status_changed` 的真实运行状态（healthy/degraded/error/stopped + summary/metrics）；Tier 2 插件向 `web:admin.channels.item` 注册时省略 `SummaryCard` 同样自动回退到该默认卡。
+2. **Tier 2 · 嵌入式动态 ESM（共享 Import Map 单例）**
+   - 由 `@coworker/plugin-build`（CLI：`coworker-plugin-build`）将 `src/web/index.tsx` 打包到 `dist/web/`（`index.js`、`chunks/*`、去重后的 `index.css`、`manifest.json`、`THIRD_PARTY_NOTICES.md`），Node 侧通过 `resolvePluginWebBundle(import.meta.url)` 声明。
+   - 宿主通过 W3C Import Map（唯一真源：`packages/web-contracts/src/sharedModules.ts`）仅共享极小单例集合：
+     - `react`、`react-dom`、`react-dom/client`、`react/jsx-runtime`
+     - `@coworker/web-contracts`
+     - `@coworker/ui/primitives`、`@coworker/ui/patterns`、`@coworker/ui/icons`、`@coworker/ui/portal`、`@coworker/ui/keyboard-composition`、`@coworker/ui/input-modality`、`@coworker/ui/i18n`
+   - **严禁将 `@coworker/ui/im`、`@coworker/ui/node-admin` 等 L2 领域包放入 Import Map**；需要它们的插件直接将其打入自身 `dist/web/`，`@coworker/plugin-build` 会自动把 L2 内部对 L1 入口的相对导入重写为外部 Import Map 说明符。
+   - 开发态（`COWORKER_WEB_DEV=1`）下，工作区内置插件经 `/__cw_dev_plugins/:slug` 走 Vite 原生 HMR。
+3. **Tier 3 · 独立整页应用（Standalone Page）**
+   - Node 侧声明 `standalonePage`（`slug`、`rootDir`、`principals`、可选 `csp` 与 `entryLink`），由服务端直接托管于 `/p/<slug>/*`。
+   - 自带独立 `index.html` 与任意前端技术栈/React 版本，不受宿主 React 主版本约束，默认响应严格 `Content-Security-Policy`。
+
+### 前端契约令牌（`@coworker/web-contracts`）与 API 稳定性分级
+
+- **10 个核心服务令牌**（通过 `provideBound` 绑定调用插件，停用时按 LIFO 自动回收）：`web:slots`（`ctx.slots`）、`web:router`（`ctx.router`，含自动回收的脏状态锁 `registerDirtyGuard`）、`web:chrome`（`ctx.chrome`）、`web:session`（`ctx.session`）、`web:i18n`（`ctx.webI18n`，彻底替代模块级语言单例）、`web:format`（`ctx.format`）、`web:api`（`ctx.webApi`）、`web:config`（`ctx.webConfig`）、`web:style`（`ctx.styles`，节点标注 `data-cw-plugin-id`）、`web:events`（`ctx.webEvents`）。
+- **10 个核心扩展点**：
+  - 管理端（6 个）：`web:admin.nav`、`web:admin.route`、`web:admin.settings.panel`、`web:admin.channels.item`、`web:admin.bootstrap.step`、`web:admin.command`。
+  - 公开端（4 个）：`web:public.route`、`web:public.topbar.action`、`web:public.status.card`、`web:public.chat.toolbar`。
+- **API 稳定性分级**：
+  - **Stable（严格 SemVer，变更前至少保留一个次版本废弃期）**：`@coworker/plugin-sdk`、`@coworker/web-contracts` 核心服务令牌、Manifest JSON 协议、Tier 3 独立页协议、`WEB_CONTRACTS_API_VERSION`。
+  - **Experimental（可随实际演进迭代并在 CHANGELOG 显式注明）**：Import Map 中的 `@coworker/ui` L1 共享子集、`web:public.*` 公开面扩展点、新增可选字段。
+
+### 运行时加载、实时同步与故障隔离
+
+- **Capability Path 资产托管**：`GET /api/plugin-assets/:token/*` 为每个 `(pluginId, surface, rev)` 签发 192-bit 内存高熵随机令牌；插件停用/重载/退出 `active` 时立即吊销并返回 `404`；路径解析同时通过 `path.resolve` 与 `realpathSync` 校验，严格限制 MIME 白名单并禁止返回 `.html`。
+- **预取 + 原子切换**：浏览器拉取 `ui-manifest` 后对新增或 `rev` 变化的插件先预取 `import(entryUrl)` 与 CSS，失败时保留旧版本运行并在插件管理页展示 `前端加载失败` 与重试按钮；成功后才卸载旧 Fiber 并启动新版本。
+- **实时同步与 Release 守卫**：管理端通过 `@microsoft/fetch-event-source` 连接 Bearer 鉴权的 `GET /api/admin/events`（推送 `hello`、`plugin.graph_changed`、`config.patched`、节流后的 `channel.status_changed`）；浏览器首次加载记录 `initialRelease`，一旦检测到服务端 `release` 变更即弹出刷新横幅并拒绝混跑新旧版本 ESM 模块。
+- **信道插件真实状态**：`webEvents.onChannelStatusChanged()` + `webApi.request('/api/admin/channels')`（或契约内置的 `useChannelHealth()` hook）驱动信道概览卡展示真实健康态与指标；审计/记忆/气泡聊天的信道显示名统一经 `useChannelDisplayNameMap()`（descriptor `displayName` → `channelMeta` 标签）解析，基座与前端均不硬编码渠道名。
+- **渲染故障隔离**：宿主对插件路由、设置面板、信道卡与公开面卡片统一包裹 `<PluginErrorBoundary>`，单插件崩溃不影响宿主侧边栏与其他页面。
+
+### 开发、构建与测试外部全栈插件
+
+仓库提供可直接复制的完整参考模板 [`examples/fullstack-plugin/`](../../examples/fullstack-plugin/README.md)，同时演示 Tier 1 声明式表单、Tier 2 双表面动态 ESM 与 Tier 3 独立整页：
+
+```bash
+# 1. 先在仓库根目录构建依赖包
+pnpm run build
+
+# 2. 在模板目录独立安装、类型检查、构建并运行单测
+cd examples/fullstack-plugin
+pnpm install --ignore-workspace
+pnpm run typecheck
+pnpm run build
+pnpm run test
+```
+
+- 打包规范：所有插件前端样式必须使用 `.module.css` 与 `--cw-*` 语义 Token（零 `:global(`、零硬编码颜色）；双语字典放在 `locales/{zh-CN,en}.json` 且中英文 key 严格双向对齐；`coworker-plugin-build` 在发现误打包 `react`、`react-dom` 或 `@coworker/ui` L1 模块时会立即失败，并按实际 metafile 输出 `dist/web/THIRD_PARTY_NOTICES.md`。
+- 独立单测：使用 `@coworker/web-testing` 的 `createMockWebHost()`，无需依赖 `apps/web` 即可在 `vitest` 中验证插槽注册、语言切换、配置补丁、脏状态守卫与停用回收。
+- 挂载验证：按[外部本地插件安全边界](#外部本地插件安全边界)设置 `COWORKER_ALLOW_EXTERNAL_PLUGINS=1` 与 `PLUGINS__EXTERNAL` 指向 `dist/index.js`，零修改 `apps/web` 即可在 `/`、`/admin` 与 `/p/fullstack-example` 完整运行。
+
+## 三域工具作用域与重型工具插件
+
+- **`TOOL_SERVICE.registerScopedFactory(factory)`**（由 `@coworker/core` 的 `ToolScopeRegistry` 支持）：插件按 `main` / `sprite` / `bubble` 三域注册工具工厂；任一域开启作用域（主线、每个精灵、每个气泡）时工厂即时产出工具并挂到该域注册表（同名覆盖继承工具且保持 schema 槽位顺序），域关闭或插件停用**任一端先发生**都会幂等回收同一份资源（关闭作业、关闭浏览器会话）。
+- **作用域上下文**：`ToolScopeContext` 携带 `workspaceRoot`、`dataDir`、`inbox`（长时工具回执）、`imageMaxDimension`、`codeHardTimeoutMs`、`pythonCwd`（worktree 气泡的 Python 解释器仍从主工程解析）与 `codeJobDone` 回调。
+- **`code_job_done` 通用契约**：`@coworker/core` 只暴露结构化的 `CodeJobEventSource` / `CodeJobEventHub`（`triggers/codeJobEvents.ts`）；代码执行插件把各自作用域的完成事件发布进所属运行时的 hub，`AgentRuntime` 与 `LifecycleTriggerSource` 零依赖具体运行器类型。纯进程原语（`spawnShell` / `killProcessTree` / `UTF8_ENV`）保留在 `@coworker/core` 的 `runtime/processExec.ts`，供代码执行插件与 `CommandProbeTriggerSource` 共享同一编码与进程行为。
+- **Web Hub 绑定**：`web_search` 设置面板（`plugins/tool-web-search/src/web/`）经 `server:web.ui` 与 `ADMIN_SETTINGS_PANEL_EP` 动态挂载，`tool-browser` 与 `tool-code-exec` 经 Tier 1 `declarativeConfig` 接入；三个工具插件均为可停用的业务插件（非 `critical`），启停入口在「设置 → 插件扩展 → 插件管理」。
+
+## 依赖声明与 API v2 约定
+
+- **`manifest.requires` 表达服务能力令牌 ID**（例如 `core:tools`、`server:http`、`channels:registry`），不再使用插件 ID；同一插件不得同时 `requires` 与 `providesServices` 同一服务。
+- **不提供 v1 兼容层**：`apiVersion !== 2` 的插件会在 `apply()` 执行前明确拒载并标记 `rejected`。
+- **`manifest.target` 运行时目标校验**：可选字段 `'node' | 'browser' | 'isomorphic'`（缺省视作同构）。当插件声明了与宿主目标（`node` / `browser`）冲突的具体运行时，宿主会在 `apply()` 前拒载并标记 `rejected`（错误码 `target_mismatch`，且阻止后续 `enable()` / `reload()` / `updateConfig()`；`critical: true` 或嵌套子插件挂载不匹配时立即抛错）。
+- **`core:prompt.instructions`**：由 `@coworker/core` 定义并启用 `requireKey: true`，贡献者必须提供非空稳定 `key`，排序严格按 `options.priority` 降序 → `pluginId` 升序 → `key` 码点升序，保护主线与精灵的 Prompt Cache 前缀。
+
+## 管理 API 与 Web 控制台
+
+管理员接口（均受 `Authorization: Bearer <ADMIN__TOKEN>` 保护）：
+
+- `GET /api/admin/plugins`：返回所有已注册插件与加载失败的外部白名单条目快照（配置字段按 `secretConfigPaths` 脱敏），包含状态（含 `failed` / `rejected`）、归属树、作用域、`cascadeDependents`、清理超时与残留任务诊断；
+- `GET /api/admin/plugins/ui-manifest`：返回当前 `release` 与管理面可见的 Tier 1/2/3 插件 UI 清单及 Capability Path 资产 URL；
+- `GET /api/admin/events`：Bearer 鉴权的 SSE 实时事件流，广播 `hello`（含 `release`）、`plugin.graph_changed` 与 `config.patched`；
+- `POST /api/admin/plugins/:id/enable`：启用插件并唤醒等待依赖的下游；若插件为 `defaultEnabled: false`，其启用意愿持久化到 `plugins.enabled`；
+- `POST /api/admin/plugins/:id/disable`：逆序停用下游与嵌套子插件并持久化 `plugins.disabled`；尝试停用 `critical: true` 核心提供者返回 `409 Conflict`；
+- `POST /api/admin/plugins/:id/reload`：热重载插件并在重启失败后安全回退到上次成功提交的配置；
+- `PATCH /api/admin/config`：支持按插件路由 `plugins.config.<id>` 热更新并返回 `plugin_results`（校验失败返回 `422` 且不覆盖磁盘配置），持久化后广播脱敏的 `server:admin.config_patched`。
+
+公开面与资产托管接口：
+
+- `GET /api/public/plugins/ui-manifest`：按可选通信令牌解析 `anonymous` / `authenticated` 身份，仅返回 `surface` 为 `public` 或 `both` 且 `principals` 匹配的活跃贡献，绝不泄露管理端元数据；
+- `GET /api/plugin-assets/:token/*`：按高熵 Capability Token 托管 Tier 2 动态 ESM 模块、分包 chunk 与 CSS，插件停用或重载后立即返回 `404`；
+- `GET /p/:slug` 与 `GET /p/:slug/*`：托管 Tier 3 独立整页应用 HTML 与静态资源并注入 `Content-Security-Policy`。
+
+在 Web 搭档中枢中，插件管理位于 **设置 → 插件扩展 → 插件管理**（`?section=plugins`），将「运行时插件列表」（按能力/元数据自动分组，零插件 ID 硬编码）与「核心能力提供者（受保护不可停用）」清晰分区展示，并呈现 Tier 1/2/3 挂载状态、表面标签（`admin` / `public`）、加载失败诊断与重试按钮，实时联动导航项、命令面板与设置 Tab 显隐。
+
+## 选型与回退（Phase 0 记录）
+
+在 Node 24 / TypeScript 6 环境下对 `@cordisjs/core@3.18.1` 与 `cordis@4.0.0-rc.16` 评估后，选定 **`cordis@4.0.0-rc.16`** 并精确锁版封装在 `@coworker/plugin-host` 内部；`@coworker/plugin-sdk` 保持 `dependencies: {}` 且不泄漏任何 Cordis 类型：
+
+- **原生与适配层职责划分**：
+  - **Cordis 4 原生承担**：组件 `Fiber` 生命周期、服务能力硬依赖（`inject`）、`isolate()` 作用域隔离、Standard Schema 异步校验与并发 supersede（`fiber.update`）、托管任务与取消信号（`fiber.task` / `fiber.signal`）、逆序停机（`root.fiber.dispose`）。
+  - **`@coworker/plugin-host` 适配层补齐**：串行 LIFO 异步清理栈（补偿 Cordis 4 并发执行兄弟 effect）、执行期 `execAlive` 令牌（阻断超时或重启后的迟到注册）、有界启动/卸载超时与残留任务诊断、调用方绑定服务包装（`provideBound` + `BusinessContextExtensions` 快捷入口防冲突）、无 `onUpdate` 处理器时的配置自动重启，以及通用 `ExtensionPointBus` / `PluginEventBus`。
+- **预发布风险与回退边界**：显式接受 `4.0.0-rc.16` 的预发布风险并通过精确锁版 + `packages/plugin-host/test/pluginHost.test.ts` 行为套件回归兜底。回退仅涉及替换 `packages/plugin-host` 内部适配器实现与锁文件依赖（将 `packages/plugin-host/package.json` 中的 `cordis@4.0.0-rc.16` 换回 `@cordisjs/core@3.18.1` 并重生成 `pnpm-lock.yaml`），不改变任何插件 ID、用户数据目录、配置键或 11 个业务插件代码。
+- **架构、样式与同构守卫**：`packages/plugin-host/test/architectureBoundaries.test.ts` 持续验证 SDK 零依赖、全仓源码与 `.d.ts` 产物无 Cordis 泄漏、非装配文件不导入具体插件、工作区无循环依赖、业务自治金丝雀、`apps/web/src` 零具体插件导入与零硬编码 `builtin:(tool|channel|net|im)` ID、`plugins/*/src/web` 与后端/宿主/跨插件隔离、仅 `.module.css`、中英文 `locales/*.json` key 100% 对齐、`packages/server/public/index.html` Import Map 完整性及 `dist/web/` 排除共享单例与 `THIRD_PARTY_NOTICES.md`；`packages/ui/test/invariants.test.ts` 将全部 `plugins/*/src/web/**/*.module.css` 纳入 CSS 不变量审计；`packages/plugin-host/test/browserHost.test.ts` 持续验证 `@coworker/plugin-host/browser` 通过 esbuild `platform: 'browser'` 零 `node:*` 打包与 `manifest.target` 拒载语义。
+
+## 从 SDK v1 迁移（v1 → v2）
+
+v1 插件清单与 v2 不兼容，宿主会在 `apply()` 执行前拒载 `apiVersion !== 2` 的插件（`state: 'rejected'`）。迁移要点：
+
+1. **升级 `manifest.apiVersion: 2`**，并将 `requires` / `optionalRequires` 全部改写为**服务能力令牌 ID**（如 `core:tools`、`server:http`、`channels:registry`、`server:tunnel_status`），不再引用插件 ID；
+2. **移除旧 `ctx.core` / `ctx.core.attention`、SDK 路径字段与内置业务适配器**（`ctx.dataDir`、`ctx.workspaceRoot`、`PluginCoreServices`、`PluginToolAdapter`、`PluginChannelAdapter`、`PluginCommunicateAdapter`、`PluginI18nAdapter`），改为从各自领域契约包导入令牌（`TOOL_SERVICE`、`CHANNEL_SERVICE`、`ATTENTION_SERVICE`、`PUBLIC_HTTP_SERVICE`、`ADMIN_HTTP_SERVICE`、`NODE_HOST_ENV_SERVICE`、`I18N_SERVICE`）并通过 `ctx.services.require/optional/inject` 或可选快捷属性（如 `ctx.hostEnv`）访问；
+3. **移除旧 IM 服务令牌**（`IM_TOOLS_SERVICE`、`IM_BRIDGE_SERVICE`）；IM 对外统一通过 `builtin:im.runtime`（`IM_RUNTIME_SERVICE`）、`CHANNEL_SERVICE` 统一派发总线（`ChannelRegistry.dispatch`）与 `ATTENTION_SERVICE.onRead` 绑定；
+4. **副作用与注册归属调用方**：通过 `provideBound` 或 `ctx.effect(() => dispose, label)` 登记，使路由、工具、信道与监听随调用插件停用自动按 LIFO 撤销；
+5. **配置与扩展点**：将配置校验以 `configSchema` 挂在 `CoworkerPlugin` 对象上并配合 `ctx.config.get()/onUpdate`（`manifest.secretConfigPaths` 支持 `bots.*.field` 通配脱敏）；旧 `prompt.instructions` 扩展点已重命名为 `core:prompt.instructions` 且强制携带稳定 `key`；
+6. **测试装配隔离**：需要替身的测试在测试装配层（`CoworkerPluginHost` / `ServerPluginDispatchers` 选项）注入，不在生产路由或业务插件中保留 fallback。
+
+## 模型可见改动说明
+
+- **`core:prompt.instructions` 确定性拼装**：主线与精灵的 `[CHANNELS]` 段落按 `priority` 降序 → `pluginId` 升序 → `key` 码点升序稳定输出，插件乱序启停或重载后不破坏 Prompt Cache 前缀。
+- **动态工具集可见性**：`browser_*`、`execute_code`/`get_code_result`/`kill_code_job`、`search_web`/`fetch_url`、`call_client_tool` 与 IM 工具随对应插件启停在主线、精灵与泡泡作用域实时增删；停用插件不会移除纯进程原语，也不会破坏 `CommandProbeTriggerSource`。
+- **泡泡客户端工具停用提示**：当泡泡运行期间 `builtin:channel-openai-compat` 被停用导致继承的 `call_client_tool` 不可用时，模型会收到双语提示 `bubble.client_tool_unavailable`（`packages/i18n/catalogs/{zh-CN,en}/runtime.toml`）。
+
+## 外部本地插件安全边界
+
+外部本地插件与 CoWorker 运行在**同一 Node.js 进程**内，具备同等进程权限，因此**默认关闭**且要求双重显式开启：
+
+1. 显式设置环境变量 `COWORKER_ALLOW_EXTERNAL_PLUGINS=1`（或配置 `PLUGINS__ALLOW_EXTERNAL=true`）；
+2. 在 `PLUGINS__EXTERNAL` 或 `admin_config.json` 的 `plugins.external` 数组中显式列出本地绝对路径或已安装包名（**拒绝相对路径、通配符和目录自动扫描**）。
+
+外部插件必须声明 `apiVersion: 2`、`trustTier: 'local'`，且禁止使用保留前缀 `builtin:`；加载或校验失败的条目会在 `/api/admin/plugins` 中以 `rejected` 状态可见。浏览器端 Tier 2 同源信任、公开面零私密约束、Capability Path 防护与 Tier 3 CSP 要求详见 [安全策略](../../SECURITY.md)。
+
+## 验证命令
+
+```bash
+pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/
+pnpm run build:clean
+pnpm run verify:ci
+pnpm run server:check
+pnpm run dsh:build
+```
+
+[← 返回开发与协作](README.md)

@@ -67,7 +67,9 @@ describe('UsageStatsStore.merge', () => {
 
     expect(report.lifetime.bubble_runs).toBe(2)
     expect(report.lifetime.by_scope['bubble']?.bubble_runs).toBe(1)
-    expect(report.lifetime.by_scope['subconscious:explore']?.bubble_runs).toBe(1)
+    // The historical per-mode key folds into the canonical `subconscious` bucket.
+    expect(report.lifetime.by_scope['subconscious']?.bubble_runs).toBe(1)
+    expect(report.lifetime.by_scope['subconscious:explore']).toBeUndefined()
     expect(report.lifetime.memory_compressions).toBe(1)
     expect(report.compression_tracking_since).toBeTruthy()
     expect(report.today.bubble_runs).toBe(2)
@@ -166,7 +168,9 @@ describe('sprite memory_extract usage attribution', () => {
       expect(spriteReport.lifetime.by_scope['memory_extract']?.input_tokens).toBe(120)
       expect(spriteReport.lifetime.by_scope['memory_extract']?.output_tokens).toBe(30)
       expect(hostReport.lifetime.llm_calls).toBe(0)
-      expect(hostReport.lifetime.by_scope['memory_extract']).toBeUndefined()
+      // `memory_extract` is a default scope now, so the host reports a zero
+      // bucket instead of omitting the key.
+      expect(hostReport.lifetime.by_scope['memory_extract']?.llm_calls).toBe(0)
     } finally {
       await sprites.stopAll()
       mainRuntime.close()

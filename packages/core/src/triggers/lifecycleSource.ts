@@ -1,8 +1,8 @@
 import type { TriggerRecord } from '@coworker/contracts'
-import type { BubbleEventKind, BubbleLifecycleEvent, BubbleStore } from '../bubble.js'
-import type { TaskChangeEvent, TaskStore } from '../taskStore.js'
-import type { CodeJobRunner, CodeJobSnapshot } from '../tools/codeTools.js'
+import type { BubbleEventKind, BubbleLifecycleEvent, BubbleStore } from '../bubble/bubble.js'
+import type { TaskChangeEvent, TaskStore } from '../runtime/taskStore.js'
 import { truncateTriggerContext } from './policy.js'
+import type { CodeJobDoneSnapshot, CodeJobEventSource } from './codeJobEvents.js'
 import type {
   TriggerCandidateSink,
   TriggerMatchCandidate,
@@ -29,7 +29,7 @@ const TERMINAL_BUBBLE_EVENTS: ReadonlySet<BubbleEventKind> = new Set([
 export interface LifecycleTriggerDependencies {
   tasks?: TaskStore
   bubbles?: BubbleStore
-  codeJobs?: CodeJobRunner
+  codeJobs?: CodeJobEventSource
 }
 
 /** Options accepted by the constructor; `sink` may live here or be the second argument. */
@@ -46,7 +46,8 @@ function excerptOf(value: unknown): string {
  * Turns internal lifecycle transitions into trigger candidates:
  * `startup` (reported by the runtime once its recovery finished),
  * `task_status` (TaskStore mutations), `bubble_terminal` (BubbleStore
- * lifecycle events), and `code_job_done` (CodeJobRunner finished jobs).
+ * lifecycle events), and `code_job_done` (finished code jobs published by the
+ * runtime's tool scope via `CodeJobEventSource`).
  *
  * The source only observes. It never mutates the stores it watches, and the
  * owning runtime passes its own instances, so a sprite never sees the main
@@ -58,7 +59,7 @@ export class LifecycleTriggerSource implements TriggerSource<'lifecycle'> {
   private readonly sink: TriggerCandidateSink
   private readonly tasks: TaskStore | undefined
   private readonly bubbles: BubbleStore | undefined
-  private readonly codeJobs: CodeJobRunner | undefined
+  private readonly codeJobs: CodeJobEventSource | undefined
   private readonly unsubscribers: Array<() => void> = []
   private records: LifecycleRecord[] = []
   private started = false
@@ -201,7 +202,7 @@ export class LifecycleTriggerSource implements TriggerSource<'lifecycle'> {
     }
   }
 
-  private handleCodeJobFinished(snapshot: CodeJobSnapshot): void {
+  private handleCodeJobFinished(snapshot: CodeJobDoneSnapshot): void {
     if (
       snapshot.status !== 'done' &&
       snapshot.status !== 'killed' &&

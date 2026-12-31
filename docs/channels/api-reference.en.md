@@ -34,7 +34,6 @@ console and is not a long-term compatibility promise for independent clients.
 | `SSE /sse/{participant_id}` | Requires a Bearer for every connection once a token is explicitly set; otherwise only `coworker-desktop:*` IDs and inner Relay requests require one |
 | Desktop participants, Desktop registration, and inner Relay requests | `Authorization: Bearer <API__COMMUNICATION_TOKEN>` (administrator-token fallback when not explicitly set) |
 | `/api/admin/*` | Administrator token |
-| Desktop release management | Desktop-update administrator token or administrator token |
 
 Communication Bearer checks for ordinary REST messages, full status snapshots, the identity
 profile, the runtime log stream, WebSocket, and SSE connections apply only after
@@ -214,11 +213,10 @@ Ordinary `/messages` has no general idempotency key. Only the Desktop protocol u
 for bounded deduplication; retries therefore produce duplicate side-effecting user messages in
 custom integrations.
 
-## Management and release endpoints
+## Management endpoints
 
-`/api/admin/*` and `/api/desktop-updates/*` can change configuration, restore state, or publish
-artifacts, and they follow the contract of the matching official console. The Web UI is the regular
-entry point for these operations; see
+`/api/admin/*` can change configuration or restore state, and it follows the contract of the
+matching official console. The Web UI is the regular entry point for these operations; see
 [Web Management Console](../guides/README.en.md) and
 [Data and Trust Boundaries](../architecture/data-boundaries.en.md) for context.
 
@@ -293,6 +291,7 @@ recorded in the administrator audit log.
 | `PUT /api/admin/sprites/:sprite_id/identity` | Update name, role, `system_prompt_overlay`, and related fields, refreshing the prompt at once |
 | `POST /api/admin/sprites/:sprite_id/archive` | Archive a sprite and release its runtime |
 | `POST /api/admin/sprites/:sprite_id/unarchive` | Wake an archived sprite |
+| `POST /api/admin/sprites/:sprite_id/resume` | Wake a passively sleeping sprite for one more round: the round opens with one heartbeat tick, the main line's own idle signal, and no chat message is queued. `409` when archived or not loaded |
 | `POST /api/admin/sprites/:sprite_id/authorize` | Grant or revoke an external communication allow-list entry |
 | `POST /api/admin/sprites/:sprite_id/transfer` | Hand a participant conversation to a sprite; body `{ participant_id, conversation_id?, handover_note? }`. `409` while a bubble handles it or another sprite holds it |
 | `POST /api/admin/sprites/:sprite_id/release` | Take the conversation back for the main line; body `{ participant_id, conversation_id? }` |

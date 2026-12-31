@@ -5,45 +5,40 @@ import type { Server } from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
-import WebSocket from 'ws'
 import {
   ChannelAccessPolicy,
+  ChannelActivityStore,
+  channelActivityPath,
   ChannelProgressCoordinator,
   ChannelRegistry,
   ChannelTrafficStore,
-  createClientTool,
-  createRegistryExtraTokenStore,
+  createChannelProvider,
   DesktopDispatcher,
   DesktopRegistry,
-  OpenAIChannel,
-  TelegramChannelManager,
-  WeComChannelManager,
-  WeixinChannelManager,
   type ChannelAccessRule,
   type ClosePlaceholdersReason,
-  type TelegramBotEntry,
-  type WeComBotEntry,
-  type WeComWebSocketLike,
 } from '@coworker/channels'
+import type { CommunicateDispatchRequest } from '@coworker/contracts'
 import {
   AgentRuntime,
   AlarmStore,
   type AlarmFileMigrationResult,
+  AttentionControl,
+  AttentionFeedbackScheduler,
+  AttentionRouter,
   Brain,
-  BrowserSessionStore,
   BubbleHandoffMatcher,
   BubbleManager,
   bubbleParticipantId,
-  CodeJobRunner,
+  CodeJobEventHub,
   CommunicationTokenRegistry,
   createAlarmTools,
-  createBrowserTools,
   configureLogging,
   flushLogging,
   flushLoggingSync,
   createBubbleTools,
-  createCodeTools,
   createCommunicateTools,
+  createCoreProvider,
   createFileTools,
   createLLMProvider,
   createMainCommunicateAdapter,
@@ -55,13 +50,12 @@ import {
   createTaskTools,
   createToolScriptTool,
   createVisionTools,
-  createWebTools,
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES,
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS,
   effectiveAdminToken,
   effectiveCommunicationToken,
-  foldLegacyWeComConfig,
   getLogger,
+  HeuristicAttentionScorer,
   Identity,
   InteractionLogger,
   InteractionLogStore,
@@ -72,6 +66,7 @@ import {
   loadDotEnvFile,
   loadExternalProviders,
   defaultModelForType,
+  MailboxStore,
   MarkdownAssetLoader,
   migrateAllAlarmsV1ToV2,
   migrateLegacyModelIds,
@@ -81,8 +76,6 @@ import {
   parseModelPrices,
   parseConsoleLogLevel,
   PersonStore,
-  RelayClient,
-  type RelayWebSocketLike,
   type RestartCheckResult,
   type RunningBuildInfo,
   type RuntimeConfig,
@@ -94,14 +87,55 @@ import {
   SystemPromptBuilder,
   TaskStore,
   ToolRegistry,
-  TunnelManager,
   UsageStatsStore,
-  type WebSearchProviderConfig,
+  ToolScopeRegistry,
   writeAdminOverrides,
 } from '@coworker/core'
-import { configureLocale, tr } from '@coworker/i18n'
+import { createToolBrowserPlugin } from '@coworker/plugin-tool-browser'
+import { createToolCodeExecPlugin } from '@coworker/plugin-tool-code-exec'
+import {
+  createToolWebSearchPlugin,
+  TOOL_WEB_SEARCH_PLUGIN_ID,
+  type WebSearchProviderConfig,
+} from '@coworker/plugin-tool-web-search'
+import { configureLocale, createI18nProvider, tr } from '@coworker/i18n'
 import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
 import { MemoryEngine } from '@coworker/memory'
+import { CoworkerPluginHost, loadExternalPlugins } from '@coworker/plugin-host'
+import type { ConfigApplyResult } from '@coworker/plugin-sdk'
+import {
+  createWeixinPlugin,
+  WEIXIN_PLUGIN_ID,
+  weixinConfigFromSection,
+} from '@coworker/plugin-channel-weixin'
+import {
+  ServerPluginDispatchers,
+  buildReleaseInfoFromEntry,
+  createServerProvider,
+  resolvePromptInstructions,
+} from './plugins/index.js'
+import { createImPlugin, IM_PLUGIN_ID } from '@coworker/plugin-im'
+import { NET_RELAY_PLUGIN_ID, createNetRelayPlugin } from '@coworker/plugin-net-relay'
+import { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin } from '@coworker/plugin-net-tunnel'
+import { createNetTailscalePlugin } from '@coworker/plugin-net-tailscale'
+import { TUNNEL_STATUS_SERVICE, type TunnelStatusService } from '@coworker/server-contracts'
+import {
+  TELEGRAM_PLUGIN_ID,
+  createTelegramChannelPlugin,
+  telegramConfigFromSection,
+} from '@coworker/plugin-channel-telegram'
+import {
+  WECOM_PLUGIN_ID,
+  createWeComChannelPlugin,
+  wecomConfigFromSection,
+} from '@coworker/plugin-channel-wecom'
+import {
+  OPENAI_COMPAT_PLUGIN_ID,
+  createOpenAiCompatChannelPlugin,
+  createRegistryExtraTokenStore,
+  openaiCompatConfigFromApiSection,
+} from '@coworker/plugin-channel-openai-compat'
+import { createImRuntime, inspectPairingCode } from '@coworker/im-runtime'
 import { resolveRunningBuild } from './buildStamp.js'
 import {
   createEmbedder,
@@ -118,21 +152,19 @@ import {
   resolveDesktopRegistryDir,
   webSearchConfigFromSection,
 } from './adminConfigSnapshot.js'
+import {
+  createLegacyConfigBridgeSet,
+  weixinEnvRuntimeConfig,
+} from './plugins/channelConfigBridges.js'
+import { createStreamChannelPlugin } from './plugins/streamChannelPlugin.js'
 import { AdminAuditStore } from './auditLog.js'
 import { createApp } from './app.js'
-import {
-  buildRuntimeSpec,
-  DesktopReleaseStore,
-  DesktopUpdateSyncService,
-  enqueueDesktopUpdateChecks,
-  parseDesktopUpdatesConfig,
-} from './desktopUpdates.js'
 import {
   clearStartupIntent,
   loadBootstrapStartupIntent,
   type BootstrapStartupIntent,
 } from './startupIntent.js'
-import { StreamChannelAdapter, StreamHub } from './streamHub.js'
+import { attentionUpdateMetadata, StreamChannelAdapter, StreamHub } from './streamHub.js'
 
 const log = getLogger('server.cli')
 
@@ -376,7 +408,9 @@ export function runConfigCheck(config: RuntimeConfig): {
   embedderName: string
   providers: string[]
 } {
-  const layers = buildEffectiveConfig(config, '')
+  const layers = buildEffectiveConfig(config, '', process.env, {
+    pluginSectionBridges: createLegacyConfigBridgeSet().bridges,
+  })
   // Read-only: the model-ID migration is applied in memory only.
   const modelMigration = migrateLegacyModelIds(config, layers.effective, {
     overrides: layers.overrides,
@@ -473,23 +507,21 @@ export async function createRuntimeFromConfig(
   tokens: CommunicationTokenRegistry
   channels: ChannelRegistry
   progressCoordinator: ChannelProgressCoordinator
-  openaiChannel: OpenAIChannel
-  telegramManager: TelegramChannelManager
-  wecomManager: WeComChannelManager
-  weixinManager: WeixinChannelManager
   streamHub: StreamHub
   desktopRegistry: DesktopRegistry
   desktopDispatcher: DesktopDispatcher
   alarms: AlarmStore
   bubbles: BubbleManager
   subconscious: SubconsciousScheduler
-  browserSessions: BrowserSessionStore
   spriteManager: SpriteManager
-  relayClient: RelayClient
-  tunnelManager: TunnelManager
-  desktopReleaseStore: DesktopReleaseStore
-  desktopUpdateSync: DesktopUpdateSyncService
-  desktopUpdatesSyncOnStart: boolean
+  mailbox: MailboxStore
+  attentionFeedback: AttentionFeedbackScheduler
+  attentionRouter: AttentionRouter
+  attentionControl: AttentionControl
+  pluginHost: CoworkerPluginHost
+  pluginDispatchers: ServerPluginDispatchers
+  getImPublicEndpoint: () => string | null
+  setImPublicEndpoint: (endpoint: string | null) => void
   /** Directory holding short-term state; also where the bootstrap startup intent lives. */
   memoryDbPath: string
   /** Repair of memories Chroma's vector index lost; started by the entry point once the instance is up. */
@@ -511,8 +543,12 @@ export async function createRuntimeFromConfig(
     logsDir: string
   }
   startChannels: () => Promise<void>
-  updateWebSearchConfig: (next: WebSearchProviderConfig) => void
+  updateWebSearchConfig: (
+    next: WebSearchProviderConfig,
+  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
   onBubbleThinkingChange: (thinking: boolean) => void
+  /** Dispatch target the relay plugin forwards into; set once the app exists. */
+  appFetchHandle: { fetch?: (request: Request) => Promise<Response> }
   close: (options?: { reason?: ClosePlaceholdersReason }) => Promise<void>
 }> {
   const inheritedConfig = structuredClone(config)
@@ -521,7 +557,9 @@ export async function createRuntimeFromConfig(
   pinLegacyMemoryBackend(config, process.env, (message) => {
     pinnedBackendNotice = message
   })
-  const layers = buildEffectiveConfig(config, '')
+  const layers = buildEffectiveConfig(config, '', process.env, {
+    pluginSectionBridges: createLegacyConfigBridgeSet().bridges,
+  })
   const modelMigration = migrateLegacyModelIds(config, layers.effective, {
     overrides: layers.overrides,
   })
@@ -532,7 +570,6 @@ export async function createRuntimeFromConfig(
   const effMemory = asRec(effective['memory'])
   const effAgent = asRec(effective['agent'])
   const effApi = asRec(effective['api'])
-  const effWeCom = foldLegacyWeComConfig(asRec(effective['wecom']))
   const effWeixin = asRec(effective['weixin'])
   const effTelegram = asRec(effective['telegram'])
   const effDesktopUpdates = asRec(effective['desktop_updates'])
@@ -703,13 +740,28 @@ export async function createRuntimeFromConfig(
     logsDirs: [logsDir],
   })
   const tasks = new TaskStore(path.join(config.dataDir, 'tasks.json'))
+  const trafficStore = new ChannelTrafficStore(path.join(logsDir, 'channel_traffic.jsonl'))
+  const accessPolicy = new ChannelAccessPolicy(
+    effChannelAccess as Record<string, ChannelAccessRule>,
+  )
+  // One process-wide activity store, file-backed like Python's
+  // `channel_activity.json`; every channel reads and writes through it.
+  const channels = new ChannelRegistry(
+    accessPolicy,
+    trafficStore,
+    new ChannelActivityStore(channelActivityPath(config.dataDir, memoryDbPath)),
+  )
+  // The descriptor-driven channel metadata surface: localized source labels,
+  // participant channel inference, control addresses, and handoff defaults —
+  // injected into every runtime that used to hard-code channel names.
+  const channelMeta = channels.metadataQuery()
   const personaEnabled =
     typeof effMemory['persona_enabled'] === 'boolean'
       ? effMemory['persona_enabled']
       : config.memory.personaEnabled
   const personaStorePath =
     String(effMemory['persona_store_path'] || '').trim() || config.memory.personaStorePath
-  const persons = personaEnabled ? new PersonStore(personaStorePath) : undefined
+  const persons = personaEnabled ? new PersonStore(personaStorePath, channelMeta) : undefined
   const modelPrices = parseModelPrices(effLlm['model_prices'])
   const usageStats = new UsageStatsStore(path.join(logsDir, 'usage_stats.json'), {
     modelPrices: modelPrices.length > 0 ? modelPrices : config.llm.modelPrices,
@@ -718,10 +770,12 @@ export async function createRuntimeFromConfig(
     typeof effAgent['code_hard_timeout'] === 'number' && effAgent['code_hard_timeout'] >= 1
       ? effAgent['code_hard_timeout']
       : config.agent.codeHardTimeout
-  const codeRunner = new CodeJobRunner({
-    hardTimeoutMs: codeHardTimeoutSec * 1000,
-    pythonCwd: workspaceRoot,
-  })
+  const codeHardTimeoutMs = codeHardTimeoutSec * 1000
+  // Tool plugins (code execution, browser sessions, web search) attach their
+  // tools through this shared scope registry; the code-execution plugin
+  // publishes this runtime's finished jobs into the lifecycle trigger source.
+  const toolScopes = new ToolScopeRegistry()
+  const codeJobs = new CodeJobEventHub()
   const bubbleMaxConcurrent =
     typeof effAgent['bubble_max_concurrent'] === 'number' && effAgent['bubble_max_concurrent'] >= 1
       ? effAgent['bubble_max_concurrent']
@@ -757,113 +811,11 @@ export async function createRuntimeFromConfig(
   const eventCollector = new RuntimeEventCollector(interactionLogStore)
   interactionLog.addListener(eventCollector.onEntry)
   const auditStore = new AdminAuditStore(path.join(logsDir, 'admin_audit.jsonl'))
-  const trafficStore = new ChannelTrafficStore(path.join(logsDir, 'channel_traffic.jsonl'))
 
-  const accessPolicy = new ChannelAccessPolicy(
-    effChannelAccess as Record<string, ChannelAccessRule>,
-  )
-  const channels = new ChannelRegistry(accessPolicy, trafficStore)
-
-  const compatTimeoutSec =
-    typeof effApi['compat_timeout_seconds'] === 'number'
-      ? effApi['compat_timeout_seconds']
-      : config.api.compatTimeoutSeconds
-  const compatFoldChars =
-    typeof effApi['compat_tool_result_fold_chars'] === 'number'
-      ? effApi['compat_tool_result_fold_chars']
-      : config.api.compatToolResultFoldChars
-  const openaiChannel = new OpenAIChannel({
-    timeoutMs: Math.max(1, compatTimeoutSec) * 1000,
-    toolResultFoldChars: compatFoldChars,
-    detailsDir: path.join(config.dataDir, 'memory', 'openai_details'),
-  })
-  // Images sent with a request are stored under the data directory, not the
-  // system temporary directory.
-  openaiChannel.setAttachmentsDir(path.join(config.dataDir, 'attachments'))
-
-  const weixinEnabled =
-    typeof effWeixin['enabled'] === 'boolean' ? effWeixin['enabled'] : config.weixin.enabled
-  const weixinMaxDownloadMb =
-    typeof effWeixin['max_download_mb'] === 'number'
-      ? effWeixin['max_download_mb']
-      : config.weixin.maxDownloadMb
-  const weixinMaxUploadMb =
-    typeof effWeixin['max_upload_mb'] === 'number'
-      ? effWeixin['max_upload_mb']
-      : config.weixin.maxUploadMb
-  const weixinUploadTimeoutSeconds =
-    typeof effWeixin['upload_timeout_seconds'] === 'number'
-      ? effWeixin['upload_timeout_seconds']
-      : config.weixin.uploadTimeoutSeconds
-  const weixinManager = new WeixinChannelManager({
-    dataDir: config.dataDir,
-    stateDir: memoryDbPath,
-    workspaceRoot,
-    enabled: weixinEnabled,
-    maxDownloadMb: weixinMaxDownloadMb,
-    maxUploadMb: weixinMaxUploadMb,
-    uploadTimeoutSeconds: weixinUploadTimeoutSeconds,
-  })
-
-  const telegramBots = asRec(effTelegram['bots']) as Record<string, TelegramBotEntry>
-  const telegramManager = new TelegramChannelManager({
-    dataDir: config.dataDir,
-    stateDir: memoryDbPath,
-    workspaceRoot,
-    bots: telegramBots,
-  })
-
-  const wecomBots = asRec(effWeCom['bots']) as Record<string, WeComBotEntry>
-  const wecomManager = new WeComChannelManager({
-    dataDir: config.dataDir,
-    stateDir: memoryDbPath,
-    workspaceRoot,
-    bots: wecomBots,
-    createWebSocket: (url): WeComWebSocketLike => {
-      const socket = new WebSocket(url)
-      return {
-        get readyState() {
-          return socket.readyState
-        },
-        send(data) {
-          socket.send(data)
-        },
-        close(code, reason) {
-          socket.close(code, reason)
-        },
-        // `never` keeps the handler assignable to every overload of the interface.
-        addEventListener(
-          type: 'open' | 'message' | 'close' | 'error',
-          listener: (evt: never) => void,
-        ) {
-          const emit = listener as (evt: unknown) => void
-          if (type === 'open') {
-            socket.on('open', () => emit(undefined))
-          } else if (type === 'message') {
-            socket.on('message', (data) =>
-              emit({ data: Buffer.isBuffer(data) ? data.toString('utf8') : String(data) }),
-            )
-          } else if (type === 'close') {
-            socket.on('close', (code, reason) =>
-              emit({
-                code,
-                reason: Buffer.isBuffer(reason) ? reason.toString('utf8') : String(reason ?? ''),
-              }),
-            )
-          } else if (type === 'error') {
-            socket.on('error', (err) => emit(err))
-          }
-        },
-      }
-    },
-  })
-
-  const streamAdapter = new StreamChannelAdapter(streamHub, workspaceRoot)
-  channels.register(streamAdapter)
-  channels.register(openaiChannel)
-  channels.register(weixinManager)
-  channels.register(telegramManager)
-  channels.register(wecomManager)
+  // The stream/desktop/REST transports register through the
+  // `builtin:channel-stream` plugin (descriptor + unified gate); the adapter
+  // instance stays here because the desktop registry attaches after startup.
+  const streamAdapter = new StreamChannelAdapter(streamHub, workspaceRoot, undefined, channels)
 
   const skillsDirRaw = String(effAgent['skills_dir'] || '.coworker/skills').trim()
   const palacesDirRaw = String(effAgent['palaces_dir'] || '.coworker/palaces').trim()
@@ -920,11 +872,15 @@ export async function createRuntimeFromConfig(
   if (envSnapshot.envDiff) {
     log.child('env').info(`Environment changed since last run: ${envSnapshot.envDiff}`)
   }
+  let pluginHostRef: CoworkerPluginHost | null = null
+  // Every channel contributes its [CHANNELS] instructions through the single
+  // `core:prompt.instructions` rail; there is no per-adapter second track.
+  const channelInstructions = () => (pluginHostRef ? resolvePromptInstructions(pluginHostRef) : [])
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
     skills: skillsLoader,
     palaces: palacesLoader,
-    channelInstructions: channels.agentInstructions(),
+    channelInstructions,
     thinkingPath: path.join(config.dataDir, 'thinking.md'),
     gitCommit: envSnapshot.current.git_commit ?? null,
     build: envSnapshot.runningBuild,
@@ -979,6 +935,8 @@ export async function createRuntimeFromConfig(
     tools: new ToolRegistry(),
     systemPromptBuilder,
     identityName: identity.name,
+    // Descriptor-driven channel metadata for `[from …]` source labels.
+    channelMeta,
     shortTermDbPath: path.join(memoryDbPath, 'short_term_snapshot.json'),
     shortTermMaxTokens,
     compressRatio: shortTermCompressRatio,
@@ -1047,7 +1005,7 @@ export async function createRuntimeFromConfig(
     interactionLog,
     // File triggers stay inside the main workspace and observe its code jobs.
     workspaceRoot,
-    codeRunner,
+    codeJobs,
     dataDir: config.dataDir,
     logsDirs: [logsDir],
     startupEnvironment: envSnapshot.environmentFragment,
@@ -1088,6 +1046,86 @@ export async function createRuntimeFromConfig(
   })
   runtime.scheduleTreeRebalance()
 
+  const publishAttentionPolicy = (inspection: ReturnType<HeuristicAttentionScorer['inspect']>) => {
+    streamHub.broadcast(attentionUpdateMetadata(inspection))
+  }
+  const mailbox = new MailboxStore({ dataDir: config.dataDir })
+  const attentionFeedback = new AttentionFeedbackScheduler()
+  const attentionRouter = new AttentionRouter({
+    mailbox,
+    feedbackScheduler: attentionFeedback,
+  })
+  const attentionControl = new AttentionControl({
+    mailbox,
+    router: attentionRouter,
+    scheduler: attentionFeedback,
+    // Oversized unread reads land here so the transcript keeps only a preview.
+    dumpDir: path.join(config.dataDir, 'outbox'),
+  })
+  runtime.addCloseHook(() => {
+    attentionRouter.shutdown()
+    attentionFeedback.close()
+    mailbox.close()
+  })
+  const mainAttentionScorer = new HeuristicAttentionScorer({
+    ownerId: 'main',
+    dataDir: config.dataDir,
+    onPolicyChange: publishAttentionPolicy,
+  })
+  attentionRouter.registerOwner({
+    ownerId: 'main',
+    shortTerm: runtime.shortTerm,
+    inbox: runtime.inboxWatcher,
+    scorer: mainAttentionScorer,
+    tasks,
+    getIsSleeping: () => runtime.state.is_sleeping,
+    getSleepState: () => runtime.state.sleep_state ?? null,
+    onSleepStateChange: (listener) => runtime.onSleepStateChange(listener),
+    onBeforeCycle: (listener) => runtime.onBeforeCycle(listener),
+  })
+
+  const registerSpriteAttention = (handle: {
+    manifest: { id: string }
+    runtime: AgentRuntime
+    tasks: TaskStore
+  }): void => {
+    const ownerId = spriteParticipantId(handle.manifest.id)
+    const scorer = new HeuristicAttentionScorer({
+      ownerId,
+      dataDir: config.dataDir,
+      onPolicyChange: publishAttentionPolicy,
+    })
+    attentionRouter.registerOwner({
+      ownerId,
+      shortTerm: handle.runtime.shortTerm,
+      inbox: handle.runtime.inboxWatcher,
+      scorer,
+      tasks: handle.tasks,
+      getIsSleeping: () => handle.runtime.state.is_sleeping,
+      getSleepState: () => handle.runtime.state.sleep_state ?? null,
+      onSleepStateChange: (listener) => handle.runtime.onSleepStateChange(listener),
+      onBeforeCycle: (listener) => handle.runtime.onBeforeCycle(listener),
+    })
+  }
+
+  // The unified external dispatch: every external address that is not an
+  // internal sprite/bubble/control address goes through `channels.dispatch`,
+  // which enforces routing, `channel_access`, traffic, and activity itself.
+  const externalDispatch = {
+    send: async (request: CommunicateDispatchRequest) => {
+      const result = await channels.dispatch(request)
+      const { canonical } = channels.resolveParticipant(request.participant_id)
+      runtime.markParticipantReplied(request.participant_id)
+      if (canonical !== request.participant_id) {
+        runtime.markParticipantReplied(canonical)
+      }
+      return result
+    },
+    spriteAuthorizationFor: (participantId: string) =>
+      channels.spriteAuthorizationFor(participantId),
+    listConnections: (actor: string) => channels.listConnections(actor),
+  }
+
   // Folded Desktop prompts and actor snapshots live in the configured registry
   // directory (`AGENT__DESKTOP_REGISTRY_DIR` / `agent.desktop_registry_dir`).
   const desktopRegistry = new DesktopRegistry(
@@ -1124,7 +1162,10 @@ export async function createRuntimeFromConfig(
   })
   channels.setProgressCoordinator(progressCoordinator)
 
-  let liveWebSearchConfig = webSearchConfigFromSection(effective['web_search'], effective['llm'])
+  const initialWebSearchConfig = webSearchConfigFromSection(
+    effective['web_search'],
+    effective['llm'],
+  )
   let liveBubbleThinking =
     typeof effAgent['bubble_thinking'] === 'boolean' ? effAgent['bubble_thinking'] : true
   const bubbleToolsEnabled = liveBubbleThinking
@@ -1135,9 +1176,19 @@ export async function createRuntimeFromConfig(
   const handoffTransports = Array.isArray(effAgent['bubble_handoff_transparency_stream_transports'])
     ? effAgent['bubble_handoff_transparency_stream_transports'].map((x) => String(x))
     : [...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS]
+  const explicitHandoffMatches =
+    Boolean(process.env['AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES']?.trim()) ||
+    Object.prototype.hasOwnProperty.call(
+      asRec(overrides['agent']),
+      'bubble_handoff_transparency_participant_matches',
+    )
   const handoffMatcher = new BubbleHandoffMatcher({
     participantMatches: handoffMatches,
     streamTransports: handoffTransports,
+    // Descriptors decide the transparency defaults unless the user explicitly
+    // overrode `bubble_handoff_transparency_participant_matches`.
+    channelMeta,
+    useChannelDefaults: !explicitHandoffMatches,
   })
   // The sprite host is created after the runtime; the adapter resolves it on
   // every send, so `sprite:<id>` routing becomes live as soon as it exists.
@@ -1171,20 +1222,20 @@ export async function createRuntimeFromConfig(
     setProgressHandler: async (participantId: string, text: string | null) =>
       (await channels.progress?.setHandler(participantId, text)) ?? false,
   }
-  runtime.setOnUserErrorNotice(async (notice) => {
-    await channels.dispatch({
-      participant_id: notice.participant_id,
-      conversation_id: notice.conversation_id,
-      message: notice.message,
-      actor: 'system',
-    })
-  })
   const mainCommunicateAdapter = createMainCommunicateAdapter({
     fallback: communicateAdapter,
+    workspaceRoot,
     getRegistry: () => spriteManager?.messagingRegistry() ?? null,
     // Resolved per send: the bubble store is created further down and the
     // adapter only needs it once a message names a `bubble:<id>` address.
     getBubbles: () => bubbles.store,
+    getAttentionControl: () => attentionControl,
+    getExternalDispatch: () => externalDispatch,
+    // Routed replies used to leave the pending-reply tracking behind, so any
+    // later cycle failure notified a conversation that had already been
+    // answered. Clear it here, mirroring the fallback's bookkeeping above.
+    onDelivered: (participantId) => runtime.markParticipantReplied(participantId),
+    getMainDisplayName: () => identity.name,
     recordTraffic: (entry) =>
       trafficStore.record({
         ...entry,
@@ -1193,9 +1244,18 @@ export async function createRuntimeFromConfig(
           : {}),
       }),
   })
-
-  const browserSessions = new BrowserSessionStore({
-    screenshotsDir: path.join(config.dataDir, 'browser_screenshots'),
+  // Error notices follow the same routing as ordinary replies: `peer:*` IM
+  // conversations go over the IM network and internal addresses stay in
+  // process; only real channel addresses reach `channels.dispatch`. Sending
+  // them straight to the channel bus misroutes IM peers onto the stream
+  // fallback, where every notice fails and spams the traffic audit.
+  runtime.setOnUserErrorNotice(async (notice) => {
+    await mainCommunicateAdapter.send({
+      participant_id: notice.participant_id,
+      conversation_id: notice.conversation_id,
+      message: notice.message,
+      actor: 'system',
+    })
   })
 
   // Longest image edge sent to the model; `AGENT__IMAGE_MAX_DIMENSION` in Python.
@@ -1203,13 +1263,36 @@ export async function createRuntimeFromConfig(
     (typeof effAgent['image_max_dimension'] === 'number' && effAgent['image_max_dimension']) ||
     Number(process.env['AGENT__IMAGE_MAX_DIMENSION']) ||
     960
+  // The main line's tool scope: business plugins attach their domain tools
+  // here and unregister them atomically when they are disabled or unloaded.
+  const mainToolScope = toolScopes.openScope(
+    {
+      kind: 'main',
+      scopeId: 'main',
+      workspaceRoot,
+      dataDir: config.dataDir,
+      inbox: runtime.inboxWatcher,
+      imageMaxDimension,
+      codeHardTimeoutMs,
+      pythonCwd: workspaceRoot,
+      codeJobDone: (snapshot) => codeJobs.publish(snapshot),
+    },
+    runtime.tools,
+  )
 
   for (const t of [
     ...createCommunicateTools(mainCommunicateAdapter),
-    createClientTool(openaiChannel, () => new Set(runtime.tools.definitions().map((d) => d.name))),
     // Screenshots, attachments, and memory snapshots live in the data
     // directory, so the file tools may read and write there as well.
     ...createFileTools(workspaceRoot, { extraRoots: [config.dataDir] }),
+    createToolScriptTool({
+      getRegistry: () => runtime.tools,
+      cwd: workspaceRoot,
+      pythonCwd: workspaceRoot,
+      scope: 'main',
+      interactionLog,
+      usageStats,
+    }),
     ...createMemoryTools(memory, {
       shortTerm: runtime.shortTerm,
       brain,
@@ -1220,7 +1303,7 @@ export async function createRuntimeFromConfig(
       workspaceRoot,
     }),
     ...createTaskTools(tasks),
-    ...(persons ? createPersonaTools(persons) : []),
+    ...(persons ? createPersonaTools(persons, channelMeta) : []),
     ...createSystemTools({
       brain,
       shortTerm: runtime.shortTerm,
@@ -1248,20 +1331,9 @@ export async function createRuntimeFromConfig(
       },
       onPreCompress: (compressing, fullSnapshot) =>
         runtime.subconscious?.notifyPreCompress(compressing, fullSnapshot) ?? Promise.resolve(),
-    }),
-    ...createCodeTools(codeRunner, workspaceRoot, { inbox: runtime.inboxWatcher }),
-    createToolScriptTool({
-      getRegistry: () => runtime.tools,
-      cwd: workspaceRoot,
-      pythonCwd: workspaceRoot,
-      scope: 'main',
-      interactionLog,
-      usageStats,
-      defaultTimeoutSeconds: 30,
-      maxTimeoutSeconds: 60,
-    }),
-    ...createWebTools(() => liveWebSearchConfig, globalThis.fetch, {
-      inbox: runtime.inboxWatcher,
+      onSleepEnter: (sleepState) => runtime.notifySleepEnter(sleepState, 'sleep_tool'),
+      onSleepExit: (sleepState, outcome) =>
+        runtime.notifySleepExit(sleepState, outcome, 'sleep_tool'),
     }),
     ...createVisionTools({
       brain,
@@ -1270,7 +1342,6 @@ export async function createRuntimeFromConfig(
       allowBlock: false,
       imageMaxDimension,
     }),
-    ...createBrowserTools(browserSessions, { imageMaxDimension }),
     // The bubble_* tools exist only while bubble thinking is on, as in
     // Python; the flag is read when the tools are registered, so turning it on
     // or off in the admin UI takes effect on tools after a restart.
@@ -1287,6 +1358,7 @@ export async function createRuntimeFromConfig(
           skills: skillsLoader,
           memory,
           communicateAdapter,
+          channelMeta,
           resolveParticipantId: (rawId) => channels.resolveParticipant(rawId).canonical,
           // A conversation handed to a sprite belongs to it; a bubble cannot
           // be bound to it. The sprite host is created further down.
@@ -1301,12 +1373,12 @@ export async function createRuntimeFromConfig(
           workspaceRoot,
           defaultThinking: () => liveBubbleThinking,
           usageStats,
-          // A bubble closes the browser sessions it opened when it ends; the
-          // main thread's and other bubbles' sessions stay open.
-          browserSessions,
+          // A bubble's tool scope ends with the bubble; the browser plugin
+          // closes the sessions it opened, and other bubbles' stay open.
+          toolScopes,
           imageMaxDimension,
           // A bubble runs code jobs in a runner of its own, bound like the main thread's.
-          codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+          codeHardTimeoutMs,
           shortTermOptions: bubbleShortTermOptions,
         })
       : []),
@@ -1343,9 +1415,9 @@ export async function createRuntimeFromConfig(
         : 5,
     workspaceRoot,
     usageStats,
-    browserSessions,
+    toolScopes,
     imageMaxDimension,
-    codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+    codeHardTimeoutMs,
     shortTermOptions: bubbleShortTermOptions,
   })
   runtime.setSubconscious(subconscious)
@@ -1371,23 +1443,23 @@ export async function createRuntimeFromConfig(
     // A conversation an active bubble owns cannot be handed to a sprite.
     bubbleStore: bubbles.store,
     handoffMatcher,
-    // The host's own mind and state stay out of every sprite's reach.
-    hostPrivatePaths: [
-      path.join(config.dataDir, 'thinking.md'),
-      identityDir,
-      path.join(memoryDbPath, 'short_term_snapshot.json'),
-      path.join(memoryDbPath, 'alarms.json'),
-      path.join(config.dataDir, 'tasks.json'),
-    ],
+    channelMeta,
+    getAttentionControl: () => attentionControl,
+    getExternalDispatch: () => externalDispatch,
+    onRuntimeRegistered: registerSpriteAttention,
+    onRuntimeUnregistered: (spriteId) => {
+      attentionRouter.unregisterOwner(spriteParticipantId(spriteId))
+    },
     // The same channel rules the main line's prompt carries.
-    channelInstructions: () => channels.agentInstructions(),
+    channelInstructions,
     maxActiveSprites:
       typeof effAgent['max_active_sprites'] === 'number'
         ? effAgent['max_active_sprites']
         : config.agent.maxActiveSprites,
     hostName: identity.name,
     locale: effectiveLocale,
-    browserSessions,
+    persons,
+    toolScopes,
     skills: skillsLoader,
     palaces: palacesLoader,
     skillsDir: resolvedSkillsDir,
@@ -1418,7 +1490,7 @@ export async function createRuntimeFromConfig(
         ? effMemory['context_budget_warn_threshold']
         : config.memory.contextBudgetWarnThreshold,
     bubbleMaxConcurrent,
-    codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+    codeHardTimeoutMs,
     imageMaxDimension,
     interactionLogRotationBytes: rotationBytes,
   })
@@ -1496,16 +1568,6 @@ export async function createRuntimeFromConfig(
     explicit: rawApiCommToken.length > 0,
     extraTokens,
   })
-  // The channel pins request slices in the agent's short-term memory, resolves
-  // people for `openai:control` token bindings, and issues tokens that survive
-  // a restart.
-  openaiChannel.setShortTerm(runtime.shortTerm)
-  openaiChannel.setPersonStore(persons ?? null)
-  openaiChannel.setExtraTokenStore(
-    createRegistryExtraTokenStore(tokens, {
-      onChange: (snapshot) => persistExtraCommunicationTokens(config, snapshot),
-    }),
-  )
   if (rawApiCommToken) {
     config.api.communicationToken = rawApiCommToken
   }
@@ -1525,33 +1587,271 @@ export async function createRuntimeFromConfig(
         ? rawEffPort
         : config.api.port
 
-  const tunnelManager = new TunnelManager({
-    config,
-    port: effectivePort,
-    recordPath: path.join(config.dataDir, 'tunnel_child.json'),
-  })
+  const normalizeImA2aEndpoint = (raw: string | null | undefined): string | null => {
+    const trimmed = raw?.trim()
+    if (!trimmed || !trimmed.toLowerCase().startsWith('https://')) return null
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.username || parsed.password) return null
+      const base = parsed.pathname.replace(/\/+$/u, '')
+      parsed.pathname = base.endsWith('/a2a') ? base : `${base}/a2a`
+      return parsed.href
+    } catch {
+      return null
+    }
+  }
 
-  const relayClient = new RelayClient({
-    config,
-    onCommunicationTokenUpdated: (token) => {
-      tokens.setPrimary(token, true)
-    },
-    createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
+  // The tunnel is owned by `builtin:net-tunnel`; its URL is read lazily via
+  // the tunnel status service so network plugins can toggle independently.
+  const activeTunnelUrl = (): string => {
+    const snap = (
+      pluginHostRef?.getService(TUNNEL_STATUS_SERVICE) as TunnelStatusService | undefined
+    )?.snapshot()
+    if (!snap) return ''
+    if (snap.url) return snap.url
+    if (snap.mode === 'named' && snap.phase === 'starting' && snap.public_url) {
+      return snap.public_url
+    }
+    return ''
+  }
+
+  const effIm = asRec(overrides['im'])
+  let imPublicEndpoint: string | null =
+    typeof effIm['public_endpoint'] === 'string' && effIm['public_endpoint'].trim()
+      ? (normalizeImA2aEndpoint(effIm['public_endpoint']) ?? effIm['public_endpoint'].trim())
+      : null
+  const getImPublicEndpoint = () => imPublicEndpoint
+  const setImPublicEndpoint = (next: string | null) => {
+    imPublicEndpoint = next?.trim() ? (normalizeImA2aEndpoint(next) ?? next.trim()) : null
+    const overrides = loadAdminOverrides(config.admin.configFile)
+    const nextIm = { ...asRec(overrides['im']) }
+    if (imPublicEndpoint) nextIm['public_endpoint'] = imPublicEndpoint
+    else delete nextIm['public_endpoint']
+    writeAdminOverrides(config.admin.configFile, { ...overrides, im: nextIm })
+  }
+
+  const effPlugins = asRec(effective['plugins'])
+  const disabledPlugins = Array.isArray(effPlugins['disabled'])
+    ? effPlugins['disabled'].map((item) => String(item).trim()).filter(Boolean)
+    : [...config.plugins.disabled]
+  const enabledPlugins = Array.isArray(effPlugins['enabled'])
+    ? effPlugins['enabled'].map((item) => String(item).trim()).filter(Boolean)
+    : [...config.plugins.enabled]
+  const externalPlugins = Array.isArray(effPlugins['external'])
+    ? effPlugins['external'].map((item) => String(item).trim()).filter(Boolean)
+    : [...config.plugins.external]
+  const rawPluginConfigs = asRec(effPlugins['config'])
+  const pluginConfigs: Record<string, Record<string, unknown>> = {}
+  for (const [pluginId, cfg] of Object.entries(rawPluginConfigs)) {
+    if (isRecObject(cfg)) {
+      pluginConfigs[pluginId] = { ...cfg }
+    }
+  }
+  // Bridge top-level `web_search.*` (and shared LLM search keys) into SDK v2
+  // plugin configuration so `builtin:tool-web-search` consumes `ctx.config`.
+  pluginConfigs[TOOL_WEB_SEARCH_PLUGIN_ID] = {
+    ...(initialWebSearchConfig as Record<string, unknown>),
+    ...(pluginConfigs[TOOL_WEB_SEARCH_PLUGIN_ID] ?? {}),
+  }
+  // Bridge the legacy top-level channel sections onto the channel plugins'
+  // SDK v2 configuration; hot patches flow through `onPluginConfigChange`.
+  pluginConfigs[TELEGRAM_PLUGIN_ID] = {
+    ...telegramConfigFromSection(effTelegram),
+    ...(pluginConfigs[TELEGRAM_PLUGIN_ID] ?? {}),
+  }
+  pluginConfigs[WECOM_PLUGIN_ID] = {
+    ...wecomConfigFromSection(effective['wecom']),
+    ...(pluginConfigs[WECOM_PLUGIN_ID] ?? {}),
+  }
+  // Bridge the legacy top-level `weixin.*` section onto the plugin's SDK v2
+  // configuration; hot patches to `weixin.*` flow through
+  // `hooks.onPluginConfigChange` -> `pluginHost.updateConfig` instead of a
+  // bespoke manager hook.
+  pluginConfigs[WEIXIN_PLUGIN_ID] = {
+    ...weixinConfigFromSection(effWeixin, weixinEnvRuntimeConfig()),
+    ...(pluginConfigs[WEIXIN_PLUGIN_ID] ?? {}),
+  }
+  pluginConfigs[OPENAI_COMPAT_PLUGIN_ID] = {
+    ...openaiCompatConfigFromApiSection(effApi, {
+      timeoutSeconds:
+        typeof effApi['compat_timeout_seconds'] === 'number'
+          ? effApi['compat_timeout_seconds']
+          : config.api.compatTimeoutSeconds,
+      toolResultFoldChars:
+        typeof effApi['compat_tool_result_fold_chars'] === 'number'
+          ? effApi['compat_tool_result_fold_chars']
+          : config.api.compatToolResultFoldChars,
+    }),
+    ...(pluginConfigs[OPENAI_COMPAT_PLUGIN_ID] ?? {}),
+  }
+
+  // The `/v1/*` prefix is handed over to the OpenAI-compatible endpoint
+  // plugin: only it may register routes under that reserved prefix.
+  const pluginDispatchers = new ServerPluginDispatchers({
+    publicReservedOwners: [
+      { prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID },
+      // Reserved even while builtin:im is disabled, so no other plugin can
+      // claim the A2A endpoint surface out from under it.
+      { prefix: '/a2a', ownerPluginId: IM_PLUGIN_ID },
+    ],
+    adminReservedOwners: [
+      { prefix: '/relay', ownerPluginId: NET_RELAY_PLUGIN_ID },
+      { prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID },
+      { prefix: '/im', ownerPluginId: IM_PLUGIN_ID },
+      // The Weixin pairing management surface keeps its historic URLs.
+      { prefix: '/channels/weixin', ownerPluginId: WEIXIN_PLUGIN_ID },
+    ],
   })
-  const duCfg = parseDesktopUpdatesConfig(
-    effDesktopUpdates,
-    path.join(config.dataDir, 'desktop_updates'),
-  )
-  const desktopReleaseStore = new DesktopReleaseStore(duCfg.dir)
-  const desktopUpdateSync = new DesktopUpdateSyncService(
-    desktopReleaseStore,
-    buildRuntimeSpec(duCfg),
-    {
-      onReleasePublished: (version) => {
-        enqueueDesktopUpdateChecks(streamHub, version)
-      },
+  const pluginHost = new CoworkerPluginHost({
+    disabledPlugins,
+    enabledPlugins,
+    pluginConfigs,
+    onToggleStateChange: ({ disabled, enabled }) => {
+      const latest = loadAdminOverrides(config.admin.configFile)
+      const prevPlugins = asRec(latest['plugins'])
+      const nextPlugins: Record<string, unknown> = {
+        ...prevPlugins,
+        disabled,
+      }
+      if (enabled.length > 0) {
+        nextPlugins['enabled'] = enabled
+      } else {
+        delete nextPlugins['enabled']
+      }
+      writeAdminOverrides(config.admin.configFile, {
+        ...latest,
+        plugins: nextPlugins,
+      })
     },
+  })
+  pluginHostRef = pluginHost
+
+  // Register all Layer 3 critical providers before any Layer 4 business plugin
+  // so soft dependencies (such as NODE_HOST_ENV_SERVICE in optionalRequires)
+  // are already mounted before business plugins initialize.
+  pluginHost.register(
+    createCoreProvider({
+      toolRegistry: runtime.tools,
+      toolScopes,
+      attention: {
+        router: attentionRouter,
+        mailbox,
+        control: attentionControl,
+        onRead: (listener) => attentionControl.onRead(listener),
+        ownerExists: (owner) =>
+          owner === 'main' ||
+          (owner.startsWith('sprite:') &&
+            Boolean(spriteManager?.get(owner.slice('sprite:'.length)))),
+      },
+    }),
   )
+  pluginHost.register(
+    createChannelProvider({
+      registry: channels,
+      // Storage locations every channel runtime context is built from.
+      storage: { dataDir: config.dataDir, stateDir: memoryDbPath, workspaceRoot },
+    }),
+  )
+  // The protected system channel for the WebSocket/SSE/Desktop/REST transports.
+  pluginHost.register(createStreamChannelPlugin({ adapter: streamAdapter }))
+  pluginHost.register(createI18nProvider())
+  pluginHost.register(
+    createServerProvider({
+      dispatchers: pluginDispatchers,
+      dataDir: config.dataDir,
+      workspaceRoot,
+      serverInfo: {
+        identityName: () => identity.name,
+        listActiveSpriteIds: () => spriteManager?.listActive().map(({ id }) => id) ?? [],
+        isSetupMode: () => runtime.state.setup_mode,
+        publicEndpoints: () => {
+          const host =
+            effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
+          const publicEndpoint = imPublicEndpoint ?? normalizeImA2aEndpoint(activeTunnelUrl())
+          return [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effectivePort}`]
+        },
+      },
+    }),
+  )
+  // Heavy, high-privilege tools live in their own plugin packages: disabling
+  // one removes its tools from every domain and stops its backing resources.
+  pluginHost.register(createToolBrowserPlugin())
+  pluginHost.register(createToolCodeExecPlugin())
+  pluginHost.register(createToolWebSearchPlugin())
+
+  pluginHost.register(
+    createImPlugin({
+      imDataDir: config.dataDir,
+      getImPublicEndpoint,
+      setImPublicEndpoint,
+    }),
+  )
+  pluginHost.register(createTelegramChannelPlugin())
+  pluginHost.register(createWeComChannelPlugin())
+  pluginHost.register(
+    createOpenAiCompatChannelPlugin({
+      runtime,
+      tokens,
+      dataDir: config.dataDir,
+      stateDir: memoryDbPath,
+      getShortTerm: () => runtime.shortTerm,
+      getPersonStore: () => persons ?? null,
+      createExtraTokenStore: () =>
+        createRegistryExtraTokenStore(tokens, {
+          onChange: (snapshot) => persistExtraCommunicationTokens(config, snapshot),
+        }),
+    }),
+  )
+  pluginHost.register(
+    createWeixinPlugin({
+      dataDir: config.dataDir,
+      stateDir: memoryDbPath,
+      workspaceRoot,
+    }),
+  )
+  // The relay client forwards requests into the Hono app, which is built after
+  // the plugin host starts; hand it over through a holder the assembly fills in
+  // as soon as `app` exists, so every (re)activation of the plugin forwards.
+  const appFetchHandle: { fetch?: (request: Request) => Promise<Response> } = {}
+  pluginHost.register(
+    createNetRelayPlugin({
+      config,
+      tokens,
+      dispatchRequest: (request) => {
+        const fetch = appFetchHandle.fetch
+        if (!fetch) {
+          throw new Error('HTTP server is not ready to accept relay-forwarded requests yet')
+        }
+        return fetch(request)
+      },
+    }),
+  )
+  pluginHost.register(
+    createNetTunnelPlugin({
+      config,
+      port: effectivePort,
+      dataDir: config.dataDir,
+      isCommunicationTokenExplicit: () => tokens.isExplicit,
+      isSetupComplete: () => !runtime.state.setup_mode,
+      getQrEndpoint: () => imPublicEndpoint,
+    }),
+  )
+  pluginHost.register(createNetTailscalePlugin())
+
+  if (config.plugins.allowExternal && externalPlugins.length > 0) {
+    const externalLoaded = await loadExternalPlugins({
+      allowExternal: config.plugins.allowExternal,
+      entries: externalPlugins,
+    })
+    for (const plugin of externalLoaded.loaded) {
+      pluginHost.register(plugin)
+    }
+    for (const failure of externalLoaded.failed) {
+      log.warn(`External plugin "${failure.specifier}" skipped: ${failure.message}`)
+      pluginHost.recordLoadFailure(failure.specifier, failure.message)
+    }
+  }
+  await pluginHost.start()
 
   const effectiveCorsOrigins = Array.isArray(effApi['cors_origins'])
     ? effApi['cors_origins'].map((x) => String(x).trim()).filter((s) => s && s !== '*')
@@ -1563,26 +1863,27 @@ export async function createRuntimeFromConfig(
     tokens,
     channels,
     progressCoordinator,
-    openaiChannel,
-    telegramManager,
-    wecomManager,
-    weixinManager,
     streamHub,
     desktopRegistry,
     desktopDispatcher,
     alarms,
     bubbles,
     subconscious,
-    relayClient,
-    tunnelManager,
-    desktopReleaseStore,
-    desktopUpdateSync,
-    desktopUpdatesSyncOnStart: duCfg.sync_on_start,
     memoryDbPath,
     memoryIndexRepair,
     startupIntent,
+    mailbox,
+    attentionFeedback,
+    attentionRouter,
+    attentionControl,
+    pluginHost,
+    pluginDispatchers,
+    // Filled in by the HTTP entrypoint once the Hono app exists; relay-forwarded
+    // requests dispatch through it (see the net-relay plugin wiring above).
+    appFetchHandle,
+    getImPublicEndpoint,
+    setImPublicEndpoint,
     auditStore,
-    browserSessions,
     spriteManager: spriteHost,
     trafficStore,
     interactionLogStore,
@@ -1601,9 +1902,8 @@ export async function createRuntimeFromConfig(
       subconsciousDir: resolvedSubconsciousDir,
       logsDir,
     },
-    updateWebSearchConfig: (next) => {
-      liveWebSearchConfig = next
-    },
+    updateWebSearchConfig: async (next) =>
+      pluginHost.updateConfig(TOOL_WEB_SEARCH_PLUGIN_ID, next as Record<string, unknown>),
     onBubbleThinkingChange: (thinking) => {
       liveBubbleThinking = thinking
     },
@@ -1629,17 +1929,17 @@ export async function createRuntimeFromConfig(
         5_000,
       )
       await runTeardownStep('channels', () => channels.stopAll({ reason: closeReason }), 5_000)
-      await runTeardownStep('relay', () => relayClient.stop(), 3_000)
-      await runTeardownStep('tunnel', () => tunnelManager.stop(), 3_000)
-      await runTeardownStep('desktop_update_sync', () => desktopUpdateSync.stop(), 3_000)
       await runTeardownStep('sprites', () => spriteHost.stopAll(), 10_000)
-      await runTeardownStep('browser', () => browserSessions.stop(), 5_000)
       await runTeardownStep('agent_loop', () => runtime.stopLoop(), 10_000)
       runtime.syncModelState()
-      codeRunner.killAll()
       bubbles.cancelAll()
       alarms.close()
       tasks.close()
+      // Releasing the main tool scope first stops the main line's code jobs
+      // and closes its browser sessions; the plugin shutdown then stops the
+      // remaining bindings (sprites close their scopes with themselves).
+      await runTeardownStep('main_tool_scope', () => mainToolScope.dispose(), 5_000)
+      await runTeardownStep('plugins', () => pluginHost.shutdown(), 10_000)
       usageStats.close()
       runtime.close()
       log
@@ -1726,6 +2026,7 @@ export function resolveRestartStrategy(
 
   const canExecve = platform !== 'win32' && hasExecve
   const skipSupervisor =
+    rawArgs[0] === 'im' ||
     rawArgs.includes('--check') ||
     rawArgs.includes('--migrate-check') ||
     rawArgs.includes('--no-supervisor') ||
@@ -1990,6 +2291,68 @@ async function main(): Promise<void> {
     return
   }
 
+  if (args[0] === 'im') {
+    const sub = args[1] ?? ''
+    if (sub === 'inspect') {
+      const code = args.slice(2).find((arg) => !arg.startsWith('-')) ?? ''
+      const inspection = await inspectPairingCode(code)
+      process.stdout.write(`${JSON.stringify(inspection, null, 2)}\n`)
+      if (!inspection.valid) process.exitCode = 1
+      return
+    }
+    if (sub === 'status' || sub === 'doctor') {
+      const overrides = loadAdminOverrides(config.admin.configFile)
+      const effectiveCfg = buildEffectiveConfig(config, '').effective
+      const effApi = asRec(effectiveCfg['api'])
+      const effTunnel = asRec(effectiveCfg['tunnel'])
+      const effHost =
+        (typeof effApi['host'] === 'string' && effApi['host'].trim()) || config.api.host
+      const effPort =
+        typeof effApi['port'] === 'number' && Number.isInteger(effApi['port'])
+          ? effApi['port']
+          : config.api.port
+      const customPublic =
+        typeof asRec(overrides['im'])['public_endpoint'] === 'string'
+          ? String(asRec(overrides['im'])['public_endpoint']).trim()
+          : ''
+      const configuredTunnelUrl =
+        effTunnel['mode'] === 'named' && typeof effTunnel['public_url'] === 'string'
+          ? effTunnel['public_url'].trim().replace(/\/+$/u, '')
+          : ''
+      const autoTunnelEndpoint =
+        !customPublic && configuredTunnelUrl.toLowerCase().startsWith('https://')
+          ? `${configuredTunnelUrl}/a2a`
+          : ''
+      const publicEndpoint = customPublic || autoTunnelEndpoint
+      const host = effHost === '0.0.0.0' || effHost === '::' ? '127.0.0.1' : effHost
+      const imRuntime = await createImRuntime({
+        dataDir: config.dataDir,
+        endpoints: [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effPort}`],
+      })
+      try {
+        const diagnosis = await imRuntime.diagnose({
+          tunnelUrl: configuredTunnelUrl || null,
+          relayConnected: false,
+          relayUrl:
+            config.relay.url && config.relay.instanceId
+              ? `${config.relay.url}/i/${config.relay.instanceId}`
+              : null,
+        })
+        const output =
+          sub === 'status'
+            ? { node: diagnosis.node, peer_count: diagnosis.peers.length }
+            : diagnosis
+        process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
+      } finally {
+        await imRuntime.close()
+      }
+      return
+    }
+    process.stderr.write('Usage: coworker im <inspect <code> | status | doctor> [--json]\n')
+    process.exitCode = 2
+    return
+  }
+
   if (checkOnly) {
     const check = runConfigCheck(config)
     process.stdout.write(
@@ -2008,10 +2371,6 @@ async function main(): Promise<void> {
     tokens,
     channels,
     progressCoordinator,
-    openaiChannel,
-    telegramManager,
-    wecomManager,
-    weixinManager,
     streamHub,
     desktopRegistry,
     desktopDispatcher,
@@ -2019,11 +2378,12 @@ async function main(): Promise<void> {
     bubbles,
     subconscious,
     spriteManager,
-    relayClient,
-    tunnelManager,
-    desktopReleaseStore,
-    desktopUpdateSync,
-    desktopUpdatesSyncOnStart,
+    mailbox,
+    attentionRouter,
+    attentionControl,
+    pluginHost,
+    pluginDispatchers,
+    appFetchHandle,
     memoryDbPath,
     memoryIndexRepair,
     startupIntent,
@@ -2049,6 +2409,15 @@ async function main(): Promise<void> {
     buildUnknown: runningBuild.kind === 'unknown',
   })
 
+  // Legacy top-level admin-config sections stay the persisted surface; the
+  // assembly-injected LegacyConfigBridge set maps them onto the channel/compat
+  // plugins' SDK v2 configs so hot patches flow through the generic
+  // plugin-config update path and report their per-plugin result in the PATCH
+  // response. The same set feeds atomic map paths, legacy secret paths, and
+  // the managed config groups the bootstrap reports.
+  const legacyConfigBridges = createLegacyConfigBridgeSet()
+  const pluginSectionBridges = legacyConfigBridges.bridges
+
   const app = createApp({
     config,
     inheritedConfig,
@@ -2059,18 +2428,16 @@ async function main(): Promise<void> {
     desktopDispatcher,
     channels,
     progressCoordinator,
-    openaiChannel,
-    telegramManager,
-    wecomManager,
-    weixinManager,
     alarms,
     bubbles,
     subconscious,
     sprites: spriteManager,
-    relayClient,
-    tunnelManager,
-    desktopReleaseStore,
-    desktopUpdateSync,
+    mailbox,
+    attentionRouter,
+    attentionControl,
+    pluginHost,
+    pluginDispatchers,
+    releaseInfo: buildReleaseInfoFromEntry(CLI_ENTRY_PATH),
     auditStore,
     trafficStore,
     interactionLogStore,
@@ -2081,8 +2448,12 @@ async function main(): Promise<void> {
     // The webhook route uses the same guardrails as the runtime's trigger engine.
     triggerConfig: runtime.triggerEngine?.config,
     resolvedDirs,
-    getTunnelUrl: () => tunnelManager.url,
     onWebSearchChange: updateWebSearchConfig,
+    webSearchPluginId: TOOL_WEB_SEARCH_PLUGIN_ID,
+    pluginSectionBridges,
+    legacyManagedConfigGroups: legacyConfigBridges.managedGroups,
+    // `node_id` keeps its public semantics exclusively for the IM owner.
+    statusFieldReservedKeyOwners: { node_id: IM_PLUGIN_ID },
     onBubbleThinkingChange,
     // Served once by GET /api/bootstrap/reconnect so the console that finished
     // setup can prove itself across the restart that follows.
@@ -2090,7 +2461,12 @@ async function main(): Promise<void> {
   })
   // The instance is up: the bootstrap marker has served its purpose.
   if (startupIntent) clearStartupIntent(memoryDbPath)
-  relayClient.setDispatchRequest((req) => Promise.resolve(app.fetch(req)))
+  // Relay/tunnel plugins start themselves on activation; the relay only needs
+  // its dispatch target, which exists as soon as the app is built.
+  appFetchHandle.fetch = (request) => Promise.resolve(app.fetch(request))
+  // Channels start before the port opens: every WS/REST frame that arrives is
+  // gated through the unified registry from the first connection on.
+  await startChannels()
   const server = serve(
     {
       fetch: app.fetch,
@@ -2122,28 +2498,29 @@ async function main(): Promise<void> {
     },
   )
 
-  // StreamHub enforces channel access policy, parses generic frames, and records
-  // traffic before publishing an inbound message here.
+  // WS/SSE frames go through the unified `ChannelRegistry` gate the stream
+  // channel adapter wires at start (access control, empty-frame filtering,
+  // traffic accounting, activity bookkeeping) before reaching the inbox.
   streamHub.attach(server as unknown as Server, {
     tokens,
-    access: channels.access,
-    traffic: trafficStore,
     dataDir: config.dataDir,
-    onInbound(message) {
-      runtime.enqueue({
-        sender_id: message.participant_id,
-        content: message.content,
-        conversation_id: message.conversation_id,
-        source: message.source,
-        ...(message.attachments.length > 0 ? { attachments: message.attachments } : {}),
+    shouldDeferUpgrade: (pathname) => pluginDispatchers.upgrades.hasHandler(pathname),
+  })
+  ;(server as unknown as Server).on('upgrade', (req, socket, head) => {
+    if (!pluginDispatchers.upgrades.hasHandler(req.url)) return
+    void pluginDispatchers.upgrades
+      .dispatch(req, socket, head)
+      .then((handled) => {
+        if (!handled && !socket.destroyed) {
+          socket.destroy()
+        }
       })
-    },
+      .catch((err) => {
+        log.warn('Plugin WebSocket upgrade failed:', err)
+        if (!socket.destroyed) socket.destroy()
+      })
   })
 
-  await startChannels()
-  void tunnelManager.startFromConfig()
-  void desktopUpdateSync.start({ runImmediately: desktopUpdatesSyncOnStart })
-  void relayClient.start()
   runtime.startLoop()
   // Beside the running instance, never on the path that brings it up.
   memoryIndexRepair.start()

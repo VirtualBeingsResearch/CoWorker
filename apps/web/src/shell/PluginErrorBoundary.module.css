@@ -1,0 +1,30 @@
+.boundary {
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  background: var(--cw-alias-panel);
+  color: var(--cw-alias-text);
+}
+
+.title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--cw-alias-danger);
+}
+
+.detail {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--cw-alias-muted);
+  word-break: break-word;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

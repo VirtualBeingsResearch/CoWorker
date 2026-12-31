@@ -1,0 +1,97 @@
+/* Zero-specificity layout defaults match SegmentedTabs: host tab bars
+   (HubTabs, TabBar, drawer tabs) inherit keyboard semantics without fighting
+   specificity. Focus rings and hidden-panel guarantees stay concrete. */
+:where(.tabs) {
+  display: flex;
+  gap: 2px;
+  min-inline-size: 0;
+  overflow-x: auto;
+}
+
+:where(.tabs[data-cw-tabs='underline']) {
+  gap: 14px;
+  border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+:where(.tab) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-block-size: var(--cw-control-md);
+  padding: 0 2px;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--cw-alias-muted);
+  font: inherit;
+  font-size: var(--cw-text-md);
+  cursor: pointer;
+}
+
+:where(.tabs[data-cw-tabs='compact'] .tab) {
+  min-block-size: var(--cw-control-sm);
+  padding: 2px 10px;
+  border: var(--cw-hairline-width) solid transparent;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+}
+
+:where(.tab > .label) {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+:where(.tab > .icon) {
+  display: inline-flex;
+  flex: none;
+}
+
+:where(.tab > .count) {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--cw-alias-hover);
+  font-size: var(--cw-text-sm);
+}
+
+:where(.tab:disabled) {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.tab:focus-visible {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: -2px;
+}
+
+:where(.tab[aria-selected='true']) {
+  border-block-end-color: var(--cw-alias-state-business-primary);
+  color: var(--cw-alias-text);
+}
+
+:where(.tabs[data-cw-tabs='compact'] .tab[aria-selected='true']) {
+  border-color: var(--cw-alias-border);
+  background: var(--cw-alias-hover);
+  border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+@media (hover: hover) {
+  :where(.tab:hover:not(:disabled):not([aria-selected='true'])) {
+    color: var(--cw-alias-text);
+  }
+}
+
+:where(.panel) {
+  min-inline-size: 0;
+}
+
+.panel[hidden] {
+  display: none;
+}

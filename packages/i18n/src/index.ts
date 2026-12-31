@@ -12,6 +12,7 @@ type CatalogMap = Map<string, string>
 
 const localeStore = new AsyncLocalStorage<SupportedLocale>()
 const catalogs = new Map<SupportedLocale, CatalogMap>()
+const pluginCatalogs = new Map<string, Record<SupportedLocale, Record<string, string>>>()
 let globalLocale: SupportedLocale = DEFAULT_LOCALE
 let loadedCatalogRoot: string | null = null
 
@@ -124,3 +125,36 @@ export function catalogKeys(locale: SupportedLocale): string[] {
   if (catalogs.size === 0) loadCatalogs()
   return [...(catalogs.get(locale)?.keys() ?? [])].sort()
 }
+
+export function registerPluginCatalog(
+  namespace: string,
+  dictionaries: Record<SupportedLocale, Record<string, string>>,
+): () => void {
+  const ns = namespace.trim()
+  if (!ns) throw new Error('Plugin i18n namespace must be non-empty')
+  pluginCatalogs.set(ns, {
+    'zh-CN': { ...dictionaries['zh-CN'] },
+    en: { ...dictionaries.en },
+  })
+  return () => {
+    pluginCatalogs.delete(ns)
+  }
+}
+
+export function trPlugin(
+  namespace: string,
+  key: string,
+  params: Record<string, unknown> = {},
+): string {
+  const entry = pluginCatalogs.get(namespace)
+  const locale = currentLocale()
+  const template = entry?.[locale]?.[key] ?? entry?.[DEFAULT_LOCALE]?.[key] ?? key
+  return template.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => {
+    if (Object.prototype.hasOwnProperty.call(params, name)) {
+      return String(params[name] ?? '')
+    }
+    return `{{${name}}}`
+  })
+}
+
+export * from './pluginContracts.js'

@@ -1,0 +1,74 @@
+/* Defaults merge with any caller class, so every layout rule is zero-specificity
+   (:where) and caller CSS always wins without specificity games. The focus ring
+   and forced-colors paint stay keyed on .tab so takeover callers keep them. */
+:where(.tabs) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-lg);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-panel);
+}
+
+:where(.tabs > .tab) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: var(--cw-control-sm);
+  padding-inline: 10px;
+  border: 0;
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  background: transparent;
+  color: var(--cw-alias-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+:where(.tabs > .tab[aria-selected='true']) {
+  color: var(--cw-alias-text);
+  background: var(--cw-alias-selected);
+}
+
+:where(.tabs > .tab:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.tab:focus-visible,
+.panel:focus-visible {
+  outline: var(--cw-focus-ring-width) solid
+    var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 0;
+}
+
+:where(.panel) {
+  display: grid;
+  min-inline-size: 0;
+}
+
+/* Hidden panels must stay out of the layout and the accessibility tree even
+   when page CSS sets a display on the panel class, so this keeps its specificity. */
+.panel[hidden] {
+  display: none;
+}
+
+@media (hover: hover) {
+  :where(.tabs > .tab:not([aria-selected='true'], :disabled):hover) {
+    background: var(--cw-alias-hover);
+  }
+}
+
+@media (pointer: coarse) {
+  :where(.tabs > .tab) {
+    min-block-size: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .tab[aria-selected='true'] {
+    box-shadow: inset 0 0 0 1px Highlight;
+  }
+}

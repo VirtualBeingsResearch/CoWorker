@@ -18,7 +18,6 @@ Coworker 是本地运行的自主 Agent，但“本地运行”不等于“数�
 | `data/admin_config.json` | 管理员令牌及管理页面保存的配置，可能包含 API Key 和自定义 System Prompt 模板 |
 | `data/` | 身份、记忆库（`data/memory/long_term/` 与实体关系卡片 `data/memory/entities/`）、任务、收发件箱、附件、截图、运行状态、泡泡快照/隔离工作区（`data/logs/bubbles/`）、精灵独立运行目录（`data/sprites/`）和日志 |
 | `.coworker/` | 技能、记忆宫殿、潜意识模式及其用户修改 |
-| 桌面应用的数据目录 | Desktop 的设置、凭据、桥接状态和日志；具体位置由操作系统决定 |
 | Coworker 管理配置中的 `relay` 字段 | 自托管中继（Relay）地址、实例 ID、实例私钥和固定的 Relay 公钥 |
 | Relay 的独立数据卷 | 实例公钥、认证 epoch、配对状态、来源 IP 封禁/失败记录、审计和聚合流量统计 |
 
@@ -56,9 +55,9 @@ Agent Git、搜索、浏览器和集成任务仍可能访问网络。
 - `visual_analyze` 会把选中的图片或视频发送给配置的视觉模型服务。
 - 搜索工具会发送查询词；浏览器工具会访问目标网站，并受到该网站的日志、Cookie 和会话
   策略约束。
-- 企业微信、Telegram、Desktop 桥接及其他通信或 MCP 集成会向对应服务传输消息、附件和协议元数据。
+- 企业微信、微信 Claw、Telegram、外部 Stream 客户端及其他通信或 MCP 集成会向对应服务传输消息、附件和协议元数据。
 - 启用自托管中继后，来源 IP、实例、连接时间、流量大小和时序对 Relay 可见。Bearer、
-  Header、路径、消息正文、附件、SSE 和更新制品位于 Desktop 与 Coworker 的内层 TLS 1.3
+  Header、路径、消息正文、附件与 SSE 位于客户端与 Coworker 的内层 TLS 1.3
   信道中，Relay 无法解密或生成有效客户端请求；Relay 仍可中断、延迟或限速连接。
 - 安装依赖、Playwright 浏览器或本地嵌入模型时，会连接软件源、浏览器下载源或模型仓库。
 
@@ -70,9 +69,9 @@ Agent Git、搜索、浏览器和集成任务仍可能访问网络。
 - Coworker 不是安全沙箱。命令、文件和浏览器工具以启动进程的系统用户权限运行；这些工具
   能触及的范围由运行账户的权限和挂载的目录决定。
 - `tool_script` 的 JS 与 Python 子进程和 `execute_code` 一样，以运行 Coworker 的系统用户权限
-  执行，不受工具层路径白名单限制。在精灵作用域中，脚本通过 `tools.write_file` 写入仍受
-  `writeDenied` 约束，但脚本直接调用语言原生文件 API（如 Node.js 的 `fs` 或 Python 的
-  `open`）不受工具层 `writeDenied` 拦截。
+  执行。通过 `tools.*` 发起的调用使用当前作用域的工具注册表，并遵守该工具的权限和拦截规则。
+  脚本直接调用语言原生文件 API（如 Node.js 的 `fs` 或 Python 的 `open`）时，访问范围由
+  系统用户权限决定。
 - `tool_script` 输出超过 `output_limit` 时，完整主体会写入脚本工作区的
   `.coworker/tool_script/` 目录（按创建进程的默认文件权限写入，随该工作区生效）。这些文件是运行时
   数据，可能包含脚本处理过的敏感内容；工具会尽力按数量和时长清理（默认保留最近 50 个、7 天），
@@ -81,7 +80,7 @@ Agent Git、搜索、浏览器和集成任务仍可能访问网络。
 - API 默认绑定 `127.0.0.1`。管理员令牌保护管理 API，但当前 v0.x 并非每个路由都具备完整的
   多租户授权边界；直接暴露 8000 端口会绕过这层回环绑定保护。远程部署要求 TLS、可信 CORS
   来源、强通信令牌和额外的网络访问控制。详见 [安全策略](../../SECURITY.md)。
-- 从公网访问 Desktop 的路径是[自托管中继（Relay）](../operations/relay.md)，而不是直接公开的
+- 从公网进行端到端加密访问的路径是[自托管中继（Relay）](../operations/relay.md)，而不是直接公开的
   Coworker 8000 端口。Relay v1 是单节点公网安全边界，不是多租户隔离平台或通用代理。
 
 ## 查看、备份与清理
@@ -100,7 +99,7 @@ pnpm run cleanup -- backup-delete
 
 `scripts/cleanup.ts` 只处理 `data/` 中的运行时文件，并保留 `data/_backups/`；因此
 `backup-delete` 不是彻底擦除。它也不会删除 `.env`、`providers.json`、`.coworker/`、
-`credentials/`、桌面应用数据或 Docker 卷。完整移除因此意味着逐项处理这些位置及
+`credentials/` 或 Docker 卷。完整移除因此意味着逐项处理这些位置及
 `data/_backups/`，并在删除前确认不再需要恢复。容器删除不会移除绑定目录和命名卷。
 
 Relay数据不在 `scripts/cleanup.ts` 范围内。删除前先用 `coworker-relay backup` 创建一致快照；撤销单个

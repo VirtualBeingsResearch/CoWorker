@@ -1,0 +1,386 @@
+/*
+ * Styles for the tabbed pairing exchange inside the centered pairing Dialog
+ * (and standalone pairing page).
+ */
+
+.pairing {
+  display: grid;
+  gap: 14px;
+  min-inline-size: 0;
+}
+
+.tabBody {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+  padding-block-start: 4px;
+}
+
+.stepHelp {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-block-start: 2px;
+}
+
+.copyError {
+  margin: 0;
+  color: var(--cw-alias-danger);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.code {
+  inline-size: 100%;
+  font-family: var(--cw-font-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.localHint {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* One-time pairing invite controls --------------------------------------- */
+
+.inviteBuilder {
+  display: grid;
+  gap: 10px;
+  inline-size: 100%;
+}
+
+.inviteRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+}
+
+.inviteField {
+  flex: 1 1 160px;
+  min-inline-size: 0;
+}
+
+.inviteSegmented {
+  flex: 0 0 auto;
+}
+
+.inviteMode {
+  flex: 0 0 auto;
+}
+
+.inviteCreated {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-accent) 8%, transparent);
+  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-accent) 26%, transparent);
+}
+
+.inviteCreatedHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--cw-alias-text);
+}
+
+.inviteList {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  inline-size: 100%;
+}
+
+.inviteItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-text) 3%, transparent);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.inviteMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  color: var(--cw-alias-muted);
+}
+
+.inviteLabel {
+  color: var(--cw-alias-text);
+  font-weight: 500;
+}
+
+.staticBlock {
+  inline-size: 100%;
+  padding-block-start: 8px;
+  border-block-start: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+/* Local reachability summary strip --------------------------------------- */
+
+.reachabilityBar {
+  display: grid;
+  gap: 6px;
+  inline-size: 100%;
+  padding: 10px 12px;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-text) 3%, transparent);
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+.reachabilityHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.reachabilityMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.reachabilityEndpoint {
+  color: var(--cw-alias-muted);
+  font-family: var(--cw-font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+/* Zero-network local pairing preview ------------------------------------- */
+
+.previewCard {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+.previewHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.previewName {
+  color: var(--cw-alias-text);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.previewMeta {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.previewMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--cw-alias-muted);
+  font-family: var(--cw-font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.previewEndpoint {
+  overflow-wrap: anywhere;
+}
+
+.noteInput {
+  inline-size: 100%;
+}
+
+/* Import row -------------------------------------------------------------- */
+
+.importForm {
+  display: grid;
+  gap: 10px;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.importRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+/* A one-row textarea keeps the shared [data-pairing-import] focus hook while
+   painting like a single-line input. */
+.importRow > .importInput[data-cw-field] {
+  flex: 1;
+  block-size: 32px;
+  min-block-size: 32px;
+  padding-block: 0;
+  line-height: 31px;
+  overflow: hidden;
+  resize: none;
+  white-space: pre;
+}
+
+.importRow > .importButton[data-cw-button] {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Imported result --------------------------------------------------------- */
+
+.resultCard {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  padding: 12px 14px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
+}
+
+.result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-inline-size: 0;
+}
+
+.resultActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.result > .resultTitle {
+  margin: 0;
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+}
+
+.probeChecking {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* Standalone page for hosts that do not embed the dialog ------------------ */
+
+.page {
+  display: grid;
+  gap: 16px;
+  min-inline-size: 0;
+}
+
+.pageHeading {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.pageTitle {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 500;
+}
+
+.pageDescription {
+  margin: 0;
+  max-inline-size: 64ch;
+  color: var(--cw-alias-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.nodeDetails {
+  min-inline-size: 0;
+}
+
+.identity {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-text) 4%, transparent);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.identity > div {
+  display: grid;
+  grid-template-columns: minmax(5em, 7em) minmax(0, 1fr);
+  gap: 5px 12px;
+}
+
+.identity dt {
+  color: var(--cw-alias-muted);
+}
+
+.identity dd {
+  margin: 0;
+  font-family: var(--cw-font-mono);
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .importRow > .importInput[data-cw-field] {
+    block-size: 44px;
+    min-block-size: 44px;
+    line-height: 43px;
+  }
+}

@@ -13,8 +13,7 @@ Requirements:
 
 - Node.js 24+ (CI and Dev Container use Node 24; runtime `node:sqlite` requires Node ≥ 24)
 - [pnpm](https://pnpm.io/) 10.19+ (`corepack enable` or `npm install -g pnpm@10.19.0`)
-- Stable Rust for bridge or Tauri changes
-- Go 1.27.4+ for Relay changes
+- Go 1.27.5+ for Relay changes
 - Optional: Python 3.13+ and [uv](https://docs.astral.sh/uv/) if running local offline Chroma (`uv sync --extra chroma`) or editing container dependencies
 
 Install the TypeScript monorepo dependencies and build packages:
@@ -41,12 +40,13 @@ pnpm run browser:install chromium
 On Debian or Ubuntu, use `pnpm run browser:install --with-deps chromium` when the required system
 libraries are not already installed.
 
-Install only the additional frontend dependencies needed for your change:
+`pnpm install --frozen-lockfile` installs dependencies across the entire pnpm workspace, including the Web management frontend `@coworker/web` under `apps/web/`. To install or refresh only Web dependencies:
 
 ```bash
-npm ci --prefix web
-npm ci --prefix apps/coworker-desktop/desktop
+pnpm install --frozen-lockfile --filter @coworker/web...
 ```
+
+From the repository root, run `pnpm run web:dev`, `pnpm run web:demo`, `pnpm run web:test`, and `pnpm run web:build`; `pnpm run web:strings` refreshes the generated Web copy. `web:dev`, `web:demo`, `web:test`, and `web:build` forward to `apps/web/` through `pnpm --filter @coworker/web run ...`, and Web build output is written to `packages/server/public/`. Build and manage the DSH IM plugin with `pnpm run dsh:build`, `pnpm run dsh:install -- --profile <name>`, and `pnpm run dsh:uninstall -- --profile <name>`.
 
 Never commit `.env`, `providers.json`, credentials, logs, exported configuration, or files under
 runtime data directories. Use the checked-in `*.example` files for shareable configuration.
@@ -56,27 +56,38 @@ runtime data directories. Use the checked-in `*.example` files for shareable con
 Run the checks relevant to the files you changed. Pull requests run all of these in CI.
 
 ```bash
+# Full local verification
+pnpm run verify
+
+# CI-equivalent verification (includes web:test and packages/server/public/ freshness check)
+pnpm run verify:ci
+```
+
+`pnpm run verify` runs `version:check`, `build`, `typecheck`, `lint`, `format:check`, `test`, and `conformance` in order and stops at the first failure. `pnpm run verify:ci` appends `web:test` and `web:build-freshness` (9 steps in total) and sets `COWORKER_BROWSER_TEST_REQUIRED=1` and `WEB_BROWSER_TEST_REQUIRED=1` so browser tests fail instead of skipping when Chromium is missing. `web:build-freshness` hashes `packages/server/public/`, runs `pnpm run web:build`, and compares the resulting directory tree; if the output changed, the committed Web bundle was stale and the step fails so you can review and commit the refreshed `packages/server/public/`. `pnpm run test:ui` runs the non-browser `@coworker/ui` regression suite.
+
+You can also run individual checks directly:
+
+```bash
 # TypeScript runtime & scripts
 pnpm run version:check
+pnpm run build:clean   # removes packages/* and plugins/* dist, tsconfig.tsbuildinfo, and root *.tsbuildinfo (--dry-run lists them)
 pnpm run build
 pnpm run typecheck
 pnpm run lint
 pnpm run format:check
 pnpm test
+pnpm run test:ui
 pnpm run conformance
+pnpm run server:check  # validates sources through tsx; node packages/server/dist/cli.js --check validates built dist
 
 # Container Python dependency lockfile (when pyproject.toml changes)
 uv lock --check
 
-# Rust
-cargo fmt --all -- --check
-cargo test --workspace --locked
-
-# Web applications
-npm --prefix web run build
+# Web application (source in apps/web/, pnpm workspace project @coworker/web) & DSH IM plugin
+pnpm run web:test
+pnpm run web:build
+pnpm run dsh:build
 git status --short -- packages/server/public
-npm --prefix apps/coworker-desktop/desktop test
-npm --prefix apps/coworker-desktop/desktop run build
 ```
 
 ## Pull requests
@@ -87,10 +98,14 @@ npm --prefix apps/coworker-desktop/desktop run build
 - Paired pages under `docs/` use `<name>.md` for Chinese and `<name>.en.md` for English. Root
   `CONTRIBUTING.md` and `SECURITY.md` use the same convention with `.en.md` companions. Update
   both versions together, keeping commands, configuration names, and product terms consistent.
-- Runtime translations live in domain TOML catalogs under
-  `packages/i18n/catalogs/<locale>/`. Keep semantic keys and `{{placeholder}}` sets identical
-  across every locale; never translate protocol names, IDs, enum values, or user/third-party text.
-  Rebuild `@coworker/i18n` (`pnpm run build`) and run `pnpm test packages/i18n/test/i18n.test.ts`.
+- Do not add hard-coded natural-language strings for Coworker-owned runtime text (tools, API
+  responses, channel output, runtime notices, or model-facing prompts). Place runtime
+  translations in domain TOML catalogs under `packages/i18n/catalogs/<locale>/` (updating `en`
+  and `zh-CN` together) and call `tr("catalog.key", ...)` at the call site. Keep semantic keys
+  and `{{placeholder}}` sets identical across every locale; never translate protocol names, IDs,
+  enum values, timestamps, file paths, or user/third-party text. Add or update tests for both
+  locale outputs when behavior is user-visible, rebuild `@coworker/i18n` (`pnpm run build`) to
+  refresh `packages/i18n/dist/catalogs.json`, and run `pnpm test packages/i18n/test/i18n.test.ts`.
 - Localized user assets use companion files (`SKILL.en.md`, `PALACE.en.md`, or `MODE.en.md`).
   Only the documented prose fields may differ; stable metadata remains in the original file.
 - Identity prose and `data/thinking.md` are model-authored runtime state and never use localized
@@ -99,6 +114,15 @@ npm --prefix apps/coworker-desktop/desktop run build
   release section while preserving its hand-written `Unreleased` notes. Maintain those notes only
   in dedicated release-preparation or changelog-maintenance work, and use clear conventional
   commit and pull-request titles that describe user-visible outcomes.
+- When a change affects prompts sent to the model—including main-line, sprite, bubble, or
+  background-flow system prompt templates and sections, tool schema descriptions,
+  runtime-injected messages or tool result notices, and their assembly order, trigger conditions,
+  or context budget/truncation rules—document in the pull request description: the affected model
+  flow and injection site, the exact added or changed content (or a rendered before/after
+  comparison, including `{{placeholder}}` meanings and `zh-CN`/`en` semantic parity), the trigger
+  and assembly rules, and the intended model behavior change plus side effects (such as token
+  cost, prompt-cache prefix stability, or trust boundaries). Pure spelling, punctuation, or
+  formatting fixes with no semantic or rule changes only need a brief note.
 - Call out migrations, compatibility breaks, security implications, and checks you could not run.
 
 By contributing, you agree that your contribution is licensed under the repository's MIT License.

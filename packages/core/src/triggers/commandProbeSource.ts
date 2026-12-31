@@ -4,7 +4,7 @@ import type { CommandProbeTriggerSpec, TriggerProbeState, TriggerRecord } from '
 import { tr } from '@coworker/i18n'
 import { resolvePython } from '@coworker/memory'
 import { getLogger } from '../logger.js'
-import { killProcessTree, spawnShell, UTF8_ENV } from '../tools/codeTools.js'
+import { killProcessTree, spawnShell, UTF8_ENV } from '../runtime/processExec.js'
 import { truncateTriggerContext } from './policy.js'
 import type { TriggerStore } from './store.js'
 import type {
@@ -68,7 +68,7 @@ function appendCapped(current: string, chunk: string, maxBytes: number): string 
 }
 
 /**
- * Default probe runner. It mirrors `CodeJobRunner`'s UTF-8 setup, spawns the
+ * Default probe runner. It mirrors the code-execution plugin's UTF-8 setup, spawns the
  * interpreter directly instead of through a shell string, enforces a hard
  * timeout, and kills the whole process tree so a grandchild cannot survive.
  */

@@ -68,9 +68,54 @@ function fakeChroma(
     memories_lexical: 'col-fallback',
     graph_edges: 'col-graph',
   }
-  const items: Record<string, Record<string, Stored>> = structuredClone(initial)
+  const rawItems: Record<string, Record<string, Stored>> = structuredClone(initial)
+  const cachedKeys: Record<string, string[] | null> = {}
+  const invalidateKeys = (collection: string): void => {
+    cachedKeys[collection] = null
+  }
+  const collectionKeys = (collection: string): string[] =>
+    (cachedKeys[collection] ??= Object.keys(rawItems[collection] ?? {}))
+  const proxiedCollections = new Map<string, Record<string, Stored>>()
+  // Track external test mutations (`chroma.items[col][id] = ...`) so cached
+  // key lists stay exact without rescanning 150k records on every backfill page.
+  const items = new Proxy(rawItems, {
+    get(target, prop, receiver) {
+      if (typeof prop !== 'string') return Reflect.get(target, prop, receiver)
+      const col = target[prop]
+      if (!col) return col
+      let proxy = proxiedCollections.get(prop)
+      if (!proxy) {
+        proxy = new Proxy(col, {
+          set(colTarget, key, value, colReceiver) {
+            if (typeof key === 'string' && !(key in colTarget)) invalidateKeys(prop)
+            return Reflect.set(colTarget, key, value, colReceiver)
+          },
+          deleteProperty(colTarget, key) {
+            if (typeof key === 'string' && key in colTarget) invalidateKeys(prop)
+            return Reflect.deleteProperty(colTarget, key)
+          },
+        })
+        proxiedCollections.set(prop, proxy)
+      }
+      return proxy
+    },
+    set(target, prop, value, receiver) {
+      if (typeof prop === 'string') {
+        proxiedCollections.delete(prop)
+        invalidateKeys(prop)
+      }
+      return Reflect.set(target, prop, value, receiver)
+    },
+    deleteProperty(target, prop) {
+      if (typeof prop === 'string') {
+        proxiedCollections.delete(prop)
+        invalidateKeys(prop)
+      }
+      return Reflect.deleteProperty(target, prop)
+    },
+  })
   const indexed: Record<string, Set<string>> = {}
-  for (const [name, records] of Object.entries(items)) {
+  for (const [name, records] of Object.entries(rawItems)) {
     indexed[name] = new Set(Object.keys(records).filter((id) => !(lost[name] ?? []).includes(id)))
   }
   const calls: Array<{ action: string; collection: string; body: Record<string, unknown> }> = []
@@ -97,7 +142,11 @@ function fakeChroma(
     beforeRequest: null,
   }
   const forget = (collection: string, id: string): void => {
-    delete items[collection]?.[id]
+    const col = rawItems[collection]
+    if (col && id in col) {
+      delete col[id]
+      invalidateKeys(collection)
+    }
     indexed[collection]?.delete(id)
   }
 
@@ -126,7 +175,8 @@ function fakeChroma(
     if (url.endsWith('/heartbeat')) return json({})
     if (url.endsWith('/collections')) {
       const name = String(body['name'])
-      const first = Object.values(items[name] ?? {})[0]
+      const firstKey = collectionKeys(name)[0]
+      const first = firstKey ? rawItems[name]?.[firstKey] : undefined
       return json({
         id: collectionIds[name],
         name,
@@ -141,9 +191,9 @@ function fakeChroma(
     )
     if (!entry) return json({}, 404)
     const [collection] = entry
-    const records = (): Record<string, Stored> => (items[collection] ??= {})
+    const records = (): Record<string, Stored> => (rawItems[collection] ??= {})
     const resolved = (): Set<string> => (indexed[collection] ??= new Set())
-    if (count) return json(state.count ?? Object.keys(records()).length)
+    if (count) return json(state.count ?? collectionKeys(collection).length)
 
     const action = match![2]!
     calls.push({ action, collection, body })
@@ -162,8 +212,10 @@ function fakeChroma(
       const embeddings = body['embeddings'] as number[][]
       const documents = body['documents'] as Array<string | null>
       const metadatas = body['metadatas'] as Array<Record<string, unknown>>
+      const col = records()
       ids.forEach((id, idx) => {
-        records()[id] = {
+        if (!(id in col)) invalidateKeys(collection)
+        col[id] = {
           document: documents[idx] ?? null,
           metadata: metadatas[idx]!,
           embedding: embeddings[idx]!,
@@ -178,8 +230,9 @@ function fakeChroma(
       const ids = body['ids'] as string[]
       const metadatas = body['metadatas'] as Array<Record<string, unknown>> | undefined
       const embeddings = body['embeddings'] as number[][] | undefined
+      const col = records()
       ids.forEach((id, idx) => {
-        const target = records()[id]
+        const target = col[id]
         if (!target) return
         if (metadatas?.[idx]) target.metadata = metadatas[idx]!
         if (embeddings?.[idx]) target.embedding = embeddings[idx]!
@@ -187,8 +240,12 @@ function fakeChroma(
       return json({})
     }
     if (action === 'delete') {
+      const col = records()
       for (const id of body['ids'] as string[]) {
-        delete records()[id]
+        if (id in col) {
+          delete col[id]
+          invalidateKeys(collection)
+        }
         resolved().delete(id)
       }
       return json({ deleted: 1 })
@@ -196,11 +253,14 @@ function fakeChroma(
 
     const requested = body['ids'] as string[] | undefined
     const bare = (body['include'] as string[] | undefined)?.length === 0
+    const col = records()
     const ids = requested
-      ? requested.filter((id) => id in records())
-      : Object.entries(records())
-          .filter(([, stored]) => matches(stored, body['where']))
-          .map(([id]) => id)
+      ? requested.filter((id) => id in col)
+      : body['where']
+        ? Object.entries(col)
+            .filter(([, stored]) => matches(stored, body['where']))
+            .map(([id]) => id)
+        : collectionKeys(collection)
     if (action === 'query') {
       // As Chroma does: an id the filter names that is not stored, or that the
       // vector index cannot resolve, fails the whole request.

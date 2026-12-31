@@ -89,7 +89,7 @@ backfill_empty = "记忆树回溯完成：无可回溯的历史内容。"
 backfill_done = "记忆树回溯完成：从原始日志重建，生成 {{leaves}} 个叶子，脊柱 {{nodes}} 节点。"
 backfill_failed = "记忆树回溯失败：{{error}}"
 full_compression_done = "[记忆压缩] 后台全量压缩完成：已压缩 {{count}} 条短期记忆消息，耗时 {{seconds}} 秒。"
-profile_reminder = "[档案自述提醒] 请用 write_file 生成或更新 `{{path}}`，作为 /profile 状态页展示的模型自述。建议 {{max_chars}} 字以内；超过 {{days}} 天未更新时会再次提醒。"
+profile_reminder = "[档案自述提醒] 可用 write_file 生成或更新 `{{path}}`，作为 /profile 状态页展示的模型自述。建议 {{max_chars}} 字以内；超过 {{days}} 天未更新时会再次提醒。"
 
 [channel.wecom]
 group_sender = '''[发送者 userid={{userid}}]
@@ -127,6 +127,7 @@ replaced = "收到后续消息"
 superseded = "已回复。"
 expired = "这条我还在处理，稍后用新消息回你"
 restarting = "当前正在重启，稍后用新消息回你"
+channel_stopped = "这个消息信道刚刚停止，等它恢复后我会用新消息回你"
 
 [channel.upload]
 succeeded_notice = "已发送：{{filename}}"
@@ -393,7 +394,7 @@ user_error_overflow = "[系统提示] 当前对话上下文超出模型长度限
 user_error_overflow_reset = "[系统提示] 当前对话上下文超出模型长度限制，且自动压缩未能解决，系统已保存应急备份并重置当前上下文。请重新发送你刚才的消息。"
 user_error_request = "[系统提示] 处理你的消息时遇到请求异常，系统正在重试，请稍候。"
 user_error_context_reset = "[系统提示] 连续处理失败（{{count}} 次），系统已保存应急备份并重置当前上下文以恢复运行。请重新发送你刚才的消息。"
-tool_required = "[系统提醒] 没有调用工具，请调用工具来完成你的目的。如需向用户发送消息，必须通过 communicate 工具发送。"
+tool_required = "[系统提醒] 没有调用工具，可调用工具来完成你的目的。如需向用户发送消息，必须通过 communicate 工具发送。"
 skill_warning_title = "[技能加载异常] 以下 skill 加载失败或不可用："
 skill_warning_tail = "请不要假设这些 skill 可用；如果当前任务依赖它们，请先修复 skill 文件或改用其他工具。"
 model_fallback = "[系统通知] 主模型调用失败，已自动降级至 {{provider}}/{{model}}。之后会在后台探测原主模型，恢复后自动切回；也可以立即用 switch_model 手动切回。"
@@ -409,14 +410,17 @@ auto_recall_item = "{{index}}. id={{id}} [{{category}}] {{content}}"
 auto_recall_relations_title = "[自动回忆 · 实体关系]"
 auto_recall_relation_item = "R{{index}}. {{subject}} —{{predicate}}→ {{object}}"
 task_reminder = "[任务提醒] 还有 {{count}} 个未完成任务，可用 task_list / task_get 查看。"
-task_wakeup = "[任务提醒] 有 {{count}} 个未完成任务，中断睡眠。"
-task_details_hint = " has_details=true，请用 task_get 查看"
+task_change_wakeup = "[任务提醒] 睡眠期间任务有变化：{{change}} [{{id}}] [{{status}}] {{description}}"
+task_change_added = "新增"
+task_change_updated = "更新"
+task_change_deleted = "删除"
+task_details_hint = " has_details=true，可用 task_get 查看"
 task_pin_label = "未完成任务"
 task_board_more = "……以及另外 {{count}} 个，用 task_list 查看"
 concurrency_hint = "[并行提示] 近期有 {{count}} 个会话同时活跃，适合用并行思维（bubble）并发处理"
-reply_reminder = "[回复催促] {{participant}} 已等待 {{seconds}} 秒仍未收到 communicate 回复。若仍需回复，请立即调用 communicate。"
-placeholder_expired = "[处理中提示已结束] {{participant}} 已等待 {{seconds}} 秒，系统把处理中提示换成了「{{notice}}」并结束。这条消息仍未回复，且已经没有可覆盖的处理中提示：如需回复，请用 communicate 发一条新消息。"
-reply_reminder_restart = "[重启后待回复] 进程重启前 {{participant}} 发来的消息已等待 {{seconds}} 秒仍未回复；重启后已没有可覆盖的处理中提示。若仍需回复，请立即用 communicate 发送一条新消息。"
+reply_reminder = "[回复催促] {{participant}} 已等待 {{seconds}} 秒仍未收到 communicate 回复。若仍需回复，可用 communicate 立即回复。"
+placeholder_expired = "[处理中提示已结束] {{participant}} 已等待 {{seconds}} 秒，系统把处理中提示换成了「{{notice}}」并结束。这条消息仍未回复，且已经没有可覆盖的处理中提示：如需回复，可用 communicate 发一条新消息。"
+reply_reminder_restart = "[重启后待回复] 进程重启前 {{participant}} 发来的消息已等待 {{seconds}} 秒仍未回复；重启后已没有可覆盖的处理中提示。若仍需回复，可用 communicate 发送一条新消息。"
 
 [bubble]
 cancelled = "泡泡被手动取消"
@@ -431,7 +435,8 @@ intercept_bubble_cancel = "泡泡不管理其他泡泡，请专注自身目标�
 intercept_bubble_spawn = "泡泡暂不能再派生子泡泡。请在当前线程内完成目标，把需要拆分的后续工作写入结论交给主线。"
 intercept_bubble_wait = "泡泡不负责编排兄弟泡泡；请完成自身目标，由主线等待结果。"
 intercept_bubble_control = "泡泡不能调整其他泡泡的预算；只有主线可以实时调整运行中泡泡的时间与轮次。"
-intercept_client_tool = "该泡泡未绑定通信对象，不能调用客户端工具。如需客户端能力，请用 communicate(participant_id='main', message=...) 请求所属运行时处理。"
+intercept_client_tool = "该泡泡未绑定通信对象，不能调用客户端工具。如需客户端能力，可用 communicate(participant_id='main', message=...) 请求所属运行时处理。"
+client_tool_unavailable = "call_client_tool 当前不可用：客户端工具通道已停用，或该泡泡已失去其客户端工具绑定。请在不调用客户端功能的情况下完成本轮，并说明该限制。"
 intercept_sprite = "泡泡不管理精灵：不能创建、升格、修改、归档、唤醒或授权精灵。只有主线或人类照看者可以这么做；需要时用 communicate 告知主线。"
 sent_parent = "消息已发送给父泡泡 {{id}}。"
 depth_limit_spawn = "当前泡泡已达到最大嵌套深度 {{max}}，不能再派生子泡泡。请在本线程完成目标，并把结论回传给父泡泡。"
@@ -470,22 +475,19 @@ identity = '''[泡泡模式]
 {{external}}- task_create/execute_code 等工具使用独立作业存储，不影响父线程，但文件系统共享；执行代码时建议通过 cwd 参数指定独立工作目录。若需要等待代码结果再继续，可对 execute_code 传 block=true，通常比反复 get_code_result 更省轮次。
 - 不要调用 restart_self、clear_short_term_memory、compress_memory 等影响父线程状态的工具。'''
 identity_pin_label = "泡泡身份"
-instructions_pin_label = "始终有效的指示"
-instructions_pin_header = "以下是主线或父泡泡下达的全部指示，按时间顺序排列。无论记忆如何压缩，都必须继续遵守；与后续消息冲突时以靠后的指示为准："
-instructions_pin_item = "{{index}}. {{text}}"
-resume_timeout = "[系统] 泡泡此前达到轮次上限，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请基于已有上下文继续推进；若任务已完成，请调用 bubble_done(result=...) 提交最终结论。"
-resume_done = "[系统] 泡泡此前已完成任务，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请基于已有上下文推进本次补充工作；完成后请再次调用 bubble_done(result=...) 提交最终结论。"
-resume_error = "[系统] 泡泡此前因执行出错而停止，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请检查已有上下文与错误信息后继续推进；完成后请调用 bubble_done(result=...) 提交最终结论。"
-resume_interrupted = "[系统] 泡泡此前因进程重启而中断，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，完整上下文已恢复，请继续推进；完成后请调用 bubble_done(result=...) 提交最终结论。"
+resume_timeout = "[系统] 泡泡此前达到轮次上限，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请基于已有上下文继续推进；若任务已完成，可调用 bubble_done(result=...) 提交最终结论。"
+resume_done = "[系统] 泡泡此前已完成任务，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请基于已有上下文推进本次补充工作；完成后可再次调用 bubble_done(result=...) 提交最终结论。"
+resume_error = "[系统] 泡泡此前因执行出错而停止，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请检查已有上下文与错误信息后继续推进；完成后可调用 bubble_done(result=...) 提交最终结论。"
+resume_interrupted = "[系统] 泡泡此前因进程重启而中断，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，完整上下文已恢复，请继续推进；完成后可调用 bubble_done(result=...) 提交最终结论。"
 nudge = "[系统] 请继续完成任务，或调用 bubble_done(result=...) 提交最终结论。"
 from_bubble = "[来自 {{sender}}] {{message}}"
 tool_result_folded = '''[工具输出已折叠] 工具 {{tool}} 的本次输出共 {{chars}} 个字符，超过内联上限。完整内容已保存到 {{path}}。以下是头部预览：
 
 {{preview}}
 
-如需继续阅读，请用 read_file(path='{{path}}', offset=..., limit=...) 分页读取，不要一次读取整个文件。'''
+如需继续阅读，可用 read_file(path='{{path}}', offset=..., limit=...) 分页读取，不要一次读取整个文件。'''
 burst_warning = '''[系统预警] 泡泡即将破灭。
-请立即调用 bubble_done(result=...) 提交完整、自包含的结论。如果当前工作尚未完成或即将完成，请调用 bubble_done(result=..., checkpoint=True) 提交中间结论，然后继续推进——result 会自动转交所属运行时，无需再用 communicate 重复发送。
+此刻需立即调用 bubble_done(result=...) 提交完整、自包含的结论。如果当前工作尚未完成或即将完成，可调用 bubble_done(result=..., checkpoint=True) 提交中间结论，然后继续推进——result 会自动转交所属运行时，无需再用 communicate 重复发送。
 仅当另有需要所属运行时立即处理且不宜放进结论的事项时，才在 bubble_done 之前先用 communicate 向所属地址发送。
 若本轮未调用 bubble_done，系统将自动摘要你的思考过程，可能丢失关键细节。'''
 wall_clock_warning_soon = "[系统预警] 时间预算只剩约 {{seconds}} 秒，约够再执行 2 轮。请开始收尾：不要再展开新的探索，准备提交结论。"
@@ -597,6 +599,7 @@ progress_resumed = "🫧 已再次转交给泡泡处理，泡泡正在思考…"
 [subconscious]
 intercept_switch_model = "潜意识使用独立 brain，切换模型对它毫无意义。请专注当前反思任务。"
 intercept_communicate = "潜意识不可直接联系用户或主线。需要让主线知道的内容，写进 bubble_done 的结论。"
+intercept_communicate_opened = "本潜意识模式只开放：{{targets}}。需要留档的内容写进 bubble_done 的结论。"
 intercept_connections = "潜意识不直接操作外部连接。"
 intercept_set_alarm = "潜意识不应在主线时间线上设置闹钟。"
 intercept_cancel_alarm = "潜意识不应取消主线闹钟。"
@@ -767,7 +770,6 @@ start = "{{host}} 已把这段对话交给 {{name}} 来处理，之后由 {{name
 end = "{{name}} 已处理完这段对话，后续消息由 {{host}} 继续。"
 progress_thinking = "已转交给 {{name}}，{{name}} 正在思考…"
 note = "[会话转交] {{host}} 把 {{participant}} 的这段对话交给你处理。对方当前的来龙去脉：{{note}}"
-write_denied_hint = "精灵只写自己的文件；你的目录是 {{path}}。"
 
 [sprite.messaging]
 not_found = "精灵不存在：{{sprite}}"

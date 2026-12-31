@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import type { TriggerRecord } from '@coworker/contracts'
-import { atomicWriteJsonSync } from '../jsonPersistence.js'
+import { atomicWriteJsonSync } from '../runtime/jsonPersistence.js'
 import { isLiveStatus, isV2File, nextFireKey, parseLegacyAlarm } from './store.js'
 
 export type AlarmFileMigrationResult =

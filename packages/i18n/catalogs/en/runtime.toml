@@ -127,6 +127,7 @@ replaced = "Got a follow-up message."
 superseded = "Already replied."
 expired = "Still working on this; I'll reply in a new message"
 restarting = "Restarting now; I'll reply in a new message"
+channel_stopped = "This channel just stopped; I'll reply in a new message once it is back"
 
 [channel.upload]
 succeeded_notice = "Sent: {{filename}}"
@@ -409,7 +410,10 @@ auto_recall_item = "{{index}}. id={{id}} [{{category}}] {{content}}"
 auto_recall_relations_title = "[automatic recall · entity relations]"
 auto_recall_relation_item = "R{{index}}. {{subject}} —{{predicate}}→ {{object}}"
 task_reminder = "[task reminder] {{count}} unfinished task(s) remain; view them with task_list / task_get."
-task_wakeup = "[task reminder] {{count}} unfinished task(s) interrupted sleep."
+task_change_wakeup = "[task reminder] Task board changed while sleeping: {{change}} [{{id}}] [{{status}}] {{description}}"
+task_change_added = "added"
+task_change_updated = "updated"
+task_change_deleted = "deleted"
 task_details_hint = " has_details=true; use task_get to view details"
 task_pin_label = "Unfinished tasks"
 task_board_more = "... and {{count}} more; use task_list"
@@ -432,6 +436,7 @@ intercept_bubble_spawn = "A bubble cannot spawn another bubble yet. Finish the g
 intercept_bubble_wait = "A bubble does not orchestrate sibling bubbles; complete its own goal and let the parent wait for the results."
 intercept_bubble_control = "A bubble cannot change another bubble's budget; only the main line adjusts the time and cycles of a running bubble."
 intercept_client_tool = "This bubble is not bound to a participant and cannot call client tools. Ask the owning runtime to handle client capabilities with communicate(participant_id='main', message=...)."
+client_tool_unavailable = "call_client_tool is currently unavailable: the client-tool channel is disabled, or this bubble's client-tool binding was lost. Finish the turn without client functions and report the limitation."
 intercept_sprite = "A bubble does not manage sprites: it cannot create, promote, change, archive, wake, or authorize one. Only the main line or a human caretaker may; tell the main line through communicate when it is needed."
 sent_parent = "Message sent to parent bubble {{id}}."
 depth_limit_spawn = "This bubble is already at the maximum nesting depth of {{max}} and cannot spawn another bubble. Finish the goal in this thread and report the result to the parent."
@@ -470,9 +475,6 @@ CAUTIONS
 {{external}}- Tools such as task_create and execute_code use independent job storage and do not affect the parent, but the filesystem is shared. Prefer a separate cwd for execute_code. When waiting for code output, block=true usually uses fewer cycles than repeatedly calling get_code_result.
 - Do not call restart_self, clear_short_term_memory, compress_memory, or other tools that alter parent-thread state.'''
 identity_pin_label = "Bubble identity"
-instructions_pin_label = "Standing instructions"
-instructions_pin_header = "These are every instruction the main line or the parent bubble has given you, oldest first. Keep following them no matter how your memory is compressed; when two conflict, the later one wins:"
-instructions_pin_item = "{{index}}. {{text}}"
 resume_timeout = "[system] This bubble previously reached its cycle limit and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Continue from the existing context; if the task is complete, call bubble_done(result=...)."
 resume_done = "[system] This bubble previously finished its task and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Continue the follow-up work from the existing context; when it is complete, call bubble_done(result=...) again."
 resume_error = "[system] This bubble previously stopped on an execution error and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Review the existing context and error, then continue; when the task is complete, call bubble_done(result=...)."
@@ -597,6 +599,7 @@ progress_resumed = "🫧 Handed back to the bubble; the bubble is thinking…"
 [subconscious]
 intercept_switch_model = "The subconscious uses an independent brain, so switching the model here has no effect. Focus on the current reflection task."
 intercept_communicate = "The subconscious cannot contact users or the main line directly. Put anything the main line should know into the bubble_done conclusion."
+intercept_communicate_opened = "This subconscious mode opened only: {{targets}}. Put anything for the record into the bubble_done conclusion."
 intercept_connections = "The subconscious does not operate external connections directly."
 intercept_set_alarm = "The subconscious must not set alarms on the main thread's timeline."
 intercept_cancel_alarm = "The subconscious must not cancel main-thread alarms."
@@ -767,7 +770,6 @@ start = "{{host}} has handed this conversation to {{name}}, who answers directly
 end = "{{name}} is done with this conversation; {{host}} handles it again."
 progress_thinking = "Handed to {{name}}; {{name}} is thinking…"
 note = "[conversation handed over] {{host}} handed you the conversation with {{participant}}. What the participant is asking: {{note}}"
-write_denied_hint = "A sprite writes only its own files; yours is {{path}}."
 
 [sprite.messaging]
 not_found = "Sprite not found: {{sprite}}"

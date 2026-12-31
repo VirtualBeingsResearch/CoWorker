@@ -252,6 +252,8 @@ describe('an alarm that was overdue when its file was loaded (T14)', () => {
         expect.stringMatching(/INFO +\| \[core\.tools\.alarm\] Alarm fired: \[a1\] stand up$/),
       ])
     } finally {
+      // Wait for pending async file writes before removing the temp directory (avoids ENOTEMPTY).
+      await flushLogging()
       resetLogging()
       rmSync(dir, { recursive: true, force: true })
     }

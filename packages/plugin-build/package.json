@@ -1,0 +1,25 @@
+{
+  "name": "@coworker/plugin-build",
+  "version": "0.6.1",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "coworker-plugin-build": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@coworker/web-contracts": "workspace:*",
+    "esbuild": "^0.28.2",
+    "postcss": "^8.5.35"
+  }
+}

@@ -20,6 +20,7 @@ import {
 import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { createApp } from '../../src/app.js'
 import { StreamChannelAdapter, StreamHub } from '../../src/streamHub.js'
+import { streamChannelDescriptor } from '../../src/plugins/streamChannelPlugin.js'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -64,8 +65,18 @@ describe('E2E: Desktop Bridge HTTP + WebSocket workflow', () => {
     const desktopDispatcher = new DesktopDispatcher(desktopRegistry)
     streamHub.onConnectionsChange((ids) => desktopRegistry.updateConnections(ids))
     const channels = new ChannelRegistry()
-    const adapter = new StreamChannelAdapter(streamHub, tmp, desktopRegistry)
-    channels.register(adapter)
+    const adapter = new StreamChannelAdapter(streamHub, tmp, desktopRegistry, channels)
+    channels.registerDescriptor(streamChannelDescriptor, adapter, { trustTier: 'builtin' })
+    // The unified registry gate needs the inbound destination wired.
+    await channels.startAll(async (msg) => {
+      runtime.enqueue({
+        sender_id: msg.participant_id,
+        content: msg.content,
+        conversation_id: msg.conversation_id,
+        source: msg.source ?? msg.channel,
+        attachments: msg.attachments,
+      })
+    })
 
     const app = createApp({
       config: cfg,
@@ -82,6 +93,7 @@ describe('E2E: Desktop Bridge HTTP + WebSocket workflow', () => {
     streamHub.attach(server as unknown as Server, { tokens })
 
     cleanups.push(async () => {
+      await channels.stopAll({ reason: 'shutdown' })
       streamHub.closeAll()
       await new Promise<void>((resolve) => server.close(() => resolve()))
       runtime.close()

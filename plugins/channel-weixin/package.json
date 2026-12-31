@@ -1,0 +1,39 @@
+{
+  "name": "@coworker/plugin-channel-weixin",
+  "version": "0.6.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node ../../packages/plugin-build/dist/cli.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json"
+  },
+  "coworker": {
+    "web": {
+      "entry": "src/web/index.tsx"
+    }
+  },
+  "dependencies": {
+    "@coworker/channel-contracts": "workspace:*",
+    "@coworker/i18n": "workspace:*",
+    "@coworker/logging": "workspace:*",
+    "@coworker/plugin-sdk": "workspace:*",
+    "@coworker/server-contracts": "workspace:*",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.6",
+    "@coworker/plugin-build": "workspace:*",
+    "@coworker/ui": "workspace:*",
+    "@coworker/web-contracts": "workspace:*",
+    "@coworker/web-testing": "workspace:*",
+    "@types/react": "^19.3.4",
+    "lucide-react": "^1.92.0",
+    "react": "^19.3.1"
+  }
+}

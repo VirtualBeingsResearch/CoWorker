@@ -2,13 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { WireMessage } from '@coworker/contracts'
-import { tr } from '@coworker/i18n'
+import { tr, withLocale } from '@coworker/i18n'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Brain,
   configureLogging,
   createPinnedContextTool,
   createSystemTools,
+  estimateTextTokens,
   InboxWatcher,
   MarkdownAssetLoader,
   MockLLMProvider,
@@ -173,7 +174,7 @@ describe('manage_pinned_context lists pins with a one-line preview (T13)', () =>
       tr('tool_result.pin.list_item', {
         id,
         label,
-        tokens: Math.max(1, Math.ceil(content.length / 4)),
+        tokens: estimateTextTokens(content),
         time: shortLocalTime(shortTerm.listPinned().find((p) => p.pin_id === id)!.created_at),
         source: '',
       })
@@ -185,10 +186,45 @@ describe('manage_pinned_context lists pins with a one-line preview (T13)', () =>
       item('rule', 'Rule', 'Always\nverify'),
       '  Always verify',
       tr('tool_result.pin.total', {
-        tokens: Math.ceil(longContent.length / 4) + Math.ceil('Always\nverify'.length / 4),
+        tokens: estimateTextTokens(longContent) + estimateTextTokens('Always\nverify'),
       }),
     ])
     expect(lines[2]).toHaveLength(85)
+  })
+
+  it('estimates pin token counts in list with the same estimator used by pin and budget checks', async () => {
+    const shortTerm = new ShortTermMemory()
+    const pin = createPinnedContextTool(shortTerm)
+    const cjkContent = '项目迁移计划'.repeat(50)
+    const expectedTokens = estimateTextTokens(cjkContent)
+    expect(expectedTokens).toBe(300)
+    expect(expectedTokens).not.toBe(Math.ceil(cjkContent.length / 4))
+
+    for (const locale of ['zh-CN', 'en'] as const) {
+      await withLocale(locale, async () => {
+        const saved = text(
+          await pin.execute(
+            { action: 'pin', pin_id: 'cjk', label: 'CJK Notes', content: cjkContent },
+            {},
+          ),
+        )
+        expect(saved).toContain(String(expectedTokens))
+
+        const listed = text(await pin.execute({ action: 'list' }, {}))
+        expect(listed).toContain(tr('tool_result.pin.total', { tokens: expectedTokens }))
+        expect(listed).toContain(
+          tr('tool_result.pin.list_item', {
+            id: 'cjk',
+            label: 'CJK Notes',
+            tokens: expectedTokens,
+            time: shortLocalTime(
+              shortTerm.listPinned().find((p) => p.pin_id === 'cjk')!.created_at,
+            ),
+            source: '',
+          }),
+        )
+      })
+    }
   })
 
   it('reports an unknown action through the catalog', async () => {
@@ -411,12 +447,28 @@ describe('clear_short_term_memory compresses in the background (T10)', () => {
 })
 
 describe('sleep says what it is waiting for', () => {
-  it('reports an ignored sleep(0) and the start of a timed sleep', async () => {
+  it('requires a valid sleep state and reports sleep transitions in both locales', async () => {
     const { brain, shortTerm, state } = harness()
     const inbox = new InboxWatcher()
-    const sleep = createSystemTools({ brain, shortTerm, state, inbox }).find(
-      (tool) => tool.definition.name === 'sleep',
-    )!
+    const events: string[] = []
+    const sleep = createSystemTools({
+      brain,
+      shortTerm,
+      state,
+      inbox,
+      onSleepEnter: (sleepState) => events.push(`enter:${sleepState}:${state.sleep_state}`),
+      onSleepExit: (sleepState, outcome) =>
+        events.push(`exit:${sleepState}:${outcome}:${String(state.sleep_state)}`),
+    }).find((tool) => tool.definition.name === 'sleep')!
+
+    expect(sleep.definition.parameters.required).toContain('state')
+    await expect(withLocale('zh-CN', () => sleep.execute({ seconds: 10 }, {}))).rejects.toThrow(
+      'idle 或 waiting',
+    )
+    await expect(
+      withLocale('en', () => sleep.execute({ state: 'deep', seconds: 10 }, {})),
+    ).rejects.toThrow('idle or waiting')
+
     const lines: string[] = []
     configureLogging({
       consoleLevel: 'info',
@@ -426,8 +478,8 @@ describe('sleep says what it is waiting for', () => {
 
     try {
       // Outside passive mode, sleeping until the next event means nothing.
-      await sleep.execute({ seconds: 0 }, {})
-      const waiting = sleep.execute({ seconds: 30 }, {})
+      await sleep.execute({ state: 'idle', seconds: 0 }, {})
+      const waiting = sleep.execute({ state: 'waiting', seconds: 30 }, {})
       inbox.push({ participant_id: 'u1', content: 'wake up', source: 'test' })
       await waiting
     } finally {
@@ -437,7 +489,12 @@ describe('sleep says what it is waiting for', () => {
       expect.stringMatching(
         /INFO +\| \[core\.tools\.system\] sleep\(0\) ignored \(not in passive mode\)$/,
       ),
-      expect.stringMatching(/INFO +\| \[core\.tools\.system\] Entering sleep mode for 30s$/),
+      expect.stringMatching(
+        /INFO +\| \[core\.tools\.system\] Entering sleep mode \(waiting\) for 30s$/,
+      ),
     ])
+    expect(events).toEqual(['enter:waiting:waiting', 'exit:waiting:woken:null'])
+    expect(state.is_sleeping).toBe(false)
+    expect(state.sleep_state).toBeNull()
   })
 })

@@ -16,9 +16,9 @@ import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { tr } from '@coworker/i18n'
 import { resolvePython } from '@coworker/memory'
-import type { InteractionLogger } from '../interactionLog.js'
-import type { UsageStatsStore } from '../usageStats.js'
-import { UTF8_ENV, killProcessTree } from './codeTools.js'
+import type { InteractionLogger } from '../context/interactionLog.js'
+import type { UsageStatsStore } from '../runtime/usageStats.js'
+import { UTF8_ENV, killProcessTree } from '../runtime/processExec.js'
 import { PAGE_CHAR_MAX } from './paginate.js'
 import type { Tool, ToolContext, ToolOutputObject, ToolRegistry } from './registry.js'
 
@@ -49,6 +49,7 @@ export const TOOL_SCRIPT_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
   // These return image blocks the plain stdio bridge cannot carry.
   'view_image',
   'browser_view',
+  'browser_screenshot',
 ])
 
 /**

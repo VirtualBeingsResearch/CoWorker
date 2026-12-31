@@ -1,0 +1,32 @@
+.viewport {
+  position: fixed;
+  z-index: 75;
+  inset-inline: 12px;
+  inset-block-end: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast {
+  max-inline-size: min(480px, 100%);
+  padding: 9px 14px;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  color: var(--cw-alias-text);
+  background: var(--cw-alias-overlay);
+  box-shadow: var(--cw-elevation-overlay);
+  font-size: var(--cw-text-sm);
+  line-height: 1.45;
+}
+
+/* Anchored toasts float beside their triggering element instead of the shared
+   bottom viewport. useHintPosition supplies top/left/maxHeight/visibility. */
+.anchored {
+  position: fixed;
+  z-index: 75;
+}

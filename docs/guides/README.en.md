@@ -365,7 +365,7 @@ The Sprites page reuses the address book's directory-and-detail workbench as a
 management, observability, and authorization workbench; conversations live in Web Chat:
 
 - **Directory on the left**: a search box, the list of sprites (status dot, name, responsibility), and the create button. The form asks for a name and a responsibility—the main line and the caretaker name a sprite as seriously as a real living being, with a name that is unique, is not the host's, and is not an address. **More settings** provide structured selectors and comboboxes for the overlay, provider, model, claimed palaces, working directory, and external communication allow-list;
-- **Detail header**: a status pill (active, sleeping, archived), the name, responsibility, and current model, plus **Chat with it** (`/?chat=sprite:<id>`, opening that sprite's one-to-one Web Chat), **Identity and prompt**, and archive/wake for non-archived sprites;
+- **Detail header**: a status pill (active, sleeping, archived), the name, responsibility, and current model, plus **Chat with it** (`/?chat=sprite:<id>`, opening that sprite's one-to-one Web Chat), **Identity and prompt**, and archive/wake for non-archived sprites; while it sleeps, the strip below offers **Continue**, which wakes it for one more round with a single heartbeat instead of a chat message;
 - **Overview and authorization**: quick-jump cards open the sprite's **Identity and prompt**, **Runtime** (tasks, alarms, logs), **Memory Center** (short-term/long-term memory and bubbles), and **Model settings**. Below sit profile facts, external communication authorization (backed by a combobox over Contacts and recent traffic, with a two-step revoke; host control addresses are always rejected), and **Handed-over conversations** (where handing over also suggests contacts and fills in known conversation IDs, and conversations can be returned to the main line).
 
 Web Chat opens from the floating launcher or the `/?chat=sprite:<id>` deep link. Full-page mode
@@ -414,24 +414,9 @@ Remote Access pairs the current Coworker with a self-hosted Relay. The page can
 configure Relay, test the connection, reconnect, and rotate the token. Ordinary
 disconnects retry automatically and do not require repeated manual reconnects.
 
-Relay provides a secure Desktop entry point; it is not a general reverse proxy.
+Relay provides a secure end-to-end encrypted remote entry point; it is not a general reverse proxy.
 See [Self-hosted Relay](../operations/relay.en.md) for deployment, backup,
 blocking, and trust boundaries.
-
-### Desktop Releases
-
-Desktop Releases is for release maintainers. It can:
-
-- create a local release draft;
-- upload updater artifacts, installers, and signatures;
-- synchronize drafts from a compatible GitHub Release source;
-- inspect platform coverage and Desktop version distribution;
-- publish or roll back `latest.json`.
-
-Creating or synchronizing a draft does not notify clients. Only an explicit
-Publish changes the update manifest. An online push asks a client to check a
-signed update and does not bypass user confirmation. Ordinary users do not need
-this page.
 
 ## Suggested routine checks
 

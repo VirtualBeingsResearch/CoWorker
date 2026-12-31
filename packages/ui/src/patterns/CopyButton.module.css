@@ -1,0 +1,4 @@
+.icon {
+  padding-inline: 0;
+  min-inline-size: var(--cw-control-sm);
+}

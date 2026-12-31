@@ -247,15 +247,6 @@ Token 限流、探针熔断及不可信上下文截断保护。完整字段与�
 | `CHANNEL_ACCESS` | `{}` | 按信道设置 participant 入站/出站访问列表的 JSON 对象；每项可含 `inbound_allow`、`inbound_deny`、`outbound_allow`、`outbound_deny` |
 | `ADMIN__TOKEN` | 首次启动自动生成 | `/admin` 管理控制台和 `/api/admin/*` 的 Bearer 令牌；自动值会保存到管理端配置文件 |
 | `ADMIN__CONFIG_FILE` | `data/admin_config.json` | 管理页保存的 typed JSON 覆盖层，优先级高于 `.env`；非热更新配置重启后生效 |
-| `DESKTOP_UPDATES__DIR` | `data/desktop_updates` | Desktop 自动更新 release 与 asset 的存储目录 |
-| `DESKTOP_UPDATES__ADMIN_TOKEN` | 空 | Desktop 更新管理 API 的 Bearer 令牌 |
-| `DESKTOP_UPDATES__SYNC_SOURCES` | `[]` | 上游来源 JSON 数组；每项都有稳定 `id`、`name` 和 `type`，支持多个 GitHub 仓库和多个 Coworker 实例 |
-| `DESKTOP_UPDATES__SYNC_ACTIVE_SOURCE` | 空 | 当前活跃来源 UUID；空值表示关闭同步。只会运行一个活跃来源，不会并行同步多个来源 |
-| `DESKTOP_UPDATES__FEED_TOKEN` | 空 | 允许其他 Coworker 实例同步本实例 published release feed 的独立 Token；空值表示 feed endpoint 关闭，不等同于管理员令牌 |
-| `DESKTOP_UPDATES__SYNC_INTERVAL_SECONDS` | `21600` | 上游检测间隔，范围 300～604800 秒 |
-| `DESKTOP_UPDATES__SYNC_ON_START` | `true` | 服务启动后是否立即检测一次 |
-| `DESKTOP_UPDATES__SYNC_MAX_ASSET_BYTES` | `2147483648` | 单个制品允许下载的最大字节数 |
-| `DESKTOP_UPDATES__SYNC_MAX_RUN_BYTES` | `4294967296` | 单次同步允许下载的最大总字节数 |
 | `WECOM__BOTS` | `{}` | 按稳定 `instance_id` 配置多个企业微信 Bot 的 JSON 对象；每项支持 `enabled`、`bot_id`、`secret`、`ws_url`（留空使用 SDK 默认地址）和 `upload_timeout_seconds`（默认 60，范围 1–3600）。仍兼容旧版扁平写法（`WECOM__ENABLED` / `BOT_ID` / `SECRET` / `WS_URL`，会自动归为 `default` 实例） |
 | `TELEGRAM__BOTS` | `{}` | 按稳定 `instance_id` 配置多个 Telegram Bot 的 JSON 对象；每项支持 `enabled`、`display_name`、`bot_token`、`api_base_url`、`local_mode`、`max_download_mb`、`max_upload_mb`、`upload_timeout_seconds`（默认 60，范围 1–3600）和 `poll_timeout_seconds` |
 | `WEIXIN__ENABLED` | `true` | 是否启用个人微信 ClawBot 信道；无连接时不会产生网络轮询 |

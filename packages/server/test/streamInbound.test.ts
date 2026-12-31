@@ -5,11 +5,20 @@ import { serve } from '@hono/node-server'
 import { afterEach, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import type { ChannelAccessRule } from '@coworker/channels'
-import { CommunicationTokenRegistry } from '@coworker/core'
+import { CommunicationTokenRegistry, type IncomingAttachment } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { createApp } from '../src/app.js'
-import { parseGenericStreamFrame, type StreamInboundMessage } from '../src/streamHub.js'
+import { parseGenericStreamFrame } from '../src/streamHub.js'
 import { createHarness, waitFor } from './helpers/runtimeHarness.js'
+
+/** Shape of one gated stream frame the harness observes at the registry sink. */
+interface DeliveredStreamFrame {
+  participant_id: string
+  source: 'websocket'
+  content: string
+  conversation_id: string | null
+  attachments: IncomingAttachment[]
+}
 
 const PNG_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
@@ -170,7 +179,21 @@ describe('WS / SSE inbound security parity', () => {
       heartbeatMs?: number
     } = {},
   ) {
-    const harness = await createHarness({ access: options.access, tokens: options.tokens })
+    const inbound: DeliveredStreamFrame[] = []
+    const harness = await createHarness({
+      access: options.access,
+      tokens: options.tokens,
+      // The unified registry gate delivers; observe what comes through.
+      onChannelInbound: (message) => {
+        inbound.push({
+          participant_id: message.participant_id,
+          source: 'websocket',
+          content: message.content,
+          conversation_id: message.conversation_id ?? null,
+          attachments: (message.attachments ?? []) as DeliveredStreamFrame['attachments'],
+        })
+      },
+    })
     const { config, runtime, traffic, channels, streamHub, tokens, tmp } = harness
     const app = createApp({ config, runtime, tokens, streamHub, channels, trafficStore: traffic })
     const server = await new Promise<Server>((resolve) => {
@@ -178,16 +201,10 @@ describe('WS / SSE inbound security parity', () => {
         resolve(s as unknown as Server)
       })
     })
-    const inbound: StreamInboundMessage[] = []
     streamHub.attach(server, {
       tokens,
-      access: channels.access,
-      traffic,
       dataDir: tmp,
       heartbeatMs: options.heartbeatMs,
-      onInbound: (message) => {
-        inbound.push(message)
-      },
     })
     const addr = server.address()
     const port = typeof addr === 'object' && addr ? addr.port : 0

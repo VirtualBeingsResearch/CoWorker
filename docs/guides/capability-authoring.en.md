@@ -74,10 +74,19 @@ Start from the closest existing `.coworker/subconscious/*/MODE.md`. Define at le
 - `retire_after`, describing when to pause or archive it;
 - `protected: true` only for a core safety or integrity mode.
 
-When a background Bubble finishes, its `bubble_done` result is delivered back to the main line
-as part of the merge message. For mid-run delivery the Bubble reports with
-`communicate(participant_id="main", ...)` and the main line instructs it with
+When a background Bubble finishes it submits its conclusion with `bubble_done`: a plain Bubble's
+result is delivered back to the main line as part of the merge message, while a subconscious
+mode's result is archived only. The main line instructs a Bubble with
 `communicate(participant_id="bubble:<id>", ...)`; write to an allowed persistent store for durable retention.
+
+A plain (`bubble_spawn`) Bubble may report to its owning runtime mid-run with
+`communicate(participant_id="main", ...)`. A subconscious mode Bubble cannot by default: the
+silence wall intercepts `communicate`, and the bubble only ends with `bubble_done`, whose
+result is archived rather than delivered. A mode that needs mid-run reporting declares
+`allow_communicate: [main]` in its frontmatter and then messages its owning runtime like a
+plain Bubble. The field accepts only the owning runtime line (and, in the future, vetted
+internal service addresses) — invalid entries such as sprites or external channels are dropped
+with a warning at load time, and even opened targets are the only reachable ones.
 
 ## Localization
 

@@ -32,7 +32,7 @@ DEEP TUNING FOR ★ MODES ONLY
 TASK RULES
 - Call task_list and deduplicate existing subconscious-system tasks.
 - Create tasks as `[subconscious] <mode>: <specific recommendation>`.
-- Signal an urgent complete failure with bubble_send(target='main', message='[subconscious meta] ...').
+- Signal an urgent complete failure with communicate(participant_id="main", message="[subconscious meta] ...").
 - Never modify MODE.md directly or alter tasks outside the subconscious prefixes.
 - Never recommend retiring a protected mode; tune it only.
 - Finish with bubble_done(result='lifecycle: N retirements/M additions; reviewed K changed modes and created P tasks').

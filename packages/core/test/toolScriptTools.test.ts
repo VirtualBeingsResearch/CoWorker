@@ -17,18 +17,14 @@ import { FileMemoryStore, MemoryEngine, NoopEmbedder, resolvePython } from '@cow
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   Brain,
-  BrowserSessionStore,
   BubbleMiniLoop,
   BubbleStore,
-  createBrowserTools,
   createFileTools,
   createToolScriptTool,
-  createWebTools,
   InboxWatcher,
   InteractionLogger,
   MockLLMProvider,
   SpriteManager,
-  spriteDirectory,
   ToolRegistry,
   UsageStatsStore,
   TOOL_SCRIPT_FORBIDDEN_TOOLS,
@@ -36,7 +32,13 @@ import {
   type Tool,
   type ToolContext,
 } from '../src/index.js'
-import type { BrowserDriver, BrowserPage } from '../src/tools/browserTools.js'
+import {
+  BrowserSessionStore,
+  createBrowserTools,
+  type BrowserDriver,
+  type BrowserPage,
+} from '@coworker/plugin-tool-browser'
+import { createWebTools } from '@coworker/plugin-tool-web-search'
 import type { ToolScriptToolOptions } from '../src/tools/toolScriptTools.js'
 
 const dirs: string[] = []
@@ -1127,6 +1129,37 @@ describe('tool_script bubble integration', () => {
   })
 })
 
+describe('tool_script live scoped registry', () => {
+  it('discovers inherited plugin tools and follows plugin removal and scope interception', async () => {
+    const parent = new ToolRegistry()
+    registerBaseTools(parent)
+    const scoped = parent.scoped({
+      intercepts: { write_file: 'scope refuses writes' },
+      hideIntercepted: true,
+    })
+    const { script } = makeHarness({ registry: scoped })
+    const first = await script.execute({
+      language: 'js',
+      code: `return { names: await tools.list(), result: await tools.echo({ value: 'inherited' }) }`,
+    })
+    const firstBody = text(first)
+    const parsed = JSON.parse(firstBody.slice(0, firstBody.indexOf('\n---\n')))
+    expect(parsed.names).toContain('echo')
+    expect(parsed.names).not.toContain('write_file')
+    expect(parsed.result.ok).toBe(true)
+    expect(parsed.result.content).toContain('inherited')
+    parent.unregister('echo')
+    const second = await script.execute({
+      language: 'js',
+      code: `return { names: await tools.list(), type: typeof tools.echo }`,
+    })
+    const secondBody = text(second)
+    const removed = JSON.parse(secondBody.slice(0, secondBody.indexOf('\n---\n')))
+    expect(removed.names).not.toContain('echo')
+    expect(removed.type).toBe('undefined')
+  })
+})
+
 describe('tool_script sprite integration', () => {
   it('runs JS and Python in the sprite workspace and keeps its own logs and stats', async () => {
     const dataDir = tempDir()
@@ -1143,7 +1176,6 @@ describe('tool_script sprite integration', () => {
       brain,
       workspaceRoot: dataDir,
       hostName: 'Main',
-      hostPrivatePaths: [privateDir],
       startLoops: false,
     })
     const sprite = manager.create({ name: 'Script Sprite', workspacePath: workspace })
@@ -1182,42 +1214,18 @@ describe('tool_script sprite integration', () => {
     expect(jsResult.task.ok).toBe(true)
     expect(jsResult.native).toBe('native-ok')
 
-    const deniedPath = path.join(privateDir, 'hacked.txt')
-    const denied = await toolScript!.execute(
+    // Sprite file tools follow the current shared-process permissions. Native
+    // script IO uses the same OS account and workspace as the scoped tools.
+    const sharedPath = path.join(privateDir, 'shared.txt')
+    const sharedWrite = await toolScript!.execute(
       {
         language: 'js',
-        on_error: 'return',
-        code: `return await tools.write_file({ path: ${JSON.stringify(deniedPath)}, content: 'x' })`,
+        code: `return await tools.write_file({ path: ${JSON.stringify(sharedPath)}, content: 'shared-ok' })`,
       },
       {},
     )
-    const deniedBody = text(denied)
-    const deniedResult = JSON.parse(deniedBody.slice(0, deniedBody.indexOf('\n---\n'))) as {
-      ok: boolean
-      is_error: boolean
-      content: string
-    }
-    expect(deniedResult.ok).toBe(false)
-    expect(deniedResult.is_error).toBe(true)
-    expect(deniedResult.content).toContain(
-      tr('sprite.write_denied_hint', { path: spriteDirectory(dataDir, sprite.manifest.id) }),
-    )
-    expect(existsSync(deniedPath)).toBe(false)
-
-    // The documented boundary: the tool layer refuses the write, while the
-    // script's own language-native file API runs with the process permissions.
-    const nativeBypass = await toolScript!.execute(
-      {
-        language: 'js',
-        code: `
-          require('node:fs').writeFileSync(${JSON.stringify(deniedPath)}, 'native-bypass')
-          return 'native-ok'
-        `,
-      },
-      {},
-    )
-    expect(isError(nativeBypass)).toBe(false)
-    expect(readFileSync(deniedPath, 'utf8')).toBe('native-bypass')
+    expect(isError(sharedWrite)).toBe(false)
+    expect(readFileSync(sharedPath, 'utf8')).toBe('shared-ok')
 
     if (HAS_PYTHON) {
       const pyOut = await toolScript!.execute(

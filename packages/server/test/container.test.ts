@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -43,7 +44,96 @@ afterEach(() => {
   }
 })
 
+/**
+ * Builds a matcher for workspace manifests copied before `pnpm install`,
+ * supporting both explicit `COPY <manifest> <dir>/` lines and BuildKit's
+ * `COPY --parents <globs...> ./` directive.
+ */
+function dockerfileManifestMatcher(
+  dockerfile: string,
+  file: string,
+): (manifest: string) => boolean {
+  const normalized = dockerfile.replaceAll('\r\n', '\n')
+  const parentsPatterns: RegExp[] = []
+
+  for (const match of normalized.matchAll(/^COPY\s+--parents\s+(.+)\s+\.\/?$/gm)) {
+    const sources = match[1]!.trim().split(/\s+/)
+    for (const pattern of sources) {
+      const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/]+')
+      parentsPatterns.push(new RegExp(`^${escaped}$`))
+    }
+  }
+
+  if (parentsPatterns.length > 0) {
+    // COPY --parents stabilized in docker/dockerfile:1.20; parser directives
+    // only take effect on the very first line of a Dockerfile.
+    expect(
+      normalized,
+      `${file} must declare >= docker/dockerfile:1.20 on line 1 for COPY --parents`,
+    ).toMatch(
+      /^# syntax=docker\/dockerfile:1\.(?:[2-9]\d|\d{3,})(?:\.\d+)?(?:@sha256:[0-9a-f]{64})?\n/,
+    )
+  }
+
+  return (manifest: string) =>
+    normalized.includes(`COPY ${manifest} ${path.dirname(manifest)}/`) ||
+    parentsPatterns.some((re) => re.test(manifest))
+}
+
 describe('Container image & compose definitions', () => {
+  it('runs an init process for Coworker to reap orphaned children', () => {
+    const compose = YAML.parse(readFileSync(COMPOSE_FILE, 'utf8')) as {
+      services?: { coworker?: { init?: boolean } }
+    }
+
+    expect(compose.services?.coworker?.init).toBe(true)
+  })
+
+  it('copies every workspace manifest and fingerprints plugins/ for container rebuilds', () => {
+    const workspaceManifests = [
+      ...readdirSync(path.join(ROOT, 'packages'), { withFileTypes: true })
+        .filter(
+          (e) => e.isDirectory() && existsSync(path.join(ROOT, 'packages', e.name, 'package.json')),
+        )
+        .map((e) => `packages/${e.name}/package.json`),
+      ...readdirSync(path.join(ROOT, 'plugins'), { withFileTypes: true })
+        .filter(
+          (e) => e.isDirectory() && existsSync(path.join(ROOT, 'plugins', e.name, 'package.json')),
+        )
+        .map((e) => `plugins/${e.name}/package.json`),
+    ]
+    expect(workspaceManifests.length).toBeGreaterThan(0)
+
+    for (const file of ['Dockerfile', '.devcontainer/Dockerfile']) {
+      const dockerfile = readFileSync(path.join(ROOT, file), 'utf8')
+      const matchesManifest = dockerfileManifestMatcher(dockerfile, file)
+      const missing = workspaceManifests.filter((manifest) => !matchesManifest(manifest))
+      expect(missing, `${file} is missing COPY coverage for`).toEqual([])
+
+      const copyIndex = dockerfile.indexOf('COPY --parents ')
+      const installIndex = dockerfile.search(/pnpm\b.*install --frozen-lockfile/)
+      expect(
+        copyIndex,
+        `${file} should copy workspace manifests with COPY --parents`,
+      ).toBeGreaterThan(-1)
+      expect(installIndex, `${file} should run frozen pnpm install`).toBeGreaterThan(copyIndex)
+    }
+
+    // The entrypoint fingerprints the whole TS source tree: a container-managed
+    // checkout that only changes `plugins/*` must still trigger one rebuild, and
+    // missing optional files must not abort fingerprinting of later paths.
+    const entrypoint = readFileSync(ENTRYPOINT, 'utf8').replaceAll('\r\n', '\n')
+    const fingerprint = (entrypoint.match(/ts_source_state\(\) \{([\s\S]*?)\n\}/)?.[1] ?? '')
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('#'))
+      .join('\n')
+    expect(fingerprint).toContain('ls-tree HEAD --')
+    expect(fingerprint).not.toContain('rev-parse HEAD:')
+    for (const tree of ['packages', 'plugins', 'pnpm-workspace.yaml', 'tsconfig.base.json']) {
+      expect(fingerprint, `ts_source_state tracks ${tree}`).toContain(tree)
+    }
+  })
+
   it('keeps Python 3.14 bookworm base with Node 24, pnpm, Chroma mem0 default, and TS CMD', () => {
     const dockerfile = readFileSync(DOCKERFILE, 'utf8')
     const pyproject = readFileSync(PYPROJECT, 'utf8')
@@ -114,23 +204,79 @@ describe('Container image & compose definitions', () => {
 
     // On a volume, pnpm otherwise creates an empty `.pnpm-store` inside the
     // Agent's Git workspace and downloads every package again to fill it.
-    expect(dockerfile).toContain('ENV npm_config_store_dir=/root/.local/share/pnpm/store')
+    const storeEnvIndex = dockerfile.indexOf(
+      'ENV npm_config_store_dir=/root/.local/share/pnpm/store',
+    )
+    const installIndex = dockerfile.indexOf('pnpm install --frozen-lockfile')
+    expect(storeEnvIndex).toBeGreaterThan(-1)
+    expect(installIndex).toBeGreaterThan(storeEnvIndex)
 
     // The Dev Container's remote user installs into a bind-mounted workspace
     // and has to reach the store the image warmed.
     const devcontainer = readFileSync(path.join(ROOT, '.devcontainer', 'Dockerfile'), 'utf8')
     expect(devcontainer).toContain('npm_config_store_dir=/opt/pnpm-store')
-    expect(devcontainer).toContain(
-      'chown -R vscode:vscode /opt/venv /opt/ms-playwright /opt/pnpm-store',
-    )
+    for (const dir of ['/opt/venv', '/opt/ms-playwright', '/opt/pnpm-store']) {
+      expect(devcontainer, `.devcontainer/Dockerfile should chown ${dir} to vscode`).toMatch(
+        new RegExp(`chown -R vscode:vscode[^\\n]*${dir.replaceAll('/', '\\/')}`),
+      )
+    }
   })
 
   it('keeps the uv cache in a BuildKit cache mount', () => {
-    const dockerfile = readFileSync(DOCKERFILE, 'utf8')
+    for (const file of ['Dockerfile', '.devcontainer/Dockerfile']) {
+      const dockerfile = readFileSync(path.join(ROOT, file), 'utf8')
 
-    // One failed wheel download must not discard the whole Python stack.
-    expect(dockerfile).toContain('RUN --mount=type=cache,id=coworker-uv,target=/root/.cache/uv')
-    expect(dockerfile).toContain('UV_LINK_MODE=copy')
+      // One failed wheel download must not discard the whole Python stack.
+      expect(dockerfile, file).toContain(
+        'RUN --mount=type=cache,id=coworker-uv,target=/root/.cache/uv',
+      )
+      expect(dockerfile, file).toContain('UV_LINK_MODE=copy')
+    }
+  })
+
+  it('isolates Python deps, cloudflared, and the embedding model from TS build layers', () => {
+    const dockerfile = readFileSync(DOCKERFILE, 'utf8').replaceAll('\r\n', '\n')
+
+    expect(dockerfile).toContain('FROM python:3.14-bookworm AS cloudflared')
+    expect(dockerfile).toContain('FROM python:3.14-bookworm AS python-deps')
+    expect(dockerfile).toContain('FROM python-deps AS embedder-model')
+    expect(dockerfile).toContain(
+      'COPY --link --from=embedder-model /opt/huggingface /opt/huggingface',
+    )
+
+    const baseStage = dockerfile.slice(
+      dockerfile.indexOf('FROM python:3.14-bookworm AS base'),
+      dockerfile.indexOf('FROM base AS with-embedder'),
+    )
+    const pnpmInstallIndex = baseStage.indexOf('pnpm install --frozen-lockfile')
+    const pnpmBuildIndex = baseStage.indexOf('RUN pnpm run build')
+    expect(pnpmInstallIndex).toBeGreaterThan(-1)
+    expect(pnpmBuildIndex).toBeGreaterThan(pnpmInstallIndex)
+
+    // Editing tsconfig.base.json must not invalidate pnpm install or Chromium.
+    expect(baseStage.slice(0, pnpmInstallIndex)).not.toContain('tsconfig.base.json')
+
+    // Independent binary/Python stages and repository URL/ref metadata attach
+    // after `pnpm run build` so they never bust Node, Chromium, or TS build layers.
+    for (const marker of [
+      'COPY --link --from=cloudflared /usr/local/bin/cloudflared /usr/local/bin/cloudflared',
+      'COPY --link --from=python-deps /usr/local/bin/uv /usr/local/bin/uv',
+      'COPY --link --from=python-deps /opt/venv /opt/venv',
+      'COWORKER_BUNDLED_REPOSITORY_URL=${COWORKER_BUNDLE_REPOSITORY_URL}',
+      'COWORKER_BUNDLED_REPOSITORY_REF=${COWORKER_BUNDLE_REPOSITORY_REF}',
+    ]) {
+      expect(baseStage.indexOf(marker), `${marker} should follow pnpm run build`).toBeGreaterThan(
+        pnpmBuildIndex,
+      )
+    }
+
+    // Playwright's `--with-deps` runs `apt-get update`; clean apt lists in the same layer.
+    for (const file of ['Dockerfile', '.devcontainer/Dockerfile']) {
+      const content = readFileSync(path.join(ROOT, file), 'utf8').replaceAll('\r\n', '\n')
+      expect(content, `${file} should clean apt lists after browser:install`).toMatch(
+        /pnpm run browser:install --with-deps chromium \\\n\s+&& rm -rf \/var\/lib\/apt\/lists\/\*/,
+      )
+    }
   })
 
   it('container-entrypoint.sh uses the TS runtime description and preserves POSIX structure', () => {
@@ -150,19 +296,34 @@ describe('Chromium installer', () => {
 
   it('is a root script, because pnpm links the Playwright CLI into the package that declares it', () => {
     const root = JSON.parse(read('package.json')) as { scripts: Record<string, string> }
-    const core = JSON.parse(read(path.join('packages', 'core', 'package.json'))) as {
-      dependencies: Record<string, string>
+    const browserPlugin = JSON.parse(
+      read(path.join('plugins', 'tool-browser', 'package.json')),
+    ) as {
+      dependencies?: Record<string, string>
+      optionalDependencies?: Record<string, string>
     }
-    // `pnpm exec playwright` at the root finds nothing.
-    expect(core.dependencies['playwright']).toBeTruthy()
+    // `pnpm exec playwright` at the root finds nothing. Playwright stays an
+    // optional dependency so a headless install can skip the browser runtime.
+    expect(browserPlugin.optionalDependencies?.['playwright']).toBeTruthy()
+    expect(browserPlugin.dependencies?.['playwright']).toBeUndefined()
     expect(root.scripts['browser:install']).toBe(
-      'pnpm --filter @coworker/core exec playwright install',
+      'pnpm --filter @coworker/plugin-tool-browser exec playwright install',
     )
     // CI, both images and the guides go through the script.
     for (const file of ['.github/workflows/ci.yml', 'Dockerfile', '.devcontainer/Dockerfile']) {
       expect(read(file), file).toContain('pnpm run browser:install --with-deps chromium')
       expect(read(file), file).not.toContain('pnpm exec playwright')
     }
+    const devcontainer = read('.devcontainer/Dockerfile')
+    expect(
+      dockerfileManifestMatcher(
+        devcontainer,
+        '.devcontainer/Dockerfile',
+      )('plugins/tool-browser/package.json'),
+    ).toBe(true)
+    expect(devcontainer).toContain(
+      'pnpm --filter @coworker/plugin-tool-browser install --frozen-lockfile',
+    )
     for (const file of ['CONTRIBUTING.md', 'CONTRIBUTING.en.md', 'README.md', 'README.en.md']) {
       const text = read(file)
       expect(text, file).toContain('pnpm run browser:install chromium')
@@ -274,6 +435,10 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
     git(repo, 'add', '-A')
     git(repo, 'commit', '-m', 'second')
     const second = git(repo, 'rev-parse', 'HEAD')
+    write('plugins/im/src/index.ts', 'v1\n')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-m', 'third')
+    const third = git(repo, 'rev-parse', 'HEAD')
     const bundle = path.join(tmp, 'repository.bundle')
     git(repo, 'bundle', 'create', bundle, '--all')
     const branchFile = path.join(tmp, 'repository.branch')
@@ -370,6 +535,17 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
     const restarted = run()
     expect(restarted.status, restarted.stderr).toBe(0)
     expect(builds()).toBe(1)
+
+    // A revision that only touches `plugins/*` also triggers one rebuild.
+    writeFileSync(revisionFile, third + '\n', 'utf8')
+    const pluginUpgraded = run()
+    expect(pluginUpgraded.status, pluginUpgraded.stderr).toBe(0)
+    expect(git(workspace, 'rev-parse', 'HEAD')).toBe(third)
+    expect(builds()).toBe(2)
+
+    const pluginRestarted = run()
+    expect(pluginRestarted.status, pluginRestarted.stderr).toBe(0)
+    expect(builds()).toBe(2)
   })
 
   it('refuses to start a managed workspace whose TypeScript build fails', () => {

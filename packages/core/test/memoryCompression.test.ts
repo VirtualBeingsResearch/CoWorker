@@ -410,6 +410,31 @@ describe('compression slice selection', () => {
     expect(onlyTail.compressPreview()).toEqual([])
   })
 
+  it('counts tool_calls payload tokens when selecting the compression slice', () => {
+    const stm = new ShortTermMemory(undefined, { compressRatio: 0.4 })
+    stm.append({ role: 'user', content: 'run tool' })
+    stm.append({
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        {
+          id: 'tc-big',
+          type: 'function',
+          function: {
+            name: 'write_file',
+            arguments: JSON.stringify({ content: '配置更新说明'.repeat(100) }),
+          },
+        },
+      ],
+    })
+    stm.append({ role: 'tool', content: 'ok', tool_call_id: 'tc-big' })
+    stm.append({ role: 'user', content: '后续确认事项'.repeat(70) })
+
+    // Message 1 holds ~600 tokens inside tool_calls with an empty content body:
+    // counting tool_calls stops before sweeping it past the 40% share.
+    expect(stm.compressionCutoff()).toBe(1)
+  })
+
   it('does not sweep messages that arrived while the subconscious was notified', async () => {
     const memory = await makeMemory()
     // The summary request is the only one that carries a system prompt.

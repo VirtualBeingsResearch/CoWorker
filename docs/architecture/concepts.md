@@ -49,15 +49,15 @@ prompt 不复制、不 monkey-patch。
 
 ## 主要工具
 
-启动时默认注册：
+启动时默认注册（其中 Web / 浏览器 / 代码工具由默认启用的内置插件托管，可在「插件管理」按需热启停）：
 
 - 文件工具：`read_file`、`write_file`、`list_directory`、`find_files`、`grep_files`
 - Web 工具：`search_web`（DDGS、博查、智谱、智谱套餐、千帆、DeepSeek、LinkAI、AnySearch、Serply、Tavily、SearXNG、Keenable，可在管理端切换）、`fetch_url`（单次调用最多占用主线 1 秒；未返回时转入后台继续，完成后以异步消息回到主线，不重复发起同一请求；泡泡没有可投递的收件箱，两个工具在泡泡里都会等到结果再返回）
 - 浏览器工具：`browser_open`、`browser_screenshot`、`browser_action`、`browser_get_content`、`browser_close`、`browser_list_sessions`（会话属于打开它的线程：泡泡不能操作主线或其他泡泡的会话，`browser_list_sessions` 只列出自己的）
-- 代码工具：`execute_code`、`get_code_result`、`kill_code_job`（`execute_code` 默认最多等 2 秒；`block=true` 仅泡泡上下文生效，主线传入会被忽略。`get_code_result` 只返回当前状态，不负责等待；需要等待时先调用 `sleep` 再重试。Windows 上 shell 任务在 PowerShell 中执行，装有 PowerShell 7 时优先使用，否则使用 Windows PowerShell 5.1（不支持 `&&` 和 `||`）；PowerShell 以 UTF-8 输出，需要 `cmd` 语法时可以用 `cmd /c`。Python 任务以 UTF-8 模式启动，中文输出不会乱码；按系统代码页（如 GBK）保存的批处理文件会因此被读错，需要转存为 UTF-8）
+- 代码工具：`execute_code`、`get_code_result`、`kill_code_job`（`execute_code` 默认最多等 2 秒；`block=true` 仅泡泡上下文生效，主线传入会被忽略。`get_code_result` 只返回当前状态，不负责等待；需要等待时先调用 `sleep(state="waiting")` 再重试。Windows 上 shell 任务在 PowerShell 中执行，装有 PowerShell 7 时优先使用，否则使用 Windows PowerShell 5.1（不支持 `&&` 和 `||`）；PowerShell 以 UTF-8 输出，需要 `cmd` 语法时可以用 `cmd /c`。Python 任务以 UTF-8 模式启动，中文输出不会乱码；按系统代码页（如 GBK）保存的批处理文件会因此被读错，需要转存为 UTF-8）
 - 程序化编排工具：`tool_script`（在 JS 或 Python 子进程里批量调用其他工具，支持循环、依赖编排、`Promise.all`/`tools.parallel` 并发扇出，以及先过滤、聚合中间大结果再返回结论；不能调用 `tool_script` 自身、生命周期/状态控制、外部通信、嵌套代码作业、泡泡控制与图片块工具。单次脚本最多 50 次调用（写操作最多 20 次）、并发最多 6；主线/精灵默认 30 秒、上限 60 秒，泡泡默认 60 秒、上限 300 秒。子调用失败默认抛出并中止脚本，设置 `on_error='return'` 可改为返回 `{ok:false,is_error:true}` 并继续执行；`tools.require` 始终在失败时抛出。配额、禁用和未知工具拒绝会以 `blocked=` 计入摘要并列入 `[script_errors]`。返回主体超过 `output_limit` 时，完整内容写入工作区的 `.coworker/tool_script/`（按数量和时长尽力自动清理，默认保留最近 50 个、7 天），截断提示中给出文件路径；只有一整行的超长文件可用 `read_file` 的 `char_offset`/`char_limit` 分页。脚本的 stdout/stderr 使用独立的 fd 1/fd 2，工具协议走 fd 3，因此直接写 fd 1 或继承 stdout 的子进程不会破坏协议。主线上的超长批处理建议派泡泡执行）
 - 记忆工具：`query_memory`（综合搜索：query 检索长期记忆；start/end 回忆或过滤时间窗；query 可与 start/end 同用；`file` 后端无搜索接口时返回可读目录与 Markdown 格式说明）、`manage_memory`、`clear_short_term_memory`（手动全量压缩 primary，不删除记忆）、`manage_pinned_context`
-- 系统工具：`sleep`、`breathe`、`switch_model`、`get_context`、`restart_self`
+- 系统工具：`sleep`（必填 `state` 区分 `idle` 空闲待命与 `waiting` 等待异步工具/回复间隙，统一接入注意力门控与 append-only 托盘增量更新）、`breathe`、`switch_model`、`get_context`、`restart_self`
 - 触发器工具：`set_alarm`、`list_alarms`、`cancel_alarm`（统一触发器；`list_alarms` 可按 `status` 与 `kind` 过滤，`cancel_alarm` 的 `action` 支持 `cancel`、`pause` 与 `resume`）
 - 通信工具：`communicate`、`list_connections`
 - 人物工具（可选子机制，`MEMORY__PERSONA_ENABLED=false` 关闭）：`persona`（`bind` 把通信地址绑定到已知或新建人物并记地址备注、`note` 记录人物级个性化备注、`card` 读渲染的画像框架、`merge` 合并重复人物）
@@ -80,18 +80,18 @@ prompt 不复制、不 monkey-patch。
 `TriggerEngine`；一条记录由固化的触发条件（`trigger`）、治理策略（`policy`）和运行态
 （`state`）组成，通过同一套策略门控与唤醒链路投递到对应运行时的 inbox。
 
-| `trigger.kind` | 触发条件 |
-|---|---|
-| `time` | 绝对时间；可选 `repeat_seconds` 固定间隔 |
-| `cron` | Cron 表达式 + 可选 IANA 时区 |
-| `message` | 入站消息的参与者、会话、来源或文本/正则匹配 |
-| `no_reply` | 截止时间前未收到指定参与者回复；期间收到回复自动撤防 |
-| `idle` | 全局或指定参与者的静默时长 |
-| `lifecycle` | `startup`、任务状态、泡泡终态或代码作业完成 |
-| `file` | 工作区路径的创建、修改、删除；可选内容匹配 |
-| `webhook` | 带一次性 Token 的外部 HTTP 回调 |
-| `http_poll` | 定时 HTTP 探测，支持 `GET`/`HEAD`/`POST`、请求头、响应提取与 `diff`/`match` 判定 |
-| `command_probe` | 受控子进程命令探针，按退出码或标准输出判定 |
+| `trigger.kind`  | 触发条件                                                                         |
+| --------------- | -------------------------------------------------------------------------------- |
+| `time`          | 绝对时间；可选 `repeat_seconds` 固定间隔                                         |
+| `cron`          | Cron 表达式 + 可选 IANA 时区                                                     |
+| `message`       | 入站消息的参与者、会话、来源或文本/正则匹配                                      |
+| `no_reply`      | 截止时间前未收到指定参与者回复；期间收到回复自动撤防                             |
+| `idle`          | 全局或指定参与者的静默时长                                                       |
+| `lifecycle`     | `startup`、任务状态、泡泡终态或代码作业完成                                      |
+| `file`          | 工作区路径的创建、修改、删除；可选内容匹配                                       |
+| `webhook`       | 带一次性 Token 的外部 HTTP 回调                                                  |
+| `http_poll`     | 定时 HTTP 探测，支持 `GET`/`HEAD`/`POST`、请求头、响应提取与 `diff`/`match` 判定 |
+| `command_probe` | 受控子进程命令探针，按退出码或标准输出判定                                       |
 
 所有来源共用同一组策略字段：`max_fires`、`expires_at` 与 `on_expire`、`cooldown_seconds`、
 `debounce_ms`，以及可选的 `active_window`（`start`/`end`/`timezone`/`days`/`outside_policy`）。
@@ -125,17 +125,33 @@ coworker/
 ├── .coworker/palaces/         # 记忆宫殿（领域速记卡）
 ├── examples/                  # API 与 WebSocket 示例
 ├── scripts/                   # TypeScript 维护与发布脚本
+├── pnpm-workspace.yaml        # pnpm workspace 定义：packages/*、plugins/* 与 apps/*
 ├── packages/
+│   ├── plugin-sdk/            # 零依赖、运行时无关的插件 SDK 契约（@coworker/plugin-sdk，API v2）
+│   ├── plugin-host/           # Cordis 4 同构运行时适配（./node 与 ./browser）、生命周期、扩展点与事件总线
+│   ├── server-contracts/      # Server 跨包契约（路由、宿主环境路径、状态、网络候选、诊断令牌）
 │   ├── contracts/             # 共享类型与 Zod schema
 │   ├── i18n/                  # TOML catalog（en / zh-CN）与翻译工具
+│   ├── logging/               # 共享日志工具（@coworker/logging）
 │   ├── memory/                # 短期记忆、文件/Chroma 长期记忆后端、SQLite 与索引
-│   ├── core/                  # Agent 主循环、多 Provider LLM、工具、身份与潜意识
+│   ├── core/                  # Agent 主循环、多 Provider LLM、工具作用域、身份与潜意识
 │   ├── migrate/               # 历史持久化迁移工具
-│   ├── channels/              # Telegram / WeCom / Weixin / OpenAI / Desktop Bridge 信道
+│   ├── channels/              # 信道共享层（shared/* 状态与访问策略、desktop/*）
 │   ├── conformance/           # TypeScript 一致性测试夹具
 │   └── server/                # Hono HTTP/WS API、管理后端路由、SPA 静态产物与 CLI
-├── web/                       # Web 管理端源码（构建至 packages/server/public/）
-├── apps/                      # Coworker Desktop 与 Relay（Rust/Go）
+├── plugins/                   # 业务插件（builtin:*，四层插件架构第四层）
+│   ├── channel-weixin/        # 微信 Claw 信道插件
+│   ├── channel-telegram/      # Telegram 信道插件
+│   ├── channel-wecom/         # 企业微信信道插件
+│   ├── channel-openai-compat/ # OpenAI 兼容 /v1 端点与 call_client_tool
+│   ├── im/                    # IM 协议、房间与 Attention 桥接
+│   ├── net-relay/             # 出站 E2EE Relay 客户端
+│   ├── net-tunnel/            # Cloudflare Tunnel 监管
+│   ├── net-tailscale/         # Tailscale 端点发现
+│   └── tool-*/                # 浏览器、代码执行与联网搜索工具插件
+├── apps/
+│   ├── web/                   # Web 管理端源码，pnpm workspace 项目 @coworker/web（构建至 packages/server/public/）
+│   └── coworker-relay/        # Relay（Go）
 └── data/                      # 运行时数据，启动后自动创建或写入
     ├── inbox/                 # 文件消息输入
     ├── outbox/                # 文件消息输出
@@ -188,8 +204,9 @@ Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
 ### 默认事件驱动与零空转
 
 精灵默认不接收主线的 `<tick>`，也不启用周期性的 `explore`、`meta` 等自由发散潜意识模式。
-它只在以下事件发生时被唤醒：收到主线、同伴精灵、已授权外部对象或人类照看者的消息，或者
-自己的触发器命中。事务处理完毕后精灵调用 `sleep` 回到休眠，空闲期间不产生模型调用。默认保留
+它只在以下事件发生时被唤醒：收到主线、同伴精灵、已授权外部对象或人类照看者的消息，
+自己的触发器命中，或者自己的任务板发生变化。事务处理完毕后精灵调用 `sleep` 回到休眠，
+空闲期间不产生模型调用。默认保留
 的潜意识能力只有压缩前的 `summarize`，用于在短期记忆压缩前沉淀经验；需要周期反思的单个
 精灵可以在管理端显式开启 `enable_periodic_subconscious`。
 
@@ -197,7 +214,7 @@ Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
 
 - **内部协作**复用 `communicate`：主线地址为 `main`，每个精灵的规范地址为 `sprite:<id>`。
   主线↔精灵、精灵↔精灵的消息复用现有收发件箱、附件与交互日志，不新增重复通信工具。
-- **前台直聊**：Web/Desktop 控制台使用 `POST /messages` 的 `target: "sprite:<id>"` 直接与
+- **前台直聊**：Web 控制台使用 `POST /messages` 的 `target: "sprite:<id>"` 直接与
   任意精灵对话。照看者消息会唤醒休眠精灵并投递到它的 inbox；直聊参与者记录在
   `web_chat_participants.json`，重启后仍可回复。这是第一方前台通道，不受外部 IM 白名单限制。
 - **外部 IM**：默认处于幕后模式，精灵不能直接对外发声，需经主线转达；只有主线或人类照看者
@@ -249,6 +266,7 @@ Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
 **自动回忆**：每次收到用户消息，系统会用消息文本语义检索长期记忆，将相关度高于阈值的结果以 `[自动回忆]` 消息注入上下文；对于可搜索后端，还会额外做一次 1 跳的 active-only 关系查询，把紧凑的实体关系块追加在同一条 `[自动回忆]` 的尾部（因此不会改变上下文前缀，前缀缓存保持不变）。`file` 后端没有搜索接口（`supportsSearch=false`），因此跳过自动回忆，改由模型在需要时调用 `query_memory(query=...)` 获取可读长期记忆与实体卡片目录及文件格式说明，再用文件工具检查。已回忆或已通过 `manage_memory(action="write")` 写入的记忆 ID 存储在 `Message.recalled_memory_ids` 中，随快照持久化，同一会话（包括重启后）不会重复注入。
 
 **数据迁移**：首次升级到 mem0 版本前，旧 ChromaDB 数据格式与 mem0 不兼容，需清空旧数据：
+
 ```bash
 rm -rf data/memory/
 # 或在 .env 中修改 MEMORY__DB_PATH=data/memory_v2
@@ -281,13 +299,15 @@ rm data/memory/alarms.json  # 同时清除触发器状态（可选）
 ---
 name: product-bug
 when_to_attach: 用户反馈示例产品的缺陷/异常，需要核实并走问题提交流程创建 bug 单
-critical_skills: [bug-create]             # 派生泡泡时强加载完整 body
-related_skills: [issue-tracker, product-config]  # 卡片里列名，泡泡按需 get_skill
-memory_tags: [product, bug]                # 按标签召回相关长期记忆
+critical_skills: [bug-create] # 派生泡泡时强加载完整 body
+related_skills: [issue-tracker, product-config] # 卡片里列名，泡泡按需 get_skill
+memory_tags: [product, bug] # 按标签召回相关长期记忆
 ---
 
 # 领域速记卡（薄，≤ ~800 token）
+
 # 只放 orientation：领域心智模型、易错点、指针、何时反问。
+
 # 操作步骤进 skill，具体事实进 mem0——卡片只让模型知道在干什么、该去哪拿其余的。
 ```
 

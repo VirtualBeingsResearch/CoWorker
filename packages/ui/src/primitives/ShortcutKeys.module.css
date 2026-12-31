@@ -1,0 +1,10 @@
+.keys {
+  padding: 3px 6px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-xs);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-field);
+  color: var(--cw-alias-muted);
+  font: var(--cw-text-sm) ui-monospace, monospace;
+  white-space: nowrap;
+}

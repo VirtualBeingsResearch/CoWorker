@@ -7,7 +7,6 @@ import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memor
 import {
   AgentRuntime,
   Brain,
-  CodeJobRunner,
   createFileTools,
   MarkdownAssetLoader,
   MockLLMProvider,
@@ -16,10 +15,8 @@ import {
 
 describe('@coworker/core torture & edge cases', () => {
   const dirs: string[] = []
-  const runner = new CodeJobRunner()
 
   afterEach(() => {
-    runner.killAll()
     while (dirs.length > 0) {
       const d = dirs.pop()
       if (d) rmSync(d, { recursive: true, force: true })
@@ -110,19 +107,6 @@ describe('@coworker/core torture & edge cases', () => {
     await expect(readTool!.execute({ path: path.join(work2, 'secret.txt') }, {})).rejects.toThrow(
       tr('tool_result.file.path_outside', { path: path.join(work2, 'secret.txt') }),
     )
-  })
-
-  it('CodeJobRunner kills timed-out and manually-killed jobs cleanly', async () => {
-    const slowCode = 'setTimeout(() => console.log("never"), 10000)'
-    const timeoutId = runner.start({ language: 'node', code: slowCode, timeoutMs: 500 })
-    const timedOut = await runner.waitFor(timeoutId, 3000)
-    expect(timedOut?.status).toBe('timed_out')
-
-    const killId = runner.start({ language: 'node', code: slowCode, timeoutMs: 10_000 })
-    expect(runner.kill(killId)).toBe(true)
-    const killed = await runner.waitFor(killId, 2000)
-    expect(killed?.status).toBe('killed')
-    expect(runner.snapshot('nonexistent')).toBeNull()
   })
 
   it('MarkdownAssetLoader ignores malformed skills without crashing and i18n isolates concurrent locales', async () => {

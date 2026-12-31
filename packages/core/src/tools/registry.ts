@@ -1,6 +1,8 @@
 import type { ContentBlock } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import { getLogger } from '../logger.js'
+import type { CodeJobDoneSnapshot } from '../triggers/codeJobEvents.js'
+import type { InboxWatcher } from '../runtime/inboxWatcher.js'
 import { localizeToolDefinition } from './schema.js'
 
 const log = getLogger('core.tools.registry')
@@ -128,6 +130,7 @@ function isToolLike(value: unknown): value is Tool {
 export class ToolRegistry {
   private readonly tools = new Map<string, Tool>()
   private readonly intercepts = new Map<string, string>()
+  private readonly parent: ToolRegistry | null
   /**
    * Whether `definitions()` leaves intercepted tools out. Off by default:
    * intercepted tools normally stay visible so a scoped view can stay
@@ -136,7 +139,8 @@ export class ToolRegistry {
    */
   private hideIntercepted = false
 
-  constructor(intercepts?: Record<string, string>) {
+  constructor(intercepts?: Record<string, string>, parent: ToolRegistry | null = null) {
+    this.parent = parent
     if (intercepts) {
       for (const [name, reason] of Object.entries(intercepts)) {
         this.intercepts.set(name, reason)
@@ -149,17 +153,42 @@ export class ToolRegistry {
   }
 
   /** Registers several tools atomically: a problem in any of them registers none. */
-  registerMany(tools: Iterable<Tool>): void {
-    this.commit(this.validatedEntries([...tools], 'tool batch'))
+  registerMany(tools: Iterable<Tool>, options?: { allowParentOverride?: boolean }): void {
+    this.commit(
+      this.validatedEntries(
+        [...tools],
+        'tool batch',
+        options?.allowParentOverride ? 'forbid_local' : 'forbid_all',
+      ),
+    )
+  }
+
+  /** Removes tools previously registered by name, returning how many existed. */
+  unregister(names: string | Iterable<string>): number {
+    const list = typeof names === 'string' ? [names] : names
+    let removed = 0
+    for (const rawName of list) {
+      const name = rawName.trim()
+      if (!name) continue
+      if (this.tools.delete(name)) {
+        removed += 1
+        log.debug(`Unregistered tool: ${name}`)
+      }
+    }
+    return removed
   }
 
   get(name: string): Tool | undefined {
-    return this.tools.get(name)
+    return this.resolveTool(name)
+  }
+
+  has(name: string): boolean {
+    return this.resolveTool(name) !== undefined
   }
 
   /** The names of the tools in this view, in registration order. */
   names(): string[] {
-    return [...this.tools.keys()]
+    return this.listEffectiveTools().map((tool) => tool.definition.name)
   }
 
   /** Whether this view refuses to execute `name` at runtime. */
@@ -179,7 +208,7 @@ export class ToolRegistry {
       if (visited.has(call.name)) continue
       visited.add(call.name)
       if (this.intercepts.has(call.name)) continue
-      this.tools.get(call.name)?.prepareBatch?.(calls)
+      this.resolveTool(call.name)?.prepareBatch?.(calls)
     }
   }
 
@@ -195,7 +224,7 @@ export class ToolRegistry {
    */
   definitions(options?: { modelHasVision?: boolean }): ToolDefinition[] {
     const modelHasVision = options?.modelHasVision ?? true
-    return [...this.tools.values()]
+    return this.listEffectiveTools()
       .filter((t) => {
         if (t.textModelOnly && modelHasVision) return false
         if (t.visionModelOnly && !modelHasVision) return false
@@ -206,11 +235,12 @@ export class ToolRegistry {
   }
 
   /**
-   * Returns a scoped view sharing this registry's tool instances. Same-named
-   * `replacements` take the place of the inherited tools (extra replacements are
-   * added). The view inherits this registry's intercepts; `options.intercepts` are
-   * merged on top. `hideIntercepted` removes intercepted tools from the view's
-   * `definitions()`; it is meant for a context with no prompt cache to reuse.
+   * Returns a live scoped view that inherits this registry's tools dynamically
+   * so parent `register()` / `unregister()` calls take effect immediately
+   * without retaining child views in the parent. Same-named `replacements`
+   * override inherited tools while preserving their parent slot order; extra
+   * replacements append after inherited tools. Intercepts inherit and merge on
+   * top.
    */
   scoped(
     options: {
@@ -219,11 +249,8 @@ export class ToolRegistry {
       hideIntercepted?: boolean
     } = {},
   ): ToolRegistry {
-    const view = new ToolRegistry(Object.fromEntries(this.intercepts))
+    const view = new ToolRegistry(Object.fromEntries(this.intercepts), this)
     view.hideIntercepted = options.hideIntercepted ?? this.hideIntercepted
-    for (const tool of this.tools.values()) {
-      view.tools.set(tool.definition.name, tool)
-    }
     for (const [name, reason] of Object.entries(options.intercepts ?? {})) {
       view.intercepts.set(name, reason)
     }
@@ -231,7 +258,7 @@ export class ToolRegistry {
       options.replacements ?? [],
       'tool replacements',
       // Replacing an inherited tool of the same name is the point of `scoped()`.
-      true,
+      'allow_all',
     )) {
       view.tools.set(name, tool)
     }
@@ -252,7 +279,7 @@ export class ToolRegistry {
         is_error: true,
       }
     }
-    const tool = this.tools.get(name)
+    const tool = this.resolveTool(name)
     if (!tool) {
       return {
         tool_call_id: toolCallId,
@@ -302,7 +329,7 @@ export class ToolRegistry {
   private validatedEntries(
     tools: Tool[],
     subject: string,
-    allowExisting = false,
+    existingMode: 'forbid_all' | 'forbid_local' | 'allow_all' = 'forbid_all',
   ): Array<[string, Tool]> {
     const issues: string[] = []
     const entries: Array<[string, Tool]> = []
@@ -327,7 +354,13 @@ export class ToolRegistry {
         issues.push(`${label} name must not have surrounding whitespace`)
         return
       }
-      if (!allowExisting && this.tools.has(name)) {
+      const alreadyRegistered =
+        existingMode === 'forbid_all'
+          ? this.has(name)
+          : existingMode === 'forbid_local'
+            ? this.tools.has(name)
+            : false
+      if (alreadyRegistered) {
         issues.push(`${label} name '${name}' is already registered`)
       }
       const firstIndex = pendingNames.get(name)
@@ -344,10 +377,332 @@ export class ToolRegistry {
     return entries
   }
 
+  /**
+   * Lists the names of all currently active tools (including `textModelOnly`
+   * and `visionModelOnly` tools), excluding intercepted ones.
+   */
+  toolNames(): Set<string> {
+    const names = new Set<string>()
+    for (const tool of this.listEffectiveTools()) {
+      if (!this.intercepts.has(tool.definition.name)) {
+        names.add(tool.definition.name)
+      }
+    }
+    return names
+  }
+
+  private resolveTool(name: string): Tool | undefined {
+    const local = this.tools.get(name)
+    if (local !== undefined) return local
+    return this.parent?.resolveTool(name)
+  }
+
+  private listEffectiveTools(): Tool[] {
+    if (!this.parent) {
+      return [...this.tools.values()]
+    }
+    const merged = new Map<string, Tool>()
+    for (const tool of this.parent.listEffectiveTools()) {
+      merged.set(tool.definition.name, tool)
+    }
+    for (const [name, tool] of this.tools.entries()) {
+      merged.set(name, tool)
+    }
+    return [...merged.values()]
+  }
+
   private commit(entries: Array<[string, Tool]>): void {
     for (const [name, tool] of entries) {
       this.tools.set(name, tool)
       log.debug(`Registered tool: ${name}`)
     }
+  }
+}
+
+export type ToolScopeKind = 'main' | 'sprite' | 'bubble'
+
+export interface ToolScopeContext {
+  readonly kind: ToolScopeKind
+  readonly scopeId: string
+  /**
+   * Names of the tools currently defined by this scope's own registry (before
+   * factory bundles register). Scoped factories use it to guard tool names
+   * that must not be shadowed by client-supplied calls. Injected automatically
+   * by `ToolScopeRegistry.openScope`; callers may override it.
+   */
+  readonly toolNames?: () => ReadonlySet<string>
+  readonly workspaceRoot?: string
+  readonly dataDir?: string
+  readonly signal?: AbortSignal
+  /**
+   * Inbox of the owning runtime, which long-running tools use to report a
+   * late completion. A bubble has none of its own, so bubble scopes omit it.
+   */
+  readonly inbox?: InboxWatcher
+  /** Longest image edge tools may send to the model (screenshots, media). */
+  readonly imageMaxDimension?: number
+  /** Hard timeout of code jobs started in this scope. */
+  readonly codeHardTimeoutMs?: number
+  /**
+   * Root used to resolve the Python interpreter of code jobs; may differ from
+   * `workspaceRoot` when a bubble runs inside a worktree without a venv.
+   */
+  readonly pythonCwd?: string
+  /**
+   * Publishes a finished code job of this scope to the owning runtime's
+   * `code_job_done` lifecycle source. Absent when nobody observes the scope's
+   * jobs (for example a bubble, which runs no trigger engine).
+   */
+  readonly codeJobDone?: (snapshot: CodeJobDoneSnapshot) => void
+}
+
+function defaultScopeToolNames(target: ToolRegistry): () => ReadonlySet<string> {
+  return () => target.toolNames()
+}
+
+/**
+ * Wraps factory-produced tools so `execute` / `prepareBatch` validate both
+ * business-scope liveness and factory-binding liveness at call time: a tool
+ * captured before the business scope closed OR before its owning plugin
+ * unloaded must fail fast instead of running against torn-down resources.
+ */
+function guardScopeToolLiveness(
+  tool: Tool,
+  entry: ActiveScopeEntry,
+  binding: ActiveFactoryBinding,
+): Tool {
+  return new Proxy(tool, {
+    get(target, prop, receiver) {
+      if (prop === 'execute' || prop === 'prepareBatch') {
+        const value = Reflect.get(target, prop, receiver)
+        if (typeof value !== 'function') return value
+        return (...args: unknown[]) => {
+          if (entry.closed || binding.disposed) {
+            if (prop === 'prepareBatch') return undefined
+            const reason = entry.closed
+              ? 'its tool scope was closed'
+              : 'its owning plugin was unloaded'
+            return Promise.reject(
+              new Error(
+                `Tool "${String(target.definition.name)}" is no longer available: ${reason}`,
+              ),
+            )
+          }
+          return (value as (...a: unknown[]) => unknown).apply(target, args)
+        }
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+}
+
+export interface ScopedToolBundle {
+  readonly tools: readonly Tool[]
+  dispose?(): void | Promise<void>
+}
+
+export type ScopedToolFactory = (scope: ToolScopeContext) => ScopedToolBundle | null | undefined
+
+export interface ToolScopeHandle {
+  readonly scope: ToolScopeContext
+  dispose(): Promise<void>
+}
+
+interface ActiveFactoryBinding {
+  readonly factoryId: number
+  readonly names: string[]
+  readonly target: ToolRegistry
+  readonly disposeBundle?: () => void | Promise<void>
+  disposed: boolean
+  disposePromise?: Promise<void>
+}
+
+interface ActiveScopeEntry {
+  readonly scope: ToolScopeContext
+  readonly target: ToolRegistry
+  readonly bindings: Map<number, ActiveFactoryBinding>
+  readonly inFlightDisposals: Set<Promise<void>>
+  closed: boolean
+}
+
+/**
+ * Coordinates business-scoped tool factories (`main`, `sprite`, `bubble`) so
+ * tools and backing resources (e.g. Chromium sessions, code-job runners) are
+ * bound to BOTH the plugin lifecycle and the business scope lifecycle with
+ * idempotent teardown regardless of which side closes first.
+ */
+export class ToolScopeRegistry {
+  private readonly factories = new Map<number, ScopedToolFactory>()
+  private readonly scopes = new Map<string, ActiveScopeEntry>()
+  private readonly inFlightByFactory = new Map<number, Set<Promise<void>>>()
+  private nextFactoryId = 1
+
+  registerFactory(factory: ScopedToolFactory): () => Promise<void> {
+    const factoryId = this.nextFactoryId++
+    const attached: Array<{ entry: ActiveScopeEntry; binding: ActiveFactoryBinding }> = []
+    try {
+      for (const entry of this.scopes.values()) {
+        if (!entry.closed) {
+          const binding = this.attachFactoryToScope(factoryId, factory, entry)
+          if (binding) attached.push({ entry, binding })
+        }
+      }
+    } catch (error) {
+      for (let i = attached.length - 1; i >= 0; i -= 1) {
+        const { entry, binding } = attached[i]!
+        entry.bindings.delete(factoryId)
+        void this.teardownBinding(entry, binding).catch((err) => {
+          log.warn(`Rollback teardown failed for scoped tool factory #${factoryId}:`, err)
+        })
+      }
+      throw error
+    }
+    this.factories.set(factoryId, factory)
+    let factoryDisposePromise: Promise<void> | null = null
+    return () => {
+      if (factoryDisposePromise) return factoryDisposePromise
+      this.factories.delete(factoryId)
+      const disposals: Array<Promise<void>> = []
+      for (const entry of this.scopes.values()) {
+        const binding = entry.bindings.get(factoryId)
+        if (binding) {
+          entry.bindings.delete(factoryId)
+          disposals.push(this.teardownBinding(entry, binding))
+        }
+      }
+      const inFlight = this.inFlightByFactory.get(factoryId)
+      if (inFlight) {
+        for (const pending of inFlight) {
+          if (!disposals.includes(pending)) disposals.push(pending)
+        }
+      }
+      factoryDisposePromise = Promise.allSettled(disposals).then((results) => {
+        const firstRejected = results.find(
+          (r): r is PromiseRejectedResult => r.status === 'rejected',
+        )
+        if (firstRejected) throw firstRejected.reason
+      })
+      return factoryDisposePromise
+    }
+  }
+
+  openScope(scope: ToolScopeContext, target: ToolRegistry): ToolScopeHandle {
+    const key = `${scope.kind}:${scope.scopeId}`
+    if (this.scopes.has(key)) {
+      throw new Error(`Tool scope "${key}" is already open`)
+    }
+    const entry: ActiveScopeEntry = {
+      scope,
+      target,
+      bindings: new Map(),
+      inFlightDisposals: new Set(),
+      closed: false,
+    }
+    const attached: ActiveFactoryBinding[] = []
+    try {
+      for (const [factoryId, factory] of this.factories.entries()) {
+        const binding = this.attachFactoryToScope(factoryId, factory, entry)
+        if (binding) attached.push(binding)
+      }
+    } catch (error) {
+      entry.closed = true
+      entry.bindings.clear()
+      for (let i = attached.length - 1; i >= 0; i -= 1) {
+        void this.teardownBinding(entry, attached[i]!).catch((err) => {
+          log.warn(`Rollback teardown failed while opening tool scope "${key}":`, err)
+        })
+      }
+      throw error
+    }
+    this.scopes.set(key, entry)
+    let scopeDisposePromise: Promise<void> | null = null
+    return {
+      scope,
+      dispose: () => {
+        if (scopeDisposePromise) return scopeDisposePromise
+        entry.closed = true
+        this.scopes.delete(key)
+        const bindings = [...entry.bindings.values()]
+        entry.bindings.clear()
+        const disposals = bindings.map((b) => this.teardownBinding(entry, b))
+        for (const pending of entry.inFlightDisposals) {
+          if (!disposals.includes(pending)) disposals.push(pending)
+        }
+        scopeDisposePromise = Promise.allSettled(disposals).then((results) => {
+          const firstRejected = results.find(
+            (r): r is PromiseRejectedResult => r.status === 'rejected',
+          )
+          if (firstRejected) throw firstRejected.reason
+        })
+        return scopeDisposePromise
+      },
+    }
+  }
+
+  private attachFactoryToScope(
+    factoryId: number,
+    factory: ScopedToolFactory,
+    entry: ActiveScopeEntry,
+  ): ActiveFactoryBinding | undefined {
+    const bundle = factory({
+      ...entry.scope,
+      toolNames: entry.scope.toolNames ?? defaultScopeToolNames(entry.target),
+    })
+    if (!bundle) return undefined
+    const names = bundle.tools.map((t) => t.definition.name)
+    const binding: ActiveFactoryBinding = {
+      factoryId,
+      names,
+      target: entry.target,
+      ...(bundle.dispose ? { disposeBundle: bundle.dispose } : {}),
+      disposed: false,
+    }
+    const guardedTools = bundle.tools.map((tool) => guardScopeToolLiveness(tool, entry, binding))
+    if (names.length > 0) {
+      try {
+        entry.target.registerMany(guardedTools, { allowParentOverride: true })
+      } catch (error) {
+        binding.disposed = true
+        if (bundle.dispose) {
+          void Promise.resolve(bundle.dispose()).catch((err) => {
+            log.warn(`Scoped tool bundle rollback dispose failed:`, err)
+          })
+        }
+        throw error
+      }
+    }
+    entry.bindings.set(factoryId, binding)
+    return binding
+  }
+
+  private teardownBinding(entry: ActiveScopeEntry, binding: ActiveFactoryBinding): Promise<void> {
+    if (binding.disposePromise) return binding.disposePromise
+    binding.disposed = true
+    if (binding.names.length > 0) {
+      binding.target.unregister(binding.names)
+    }
+    const task = (async () => {
+      if (binding.disposeBundle) {
+        await binding.disposeBundle()
+      }
+    })()
+    binding.disposePromise = task
+    entry.inFlightDisposals.add(task)
+    let factorySet = this.inFlightByFactory.get(binding.factoryId)
+    if (!factorySet) {
+      factorySet = new Set()
+      this.inFlightByFactory.set(binding.factoryId, factorySet)
+    }
+    factorySet.add(task)
+    void task
+      .finally(() => {
+        entry.inFlightDisposals.delete(task)
+        factorySet.delete(task)
+        if (factorySet.size === 0) {
+          this.inFlightByFactory.delete(binding.factoryId)
+        }
+      })
+      .catch(() => undefined)
+    return task
   }
 }

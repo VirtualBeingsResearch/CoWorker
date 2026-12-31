@@ -1,0 +1,32 @@
+{
+  "name": "@coworker/plugin-host",
+  "version": "0.6.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "import": "./dist/node.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@coworker/logging": "workspace:*",
+    "@coworker/plugin-sdk": "workspace:*",
+    "cordis": "4.0.0-rc.16"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

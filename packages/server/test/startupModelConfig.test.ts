@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { loadConfig } from '@coworker/core'
+import { flushLogging, loadConfig, resetLogging } from '@coworker/core'
 import { createRuntimeFromConfig, runConfigCheck } from '../src/index.js'
 import { createHarness, mountApp } from './helpers/runtimeHarness.js'
 
@@ -19,9 +19,12 @@ const saved = new Map<string, string | undefined>()
 const cleanups: Array<() => Promise<void> | void> = []
 
 afterEach(async () => {
+  await flushLogging()
   while (cleanups.length > 0) {
     await cleanups.pop()?.()
   }
+  await flushLogging()
+  resetLogging()
   for (const [key, value] of saved) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value

@@ -39,6 +39,12 @@ Coworker 是自主 Agent，不是安全沙箱。它的工具可以用运行进�
   `API__COMMUNICATION_TOKEN`；建议在值守台域名前启用 Cloudflare Access 并对
   `/api/admin/*` 限速。Desktop 不能携带 Access 凭据，桌面使用的域名不应启用 Access。
 - 不要把 `.env`、`providers.json`、运行时数据、日志、导出的配置和桌面端凭据提交到仓库或附在漏洞报告中。
+- **插件前端信任边界与隔离策略**（详见[运行时插件系统](docs/development/plugins.md)）：
+  - **外部本地插件（Node + 浏览器同源信任）**：外部插件默认关闭，必须同时设置 `COWORKER_ALLOW_EXTERNAL_PLUGINS=1`（或 `PLUGINS__ALLOW_EXTERNAL=true`）并在 `plugins.external` 显式列出本地绝对路径或已安装包名。Tier 2 嵌入式动态 ESM 插件与宿主 SPA 运行在**同一浏览器源**下，拥有与宿主前端同等的 DOM、存储与管理端接口访问权限，与服务端同进程信任边界完全对称。
+  - **双表面 `surface × principal` 隔离**：服务端根据请求表面（`public` / `admin`）和访问者身份（`anonymous` / `authenticated` / `admin`）严格过滤 UI 清单；`GET /api/public/plugins/ui-manifest` 绝不返回 `admin` 专属插件的 ID、Schema 或资产令牌。面向公开表面的 Tier 2 前端产物可被匿名访客直接下载，严禁内嵌任何密钥或内部私密信息。
+  - **Capability Path 资产保护（`/api/plugin-assets/:token/*`）**：服务端按 `(pluginId, surface, rev)` 签发 192-bit 高熵内存随机令牌，插件停用、重载或退出 `active` 状态后立即吊销并返回 `404`；静态路径解析同时通过词法校验（`path.resolve`）与物理路径校验（`realpathSync`），阻断路径穿越与符号链接逃逸；Tier 2 严格限制 MIME 白名单并禁止返回 `.html`（防止同源 HTML XSS），同时附带 `X-Content-Type-Options: nosniff` 与 `Referrer-Policy: no-referrer`。
+  - **Tier 3 独立整页与 CSP（`/p/:slug/*`）**：独立 HTML 响应默认下发严格 `Content-Security-Policy`（`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'`）；若插件自定义覆盖 CSP，应避免放宽 `script-src` 或移除 `frame-ancestors 'none'`。
+  - **版本错配防护**：当检测到服务端 `release` 指纹发生变化时，浏览器宿主拒绝混跑新旧版本的动态 ESM 模块并提示用户刷新页面。
 
 我们尤其欢迎报告身份验证绕过、命令或路径遍历、密钥泄露、不安全的更新处理、Relay
 跨实例访问、Header边界混淆、封禁绕过，以及逃逸已记录权限边界的问题。
