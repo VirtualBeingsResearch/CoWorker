@@ -117,6 +117,7 @@
   "migration_failed_to_cancel_migration": "取消迁移失败：{{error}}",
   "migration_failed_to_start_migration": "开始迁移失败：{{error}}",
   "migration_file_collections_note": "Markdown 记忆文件与实体关系卡分别保存记忆和关系；切换时两者会一起迁移。",
+  "migration_fingerprint_label": "模型指纹",
   "migration_fingerprint": "指纹 {{fingerprint}}",
   "migration_graph_collection_graph_edges": "关系图集合 (graph_edges)",
   "migration_graph_edge_progress_records": "关系边进度 {{processed}} / {{total}} 条",

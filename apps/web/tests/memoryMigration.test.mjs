@@ -380,3 +380,22 @@ test('migration credentials use the shared localized secret control', () => {
   assert.match(panel, /onClear=\{\(\) => setEmbedderApiKey\(''\)\}/)
   assert.doesNotMatch(panel, /<Input\s+type="password"/)
 })
+
+test('overview uses a standalone fingerprint label and omits vector facts for file storage', () => {
+  assert.equal(en.migration_fingerprint_label, 'Fingerprint')
+  assert.equal(zh.migration_fingerprint_label, '模型指纹')
+  assert.doesNotMatch(en.migration_fingerprint_label, /\{\{/)
+  assert.match(
+    panel,
+    /!isFileBackend && \([\s\S]*?migration_vector_dimension[\s\S]*?migration_fingerprint_label/,
+  )
+  assert.doesNotMatch(panel, /t\('memory\.migration_fingerprint'\)/)
+})
+
+test('backend migration separates explanation from responsive configuration controls', () => {
+  assert.match(panel, /migration-switch-controls/)
+  assert.match(styles, /container-type: inline-size/)
+  assert.match(styles, /@container \(min-width: 880px\)/)
+  assert.match(styles, /list-style-position: inside/)
+  assert.match(styles, /prefers-reduced-motion: reduce/)
+})

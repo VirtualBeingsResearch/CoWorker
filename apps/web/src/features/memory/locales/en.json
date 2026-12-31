@@ -117,6 +117,7 @@
   "migration_failed_to_cancel_migration": "Failed to cancel migration: {{error}}",
   "migration_failed_to_start_migration": "Failed to start migration: {{error}}",
   "migration_file_collections_note": "Markdown memory files and entity relation cards hold memories and relations separately; a switch migrates both together.",
+  "migration_fingerprint_label": "Fingerprint",
   "migration_fingerprint": "Fingerprint {{fingerprint}}",
   "migration_graph_collection_graph_edges": "Graph collection (graph_edges)",
   "migration_graph_edge_progress_records": "Graph edge progress {{processed}} / {{total}} records",

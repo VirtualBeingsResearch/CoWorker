@@ -315,7 +315,7 @@ export function MemoryMigrationPanel({
               {summaryLabel}
             </span>
           </header>
-          <dl className={ac('migration-facts')}>
+          <dl className={ac(`migration-facts${isFileBackend ? ' file' : ''}`)}>
             <div>
               <dt>{t('memory.migration_store')}</dt>
               <dd className={ac('migration-mono')} title={data.store_name}>
@@ -329,16 +329,20 @@ export function MemoryMigrationPanel({
                 {data.current_embedder.model ? ` · ${data.current_embedder.model}` : ''}
               </dd>
             </div>
-            <div>
-              <dt>{t('memory.migration_vector_dimension')}</dt>
-              <dd>{data.current_embedder.dimension ?? t('memory.migration_not_probed_yet')}</dd>
-            </div>
-            <div>
-              <dt>{t('memory.migration_fingerprint')}</dt>
-              <dd className={ac('migration-mono')} title={data.current_embedder.fingerprint}>
-                {data.current_embedder.fingerprint || '—'}
-              </dd>
-            </div>
+            {!isFileBackend && (
+              <>
+                <div>
+                  <dt>{t('memory.migration_vector_dimension')}</dt>
+                  <dd>{data.current_embedder.dimension ?? t('memory.migration_not_probed_yet')}</dd>
+                </div>
+                <div>
+                  <dt>{t('memory.migration_fingerprint_label')}</dt>
+                  <dd className={ac('migration-mono')} title={data.current_embedder.fingerprint}>
+                    {data.current_embedder.fingerprint || '—'}
+                  </dd>
+                </div>
+              </>
+            )}
           </dl>
           {spriteId && (
             <p className={ac('migration-scope-note')}>
@@ -364,7 +368,7 @@ export function MemoryMigrationPanel({
             </div>
           </header>
           {data.collections.length > 0 ? (
-            <div className={ac('migration-collections')}>
+            <div className={ac(`migration-collections${isFileBackend ? ' file' : ''}`)}>
               {data.collections.map((collection) => {
                 const relationCount = collection.name === 'entities'
                 return (
@@ -501,117 +505,121 @@ export function MemoryMigrationPanel({
                   </p>
                 </div>
               </header>
-              <div className={ac('migration-switch-target')}>
-                <span>{t('memory.migration_target_backend')}</span>
-                <b>
-                  {isFileBackend ? <Database size={14} /> : <FileText size={14} />}
-                  {t(backendLabelKey(targetBackend))}
-                </b>
-              </div>
-              {!target?.available && (
-                <div className={ac('notice amber migration-inline-notice')}>
-                  <TriangleAlert size={16} />
-                  <span>
-                    {target?.reason
-                      ? t('memory.migration_the_target_backend_is_currently_unavailable', {
-                          reason: target.reason,
-                        })
-                      : t('memory.migration_target_configuration_required')}
-                  </span>
+              <div className={ac('migration-switch-controls')}>
+                <div className={ac('migration-switch-target')}>
+                  <span>{t('memory.migration_target_backend')}</span>
+                  <b>
+                    {isFileBackend ? <Database size={14} /> : <FileText size={14} />}
+                    {t(backendLabelKey(targetBackend))}
+                  </b>
                 </div>
-              )}
-              {isFileBackend && (
-                <details className={ac('migration-embedder')}>
-                  <summary>{t('memory.migration_custom_target_embedding_model_optional')}</summary>
-                  <div className={ac('migration-embedder-fields')}>
-                    <Field label={t('memory.migration_embedding_model_type')}>
-                      <Select
-                        value={embedderKind}
-                        options={[
-                          {
-                            value: 'default',
-                            label: t('memory.migration_default_embedder'),
-                          },
-                          {
-                            value: 'local',
-                            label: t('memory.migration_local_embedding_model_local'),
-                          },
-                          {
-                            value: 'openai_compat',
-                            label: t('memory.migration_openai_compatible_endpoint_openai_compat'),
-                          },
-                          {
-                            value: 'noop',
-                            label: t('memory.migration_disable_vector_search_noop'),
-                          },
-                        ]}
-                        onChange={(value) => setEmbedderKind(value as EmbedderChoice)}
-                      />
-                    </Field>
-                    {(embedderKind === 'local' || embedderKind === 'openai_compat') && (
-                      <>
-                        <Field
-                          label={t('memory.migration_embedding_model_name')}
-                          hint={t('memory.migration_leave_empty_to_use_the_server_configuration')}
-                        >
-                          <Input
-                            value={embedderModel}
-                            disabled={running || starting !== null}
-                            placeholder={t(
-                              'memory.migration_leave_empty_to_use_the_server_configuration',
-                            )}
-                            onChange={(event) => setEmbedderModel(event.target.value)}
-                          />
-                        </Field>
-                        <Field
-                          label={t('memory.migration_endpoint_url_base_url')}
-                          hint={t('memory.migration_leave_empty_to_use_the_server_configuration')}
-                        >
-                          <Input
-                            value={embedderBaseUrl}
-                            disabled={running || starting !== null}
-                            placeholder={t(
-                              'memory.migration_leave_empty_to_use_the_server_configuration',
-                            )}
-                            onChange={(event) => setEmbedderBaseUrl(event.target.value)}
-                          />
-                        </Field>
-                        <Field
-                          label={t('API Key')}
-                          hint={t('memory.migration_leave_empty_to_use_the_server_configuration')}
-                        >
-                          <SecretInput
-                            showLabel={t('common.show_api_key')}
-                            hideLabel={t('common.hide_api_key')}
-                            clearLabel={t('settings.clear_api_key')}
-                            onClear={() => setEmbedderApiKey('')}
-                            autoComplete="off"
-                            value={embedderApiKey}
-                            disabled={running || starting !== null}
-                            placeholder={t(
-                              'memory.migration_leave_empty_to_use_the_server_configuration',
-                            )}
-                            onChange={(event) => setEmbedderApiKey(event.target.value)}
-                          />
-                        </Field>
-                      </>
-                    )}
+                {!target?.available && (
+                  <div className={ac('notice amber migration-inline-notice')}>
+                    <TriangleAlert size={16} />
+                    <span>
+                      {target?.reason
+                        ? t('memory.migration_the_target_backend_is_currently_unavailable', {
+                            reason: target.reason,
+                          })
+                        : t('memory.migration_target_configuration_required')}
+                    </span>
                   </div>
-                </details>
-              )}
-              <Button
-                type="button"
-                variant="primary"
-                disabled={!target?.available || running || starting !== null}
-                onClick={() => void startSwitch()}
-              >
-                <ArrowRightLeft size={15} />
-                {starting === 'switch'
-                  ? t('memory.migration_starting')
-                  : isFileBackend
-                    ? t('memory.migration_migrate_online_and_hot_swap_to_mem0')
-                    : t('memory.migration_migrate_online_and_hot_swap_to_file')}
-              </Button>
+                )}
+                {isFileBackend && (
+                  <details className={ac('migration-embedder')}>
+                    <summary>
+                      {t('memory.migration_custom_target_embedding_model_optional')}
+                    </summary>
+                    <div className={ac('migration-embedder-fields')}>
+                      <Field label={t('memory.migration_embedding_model_type')}>
+                        <Select
+                          value={embedderKind}
+                          options={[
+                            {
+                              value: 'default',
+                              label: t('memory.migration_default_embedder'),
+                            },
+                            {
+                              value: 'local',
+                              label: t('memory.migration_local_embedding_model_local'),
+                            },
+                            {
+                              value: 'openai_compat',
+                              label: t('memory.migration_openai_compatible_endpoint_openai_compat'),
+                            },
+                            {
+                              value: 'noop',
+                              label: t('memory.migration_disable_vector_search_noop'),
+                            },
+                          ]}
+                          onChange={(value) => setEmbedderKind(value as EmbedderChoice)}
+                        />
+                      </Field>
+                      {(embedderKind === 'local' || embedderKind === 'openai_compat') && (
+                        <>
+                          <Field
+                            label={t('memory.migration_embedding_model_name')}
+                            hint={t('memory.migration_leave_empty_to_use_the_server_configuration')}
+                          >
+                            <Input
+                              value={embedderModel}
+                              disabled={running || starting !== null}
+                              placeholder={t(
+                                'memory.migration_leave_empty_to_use_the_server_configuration',
+                              )}
+                              onChange={(event) => setEmbedderModel(event.target.value)}
+                            />
+                          </Field>
+                          <Field
+                            label={t('memory.migration_endpoint_url_base_url')}
+                            hint={t('memory.migration_leave_empty_to_use_the_server_configuration')}
+                          >
+                            <Input
+                              value={embedderBaseUrl}
+                              disabled={running || starting !== null}
+                              placeholder={t(
+                                'memory.migration_leave_empty_to_use_the_server_configuration',
+                              )}
+                              onChange={(event) => setEmbedderBaseUrl(event.target.value)}
+                            />
+                          </Field>
+                          <Field
+                            label={t('API Key')}
+                            hint={t('memory.migration_leave_empty_to_use_the_server_configuration')}
+                          >
+                            <SecretInput
+                              showLabel={t('common.show_api_key')}
+                              hideLabel={t('common.hide_api_key')}
+                              clearLabel={t('settings.clear_api_key')}
+                              onClear={() => setEmbedderApiKey('')}
+                              autoComplete="off"
+                              value={embedderApiKey}
+                              disabled={running || starting !== null}
+                              placeholder={t(
+                                'memory.migration_leave_empty_to_use_the_server_configuration',
+                              )}
+                              onChange={(event) => setEmbedderApiKey(event.target.value)}
+                            />
+                          </Field>
+                        </>
+                      )}
+                    </div>
+                  </details>
+                )}
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={!target?.available || running || starting !== null}
+                  onClick={() => void startSwitch()}
+                >
+                  <ArrowRightLeft size={15} />
+                  {starting === 'switch'
+                    ? t('memory.migration_starting')
+                    : isFileBackend
+                      ? t('memory.migration_migrate_online_and_hot_swap_to_mem0')
+                      : t('memory.migration_migrate_online_and_hot_swap_to_file')}
+                </Button>
+              </div>
             </article>
           </div>
         </section>

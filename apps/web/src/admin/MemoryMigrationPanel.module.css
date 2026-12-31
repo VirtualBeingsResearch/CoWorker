@@ -1,7 +1,7 @@
 .migration-panel { overflow: hidden; }
 .migration-panel > header { flex-wrap: wrap; }
 .migration-panel > header > button { flex: 0 0 auto; white-space: nowrap; }
-.migration-body { display: grid; gap: 14px; }
+.migration-body { display: grid; gap: 24px; container-type: inline-size; }
 
 .migration-spin { animation: migration-spin .8s linear infinite; }
 @keyframes migration-spin { to { transform: rotate(360deg); } }
@@ -12,7 +12,7 @@
   padding: 18px;
   border: var(--cw-hairline-width) solid color-mix(in oklch, var(--admin-vital) 20%, var(--admin-line));
   border-radius: var(--cw-radius-lg);
-  background: linear-gradient(118deg, var(--admin-soft), var(--admin-surface) 66%);
+  background: var(--admin-surface);
 }
 .migration-overview-head {
   display: flex;
@@ -85,6 +85,7 @@
   border-radius: var(--cw-radius-md);
   background: var(--admin-line);
 }
+.migration-facts.file { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .migration-facts > div { min-width: 0; padding: 10px 12px; background: color-mix(in oklch, var(--admin-surface) 86%, transparent); }
 .migration-facts dt {
   color: var(--admin-muted);
@@ -158,6 +159,8 @@
   background: color-mix(in oklch, var(--admin-red) 3%, var(--admin-surface));
 }
 .migration-collection.file {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   border-color: color-mix(in oklch, var(--admin-vital) 18%, var(--admin-line));
   background: color-mix(in oklch, var(--admin-paper) 24%, var(--admin-surface));
 }
@@ -199,7 +202,10 @@
   background: var(--admin-line);
 }
 .migration-collection dl > div { min-width: 0; padding: 8px 10px; background: color-mix(in oklch, var(--admin-paper) 48%, var(--admin-surface)); }
-.migration-collection dl.migration-collection-simple { grid-template-columns: 1fr; }
+.migration-collection dl.migration-collection-simple { grid-template-columns: 1fr; border: 0; background: transparent; }
+.migration-collection-simple > div { text-align: right; }
+.migration-collection dl.migration-collection-simple > div { padding: 0; background: transparent; }
+.migration-collection .migration-collection-simple dd { font-size: 22px; line-height: 1.2; }
 .migration-collection dt { color: var(--admin-muted); font: var(--admin-type-micro) var(--admin-data); }
 .migration-collection dd {
   margin: 3px 0 0;
@@ -233,6 +239,12 @@
 
 .migration-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .migration-actions.single { grid-template-columns: 1fr; }
+.migration-switch-controls { display: grid; min-width: 0; gap: 14px; }
+.migration-switch-controls > button { justify-self: start; max-width: 100%; white-space: normal; text-align: start; }
+@container (min-width: 880px) {
+  .migration-actions.single .migration-action-switch { grid-template-columns: minmax(0, 1fr) minmax(320px, 1fr); gap: 28px; }
+  .migration-actions.single .migration-switch-controls { padding-inline-start: 28px; border-inline-start: 1px solid var(--admin-line); }
+}
 .migration-action {
   display: grid;
   align-content: start;
@@ -307,7 +319,9 @@
   cursor: pointer;
   color: var(--admin-muted);
   font: 500 var(--admin-type-caption) var(--admin-data);
-  list-style-position: outside;
+  list-style-position: inside;
+  overflow-wrap: anywhere;
+  padding-block: 4px;
 }
 .migration-embedder[open] > summary { margin-bottom: 10px; color: var(--admin-ink); }
 .migration-embedder-fields { display: grid; gap: 10px; }
@@ -454,13 +468,15 @@
   .migration-action,
   .migration-cleanup { padding: 14px; }
   .migration-overview-head { flex-direction: column; align-items: flex-start; }
-  .migration-facts { grid-template-columns: 1fr; }
+  .migration-facts,
+  .migration-facts.file { grid-template-columns: 1fr; }
+  .migration-switch-controls > button { width: 100%; justify-content: center; }
   .migration-collection { padding: 12px; }
   .migration-collection > header { flex-direction: column; }
   .migration-pill { max-width: 100%; text-align: left; }
   .migration-collection dl { grid-template-columns: 1fr 1fr; }
   .migration-collection dl > div:last-child { grid-column: 1 / -1; }
-  .migration-collection dl.migration-collection-simple { grid-template-columns: 1fr; }
+  .migration-collection dl.migration-collection-simple { grid-template-columns: 1fr; border: 0; background: transparent; }
   .migration-cleanup > header { flex-direction: column; align-items: stretch; }
   .migration-cleanup > header > button { width: 100%; justify-content: center; }
   .migration-backups { grid-template-columns: 1fr; }
@@ -468,4 +484,8 @@
   .migration-progress-facts span { white-space: normal; }
   .migration-progress-actions { justify-content: stretch; }
   .migration-progress-actions > button { width: 100%; justify-content: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .migration-spin, .migration-badge.running i { animation: none; }
 }
