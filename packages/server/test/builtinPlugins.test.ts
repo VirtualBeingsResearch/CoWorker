@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   PROMPT_INSTRUCTIONS_EXTENSION_POINT,
   flushLogging,
@@ -21,6 +21,7 @@ import { IM_PLUGIN_ID, IM_RUNTIME_SERVICE } from '@coworker/plugin-im'
 import { NET_RELAY_PLUGIN_ID } from '@coworker/plugin-net-relay'
 import { NET_TAILSCALE_PLUGIN_ID } from '@coworker/plugin-net-tailscale'
 import { NET_TUNNEL_PLUGIN_ID } from '@coworker/plugin-net-tunnel'
+import { SERVICE_HOST_PLUGIN_ID } from '@coworker/plugin-service-host'
 import { WEIXIN_PLUGIN_ID } from '@coworker/plugin-channel-weixin'
 import { STATUS_FIELDS_EXTENSION_POINT } from '@coworker/server-contracts'
 
@@ -59,6 +60,8 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
     })
 
     const booted = await createRuntimeFromConfig(config)
+    expect(booted.pluginHost.getStatus(SERVICE_HOST_PLUGIN_ID)?.enabled).toBe(false)
+    expect(booted.pluginDispatchers.hostHttp.size).toBe(0)
     const downstreamProbe: CoworkerPlugin = {
       manifest: {
         id: 'builtin:platform-probe',
@@ -469,6 +472,154 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       const statusWithIm = (await (await app.request('/status')).json()) as { node_id?: string }
       expect(statusWithIm.node_id).toBe(originalNodeId)
       expect(spoofCalls).toBe(0)
+
+      await booted.pluginHost.enable(SERVICE_HOST_PLUGIN_ID)
+      expect(booted.pluginHost.getStatus(SERVICE_HOST_PLUGIN_ID)?.enabled).toBe(true)
+      expect(booted.pluginDispatchers.hostHttp.size).toBe(1)
+      expect(booted.runtime.tools.has('service_deploy')).toBe(true)
+      const manifest = (await (
+        await app.request('/api/admin/plugins/ui-manifest', { headers: AUTH })
+      ).json()) as { plugins: Array<{ id: string; entryUrl: string | null }> }
+      expect(
+        manifest.plugins.find((plugin) => plugin.id === SERVICE_HOST_PLUGIN_ID)?.entryUrl,
+      ).toBeTruthy()
+      const hosted = await app.request('/api/admin/service-host/services', {
+        method: 'POST',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          slug: 'admin-test',
+          name: 'Admin test',
+          mode: 'static',
+          rootDir: path.join(process.cwd(), 'packages/server/public'),
+        }),
+      })
+      expect(hosted.status).toBe(201)
+      booted.runtime.state.setup_mode = false
+      expect(booted.pluginHost.getStatus(SERVICE_HOST_PLUGIN_ID)?.state).toBe('active')
+      const signin = await app.request('http://admin-test.localhost/')
+      expect(signin.headers.get('location')).toBe('/__cw_auth')
+      expect((await app.request('http://absent.localhost/')).status).toBe(404)
+      expect(
+        (
+          await app.request('/api/admin/service-host/services/admin-test/access', {
+            method: 'PATCH',
+            headers: { ...AUTH, 'content-type': 'application/json' },
+            body: JSON.stringify({ access: 'public' }),
+          })
+        ).status,
+      ).toBe(403)
+      expect(
+        (
+          await app.request('/api/admin/service-host/services/admin-test/access', {
+            method: 'PATCH',
+            headers: { ...AUTH, 'content-type': 'application/json' },
+            body: JSON.stringify({ access: 'admin' }),
+          })
+        ).status,
+      ).toBe(200)
+      await booted.pluginHost.updateConfig(SERVICE_HOST_PLUGIN_ID, {
+        maxRunningProcesses: 0,
+        appsDomain: 'localhost',
+      })
+      expect(booted.pluginDispatchers.hostHttp.size).toBe(1)
+      const quota = await app.request('/api/admin/service-host/services/admin-test', {
+        method: 'PUT',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Managed',
+          mode: 'managed',
+          command: 'unused',
+          cwd: process.cwd(),
+        }),
+      })
+      expect(quota.status).toBe(400)
+      await booted.pluginHost.updateConfig(SERVICE_HOST_PLUGIN_ID, {
+        allowedUpstreamHosts: ['example.invalid'],
+      })
+      const external = await app.request('/api/admin/service-host/services', {
+        method: 'POST',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          slug: 'external-test',
+          name: 'External',
+          mode: 'external',
+          access: 'admin',
+          targetUrl: 'http://example.invalid:3000',
+        }),
+      })
+      expect(external.status).toBe(201)
+      await booted.pluginHost.updateConfig(SERVICE_HOST_PLUGIN_ID, {})
+      expect((await app.request('http://external-test.localhost/', { headers: AUTH })).status).toBe(
+        403,
+      )
+      const page = await app.request('/apps/admin-test/', { method: 'HEAD', headers: AUTH })
+      expect(page.status).toBe(200)
+      expect(page.headers.get('content-security-policy')).toContain('sandbox')
+      booted.runtime.state.setup_mode = true
+      expect(
+        (await app.request('http://admin-test.localhost/private', { headers: AUTH })).headers.get(
+          'location',
+        ),
+      ).toBe('/admin')
+      booted.runtime.state.setup_mode = false
+      for (const action of ['stop', 'start'])
+        expect(
+          (
+            await app.request(`/api/admin/service-host/services/admin-test/${action}`, {
+              method: 'POST',
+              headers: AUTH,
+            })
+          ).status,
+        ).toBe(200)
+      await booted.pluginHost.disable(SERVICE_HOST_PLUGIN_ID)
+      expect(booted.pluginDispatchers.hostHttp.size).toBe(0)
+      expect(booted.runtime.tools.has('service_deploy')).toBe(false)
+      await booted.pluginHost.enable(SERVICE_HOST_PLUGIN_ID)
+      expect(
+        booted.pluginHost.getStatus(SERVICE_HOST_PLUGIN_ID)?.state,
+        JSON.stringify(booted.pluginHost.getStatus(SERVICE_HOST_PLUGIN_ID)),
+      ).toBe('active')
+      expect(booted.pluginDispatchers.hostHttp.size).toBe(1)
+      const ttlService = await app.request('/api/admin/service-host/services', {
+        method: 'POST',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          slug: 'expires',
+          name: 'Expires',
+          mode: 'static',
+          rootDir: process.cwd(),
+          ttlSeconds: 1,
+        }),
+      })
+      expect(ttlService.status).toBe(201)
+      await vi.waitFor(
+        async () => {
+          const overview = (await (
+            await app.request('/api/admin/service-host/overview', { headers: AUTH })
+          ).json()) as { services: Array<{ spec: { slug: string; enabled: boolean } }> }
+          expect(
+            overview.services.find((service) => service.spec.slug === 'expires')?.spec.enabled,
+          ).toBe(false)
+        },
+        { timeout: 4000, interval: 100 },
+      )
+      expect((await app.request('http://expires.localhost/', { headers: AUTH })).status).toBe(404)
+
+      expect(
+        (await app.request('/api/admin/service-host/services/admin-test/logs', { headers: AUTH }))
+          .status,
+      ).toBe(200)
+      expect(
+        (
+          await app.request('/api/admin/service-host/services/admin-test', {
+            method: 'DELETE',
+            headers: AUTH,
+          })
+        ).status,
+      ).toBe(200)
+      await booted.pluginHost.disable(SERVICE_HOST_PLUGIN_ID)
+      expect(booted.pluginDispatchers.hostHttp.size).toBe(0)
+      expect(booted.runtime.tools.has('service_deploy')).toBe(false)
 
       await booted.pluginHost.disable(IM_PLUGIN_ID)
       const statusWithoutIm = (await (await app.request('/status')).json()) as { node_id?: string }

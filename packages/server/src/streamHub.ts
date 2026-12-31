@@ -105,7 +105,7 @@ export interface StreamHubAttachOptions {
   /** Server ping interval; a socket that misses two consecutive pings is dropped. 0 disables. */
   heartbeatMs?: number
   /** Return true to leave an upgrade pathname for another listener (e.g. plugin WS routes). */
-  shouldDeferUpgrade?: (pathname: string) => boolean
+  shouldDeferUpgrade?: (pathname: string, req?: IncomingMessage) => boolean
 }
 
 export interface GenericStreamFrame {
@@ -386,7 +386,7 @@ export class StreamHub {
 
     server.on('upgrade', (req: IncomingMessage, socket, head) => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      if (options.shouldDeferUpgrade?.(url.pathname)) {
+      if (options.shouldDeferUpgrade?.(url.pathname, req)) {
         return
       }
       if (!url.pathname.startsWith(prefix)) {

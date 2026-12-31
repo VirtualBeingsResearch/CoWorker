@@ -1,0 +1,53 @@
+[service_host.config]
+object_required = "托管服务配置必须是对象。"
+invalid_port_range = "服务端口范围必须是 1024 到 65535 的整数，且起始值不能大于结束值。"
+invalid_default_access = "默认访问级别必须是 public、authenticated、admin 或 local_only。"
+invalid_domain = "托管服务域名必须是主机名字符串。"
+invalid_upstream_hosts = "允许的上游主机必须是主机名列表。"
+
+[service_host.error]
+expiry_failed = "托管服务过期下线失败。"
+startup_failed = "托管服务启动失败。"
+upstream_timeout = "上游响应超时。"
+process_exit = "进程已退出，退出码 {{code}}（信号 {{signal}}）。"
+auth_title = "服务登录"
+auth_label = "访问令牌"
+auth_submit = "登录"
+bad_path = "请求路径无效。"
+loop_detected = "检测到代理环路。"
+slug_invalid = "服务标识必须是非保留的小写字母数字名称。"
+store_array = "托管服务文件必须包含数组。"
+store_entry = "托管服务文件中包含无效服务。"
+store_duplicate = "服务标识重复：{{slug}}"
+store_malformed = "托管服务 {{slug}} 格式错误。"
+env_denied = "不允许受管服务使用环境变量 {{key}}。"
+port_unavailable = "首选端口 {{port}} 不可用或不在配置范围内。"
+port_exhausted = "配置的服务端口范围内没有可用端口。"
+managed_only = "只能启动受管服务。"
+cwd_denied = "受管服务工作目录位于允许根目录之外。"
+startup_exit = "受管服务在启动期间退出。"
+startup_timeout = "受管服务未能在启动时限内开放端口。"
+invalid_external_url = "外部目标必须是普通 HTTP 源站 URL，且不能包含凭据、路径、查询参数或片段。"
+external_target_denied = "外部目标不属于允许的回环或管理员批准主机，或指向 CoWorker 自身。"
+service_limit = "已达到托管服务数量上限。"
+invalid_service = "服务配置或访问级别无效。"
+public_disabled = "管理员尚未启用匿名公开托管。"
+path_denied = "服务路径位于允许的工作区和插件数据目录之外。"
+process_limit = "已达到受管进程运行数量上限。"
+not_found = "找不到请求的托管服务。"
+invalid_action = "请求的服务操作无效。"
+
+[service_host.tool.deploy]
+description = "创建或更新静态站点、受管本机进程或获准的本机 HTTP 服务，并返回访问地址。公开访问需要管理员启用。"
+
+[service_host.tool.control]
+description = "启动、停止、重启、删除托管服务或更改其访问级别。"
+
+[service_host.tool.list]
+description = "列出托管服务的状态、访问级别、进程信息和访问地址。"
+
+[service_host.tool.logs]
+description = "读取受管托管服务最近的标准输出与错误输出。"
+
+[service_host.prompt]
+guide = "可通过 service_deploy、service_control、service_list 和 service_logs 管理托管服务。将项目放在工作区的 services/<slug> 下。受管进程会收到 HOST=127.0.0.1 和分配的 PORT。前端优先使用相对资源路径或 COWORKER_BASE_PATH。管理员启用公开访问前不能匿名访问。发布前请检查文件与接口。"

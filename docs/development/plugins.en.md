@@ -4,7 +4,7 @@
 
 [← Back to Development and Collaboration](README.en.md)
 
-CoWorker manages outer capabilities across both server and browser through a **four-layer isomorphic business-autonomous architecture** built on native `cordis@4.0.0-rc.16` inside `@coworker/plugin-host` and a zero-dependency, domain-agnostic `@coworker/plugin-sdk` (API v2). All 11 built-in business plugins and external local plugins (`plugins.external`) share the exact same server-side manifest dispatch, Capability Path static serving, browser-native ESM `import()`, and W3C Import Map loading pipeline — `apps/web` holds zero static imports of concrete business plugins and zero hardcoded business plugin IDs.
+CoWorker manages outer capabilities across both server and browser through a **four-layer isomorphic business-autonomous architecture** built on native `cordis@4.0.0-rc.16` inside `@coworker/plugin-host` and a zero-dependency, domain-agnostic `@coworker/plugin-sdk` (API v2). All 12 built-in business plugins and external local plugins (`plugins.external`) share the exact same server-side manifest dispatch, Capability Path static serving, browser-native ESM `import()`, and W3C Import Map loading pipeline — `apps/web` holds zero static imports of concrete business plugins and zero hardcoded business plugin IDs.
 
 ## Four-Layer Architecture
 
@@ -39,9 +39,10 @@ CoWorker manages outer capabilities across both server and browser through a **f
 | `builtin:channel-wecom` | `plugins/channel-wecom` | **Tier 2** dynamic ESM | Owns `WeComChannelManager` (`ws` adapter ships with this plugin) and multi-bot management UI mounted via channel and bootstrap slots |
 | `builtin:net-relay` | `plugins/net-relay` | **Tier 2** dynamic ESM | Owns the outbound E2EE relay session, `/api/admin/relay*` routes, `server:relay_status`, and its standalone Relay management view |
 | `builtin:net-tunnel` | `plugins/net-tunnel` | **Tier 2** dynamic ESM | Owns the `cloudflared` supervisor, `/api/admin/tunnel*` routes (incl. endpoint QR), `server:tunnel_status`, and its standalone Tunnel management view |
+| `builtin:service-host` | `plugins/service-host` | **Tier 1** declarative + **Tier 2** dynamic ESM | Disabled by default, owns static sites, managed processes, HTTP/WebSocket proxies, four agent tools, and its admin view |
 | `builtin:im` | `plugins/im` | **Tier 2** dynamic ESM (bundles `@coworker/ui/node-admin`) | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*`, and `/api/admin/im/*`; bundles `@coworker/ui/node-admin` inside its own `dist/web/` output |
 
-_(All 11 built-in business plugins live in top-level `plugins/<slug>` workspace packages; `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, `turndown`, `@virtualbeings/im-proto`, or `@coworker/im-runtime`; `@coworker/channels` keeps only `shared/*` and `desktop/*` without `grammy`; and `apps/web` holds zero static imports of any concrete business plugin or `@coworker/ui/{im,node-admin}`.)_
+_(All 12 built-in business plugins live in top-level `plugins/<slug>` workspace packages; `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, `turndown`, `@virtualbeings/im-proto`, or `@coworker/im-runtime`; `@coworker/channels` keeps only `shared/*` and `desktop/*` without `grammy`; and `apps/web` holds zero static imports of any concrete business plugin or `@coworker/ui/{im,node-admin}`.)_
 
 ## Isomorphic Frontend Extensions (Tier 1 / Tier 2 / Tier 3)
 
@@ -161,6 +162,31 @@ v1 manifests are incompatible; the host rejects any plugin whose `apiVersion !==
 - **Deterministic `core:prompt.instructions` assembly**: `[CHANNELS]` instructions for both the main line and sprites sort by `priority` desc → `pluginId` asc → `key` code-point asc so prompt-cache prefixes stay stable across startup order changes and reloads.
 - **Dynamic tool availability**: `browser_*`, `execute_code`/`get_code_result`/`kill_code_job`, `search_web`/`fetch_url`, `call_client_tool`, and IM tools attach and detach live across main, sprite, and bubble scopes as their owning plugins are enabled or disabled; disabling `builtin:tool-code-exec` preserves core OS process primitives for `CommandProbeTriggerSource`.
 - **Bubble client-tool disable notice**: when `builtin:channel-openai-compat` is disabled while a bubble is active and its inherited `call_client_tool` becomes unavailable, the model receives the localized `bubble.client_tool_unavailable` message (`packages/i18n/catalogs/{en,zh-CN}/runtime.toml`).
+
+## Optional Service-Hosting Plugin
+
+`builtin:service-host` is an optional Node built-in plugin that is disabled by default. Once enabled, the agent can use `service_deploy`, `service_control`, `service_list`, and `service_logs` to manage static sites, supervised local processes, and approved HTTP upstreams. It uses the generic Host HTTP and Upgrade dispatch capabilities and supports `<slug>.localhost:<port>`, configured service subdomains, and `/apps/<slug>/` path fallback. The admin view can inspect service status and logs, start, stop, or restart managed processes, change access levels, create static or external services, and delete service records.
+
+The security boundary must remain explicit. Managed processes run as the same operating-system user as Coworker. Their working directories are restricted to the workspace or plugin sites directory, and inherited environment variables are filtered through an allowlist. Hosted code retains the full process permissions of that operating-system user. Do not give the agent production credentials. External proxy targets are limited to loopback by default, and additional upstream hosts require explicit administrator approval. Anonymous public access is disabled by default. The agent may request `public` access, but an administrator must first enable the global gate. Path-fallback responses use a CSP sandbox without `allow-same-origin` by default. The proxy removes the service-session cookie and CoWorker authentication credentials from requests. Subpath proxies remove upstream Set-Cookie headers. Isolated subdomains retain application cookies with Domain attributes removed. Administrators can set `subpathOriginPolicy` to `"trusted"` to remove subpath isolation. Hosted code can then access same-origin administration resources, so this setting requires fully trusted code. Applications that need browser storage should prefer a dedicated service subdomain.
+
+Plugin settings hot-reload through declarative configuration. Service records live in the plugin data directory's `services.json`, and deleting a service does not remove workspace source files. Disabling the plugin revokes its routes and stops managed processes.
+
+The Hosted Services admin page provides open and copy actions for service addresses, access controls, process actions, and a log drawer. Settings expose `appsDomain`, `subdomainPrefix`, `enableLocalhostSubdomains`, `allowSubpathFallback`, `defaultAccess`, `allowPublicExposure`, `subpathOriginPolicy`, `allowedUpstreamHosts`, service and process limits, and the port range. Defaults allow 20 records and 5 managed processes, with ports 19100–19999. Deployment infrastructure supplies DNS, wildcard TLS, and tunnel routing for service subdomains. The plugin does not change Cloudflare settings. Quick Tunnels can use `/apps/<slug>/` fallback.
+
+After enabling the plugin, pass the following arguments to `service_deploy`. `root_dir` and `cwd` accept workspace-relative paths. Static roots and managed working directories must already exist.
+
+```json
+{"slug":"demo","name":"Demo","mode":"static","root_dir":"public/demo","access":"authenticated","ttl_seconds":3600}
+```
+
+Managed mode accepts `mode: "managed"`, `command`, and `cwd`, with optional `env`, `preferred_port`, `health_path`, `startup_timeout_ms`, `restart_policy`, and `auto_start`. Commands read runtime information from `PORT`, `HOST`, `COWORKER_BASE_PATH`, `COWORKER_PUBLIC_URL`, and `COWORKER_SERVICE_SLUG`. Explicit `env` entries reach the child process, so keep production credentials out of these entries. `auto_start` controls startup when the plugin is enabled again. Initial deployment still starts and probes the service. External mode accepts `mode: "external"` and `target_url`, limited to an HTTP origin without credentials or a subpath.
+
+`service_control` accepts `slug` and `action`, with `start`, `stop`, `restart`, `delete`, and `set_access` actions. Stop persists the disabled state, and delete removes only the service record. `service_list` supports `mode` and `status` filters. `service_logs` supports `tail` and `stream`. Optional `ttl_seconds` blocks new HTTP and WebSocket connections at expiry, followed by background process shutdown, connection teardown, and persisted disabling.
+
+The supervisor connects to a dedicated launcher over IPC. On disconnect, the launcher reclaims its own process tree. This replaces cleanup based on historical PID files and avoids terminating unrelated programs after PID reuse. Unexpected exits trigger restart backoff, with automatic retries stopping after five failures within 60 seconds. Logs retain the latest 500 lines in memory.
+
+Through `core:prompt.instructions`, the plugin contributes the `service-host:guide` instructions with aligned English and Chinese semantics, plus four tool descriptions. Instructions follow the existing extension-point ordering while the plugin is enabled and are removed on disable. They guide model choices of hosting mode, allocated loopback ports, returned hosting URLs, and startup-log handling. Hosted code and logs remain untrusted input, and these instructions grant no additional operating-system permissions.
+
 
 ## External Local Plugin Security Boundary
 

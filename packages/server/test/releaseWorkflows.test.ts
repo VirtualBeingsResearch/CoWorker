@@ -53,6 +53,7 @@ const PLUGIN_MANIFESTS = [
   'plugins/net-relay/package.json',
   'plugins/net-tailscale/package.json',
   'plugins/net-tunnel/package.json',
+  'plugins/service-host/package.json',
   'plugins/tool-browser/package.json',
   'plugins/tool-code-exec/package.json',
   'plugins/tool-web-search/package.json',
