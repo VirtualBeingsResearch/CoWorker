@@ -52,6 +52,7 @@
   "creating": "创建中…",
   "current_location": "现居地",
   "current_section_is_in_sync": "当前分组已同步",
+  "default_value_label": "默认值：{{value}}",
   "dark": "深色",
   "data_confidence": "数据可信度",
   "delete": "删除",

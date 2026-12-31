@@ -28,6 +28,7 @@ export interface SchemaFormField {
   readonly max?: number
   readonly step?: number
   readonly required?: boolean
+  readonly defaultValue?: string | number | boolean | readonly string[]
   readonly visibleWhen?: { readonly key: string; readonly equals: string | number | boolean }
 }
 
@@ -61,6 +62,8 @@ export interface SchemaFormLabels {
   readonly disabled: string
   readonly noFieldsHint?: string
   readonly addItemLabel?: string
+  /** Formats a field's declared default for the label-row caption. */
+  readonly defaultLabel?: (value: string) => string
 }
 
 export interface SchemaFormProps {
@@ -146,6 +149,28 @@ function JsonSchemaInput({
   )
 }
 
+function formatDefaultDisplay(
+  field: SchemaFormField,
+  labels: SchemaFormLabels,
+  resolveText: (key: string) => string,
+): string | undefined {
+  if (field.defaultValue === undefined || field.type === 'secret' || field.type === 'json') {
+    return undefined
+  }
+  if (field.type === 'boolean') {
+    return field.defaultValue ? labels.enabled : labels.disabled
+  }
+  if (field.type === 'string_list' && Array.isArray(field.defaultValue)) {
+    return field.defaultValue.length ? field.defaultValue.join(', ') : undefined
+  }
+  if (field.type === 'select') {
+    const raw = String(field.defaultValue)
+    const option = (field.options ?? []).find((opt) => opt.value === raw)
+    return option ? resolveText(option.labelKey) : raw
+  }
+  return String(field.defaultValue)
+}
+
 function cardBadge(fields: readonly SchemaFormField[], labels: SchemaFormLabels) {
   if (fields.length === 0) return undefined
   const hotCount = fields.filter((field) => field.hotReload === true).length
@@ -218,12 +243,29 @@ export function SchemaForm({
                         ? resolveText(field.hintKey)
                         : undefined
                   const describedBy = hintText ? hintId : undefined
+                  const defaultDisplay = formatDefaultDisplay(field, labels, resolveText)
+                  const inputPlaceholder =
+                    placeholder ??
+                    ((field.type === 'string' ||
+                      field.type === 'number' ||
+                      field.type === 'integer') &&
+                    field.defaultValue !== undefined
+                      ? String(field.defaultValue)
+                      : undefined)
+
+                  const isWide = field.type === 'string_list' || field.type === 'json'
 
                   return (
                     <div
                       key={field.key}
                       id={rowId}
-                      className={css.fieldRow}
+                      className={[
+                        css.fieldRow,
+                        isWide ? css.wideRow : undefined,
+                        field.type === 'boolean' ? css.switchRow : undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
                       data-cw-schema-field={field.key}
                     >
                       <div className={css.fieldMeta}>
@@ -242,6 +284,13 @@ export function SchemaForm({
                               {labels.hotReload}
                             </Tag>
                           )}
+                          {defaultDisplay && (
+                            <span className={css.defaultValue}>
+                              {labels.defaultLabel
+                                ? labels.defaultLabel(defaultDisplay)
+                                : defaultDisplay}
+                            </span>
+                          )}
                         </div>
                         {hintText && (
                           <p id={hintId} className={css.fieldHint}>
@@ -256,11 +305,11 @@ export function SchemaForm({
                             id={controlId}
                             checked={Boolean(rawValue)}
                             disabled={disabled}
-                            aria-labelledby={labelId}
+                            aria-label={`${resolveText(field.labelKey)}：${rawValue ? labels.enabled : labels.disabled}`}
                             aria-describedby={describedBy}
                             onChange={(event) => onChange(field.key, event.currentTarget.checked)}
                           >
-                            {rawValue ? labels.enabled : labels.disabled}
+                            {null}
                           </Switch>
                         )}
 
@@ -268,7 +317,7 @@ export function SchemaForm({
                           <Input
                             id={controlId}
                             value={typeof rawValue === 'string' ? rawValue : String(rawValue ?? '')}
-                            placeholder={placeholder}
+                            placeholder={inputPlaceholder}
                             required={field.required}
                             disabled={disabled}
                             aria-labelledby={labelId}
@@ -287,7 +336,7 @@ export function SchemaForm({
                             min={field.min}
                             max={field.max}
                             step={field.step ?? (field.type === 'integer' ? 1 : 'any')}
-                            placeholder={placeholder}
+                            placeholder={inputPlaceholder}
                             required={field.required}
                             disabled={disabled}
                             aria-labelledby={labelId}

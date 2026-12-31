@@ -52,6 +52,7 @@
   "creating": "Creating…",
   "current_location": "Current location",
   "current_section_is_in_sync": "Current section is in sync",
+  "default_value_label": "Default: {{value}}",
   "dark": "Dark",
   "data_confidence": "Data confidence",
   "delete": "Delete",

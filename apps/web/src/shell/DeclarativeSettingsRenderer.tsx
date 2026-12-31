@@ -323,6 +323,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
     secretKeepPlaceholder: (last4) => t('common.last4_leave_blank_to_keep', { last4 }),
     addListItem: t('common.add_item'),
     addItemLabel: t('common.add_item'),
+    defaultLabel: (value) => t('common.default_value_label', { value }),
     removeListItem: (value) => t('common.remove_match_rule_item', { item: value }),
     emptyList: '',
     invalidJson: t('common.invalid_json_fix_this_field_before_saving'),

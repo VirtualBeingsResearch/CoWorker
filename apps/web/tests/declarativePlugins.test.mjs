@@ -274,6 +274,32 @@ test(
         '19999',
       )
       assert.equal(await page.getByText('暂无条目').count(), 0)
+      // Compact controls share one fixed width and right edge (like core settings rows).
+      const controlBoxes = await page
+        .locator(
+          '[data-cw-schema-field="portRangeStart"] input, [data-cw-schema-field="portRangeEnd"] input, [data-cw-schema-field="defaultAccess"] [data-cw-select]',
+        )
+        .evaluateAll((els) =>
+          els.map((el) => {
+            const r = el.getBoundingClientRect()
+            return { width: Math.round(r.width), right: Math.round(r.right) }
+          }),
+        )
+      assert.equal(controlBoxes.length, 3)
+      assert.ok(
+        controlBoxes.every((b) => b.width === controlBoxes[0].width),
+        JSON.stringify(controlBoxes),
+      )
+      assert.ok(
+        controlBoxes.every((b) => Math.abs(b.right - controlBoxes[0].right) <= 1),
+        JSON.stringify(controlBoxes),
+      )
+      const switchBox = await fieldRow('enableLocalhostSubdomains')
+        .locator('input[role="switch"]')
+        .evaluate((el) => el.parentElement.getBoundingClientRect().right)
+      assert.ok(Math.abs(Math.round(switchBox) - controlBoxes[0].right) <= 1)
+      // Default values are shown explicitly in the field meta row.
+      assert.equal(await page.getByText('默认值：20', { exact: true }).count(), 1)
       // Only the three card headers carry the hot-reload badge, not each field row.
       assert.equal(await page.locator('[data-cw-schema-form] [data-cw-tone="success"]').count(), 3)
 

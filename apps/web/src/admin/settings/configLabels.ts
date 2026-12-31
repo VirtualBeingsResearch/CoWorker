@@ -41,6 +41,8 @@ export const CONFIG_LABELS: Record<string, string> = {
   'agent.channel_progress_enabled': 'settings.channel_processing_placeholder',
   'agent.channel_progress_reply_reminder_seconds': 'settings.placeholder_reply_reminder_seconds',
   'agent.channel_progress_timeout_seconds': 'settings.placeholder_timeout_seconds',
+  'agent.max_active_sprites': 'settings.max_active_sprites_label',
+  'agent.desktop_registry_dir': 'settings.desktop_registry_dir_label',
   'agent.inbox_dir': 'settings.inbox_directory',
   'agent.outbox_dir': 'settings.outbox_directory',
   'agent.identity_dir': 'settings.identity_data_directory',

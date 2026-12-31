@@ -23,6 +23,32 @@ export type ConfigFieldPresentation = {
   choices?: ConfigChoice[]
 }
 
+const DEFAULT_FIELD_HINTS: Record<string, string> = {
+  'agent.max_active_sprites': 'settings.max_active_sprites_hint',
+  'agent.desktop_registry_dir': 'settings.desktop_registry_dir_hint',
+  'agent.passive_mode': 'settings.passive_mode_hint',
+  'agent.bubble_max_concurrent': 'settings.maximum_number_of_concurrent_bubble_branches',
+  'agent.bubble_thinking': 'settings.enables_model_thinking_for_background_bubbles',
+  'agent.bubble_timeout_resume_seconds': 'settings.time_window_in_seconds_to_resume_timed_out',
+  'agent.code_hard_timeout': 'settings.hard_timeout_in_seconds_for_code_execution',
+  'agent.identity_dir': 'settings.directory_for_identity_and_profile_files',
+  'agent.image_max_dimension': 'settings.maximum_image_edge_in_pixels_sent_to',
+  'agent.inbox_batch_max': 'settings.maximum_inbox_messages_read_per_poll',
+  'agent.inbox_dir': 'settings.directory_for_incoming_inbox_messages',
+  'agent.inbox_poll_interval': 'settings.interval_in_seconds_between_inbox_checks',
+  'agent.logs_dir': 'settings.directory_for_runtime_log_files',
+  'agent.message_time_prefix': 'settings.prefixes_incoming_messages_with_received_time',
+  'agent.outbox_dir': 'settings.directory_for_outbound_outbox_messages',
+  'agent.palaces_dir': 'settings.directory_containing_palace_files',
+  'agent.skills_dir': 'settings.directory_containing_skill_files',
+  'agent.subconscious_dir': 'settings.directory_containing_subconscious_mode_files',
+  'agent.subconscious_max_cycles': 'settings.maximum_reasoning_cycles_per_subconscious_run',
+  'agent.subconscious_summarize_before_compress':
+    'settings.summarizes_history_before_compacting_subconscious',
+  'agent.subconscious_thinking': 'settings.enables_model_thinking_during_subconscious_runs',
+  'agent.tick': 'settings.enables_the_lifecycle_heartbeat_for_background',
+}
+
 const POSITIVE_INTEGER_FIELDS = new Set([
   'llm.max_tokens',
   'memory.short_term_max_tokens',
@@ -257,7 +283,12 @@ export function configFieldPresentation(
         : path === 'api.compat_tool_result_fold_chars'
           ? 'settings.tool_results_longer_than_this_are_folded_into_a'
           : undefined
-    return { editor: 'default', minimum: 1, step: 1, ...(hint ? { hint } : {}) }
+    return {
+      editor: 'default',
+      minimum: 1,
+      step: 1,
+      ...(hint || DEFAULT_FIELD_HINTS[path] ? { hint: hint || DEFAULT_FIELD_HINTS[path] } : {}),
+    }
   }
   if (NON_NEGATIVE_INTEGER_FIELDS.has(path)) {
     const hint =
@@ -272,14 +303,23 @@ export function configFieldPresentation(
             : path === 'memory.summary_budget_retries'
               ? 'settings.retries_allowed_after_the_summary_first_exceeds'
               : undefined
-    return { editor: 'default', minimum: 0, step: 1, ...(hint ? { hint } : {}) }
+    return {
+      editor: 'default',
+      minimum: 0,
+      step: 1,
+      ...(hint || DEFAULT_FIELD_HINTS[path] ? { hint: hint || DEFAULT_FIELD_HINTS[path] } : {}),
+    }
   }
   if (INTEGER_FIELDS.has(path)) {
     const hint =
       path === 'agent.interaction_log_rotation_bytes'
         ? 'settings.bytes_for_example_52428800_is_about_50_mib'
         : undefined
-    return { editor: 'default', step: 1, ...(hint ? { hint } : {}) }
+    return {
+      editor: 'default',
+      step: 1,
+      ...(hint || DEFAULT_FIELD_HINTS[path] ? { hint: hint || DEFAULT_FIELD_HINTS[path] } : {}),
+    }
   }
   if (FRACTION_FIELDS.has(path)) {
     const hint =
@@ -309,5 +349,6 @@ export function configFieldPresentation(
       inputType: 'url',
     }
   }
-  return { editor: 'default' }
+  const fallbackHint = DEFAULT_FIELD_HINTS[path]
+  return { editor: 'default', ...(fallbackHint ? { hint: fallbackHint } : {}) }
 }

@@ -302,70 +302,76 @@
   border-top: var(--cw-hairline-width) solid var(--cw-alias-border);
 }
 
-.disclosure {
-  padding: 12px 16px;
-  border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
-  border-radius: var(--cw-radius-lg);
-  corner-shape: var(--cw-corner-shape);
-  background: var(--cw-alias-card-fill);
-}
-
-.disclosureSummary {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  vertical-align: baseline;
-}
-
-.disclosureTitle {
-  font-size: var(--cw-text-sm);
-  font-weight: 500;
-}
-
-.disclosureDetail {
-  color: var(--cw-alias-muted);
-  font-size: 12px;
-  font-weight: 400;
-}
-
 .routingBody {
   display: grid;
-  gap: 12px;
-  padding-top: 10px;
-  color: var(--cw-alias-muted);
-  font-size: var(--cw-text-sm);
-  line-height: 1.55;
+  gap: 16px;
 }
 
-.routingBody p {
+.routingHintText {
   margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+  line-height: 1.6;
 }
 
 .routingFacts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 16px;
+  gap: 12px 24px;
   margin: 0;
+  padding: 14px 16px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
 }
 
 .routingFact {
-  padding: 8px 10px;
-  border-radius: var(--cw-radius-sm);
-  background: var(--cw-alias-field);
-  color: var(--cw-alias-text);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  justify-content: start;
+  gap: 4px 16px;
+  min-inline-size: 0;
+  padding-block: 2px;
   font-size: 12px;
+}
+
+.routingFact dt {
+  color: var(--cw-alias-muted);
+}
+
+.routingFact dd {
+  margin: 0;
+  color: var(--cw-alias-text);
+  font-weight: 500;
+}
+
+.routingFooter {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .form {
   display: grid;
-  gap: 14px;
+  gap: 18px;
 }
 
 .formGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+.formField {
+  align-content: start;
+}
+
+.formField p {
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .formNotice {

@@ -201,13 +201,13 @@ function StringListEditor({
 }) {
   const { t } = useAdminI18n()
   return (
-    <div id={id} className={ac('field string-list-field settings-row-wide')}>
+    <div id={id} className={ac('string-list-field settings-row-wide')}>
       <span>{t(label)}</span>
       <TagInput
         className={ac('string-list-editor')}
         values={value}
         onChange={onChange}
-        addLabel={t('common.add_rule')}
+        addLabel={t('common.add_item')}
         removeLabel={(item) => t('common.remove_match_rule_item', { item })}
         emptyLabel={t('settings.no_participant_matching_is_configured')}
         placeholder={placeholder}
@@ -521,7 +521,7 @@ function TransportListEditor({
     onChange(enabled ? [...value, transport] : value.filter((item) => item !== transport))
   }
   return (
-    <div id={id} className={ac('field transport-list-field settings-row-wide')}>
+    <div id={id} className={ac('transport-list-field settings-row-wide')}>
       <span>{t('settings.handoff_live_transports')}</span>
       <div className={ac('transport-list-editor')}>
         {options.map((option) => (
@@ -790,6 +790,7 @@ export function ConfigurationField({
         <input
           type={presentation.inputType}
           value={value}
+          title={value || undefined}
           onChange={(event) => change(event.target.value)}
           placeholder={presentation.placeholder}
         />

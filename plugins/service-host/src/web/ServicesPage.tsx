@@ -5,7 +5,17 @@ import {
   WEB_ROUTER_SERVICE,
   usePluginI18n,
 } from '@coworker/web-contracts'
-import { Alert, Close, Host, Plus, Retry, Search, Settings, Signal } from '@coworker/ui/icons'
+import {
+  Alert,
+  Close,
+  Globe,
+  Host,
+  Plus,
+  Retry,
+  Search,
+  Settings,
+  Signal,
+} from '@coworker/ui/icons'
 import {
   Button,
   DisclosureRow,
@@ -801,7 +811,9 @@ export default function ServicesPage({ ctx }: { readonly ctx: PluginHostContext 
 
           {rows.length === 0 ? (
             <EmptyState
+              bordered
               align="center"
+              icon={<Host size={22} />}
               message={
                 <>
                   <strong>{t('empty.title')}</strong>
@@ -814,6 +826,7 @@ export default function ServicesPage({ ctx }: { readonly ctx: PluginHostContext 
                   {t('action.create')}
                 </Button>
               }
+              hint={t('empty.hint')}
             />
           ) : (
             <>
@@ -872,7 +885,9 @@ export default function ServicesPage({ ctx }: { readonly ctx: PluginHostContext 
               {filteredRows.length === 0 ? (
                 <EmptyState
                   announce
+                  bordered
                   align="center"
+                  icon={<Search size={22} />}
                   message={
                     <>
                       <strong>{t('filter.empty_title')}</strong>
@@ -892,44 +907,69 @@ export default function ServicesPage({ ctx }: { readonly ctx: PluginHostContext 
           )}
 
           <DisclosureRow
-            className={styles.disclosure}
-            summary={
-              <span className={styles.disclosureSummary}>
-                <strong className={styles.disclosureTitle}>{t('routing.title')}</strong>
-                <span className={styles.disclosureDetail}>{t('routing.detail')}</span>
-              </span>
+            variant="card"
+            icon={<Globe size={17} />}
+            badge={
+              <Tag
+                shape="pill"
+                tone={overview.config['subpathOriginPolicy'] === 'trusted' ? 'warning' : 'neutral'}
+              >
+                {t(
+                  overview.config['subpathOriginPolicy'] === 'trusted'
+                    ? 'routing.badge_trusted'
+                    : 'routing.badge_isolated',
+                )}
+              </Tag>
             }
+            summary={t('routing.title')}
+            description={t('routing.detail')}
           >
             <div className={styles.routingBody}>
-              <p>{t('routing.hint')}</p>
-              <div className={styles.routingFacts}>
+              <p className={styles.routingHintText}>{t('routing.hint')}</p>
+              <dl className={styles.routingFacts}>
                 <div className={styles.routingFact}>
-                  {t('routing.fact_default_access', { access: defaultAccessLabel })}
+                  <dt>{t('routing.fact_default_access_label')}</dt>
+                  <dd>{defaultAccessLabel}</dd>
                 </div>
                 <div className={styles.routingFact}>
-                  {t('routing.fact_public_policy', {
-                    state: t(
+                  <dt>{t('routing.fact_public_policy_label')}</dt>
+                  <dd>
+                    {t(
                       overview.config['allowPublicExposure'] === true
                         ? 'routing.allowed'
                         : 'routing.disallowed',
-                    ),
-                  })}
+                    )}
+                  </dd>
                 </div>
                 <div className={styles.routingFact}>
-                  {t('routing.fact_origin_policy', {
-                    policy: t(
+                  <dt>{t('routing.fact_origin_policy_label')}</dt>
+                  <dd>
+                    {t(
                       overview.config['subpathOriginPolicy'] === 'trusted'
                         ? 'routing.origin_trusted'
                         : 'routing.origin_sandbox',
-                    ),
-                  })}
+                    )}
+                  </dd>
                 </div>
                 <div className={styles.routingFact}>
-                  {t('routing.fact_ports', {
-                    start: Number(overview.config['portRangeStart'] ?? 19100),
-                    end: Number(overview.config['portRangeEnd'] ?? 19999),
-                  })}
+                  <dt>{t('routing.fact_ports_label')}</dt>
+                  <dd>
+                    {Number(overview.config['portRangeStart'] ?? 19100)}–
+                    {Number(overview.config['portRangeEnd'] ?? 19999)}
+                  </dd>
                 </div>
+              </dl>
+              <div className={styles.routingFooter}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    router.navigate(`/admin/settings?group=${encodeURIComponent(SETTINGS_GROUP)}`)
+                  }
+                >
+                  <Settings size={13} />
+                  {t('action.open_settings')}
+                </Button>
               </div>
             </div>
           </DisclosureRow>
@@ -985,7 +1025,7 @@ export default function ServicesPage({ ctx }: { readonly ctx: PluginHostContext 
               </NoticeBanner>
             )}
 
-            <Field label={t('create.mode')}>
+            <Field className={styles.formField} label={t('create.mode')}>
               <SegmentedControl
                 label={t('create.mode')}
                 value={draft.mode}
@@ -1013,6 +1053,7 @@ export default function ServicesPage({ ctx }: { readonly ctx: PluginHostContext 
 
             <div className={styles.formGrid}>
               <Field
+                className={styles.formField}
                 label={t('create.slug')}
                 required
                 hint={t('create.slug_hint')}
@@ -1035,6 +1076,7 @@ export default function ServicesPage({ ctx }: { readonly ctx: PluginHostContext 
                 )}
               </Field>
               <Field
+                className={styles.formField}
                 label={t('create.name')}
                 required
                 error={
@@ -1056,7 +1098,11 @@ export default function ServicesPage({ ctx }: { readonly ctx: PluginHostContext 
             </div>
 
             {draft.mode === 'static' ? (
-              <Field label={t('create.root')} hint={t('create.root_hint')}>
+              <Field
+                className={styles.formField}
+                label={t('create.root')}
+                hint={t('create.root_hint')}
+              >
                 {(control) => (
                   <Input
                     {...control}
@@ -1071,6 +1117,7 @@ export default function ServicesPage({ ctx }: { readonly ctx: PluginHostContext 
               </Field>
             ) : (
               <Field
+                className={styles.formField}
                 label={t('create.target')}
                 required
                 hint={t('create.target_hint')}
@@ -1097,6 +1144,7 @@ export default function ServicesPage({ ctx }: { readonly ctx: PluginHostContext 
             )}
 
             <Field
+              className={styles.formField}
               label={t('create.access')}
               hint={t(
                 ACCESS_HINT_KEYS[
