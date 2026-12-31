@@ -522,6 +522,9 @@ running_no_notify = '''[运行中] job_id={{id}} timeout={{timeout}}s  cwd={{cwd
 missing_cwd = "执行目录不存在: {{path}}"
 
 [tool_result.tool_script]
+emit_invalid = "tools.emit 需要本次脚本的子工具回复，可选参数为有效的从 0 开始的内容块索引数组。"
+emit_limit = "超过结构化内容预算（最多 {{blocks}} 块、{{bytes}} UTF-8 JSON 字节），本次转交未添加任何内容块。"
+emit_ok = "已转交 {{count}} 个结构化内容块。"
 config_object = "工具脚本配置必须是对象。"
 config_unknown = "未知的工具脚本配置字段 {{field}}。"
 config_integer = "工具脚本配置字段 {{field}} 必须是 {{min}} 到 {{max}} 之间的整数。"

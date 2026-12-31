@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { spawn, type ChildProcess } from 'node:child_process'
 import {
   closeSync,
@@ -51,6 +52,10 @@ export interface ToolScriptToolOptions {
   maxTimeoutSeconds?: number
   maxCalls?: number
   maxConcurrency?: number
+  /** Maximum explicitly emitted native blocks per script; defaults to 8. */
+  maxContentBlocks?: number
+  /** Maximum UTF-8 JSON bytes of explicitly emitted blocks; defaults to 8 MiB. */
+  maxContentBytes?: number
   defaultOutputLimit?: number
   /**
    * Directory for full output dumps; defaults to `<cwd>/.coworker/tool_script`
@@ -70,7 +75,7 @@ export interface ToolScriptToolOptions {
 type ScriptLanguage = 'js' | 'python'
 type ScriptStatus = 'ok' | 'error' | 'timed_out' | 'aborted'
 type ScriptErrorMode = 'return' | 'throw'
-type ScriptFailureReason = 'call_limit' | 'forbidden' | 'rejected' | 'invalid'
+type ScriptFailureReason = 'call_limit' | 'forbidden' | 'rejected' | 'invalid' | 'content_limit'
 
 interface ScriptFailure {
   name: string
@@ -87,6 +92,9 @@ interface ScriptRunState {
   errorCount: number
   toolCounts: Map<string, number>
   contentBlocks: NonNullable<ToolOutputObject['content_blocks']>
+  availableBlocks: Map<string, NonNullable<ToolOutputObject['content_blocks']>>
+  emittedBlocks: Set<string>
+  contentBytes: number
   recalledMemoryIds: Set<string>
   blocked: Map<ScriptFailureReason, number>
   failures: ScriptFailure[]
@@ -383,6 +391,8 @@ export class ToolScriptBridge {
   private readonly options: ToolScriptToolOptions
   private readonly maxCalls: number
   private readonly maxConcurrency: number
+  private readonly maxContentBlocks: number
+  private readonly maxContentBytes: number
   private readonly defaultTimeoutSeconds: number
   private readonly maxTimeoutSeconds: number
   private readonly defaultOutputLimit: number
@@ -395,6 +405,8 @@ export class ToolScriptBridge {
     this.options = options
     this.maxCalls = nonNegativeInt(options.maxCalls, DEFAULT_MAX_CALLS)
     this.maxConcurrency = positiveInt(options.maxConcurrency, DEFAULT_MAX_CONCURRENCY)
+    this.maxContentBlocks = nonNegativeInt(options.maxContentBlocks, 8)
+    this.maxContentBytes = nonNegativeInt(options.maxContentBytes, 8 * 1024 * 1024)
     this.maxTimeoutSeconds = Math.max(1, nonNegativeInt(options.maxTimeoutSeconds, 300))
     this.defaultTimeoutSeconds = Math.min(
       positiveInt(options.defaultTimeoutSeconds, 60),
@@ -488,6 +500,9 @@ export class ToolScriptBridge {
       errorCount: 0,
       toolCounts: new Map(),
       contentBlocks: [],
+      availableBlocks: new Map(),
+      emittedBlocks: new Set(),
+      contentBytes: 0,
       recalledMemoryIds: new Set(),
       blocked: new Map(),
       failures: [],
@@ -594,6 +609,18 @@ export class ToolScriptBridge {
               )
             },
           )
+          return
+        }
+        if (type === 'emit') {
+          const result = this.emitBlocks(state, message['result_id'], message['indices'])
+          send({ type: 'reply', id: message['id'], ...result })
+          if (result.is_error && ++state.refusedCalls >= state.maxRefusedCalls) {
+            settle(
+              'error',
+              tr('tool_result.tool_script.refused_limit', { max: state.maxRefusedCalls }),
+              { kill: true },
+            )
+          }
           return
         }
         if (type === 'list') {
@@ -780,6 +807,7 @@ export class ToolScriptBridge {
       is_error: boolean
       content: string
       content_blocks?: ToolOutputObject['content_blocks']
+      result_id?: string
     }): void => {
       send({
         type: 'reply',
@@ -870,7 +898,8 @@ export class ToolScriptBridge {
         inline: true,
         toolCallId: subCallId,
       })
-      if (result.content_blocks) state.contentBlocks.push(...result.content_blocks)
+      const resultId = result.content_blocks ? randomBytes(12).toString('hex') : undefined
+      if (resultId) state.availableBlocks.set(resultId, result.content_blocks!)
       for (const memoryId of result.recalled_memory_ids ?? []) {
         state.recalledMemoryIds.add(memoryId)
       }
@@ -881,7 +910,9 @@ export class ToolScriptBridge {
         ok: !result.is_error,
         is_error: result.is_error,
         content: result.content,
-        ...(result.content_blocks ? { content_blocks: result.content_blocks } : {}),
+        ...(result.content_blocks
+          ? { content_blocks: result.content_blocks, result_id: resultId }
+          : {}),
       })
     } catch (error) {
       state.errorCount += 1
@@ -889,6 +920,53 @@ export class ToolScriptBridge {
       fail(error instanceof Error ? error.message : String(error))
     } finally {
       release?.()
+    }
+  }
+
+  private emitBlocks(state: ScriptRunState, rawId: unknown, rawIndices: unknown) {
+    const reject = (reason: 'invalid' | 'content_limit', content: string) => {
+      recordFailure(state, 'tools.emit', reason, content)
+      return { ok: false, is_error: true, content }
+    }
+    const blocks = typeof rawId === 'string' ? state.availableBlocks.get(rawId) : undefined
+    if (!blocks || state.abort.signal.aborted) {
+      return reject('invalid', tr('tool_result.tool_script.emit_invalid'))
+    }
+    const indices = rawIndices === undefined ? blocks.map((_, index) => index) : rawIndices
+    if (
+      !Array.isArray(indices) ||
+      indices.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= blocks.length)
+    ) {
+      return reject('invalid', tr('tool_result.tool_script.emit_invalid'))
+    }
+    const selected = [...new Set(indices as number[])].filter(
+      (index) => !state.emittedBlocks.has(`${rawId}:${index}`),
+    )
+    const bytes = selected.reduce(
+      (total, index) => total + Buffer.byteLength(JSON.stringify(blocks[index]), 'utf8'),
+      0,
+    )
+    if (
+      state.contentBlocks.length + selected.length > this.maxContentBlocks ||
+      state.contentBytes + bytes > this.maxContentBytes
+    ) {
+      return reject(
+        'content_limit',
+        tr('tool_result.tool_script.emit_limit', {
+          blocks: this.maxContentBlocks,
+          bytes: this.maxContentBytes,
+        }),
+      )
+    }
+    for (const index of selected) {
+      state.contentBlocks.push(blocks[index]!)
+      state.emittedBlocks.add(`${rawId}:${index}`)
+    }
+    state.contentBytes += bytes
+    return {
+      ok: true,
+      is_error: false,
+      content: tr('tool_result.tool_script.emit_ok', { count: selected.length }),
     }
   }
 
@@ -957,7 +1035,7 @@ export class ToolScriptBridge {
         `duration=${duration}s calls=${state.totalCalls} ` +
         `(ok=${state.okCount}, error=${state.errorCount})` +
         (blocked ? ` blocked=${blocked}` : '') +
-        ` tools=${tools}`
+        ` tools=${tools} blocks=${state.contentBlocks.length} block_bytes=${state.contentBytes}`
 
       // Refused calls (quota, allowlist, bad arguments) are reported after the
       // summary so the body before `---` stays parseable script output, and they
@@ -968,23 +1046,17 @@ export class ToolScriptBridge {
         const saved =
           captured.stdout.lost || captured.stderr.lost
             ? undefined
-            : this.writeSpill(
-                state,
-                captured,
-                {
-                  hasStdout,
-                  hasStderr,
-                  hasResult: captured.hasResult,
-                  resultValue,
-                  errorLine,
-                  beforeStderr,
-                  beforeError,
-                  emptyBody,
-                  noOutput,
-                },
-                footer,
-                failures,
-              )
+            : this.writeSpill(captured, {
+                hasStdout,
+                hasStderr,
+                hasResult: captured.hasResult,
+                resultValue,
+                errorLine,
+                beforeStderr,
+                beforeError,
+                emptyBody,
+                noOutput,
+              })
         const notice = saved
           ? tr('tool_result.tool_script.truncated_saved', {
               shown: state.outputLimit,
@@ -1032,7 +1104,6 @@ export class ToolScriptBridge {
    * the dump is not bounded by the in-memory preview.
    */
   private writeSpill(
-    state: ScriptRunState,
     captured: CapturedOutput,
     meta: {
       hasStdout: boolean
@@ -1045,20 +1116,22 @@ export class ToolScriptBridge {
       emptyBody: boolean
       noOutput: string
     },
-    footer: string,
-    failures: string,
   ): string | undefined {
     let fd: number | null = null
     let file: string | null = null
     try {
       mkdirSync(this.spillDir, { recursive: true })
-      const callId = state.parentCallId.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 48)
-      file = path.join(
-        this.spillDir,
-        `run-${callId || 'tool_script'}-${state.startedAt.toString(36)}-` +
-          `${Math.random().toString(36).slice(2, 8)}.log`,
-      )
-      fd = openSync(file, 'w', 0o600)
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const candidate = path.join(this.spillDir, `${randomBytes(6).toString('hex')}.log`)
+        try {
+          fd = openSync(candidate, 'wx', 0o600)
+          file = candidate
+          break
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        }
+      }
+      if (fd === null || file === null) return undefined
       if (meta.hasStdout) captured.stdout.writeTo(fd)
       if (meta.hasResult) {
         if (meta.hasStdout) writeSync(fd, '\n')
@@ -1074,8 +1147,6 @@ export class ToolScriptBridge {
         writeSync(fd, meta.errorLine)
       }
       if (meta.emptyBody) writeSync(fd, meta.noOutput)
-      writeSync(fd, footer)
-      if (failures) writeSync(fd, `\n${failures}`)
       closeSync(fd)
       fd = null
       this.pruneSpills(file)
@@ -1104,7 +1175,7 @@ export class ToolScriptBridge {
     try {
       const now = Date.now()
       const entries = readdirSync(this.spillDir)
-        .filter((name) => name.startsWith('run-') && name.endsWith('.log'))
+        .filter((name) => /^(?:[a-f0-9]{12}|run-.+)\.log$/.test(name))
         .map((name) => {
           const full = path.join(this.spillDir, name)
           try {
@@ -1248,7 +1319,7 @@ function normalizeCall(reply) {
     ok: reply.ok === true,
     is_error: reply.is_error === true,
     content: reply.content === undefined ? '' : String(reply.content),
-    ...(Array.isArray(reply.content_blocks) ? { content_blocks: reply.content_blocks } : {}),
+    ...(Array.isArray(reply.content_blocks) ? { content_blocks: reply.content_blocks, result_id: reply.result_id } : {}),
   };
 }
 function normalizeList(reply) {
@@ -1281,7 +1352,15 @@ function requireTool(name, args) {
     return result;
   });
 }
-const helperNames = ['call', 'require', 'list', 'names', 'has'];
+function emit(result, indices) {
+  return request({ type: 'emit', result_id: result && result.result_id, indices })
+    .then(normalizeCall)
+    .then(reply => {
+      if (throwOnError && reply.is_error) throw new ToolCallError('tools.emit', reply.content);
+      return reply;
+    });
+}
+const helperNames = ['call', 'require', 'list', 'names', 'has', 'emit'];
 const helpers = new Set(helperNames);
 function isExposed(property) {
   return (
@@ -1298,6 +1377,7 @@ function lookup(property) {
   if (property === 'then') return undefined;
   if (property === 'call') return invoke;
   if (property === 'require') return requireTool;
+  if (property === 'emit') return emit;
   if (property === 'list') return () => request({ type: 'list' }).then(normalizeList);
   if (property === 'names') return Object.freeze([...allowed]);
   if (property === 'has') return (name) => allowed.has(String(name));
@@ -1541,7 +1621,7 @@ def _call_reply(reply):
         "ok": bool(reply.get("ok")),
         "is_error": bool(reply.get("is_error")),
         "content": str(reply.get("content", "")),
-        **({"content_blocks": reply["content_blocks"]} if isinstance(reply.get("content_blocks"), list) else {}),
+        **({"content_blocks": reply["content_blocks"], "result_id": reply.get("result_id")} if isinstance(reply.get("content_blocks"), list) else {}),
     }
 
 class _Tools:
@@ -1573,6 +1653,15 @@ class _Tools:
 
     def require(self, name, args=None, **kwargs):
         return self._invoke(name, args, kwargs, True)
+
+    def emit(self, result, indices=None):
+        message = {"type": "emit", "result_id": result.get("result_id") if isinstance(result, dict) else None}
+        if indices is not None:
+            message["indices"] = indices
+        reply = _call_reply(_request(message))
+        if reply["is_error"] and _throw_on_error:
+            raise ToolCallError(_label("tool_failed", name="tools.emit", content=reply["content"]))
+        return reply
 
     def list(self):
         reply = _request({"type": "list"})

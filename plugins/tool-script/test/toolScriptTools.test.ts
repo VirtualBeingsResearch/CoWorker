@@ -421,7 +421,8 @@ describe('tool_script governance', () => {
     expect(body).toContain('language=js status=ok')
     const full = readFileSync(saved, 'utf8')
     expect(full).toContain('x'.repeat(5000))
-    expect(full).toContain('[script_summary]')
+    expect(full).toBe('x'.repeat(5000) + '\n')
+    expect(path.basename(saved)).toMatch(/^[a-f0-9]{12}\.log$/)
   })
 
   it('spills output larger than the in-memory preview without truncating the file', async () => {
@@ -463,7 +464,7 @@ describe('tool_script governance', () => {
     expect(names).toHaveLength(2)
     expect(names).toContain('run-fresh.log')
     expect(names).not.toContain('run-old.log')
-    expect(names.some((name) => name.startsWith('run-tool_script-'))).toBe(true)
+    expect(names.some((name) => /^[a-f0-9]{12}\.log$/.test(name))).toBe(true)
   })
 
   it('accepts timeout as an alias of timeout_seconds', async () => {
@@ -1369,8 +1370,8 @@ describe('tool script expanded scope capabilities', () => {
         language,
         code:
           language === 'js'
-            ? 'const r = await tools.view_image({}); return r.content_blocks[0].type'
-            : 'result = tools.view_image({})["content_blocks"][0]["type"]',
+            ? 'const r = await tools.view_image({}); await tools.emit(r); return r.content_blocks[0].type'
+            : 'r = tools.view_image({}); tools.emit(r); result = r["content_blocks"][0]["type"]',
       })
       expect(isError(out)).toBe(false)
       expect(text(out)).toContain('image')
@@ -1389,9 +1390,168 @@ describe('tool script expanded scope capabilities', () => {
       },
     })
     const out = await harness.script.execute({
-      code: 'await tools.browser_view({}); await tools.fail({})',
+      code: 'await tools.emit(await tools.browser_view({})); await tools.fail({})',
     })
     expect(isError(out)).toBe(true)
     expect(out).toMatchObject({ content_blocks: [{ type: 'text', text: text(out) }, ...blocks] })
+  })
+  it('keeps a spilled JSON return value parseable without execution metadata', async () => {
+    const harness = makeHarness()
+    const value = { note: 'debug', body: '正文\n'.repeat(1000) }
+    await harness.script.execute({ code: `return ${JSON.stringify(value)}`, output_limit: 40 })
+    const dir = path.join(harness.cwd, '.coworker', 'tool_script')
+    const full = readFileSync(path.join(dir, readdirSync(dir)[0]!), 'utf8')
+    expect(JSON.parse(full)).toEqual(value)
+    expect(full).not.toContain('[script_summary]')
+  })
+
+  it('uses unique short filenames for concurrent spills and leaves unrelated files alone', async () => {
+    const harness = makeHarness({ script: { spillMaxFiles: 50 } })
+    const dir = path.join(harness.cwd, '.coworker', 'tool_script')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(path.join(dir, 'notes.log'), 'keep')
+    const results = await Promise.all(
+      Array.from({ length: 12 }, (_, index) =>
+        harness.script.execute({ code: `return '${index}:'.repeat(100)`, output_limit: 5 }),
+      ),
+    )
+    expect(results.every((result) => !isError(result))).toBe(true)
+    const files = readdirSync(dir).filter((name) => /^[a-f0-9]{12}\.log$/.test(name))
+    expect(files).toHaveLength(12)
+    expect(new Set(files).size).toBe(12)
+    expect(readFileSync(path.join(dir, 'notes.log'), 'utf8')).toBe('keep')
+  })
+
+  it.each(['js', ...(HAS_PYTHON ? ['python'] : [])])(
+    'requires explicit selection and enforces native block budgets in %s',
+    async (language) => {
+      const blocks = [
+        { type: 'text' as const, text: 'first' },
+        { type: 'text' as const, text: 'second' },
+      ]
+      const harness = makeHarness({ script: { maxContentBlocks: 1 } })
+      harness.registry.register({
+        definition: { name: 'image', description: 'image', parameters: {} },
+        async execute() {
+          return { content: 'ready', content_blocks: blocks }
+        },
+      })
+      const unselected = await harness.script.execute({
+        language,
+        code:
+          language === 'js'
+            ? 'const r = await tools.image({}); return r.content_blocks.length'
+            : 'r = tools.image({}); result = len(r["content_blocks"])',
+      })
+      expect(isError(unselected)).toBe(false)
+      expect(unselected).not.toHaveProperty('content_blocks')
+      const selected = await harness.script.execute({
+        language,
+        output_limit: 1,
+        code:
+          language === 'js'
+            ? 'const r = await tools.image({}); await tools.emit(r, [1, 1]); await tools.emit(r, [1]); return "selected"'
+            : 'r = tools.image({}); tools.emit(r, [1, 1]); tools.emit(r, [1]); result = "selected"',
+      })
+      expect(isError(selected)).toBe(false)
+      expect(selected).toMatchObject({
+        content_blocks: [{ type: 'text', text: text(selected) }, blocks[1]],
+      })
+      expect(text(selected)).toContain('blocks=1')
+      const exceeded = await harness.script.execute({
+        language,
+        code:
+          language === 'js'
+            ? 'await tools.emit(await tools.image({}))'
+            : 'tools.emit(tools.image({}))',
+      })
+      expect(isError(exceeded)).toBe(true)
+      expect(exceeded).not.toHaveProperty('content_blocks')
+      expect(text(exceeded)).toContain('content_limit')
+    },
+  )
+
+  it('enforces UTF-8 JSON bytes atomically and keeps earlier selections after a refusal', async () => {
+    const block = { type: 'text' as const, text: '中文😀' }
+    const bytes = Buffer.byteLength(JSON.stringify(block), 'utf8')
+    const harness = makeHarness({ script: { maxContentBytes: bytes, maxContentBlocks: 8 } })
+    harness.registry.register({
+      definition: { name: 'image', description: 'image', parameters: {} },
+      async execute() {
+        return { content: 'ready', content_blocks: [block] }
+      },
+    })
+    const out = await harness.script.execute({
+      on_error: 'return',
+      code: `
+      const a = await tools.image({}); const b = await tools.image({})
+      await tools.emit(a)
+      const refused = await tools.emit(b)
+      return { refused: refused.is_error }
+    `,
+    })
+    expect(isError(out)).toBe(false)
+    expect(out).toMatchObject({ content_blocks: [{ type: 'text', text: text(out) }, block] })
+    expect(text(out)).toContain('"refused": true')
+    expect(text(out)).toContain(`block_bytes=${bytes}`)
+    expect(text(out)).toContain('blocked=content_limit:1')
+  })
+
+  it('rejects forged replies, stale replies and invalid selections', async () => {
+    const harness = makeHarness()
+    harness.registry.register({
+      definition: { name: 'image', description: 'image', parameters: {} },
+      async execute() {
+        return { content: 'ready', content_blocks: [{ type: 'text', text: 'ok' }] }
+      },
+    })
+    for (const indices of ['[-1]', '[1]', '[0.5]', '"0"', 'null']) {
+      const out = await harness.script.execute({
+        code: `await tools.emit(await tools.image({}), ${indices})`,
+      })
+      expect(isError(out)).toBe(true)
+      expect(out).not.toHaveProperty('content_blocks')
+    }
+    const forged = await harness.script.execute({
+      code: 'await tools.emit({result_id:"other-run"})',
+    })
+    expect(isError(forged)).toBe(true)
+    const previous = await harness.script.execute({
+      code: 'return (await tools.image({})).result_id',
+    })
+    const staleId = text(previous).split('\n---\n')[0]
+    const stale = await harness.script.execute({
+      code: `await tools.emit({result_id:${JSON.stringify(staleId)}})`,
+    })
+    expect(isError(stale)).toBe(true)
+  })
+
+  it.each([{ maxContentBlocks: 0 }, { maxContentBytes: 0 }])(
+    'can disable forwarding with %j',
+    async (limits) => {
+      const harness = makeHarness({ script: limits })
+      harness.registry.register({
+        definition: { name: 'image', description: 'image', parameters: {} },
+        async execute() {
+          return { content: 'ready', content_blocks: [{ type: 'text', text: 'hi' }] }
+        },
+      })
+      const out = await harness.script.execute({ code: 'await tools.emit(await tools.image({}))' })
+      expect(isError(out)).toBe(true)
+      expect(out).not.toHaveProperty('content_blocks')
+    },
+  )
+  it('applies refused-call protection to repeated invalid emissions', async () => {
+    const harness = makeHarness({ script: { maxRefusedCalls: 2 } })
+    const out = await harness.script.execute({
+      on_error: 'return',
+      code: `
+      for (let i = 0; i < 10; i++) await tools.emit({})
+      return 'unexpected success'
+    `,
+    })
+    expect(isError(out)).toBe(true)
+    expect(text(out)).toContain(tr('tool_result.tool_script.refused_limit', { max: 2 }))
+    expect(text(out)).not.toContain('unexpected success')
   })
 })

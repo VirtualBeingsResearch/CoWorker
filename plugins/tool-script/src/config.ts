@@ -4,6 +4,8 @@ import type { PluginConfigSchema } from '@coworker/plugin-sdk'
 export const TOOL_SCRIPT_DEFAULT_CONFIG = {
   maxCalls: 200,
   maxConcurrency: 6,
+  maxContentBlocks: 8,
+  maxContentBytes: 8 * 1024 * 1024,
   defaultTimeoutSeconds: 60,
   maxTimeoutSeconds: 300,
   maxRefusedCalls: 100,
@@ -14,6 +16,8 @@ export type ToolScriptConfig = { -readonly [K in keyof typeof TOOL_SCRIPT_DEFAUL
 export const TOOL_SCRIPT_CONFIG_LIMITS = {
   maxCalls: [0, Number.MAX_SAFE_INTEGER],
   maxConcurrency: [1, 256],
+  maxContentBlocks: [0, 256],
+  maxContentBytes: [0, 64 * 1024 * 1024],
   defaultTimeoutSeconds: [1, 86400],
   maxTimeoutSeconds: [1, 86400],
   maxRefusedCalls: [1, Number.MAX_SAFE_INTEGER],

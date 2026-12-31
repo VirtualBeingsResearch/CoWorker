@@ -522,6 +522,9 @@ Use get_code_result('{{id}}') to poll for the result'''
 missing_cwd = "Working directory does not exist: {{path}}"
 
 [tool_result.tool_script]
+emit_invalid = "tools.emit requires a child reply from this script and an optional array of valid zero-based block indices."
+emit_limit = "Structured content budget exceeded (maximum {{blocks}} blocks and {{bytes}} UTF-8 JSON bytes). No blocks from this emission were added."
+emit_ok = "Forwarded {{count}} structured content blocks."
 config_object = "Tool script configuration must be an object."
 config_unknown = "Unknown tool script configuration field {{field}}."
 config_integer = "Tool script configuration field {{field}} must be an integer between {{min}} and {{max}}."

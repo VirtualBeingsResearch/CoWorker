@@ -127,6 +127,8 @@ The declarative Tool Script settings page uses plugin configuration and requires
 | --- | --- | --- |
 | `maxCalls` | 200 | Nonnegative safe integer, 0 disables the count limit |
 | `maxConcurrency` | 6 | Integer from 1 to 256 |
+| `maxContentBlocks` | 8 | Integer from 0 to 256, 0 disables native block forwarding |
+| `maxContentBytes` | 8388608 (8 MiB) | Integer from 0 to 67108864 (64 MiB), 0 disables native block forwarding |
 | `defaultTimeoutSeconds` | 60 | Integer from 1 to 86400, at most `maxTimeoutSeconds` |
 | `maxTimeoutSeconds` | 300 | Integer from 1 to 86400 |
 | `maxRefusedCalls` | 100 | Positive safe integer |
@@ -137,7 +139,11 @@ Only `tool_script`, `restart_self`, `sleep`, `breathe`, `switch_model`, `clear_s
 
 `call_client_tool` returns a dispatch acknowledgment and call ID. It does not await client execution. The native dispatch completes the current HTTP turn unless a batch was prepared by the native caller. Script `Promise.all` and Python `tools.parallel` do not prepare a client batch. Subsequent dispatches to the same conversation require another active HTTP turn. The channel continues validating participant and conversation, native-name restrictions, and bubble pinning.
 
-Child replies include `content_blocks` when supplied by the native tool. Blocks are also returned to the owning model with a leading text block containing the script output and summary, including on later script failure. This can increase model context and image costs. The output text limit does not truncate native structured blocks. Scripts retain host OS permissions and resource budgets do not provide an OS sandbox.
+Child replies include `content_blocks` for script inspection when supplied by the native tool. A script explicitly forwards selected blocks using `await tools.emit(reply, [0])` in JS or `tools.emit(reply, [0])` in Python. Indices are zero-based. Omitting indices selects all blocks in that reply. Returning a reply object does not implicitly forward its native blocks, and printing or returning that object can serialize its base64 data as text. Return a concise summary when native data is unnecessary.
+
+Emitted blocks are returned to the owning model after a leading text block containing script output and the execution summary. Defaults allow 8 native blocks and 8 MiB of aggregate UTF-8 JSON data per invocation, including base64 strings and metadata. The generated summary text block is excluded from these native-block budgets. These byte counts do not measure model tokens or image-processing costs. A budget overflow rejects that entire emission and follows `on_error`, with the refusal recorded in the summary. Re-emitting the same reply block is deduplicated. Earlier selections survive later script failures. Setting either forwarding budget to 0 disables forwarding. The budgets apply to selected native blocks and do not constrain child execution or the size of replies inspected inside the script. Script text is still governed by `output_limit`.
+
+Full text spills use 12-hex-character filenames such as `a1b2c3d4e5f6.log`, created exclusively to avoid overwriting an existing file. They contain only the complete script body, including stdout, returned value, stderr, and an execution error when present. The execution summary and refused-call diagnostics remain in the tool reply. A successful return-only JSON result therefore stays valid JSON in its spill file. Script-supplied fields and escaped strings are preserved as returned. Existing long-named spill files remain readable and participate in normal retention cleanup alongside short-named spills. Scripts retain host OS permissions and resource budgets do not provide an OS sandbox.
 
 ## Dependency Declarations & API v2 Rules
 

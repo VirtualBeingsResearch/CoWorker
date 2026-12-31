@@ -123,6 +123,12 @@ export function createToolScriptPlugin(): CoworkerPlugin<ToolScriptConfig> {
               'limits.description': '保存后对下一次脚本调用生效，正在执行的脚本沿用启动时配置。',
               'maxCalls.label': '每次脚本的工具调用上限',
               'maxCalls.hint': '默认 200 次，设为 0 取消次数上限。读写调用使用同一预算。',
+              'maxContentBlocks.label': '结构化内容块上限',
+              'maxContentBlocks.hint':
+                '每次脚本通过 tools.emit 显式转交的内容块数，默认 8，0 表示禁用转交。',
+              'maxContentBytes.label': '结构化内容字节上限',
+              'maxContentBytes.hint':
+                '显式转交内容块的 UTF-8 JSON 总字节数，默认 8388608（8 MiB），0 表示禁用转交。',
               'maxConcurrency.label': '并发调用上限',
               'maxConcurrency.hint': '同时执行的子工具调用数，默认 6。',
               'defaultTimeoutSeconds.label': '默认超时（秒）',
@@ -141,6 +147,12 @@ export function createToolScriptPlugin(): CoworkerPlugin<ToolScriptConfig> {
               'maxCalls.label': 'Tool calls per script',
               'maxCalls.hint':
                 'Defaults to 200. Set 0 for unlimited calls. Reads and writes share this budget.',
+              'maxContentBlocks.label': 'Structured content blocks',
+              'maxContentBlocks.hint':
+                'Maximum native blocks explicitly forwarded with tools.emit per script. Defaults to 8. Set 0 to disable forwarding.',
+              'maxContentBytes.label': 'Structured content bytes',
+              'maxContentBytes.hint':
+                'Maximum total UTF-8 JSON bytes of explicitly forwarded blocks. Defaults to 8388608 (8 MiB). Set 0 to disable forwarding.',
               'maxConcurrency.label': 'Concurrent calls',
               'maxConcurrency.hint':
                 'Maximum child tool calls executing concurrently. Defaults to 6.',
