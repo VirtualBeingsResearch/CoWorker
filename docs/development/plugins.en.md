@@ -119,6 +119,20 @@ Unloading a factory first removes its tools and then aborts its cancellation dom
 
 The tool schema order follows scoped plugin attachment. Disabling removes `tool_script` from every active scope and re-enabling restores it. The bilingual descriptions list the current restrictions and budget defaults. Changes to these descriptions alter prompt-cache prefixes.
 
+### Listing script tools
+
+`tools.list()` returns an array of callable tool names in the current scope. JavaScript returns a Promise, so await it. Scripts output values through explicit return or printing. A standalone expression or assignment to a local variable produces no output.
+
+```js
+return await tools.list()
+```
+
+```python
+result = tools.list()
+```
+
+For diagnostic output, use `console.log(JSON.stringify(await tools.list()))` in JavaScript or `print(tools.list())` in Python. An actual `[]` means no tools remain after current scope visibility, interception, and forbidden-tool filtering. `tools.list()` queries the live scope. `tools.names` and `tools.has(name)` use the script-start snapshot. Discovery does not invoke a child tool or consume the call quota.
+
 ### Script budgets and nested results
 
 The declarative Tool Script settings page uses plugin configuration and requires no separate browser bundle. Save configuration through the shared plugin API or the settings page. Changes apply to the next invocation in existing main, sprite, and bubble scopes. Active scripts keep their initial budgets.

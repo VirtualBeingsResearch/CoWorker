@@ -166,6 +166,35 @@ async function createMemory(dataDir: string): Promise<MemoryEngine> {
 const HAS_PYTHON = pythonAvailable()
 
 describe('tool_script JS execution', () => {
+  it.each(['tools.list()', 'await tools.list()', 'const names = await tools.list()'])(
+    'does not implicitly output the JS expression %s',
+    async (code) => {
+      const harness = makeHarness()
+      registerBaseTools(harness.registry)
+      const out = await harness.script.execute({ code })
+      expect(isError(out)).toBe(false)
+      expect(text(out).split('\n---\n')[0]).toBe(tr('tool_result.tool_script.no_output'))
+    },
+  )
+
+  it.each(['return await tools.list()', 'console.log(JSON.stringify(await tools.list()))'])(
+    'outputs current tool names with %s',
+    async (code) => {
+      const harness = makeHarness()
+      registerBaseTools(harness.registry)
+      const out = await harness.script.execute({ code })
+      expect(isError(out)).toBe(false)
+      expect(JSON.parse(text(out).split('\n---\n')[0]!)).toEqual([...harness.registry.toolNames()])
+    },
+  )
+
+  it('returns an empty array when the scope has no callable tools', async () => {
+    const harness = makeHarness()
+    const out = await harness.script.execute({ code: 'return await tools.list()' })
+    expect(isError(out)).toBe(false)
+    expect(JSON.parse(text(out).split('\n---\n')[0]!)).toEqual([])
+  })
+
   it('supports top-level await, Promise.all, tools.call, tools.list and return values', async () => {
     const harness = makeHarness()
     registerBaseTools(harness.registry)
@@ -721,6 +750,28 @@ describe('tool_script call surface', () => {
 })
 
 describe.skipIf(!HAS_PYTHON)('tool_script Python execution', () => {
+  it.each(['tools.list()', 'names = tools.list()'])(
+    'does not implicitly output the Python expression %s',
+    async (code) => {
+      const harness = makeHarness()
+      registerBaseTools(harness.registry)
+      const out = await harness.script.execute({ language: 'python', code })
+      expect(isError(out)).toBe(false)
+      expect(text(out).split('\n---\n')[0]).toBe(tr('tool_result.tool_script.no_output'))
+    },
+  )
+
+  it.each(['result = tools.list()', 'import json; print(json.dumps(tools.list()))'])(
+    'outputs current tool names with Python %s',
+    async (code) => {
+      const harness = makeHarness()
+      registerBaseTools(harness.registry)
+      const out = await harness.script.execute({ language: 'python', code })
+      expect(isError(out)).toBe(false)
+      expect(JSON.parse(text(out).split('\n---\n')[0]!)).toEqual([...harness.registry.toolNames()])
+    },
+  )
+
   it('supports kwargs, positional dicts, print, result and UTF-8', async () => {
     const harness = makeHarness()
     registerBaseTools(harness.registry)
@@ -1144,6 +1195,35 @@ describe('tool_script bubble integration', () => {
 })
 
 describe('tool_script live scoped registry', () => {
+  it('refreshes tools.list during a script while names and has retain their startup snapshot', async () => {
+    const harness = makeHarness()
+    registerBaseTools(harness.registry)
+    harness.registry.register({
+      definition: {
+        name: 'remove_echo',
+        description: 'remove echo',
+        parameters: { type: 'object' },
+      },
+      async execute() {
+        harness.registry.unregister('echo')
+        return 'removed'
+      },
+    })
+    const out = await harness.script.execute({
+      code: `
+        const before = await tools.list()
+        await tools.remove_echo({})
+        return { before, after: await tools.list(), names: tools.names, has: tools.has('echo') }
+      `,
+    })
+    expect(isError(out)).toBe(false)
+    const result = JSON.parse(text(out).split('\n---\n')[0]!)
+    expect(result.before).toContain('echo')
+    expect(result.after).not.toContain('echo')
+    expect(result.names).toContain('echo')
+    expect(result.has).toBe(true)
+  })
+
   it('discovers inherited plugin tools and follows plugin removal and scope interception', async () => {
     const parent = new ToolRegistry()
     registerBaseTools(parent)
@@ -1282,6 +1362,11 @@ describe('tool_script i18n', () => {
     )
     expect(zhDescription).toContain('tools.list()')
     expect(enDescription).toContain('tools.list()')
+    for (const description of [zhDescription, enDescription]) {
+      expect(description).toContain('return await tools.list()')
+      expect(description).toContain('result = tools.list()')
+      expect(description).toContain('Promise')
+    }
     expect(zhDescription).not.toBe(enDescription)
     expect(zhForbidden).toContain('x')
     expect(enForbidden).toContain('x')

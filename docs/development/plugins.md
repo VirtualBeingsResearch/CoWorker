@@ -119,6 +119,20 @@ pnpm run test
 
 工具注册跟随作用域插件挂载。停用插件会从所有活动作用域移除其 schema，重新启用后恢复。双语描述已同步当前限制和预算，描述变更会影响提示缓存前缀。
 
+### 列出脚本可用工具
+
+`tools.list()` 返回当前作用域可调用工具的名称数组。JavaScript 返回 Promise，需要 await。脚本通过显式返回或打印输出结果，单独的表达式或局部变量赋值不会输出该值。
+
+```js
+return await tools.list()
+```
+
+```python
+result = tools.list()
+```
+
+调试输出可以在 JavaScript 中使用 `console.log(JSON.stringify(await tools.list()))`，在 Python 中使用 `print(tools.list())`。实际返回 `[]` 表示当前作用域经过可见性、拦截和禁用过滤后没有剩余工具。`tools.list()` 查询实时作用域，`tools.names` 和 `tools.has(name)` 使用脚本启动时的快照。查询工具列表不会执行子工具，也不消耗调用次数配额。
+
 ### 脚本预算与子调用结果
 
 工具脚本通过统一声明式设置页面管理插件配置，无需独立浏览器构建。保存后对已有主线、精灵和气泡作用域的下一次调用生效，正在执行的脚本沿用启动时预算。
