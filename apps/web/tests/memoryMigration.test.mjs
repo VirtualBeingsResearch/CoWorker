@@ -371,3 +371,12 @@ test('admin styles provide responsive migration cards, embedder selector, and pr
   assert.match(panel, /import styles from '\.\/MemoryMigrationPanel\.module\.css'/)
   assert.doesNotMatch(panel, /className="migration-/)
 })
+
+test('migration credentials use the shared localized secret control', () => {
+  assert.match(panel, /<SecretInput[\s\S]*?value=\{embedderApiKey\}/)
+  assert.match(panel, /showLabel=\{t\('common.show_api_key'\)\}/)
+  assert.match(panel, /hideLabel=\{t\('common.hide_api_key'\)\}/)
+  assert.match(panel, /clearLabel=\{t\('settings.clear_api_key'\)\}/)
+  assert.match(panel, /onClear=\{\(\) => setEmbedderApiKey\(''\)\}/)
+  assert.doesNotMatch(panel, /<Input\s+type="password"/)
+})

@@ -34,7 +34,7 @@ import { adminStyles } from './adminStyles'
 import styles from './MemoryMigrationPanel.module.css'
 import { createClassMapper } from '../lib/cssModules'
 import { Field, Loading, Panel, api, useLoad } from './primitives'
-import { Button, Input, Select } from '@coworker/ui/primitives'
+import { Button, Input, SecretInput, Select } from '@coworker/ui/primitives'
 import { ConfirmDialog } from '@coworker/ui/patterns'
 import {
   backendLabelKey,
@@ -580,8 +580,11 @@ export function MemoryMigrationPanel({
                           label={t('API Key')}
                           hint={t('memory.migration_leave_empty_to_use_the_server_configuration')}
                         >
-                          <Input
-                            type="password"
+                          <SecretInput
+                            showLabel={t('common.show_api_key')}
+                            hideLabel={t('common.hide_api_key')}
+                            clearLabel={t('settings.clear_api_key')}
+                            onClear={() => setEmbedderApiKey('')}
                             autoComplete="off"
                             value={embedderApiKey}
                             disabled={running || starting !== null}
