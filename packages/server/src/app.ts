@@ -83,6 +83,7 @@ import {
   buildRuntimeDiagnostics,
   mergeRuntimeDiagnosticContributions,
 } from './runtimeDiagnostics.js'
+import type { MemoryMigrationCoordinator } from './memorySetup.js'
 import { mountStaticSpa } from './staticSpa.js'
 import {
   formatSseData,
@@ -181,6 +182,8 @@ export interface ServerAppOptions {
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
   sprites?: SpriteManager
+  /** Online memory migration coordinator; one backed by `runtime.memory` is created when omitted. */
+  memoryMigration?: MemoryMigrationCoordinator
   mailbox?: MailboxStore
   attentionRouter?: AttentionRouter
   attentionControl?: AttentionControl
@@ -1862,6 +1865,7 @@ export function createApp(options: ServerAppOptions): Hono {
       bubbles: options.bubbles,
       subconscious: options.subconscious,
       sprites: options.sprites,
+      memoryMigration: options.memoryMigration,
       auditStore: options.auditStore,
       backupDirs,
       trafficStore,

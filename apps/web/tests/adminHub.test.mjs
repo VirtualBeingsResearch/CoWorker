@@ -399,6 +399,32 @@ test(
       updated_at: '2026-12-13T02:00:00.000Z',
     }
     const fixture = {
+      '/api/admin/memory/migration': {
+        current_backend: 'file',
+        store_name: 'file',
+        current_embedder: { kind: 'noop', model: '', dimension: 0, fingerprint: '' },
+        available_backends: [
+          { backend: 'file', available: true, reason: null },
+          { backend: 'mem0', available: true, reason: null },
+        ],
+        needs_reembed: false,
+        can_reembed: false,
+        collections: [],
+        backups: [
+          {
+            id: 'file_directory:before-migration',
+            kind: 'file_directory',
+            name: 'before-migration',
+            source: 'file',
+            record_count: 3,
+            dimension: null,
+            embedder_model: null,
+            created_at: '2026-12-01T00:00:00Z',
+          },
+        ],
+        staging_leftovers: [],
+        job: { state: 'idle', mode: null, phase: 'idle', total_records: 0, processed_records: 0 },
+      },
       '/api/admin/session/verify': { name: 'CoWorker', confirmation_name: 'CoWorker' },
       '/api/admin/identity': { name: 'Aster' },
       '/api/admin/bootstrap': { required: false },
@@ -536,6 +562,7 @@ test(
       page.setDefaultTimeout(3000)
       await page.addInitScript(() => localStorage.setItem('coworker-admin-token', 'fixture-token'))
       page.on('pageerror', (error) => pageErrors.push(error.message))
+      const cleanupRequests = []
       await page.route('http://all-pages.test/**', (route) => {
         const url = new URL(route.request().url())
         const path =
@@ -547,6 +574,11 @@ test(
             body: assets.get(path),
             contentType: contentTypes[path.split('.').at(-1)],
           })
+        if (url.pathname === '/api/admin/memory/migration/backups/cleanup') {
+          cleanupRequests.push(route.request().postDataJSON())
+          fixture['/api/admin/memory/migration'].backups = []
+          return route.fulfill({ json: { deleted: ['before-migration'], failed: [] } })
+        }
         if (url.pathname === '/api/admin/memory/short-term') return route.fulfill({ json: memory })
         if (url.pathname === '/api/admin/memory/short-term/messages')
           return route.fulfill({ json: { messages: memory.messages } })
@@ -890,6 +922,44 @@ test(
       await page.getByRole('button', { name: '回到主线' }).click()
       await page.waitForURL('**/admin/memory')
       await page.getByRole('button', { name: '回到主线' }).waitFor({ state: 'detached' })
+      // The migration panel follows the selected locale and uses the shared
+      // typed-name confirmation before any destructive cleanup request.
+      for (const language of ['zh', 'en']) {
+        await page.evaluate((value) => localStorage.setItem('coworker-language', value), language)
+        await page.goto('http://all-pages.test/admin?section=memory&memory_tab=long')
+        await page
+          .getByRole('heading', {
+            name: language === 'zh' ? '长期记忆迁移' : 'Long-term memory migration',
+            exact: true,
+          })
+          .waitFor()
+        await page
+          .getByRole('button', {
+            name: language === 'zh' ? '清理旧备份' : 'Clean up old backups',
+            exact: true,
+          })
+          .click()
+        const dialog = page.getByRole('dialog')
+        const confirm = dialog.getByRole('button', {
+          name: language === 'zh' ? '确认清理' : 'Confirm cleanup',
+          exact: true,
+        })
+        assert.equal(await confirm.isDisabled(), true)
+        await dialog.getByRole('textbox').fill('wrong-name')
+        assert.equal(await confirm.isDisabled(), true)
+        await dialog.getByRole('textbox').fill('CoWorker')
+        assert.equal(await confirm.isDisabled(), false)
+        assert.equal(cleanupRequests.length, 0)
+        if (language === 'zh') {
+          await dialog.getByRole('button', { name: '取消', exact: true }).click()
+        } else {
+          await confirm.click()
+        }
+        await dialog.waitFor({ state: 'detached' })
+      }
+      assert.deepEqual(cleanupRequests, [
+        { confirm_name: 'CoWorker', include_staging_leftovers: true },
+      ])
       assert.deepEqual(pageErrors, [])
     } finally {
       await browser.close()

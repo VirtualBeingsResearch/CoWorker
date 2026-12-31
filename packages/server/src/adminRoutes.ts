@@ -6,6 +6,7 @@ import { registerSessionAndOverviewRoutes } from './routes/admin/sessionAndOverv
 import { registerConfigAndChannelsRoutes } from './routes/admin/configAndChannels.js'
 import { registerModelRoutes } from './routes/admin/models.js'
 import { registerMemoryRoutes } from './routes/admin/memory.js'
+import { registerMemoryMigrationRoutes } from './routes/admin/memoryMigration.js'
 import { registerAlarmsAndTasksRoutes } from './routes/admin/alarmsAndTasks.js'
 import { registerBubblesRoutes } from './routes/admin/bubbles.js'
 import { registerSpritesAndSubconsciousRoutes } from './routes/admin/spritesAndSubconscious.js'
@@ -16,6 +17,10 @@ import { registerNetworkAndMigrateRoutes } from './routes/admin/networkAndMigrat
 import { registerPluginRoutes } from './routes/admin/plugins.js'
 
 export type { AdminRouterOptions } from './routes/admin/context.js'
+export {
+  serializeMemoryMigrationProgress,
+  serializeMemoryMigrationSnapshot,
+} from './routes/admin/memoryMigration.js'
 
 export function createAdminRouter(options: AdminRouterOptions): Hono {
   const ctx = createAdminContext(options)
@@ -46,6 +51,7 @@ export function createAdminRouter(options: AdminRouterOptions): Hono {
   registerConfigAndChannelsRoutes(app, ctx)
   registerModelRoutes(app, ctx)
   registerMemoryRoutes(app, ctx)
+  registerMemoryMigrationRoutes(app, ctx)
   registerAlarmsAndTasksRoutes(app, ctx)
   registerBubblesRoutes(app, ctx)
   registerSpritesAndSubconsciousRoutes(app, ctx)

@@ -41,6 +41,11 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   'usage.count_tokens_per_measurable_call': '{{count}} token per measurable call',
   'usage.rate_pricing_coverage_count_unpriced_tokens':
     '{{rate}} pricing coverage · {{count}} unpriced token',
+  'memory.migration_cleanup_complete_deleted_items': 'Cleanup complete: deleted {{count}} item',
+  'memory.migration_cleanup_failures': '{{count}} cleanup failure: {{names}}',
+  'memory.migration_cleanup_confirmation':
+    'This permanently deletes {{count}} backup and {{staging}} orphaned staging item. It cannot be undone; confirm that the new long-term memory search has been verified.',
+  'memory.migration_incremental_records_reconciled': '{{count}} incremental record reconciled',
 }
 
 /** Own-property check that also works with older TypeScript library targets. */
