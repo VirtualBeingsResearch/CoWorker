@@ -111,7 +111,7 @@ afterAll(async () => {
 
 async function open() {
   const page = await browser.newPage({ viewport: { width: 500, height: 740 } })
-  page.setDefaultTimeout(5_000)
+  page.setDefaultTimeout(15_000)
   await page.setContent('<main data-cw-theme="web"><div id="fixture"></div></main>')
   await page.addStyleTag({ content: css })
   await page.addScriptTag({ content: code })

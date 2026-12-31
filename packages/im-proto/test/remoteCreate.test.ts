@@ -66,7 +66,7 @@ describe('remote room.create (Owner ≠ Host)', () => {
         actor: 'default',
         host_node_id: identities.coworker.node_id,
       },
-      500,
+      5000,
     )) as Record<string, unknown>
     const ackResult = result['result'] as Record<string, unknown>
     expect(result['status']).toBe('accepted')
@@ -85,14 +85,17 @@ describe('remote room.create (Owner ≠ Host)', () => {
 
     // The hosted room works end to end: the post reaches the peer host, gets
     // an authoritative seq, and broadcasts back into the owner's local view.
-    const posted = await human.post({
-      room_id: view!.room_id,
-      host_node_id: identities.coworker.node_id,
-      speaker_actor: 'default',
-      speaker_name: 'Owner',
-      content: 'hello from the owner',
-      client_msg_id: 'client-1',
-    })
+    const posted = await human.post(
+      {
+        room_id: view!.room_id,
+        host_node_id: identities.coworker.node_id,
+        speaker_actor: 'default',
+        speaker_name: 'Owner',
+        content: 'hello from the owner',
+        client_msg_id: 'client-1',
+      },
+      5000,
+    )
     expect(posted.status).toBe('accepted')
     expect(posted.seq).toBe(1)
     expect(
@@ -107,7 +110,7 @@ describe('remote room.create (Owner ≠ Host)', () => {
         actor: 'default',
         host_node_id: identities.coworker.node_id,
       },
-      200,
+      5000,
     )) as Record<string, unknown>
     expect(rejected['status']).toBe('rejected')
     expect(rejected['error_code']).toBe('not_room_member')

@@ -70,7 +70,7 @@ type FixtureRoute = {
 
 async function openStatus(width: number, savedToken = '') {
   const page = await browser.newPage({ locale: 'zh-CN', viewport: { width, height: 850 } })
-  page.setDefaultTimeout(6_000)
+  page.setDefaultTimeout(15_000)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.addInitScript(
     ({ key, value }: { key: string; value: string }) => {

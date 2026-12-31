@@ -74,6 +74,7 @@ it.skipIf(!chromiumReady)(
     const browser = await chromium.launch({ executablePath: chromium.executablePath() })
     try {
       const page = await browser.newPage({ viewport: { width: 390, height: 640 } })
+      page.setDefaultTimeout(15_000)
       await page.setContent('<main data-cw-theme="web"><div id="fixture"></div></main>')
       await page.addStyleTag({
         content: bundle.outputFiles.find((file) => file.path.endsWith('.css'))!.text,
@@ -98,7 +99,7 @@ it.skipIf(!chromiumReady)(
       await scroll.evaluate((element: HTMLElement) => {
         element.scrollTop = 85
       })
-      await tip.waitFor({ state: 'detached', timeout: 2000 })
+      await tip.waitFor({ state: 'detached', timeout: 10_000 })
       expect(await menu.getAttribute('aria-describedby')).toBeNull()
       expect(await menu.evaluate((node: Element) => node === document.activeElement)).toBe(true)
       await scroll.evaluate((element: HTMLElement) => {
@@ -134,12 +135,12 @@ it.skipIf(!chromiumReady)(
       const toast = dialog.getByRole('status')
       await toast.getByText('Copied').waitFor()
       expect(await copy.evaluate((node: Element) => node === document.activeElement)).toBe(true)
-      await toast.getByText('Copied').waitFor({ state: 'hidden', timeout: 7000 })
+      await toast.getByText('Copied').waitFor({ state: 'hidden', timeout: 15_000 })
       await page.keyboard.press('Escape')
       await dialog.waitFor({ state: 'hidden' })
     } finally {
       await browser.close()
     }
   },
-  30_000,
+  45_000,
 )

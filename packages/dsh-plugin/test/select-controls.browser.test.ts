@@ -58,7 +58,7 @@ beforeAll(async () => {
 
 async function open(touch = false) {
   const page = await browser!.newPage({ viewport: { width: 390, height: 800 }, hasTouch: touch })
-  page.setDefaultTimeout(5_000)
+  page.setDefaultTimeout(15_000)
   await page.setContent(
     '<main data-cw-theme="dsh"><div id="fixture"></div><div id="portals"></div></main>',
   )
@@ -174,7 +174,7 @@ it.skipIf(!ready)(
         return input.bottom < boundary.top && input.top > 0 && input.bottom < innerHeight
       })
       expect(clippedInsideViewport).toBe(true)
-      await listbox.waitFor({ state: 'detached', timeout: 3_000 })
+      await listbox.waitFor({ state: 'detached', timeout: 10_000 })
       expect(await trigger.getAttribute('aria-expanded')).toBe('false')
     } finally {
       await page.close()

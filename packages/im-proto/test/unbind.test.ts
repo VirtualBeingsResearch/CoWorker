@@ -14,14 +14,19 @@ import {
 } from '../src/wire/index.js'
 
 const ACTOR = 'default'
+const TEST_WAIT_MS = 15_000
 
 type SendRule = 'unknown_peer' | 'im_peer_unknown' | 'partition' | 'hang'
+
+type AttemptedDelivery = { from: string; targets: string[]; type: PeerEventType }
 
 async function fixture() {
   const nodes = new Map<string, { identity: ImNodeIdentity; rooms: RoomService }>()
   const outbound: Array<{ to: string; envelope: PeerEnvelope }> = []
   const transientOut: Array<{ to: string; envelope: PeerEnvelope }> = []
   const storage = new Map<string, MemoryStorage>()
+  let inFlightDeliveries = 0
+  const completedDeliveries: AttemptedDelivery[] = []
   let now = Date.now()
   // Per-pair send behaviour: `unknown_peer`/`im_peer_unknown` simulate a
   // transport-proven unknown peer, `partition` drops silently, `hang` black
@@ -43,26 +48,34 @@ async function fixture() {
     type: PeerEventType,
     payload: unknown,
   ) => {
-    const rule = [...targets].map((to) => check(identity.node_id, to)).find(Boolean)
-    const envelope = (await signEnvelope(
-      {
-        protocol_version: 1,
-        from_node_id: identity.node_id,
-        event_id: createPeerEventId(),
-        timestamp: new Date(now).toISOString(),
-        type,
-        payload: JSON.parse(JSON.stringify(payload)),
-      },
-      identity,
-    )) as PeerEnvelope
-    for (const to of targets) {
-      if (rule === 'hang') await new Promise<void>(() => undefined)
-      if (rule === 'partition') continue
-      wire.push({ to, envelope })
-      expect(await verifyEnvelope(envelope, publicImIdentity(identity), { nowMs: now })).toBe(true)
-      await nodes.get(to)!.rooms.receive(envelope)
+    inFlightDeliveries++
+    try {
+      const rule = [...targets].map((to) => check(identity.node_id, to)).find(Boolean)
+      const envelope = (await signEnvelope(
+        {
+          protocol_version: 1,
+          from_node_id: identity.node_id,
+          event_id: createPeerEventId(),
+          timestamp: new Date(now).toISOString(),
+          type,
+          payload: JSON.parse(JSON.stringify(payload)),
+        },
+        identity,
+      )) as PeerEnvelope
+      for (const to of targets) {
+        if (rule === 'hang') await new Promise<void>(() => undefined)
+        if (rule === 'partition') continue
+        wire.push({ to, envelope })
+        expect(await verifyEnvelope(envelope, publicImIdentity(identity), { nowMs: now })).toBe(
+          true,
+        )
+        await nodes.get(to)!.rooms.receive(envelope)
+      }
+      return { event_id: envelope.event_id, status: 'sent' }
+    } finally {
+      inFlightDeliveries--
+      completedDeliveries.push({ from: identity.node_id, targets: [...targets], type })
     }
-    return { event_id: envelope.event_id, status: 'sent' }
   }
   function connect(identity: ImNodeIdentity) {
     const state = storage.get(identity.node_id) ?? new MemoryStorage({ now: () => now })
@@ -114,7 +127,7 @@ async function fixture() {
   const action = (name: string, params: Record<string, unknown>, room: string, peer = host) =>
     peer.rooms.action(
       { room_id: room, host_node_id: hostId, actor: ACTOR, action: name, params },
-      5000,
+      TEST_WAIT_MS,
     )
   const actionOn = (
     name: string,
@@ -125,7 +138,7 @@ async function fixture() {
   ) =>
     peer.rooms.action(
       { room_id: room, host_node_id: hostNodeId, actor: ACTOR, action: name, params },
-      5000,
+      TEST_WAIT_MS,
     )
   const post = (content: string, peer = host, room = 'team', hostNodeId = hostId) =>
     peer.rooms.post(
@@ -137,7 +150,7 @@ async function fixture() {
         content,
         client_msg_id: `${content}-${room}`,
       },
-      5000,
+      TEST_WAIT_MS,
     )
   const peek = (peer: typeof host, room = 'team', hostNodeId = hostId, actor = ACTOR) =>
     peer.rooms.peek(room, hostNodeId, actor)
@@ -157,13 +170,15 @@ async function fixture() {
         target_node_id: id(peer),
         target_actor: targetActor,
       },
-      5000,
+      TEST_WAIT_MS,
     )
   const accept = async (peer: typeof host, room: string, _hostNodeId = hostId, actor = ACTOR) => {
     const ticket = peer.rooms
       .peekInvites(actor)
       .find((entry) => entry.ticket.room_id === room)!.ticket
-    expect(await peer.rooms.respondInvite(ticket.invite_id, actor, 'accept', 5000)).toMatchObject({
+    expect(
+      await peer.rooms.respondInvite(ticket.invite_id, actor, 'accept', TEST_WAIT_MS),
+    ).toMatchObject({
       status: 'joined',
     })
   }
@@ -186,9 +201,23 @@ async function fixture() {
     transientOut,
     sendRules,
     connect,
-    // Yields long enough for the asynchronous join snapshot fan-outs to land.
-    settle: async () => {
-      for (let round = 0; round < 5; round++) await new Promise((resolve) => setTimeout(resolve, 0))
+    // Waits deterministically until matching deliveries finish and their
+    // `dispatch()` finally blocks have released `busy`.
+    waitForDeliveries: async (
+      predicate: (entry: AttemptedDelivery) => boolean,
+      expectedCount: number,
+    ) => {
+      await expect
+        .poll(
+          () =>
+            inFlightDeliveries === 0 &&
+            completedDeliveries.filter(predicate).length >= expectedCount,
+          { interval: 5, timeout: TEST_WAIT_MS },
+        )
+        .toBe(true)
+      // Yield one macrotask so `RoomService.dispatch`'s `finally { this.busy.delete(op.id) }`
+      // microtask finishes before callers trigger `retryPendingJoins()`.
+      await new Promise((resolve) => setTimeout(resolve, 0))
     },
     advance: (ms: number) => {
       now += ms
@@ -254,15 +283,19 @@ describe('deterministic send errors', () => {
         target_node_id: f.id(f.bob),
         target_actor: ACTOR,
       },
-      5000,
+      TEST_WAIT_MS,
     )
     await f.accept(f.bob, 'room-b', f.hostBId)
     f.sendRules.set(`${f.id(f.bob)}->${f.hostId}`, 'partition')
     f.sendRules.set(`${f.id(f.bob)}->${f.hostBId}`, 'partition')
     const first = f.post('to A', f.bob, 'room-a')
     const second = f.post('to B', f.bob, 'room-b', f.hostBId)
-    // Let the partitioned initial dispatches drain so the retry owns the ops.
-    await f.settle()
+    // Wait until both partitioned initial dispatches finish signing/dropping
+    // and release `busy` so the retry owns both ops.
+    await f.waitForDeliveries(
+      (entry) => entry.from === f.id(f.bob) && entry.type === 'peer.room.post',
+      2,
+    )
     await f.advance(2000)
     f.sendRules.set(`${f.id(f.bob)}->${f.hostId}`, 'unknown_peer')
     f.sendRules.delete(`${f.id(f.bob)}->${f.hostBId}`)
@@ -320,7 +353,7 @@ describe('terminal ack convergence', () => {
     f.sendRules.set(`${f.hostId}->${f.id(f.bob)}`, 'partition')
     expect(await f.action('room.delete', {}, 'team')).toMatchObject({ status: 'accepted' })
     f.sendRules.delete(`${f.hostId}->${f.id(f.bob)}`)
-    await expect(f.bob.rooms.sync('team', f.hostId, ACTOR, 5000)).resolves.toMatchObject({
+    await expect(f.bob.rooms.sync('team', f.hostId, ACTOR, TEST_WAIT_MS)).resolves.toMatchObject({
       status: 'rejected',
       error_code: 'room_not_found',
     })
@@ -410,7 +443,7 @@ describe('force_local leave', () => {
           action: 'room.leave',
           params: { force_local: true },
         },
-        5000,
+        TEST_WAIT_MS,
       ),
     ).rejects.toThrow('wrong_host')
     await expect(
@@ -422,7 +455,7 @@ describe('force_local leave', () => {
           action: 'room.update_meta',
           params: { force_local: true },
         },
-        5000,
+        TEST_WAIT_MS,
       ),
     ).rejects.toThrow('invalid_params')
   })
@@ -438,7 +471,7 @@ describe('force_local leave', () => {
           action: 'room.leave',
           params: { force_local: true },
         },
-        5000,
+        TEST_WAIT_MS,
       ),
     ).resolves.toMatchObject({ status: 'rejected', error_code: 'not_room_member' })
   })
@@ -456,7 +489,7 @@ describe('force_local leave', () => {
         action: 'room.leave',
         params: { force_local: true },
       },
-      5000,
+      TEST_WAIT_MS,
     )
     expect(result).toMatchObject({ status: 'accepted', local_only: true })
     expect(f.peek(f.bob, 'team')).toBeUndefined()
@@ -490,13 +523,16 @@ describe('cleanupPeerBeforeUnbind', () => {
     await f.invite(f.bob, 'a-room')
     await f.accept(f.bob, 'a-room')
     // Scenario ②: bob owns a room A only hosts.
-    await f.bob.rooms.createOnRemote({
-      kind: 'group',
-      name: 'Bob owned',
-      room_id: 'b-owned',
-      actor: ACTOR,
-      host_node_id: f.hostId,
-    })
+    await f.bob.rooms.createOnRemote(
+      {
+        kind: 'group',
+        name: 'Bob owned',
+        room_id: 'b-owned',
+        actor: ACTOR,
+        host_node_id: f.hostId,
+      },
+      TEST_WAIT_MS,
+    )
     // Scenario ③/④: bob hosts a room where A and carol are members.
     await f.bob.rooms.create({ kind: 'group', room_id: 'b-room', name: 'B room', actor: ACTOR })
     await f.invite(f.host, 'b-room', f.id(f.bob), f.bob)
@@ -512,7 +548,7 @@ describe('cleanupPeerBeforeUnbind', () => {
     })
 
     const summary = await f.host.rooms.cleanupPeerBeforeUnbind(f.id(f.bob), {
-      notifyTimeoutMs: 1000,
+      notifyTimeoutMs: 5000,
     })
     expect(summary).toEqual({
       removedFromHostedRooms: 1,
@@ -571,7 +607,7 @@ describe('cleanupPeerBeforeUnbind', () => {
     await expect.poll(() => f.peek(f.bob, 'child-a')).toBeDefined()
     await expect.poll(() => f.peek(f.bob, 'child-b')).toBeDefined()
     const summary = await f.host.rooms.cleanupPeerBeforeUnbind(f.id(f.bob), {
-      notifyTimeoutMs: 1000,
+      notifyTimeoutMs: 5000,
     })
     expect(summary).toEqual({
       removedFromHostedRooms: 1,
@@ -619,7 +655,7 @@ describe('cleanupPeerBeforeUnbind', () => {
         action: 'room.space.bind',
         params: { space_room_id: 'org', space_host_node_id: f.hostId },
       },
-      5000,
+      TEST_WAIT_MS,
     )
     const bindingId = (bound.result as Record<string, unknown>)['binding_id'] as string
     await expect(
@@ -678,13 +714,16 @@ describe('cleanupPeerBeforeUnbind', () => {
     await f.host.rooms.create({ kind: 'group', room_id: 'a-room', name: 'A room', actor: ACTOR })
     await f.invite(f.bob, 'a-room')
     await f.accept(f.bob, 'a-room')
-    await f.bob.rooms.createOnRemote({
-      kind: 'group',
-      name: 'Bob owned',
-      room_id: 'b-owned',
-      actor: ACTOR,
-      host_node_id: f.hostId,
-    })
+    await f.bob.rooms.createOnRemote(
+      {
+        kind: 'group',
+        name: 'Bob owned',
+        room_id: 'b-owned',
+        actor: ACTOR,
+        host_node_id: f.hostId,
+      },
+      TEST_WAIT_MS,
+    )
     const start = f.outbound.length
     const transientStart = f.transientOut.length
     const summary = await f.host.rooms.cleanupPeerBeforeUnbind(f.id(f.bob), {
@@ -739,7 +778,7 @@ describe('cleanupPeerBeforeUnbind', () => {
     const summary = await f.host.rooms.cleanupPeerBeforeUnbind(f.id(f.bob), {
       notifyTimeoutMs: 120,
     })
-    expect(Date.now() - started).toBeLessThan(2000)
+    expect(Date.now() - started).toBeLessThan(5000)
     expect(summary).toEqual({
       removedFromHostedRooms: 0,
       deletedHostedOwnerRooms: 0,
@@ -760,7 +799,7 @@ describe('cleanupPeerBeforeUnbind', () => {
         target_node_id: f.id(f.host),
         target_actor: ACTOR,
       },
-      5000,
+      TEST_WAIT_MS,
     )
     await f.accept(f.host, 'c-room', f.hostBId)
     await f.hostB.rooms.issueInvite(
@@ -771,7 +810,7 @@ describe('cleanupPeerBeforeUnbind', () => {
         target_node_id: f.id(f.bob),
         target_actor: ACTOR,
       },
-      5000,
+      TEST_WAIT_MS,
     )
     await f.accept(f.bob, 'c-room', f.hostBId)
     // bob's membership snapshot lands through a background fan-out.

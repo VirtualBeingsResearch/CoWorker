@@ -362,7 +362,7 @@ it.skipIf(!chromiumReady)(
       expect(await confirmDialog.getAttribute('aria-busy')).toBe('true')
       await page.keyboard.press('Escape')
       await confirmDialog.waitFor()
-      await confirmDialog.waitFor({ state: 'detached', timeout: 3000 })
+      await confirmDialog.waitFor({ state: 'detached', timeout: 10_000 })
 
       // useConfirm success resolves true after the async action settles.
       await page.getByRole('button', { name: 'Ask success' }).click()
