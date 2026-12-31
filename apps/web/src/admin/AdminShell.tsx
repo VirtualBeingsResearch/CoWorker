@@ -137,32 +137,15 @@ export function AdminShell({
   const [settingsQuery, setSettingsQuery] = useState('')
   const [paletteOpen, setPaletteOpen] = useState(false)
   const identityGroupRef = useRef<HTMLDetailsElement | null>(null)
-  // Keep a member section's group open on first paint only; afterwards the
-  // group is a plain disclosure the visitor opens and closes themselves.
+  // A member landing on a secondary section gets the identity group open on
+  // first paint; afterwards it is a plain disclosure the visitor opens and
+  // closes themselves.
   const identityGroupOpenOnMount = useRef(SECONDARY.includes(section))
   useEffect(() => {
     const details = identityGroupRef.current
-    if (!details) return
-    if (identityGroupOpenOnMount.current) {
-      details.open = true
-      identityGroupOpenOnMount.current = false
-    }
-    const onPointerDown = (event: PointerEvent) => {
-      if (!details.open || !(event.target instanceof Node) || details.contains(event.target)) return
-      details.open = false
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented || event.key !== 'Escape' || !details.open)
-        return
-      details.open = false
-      details.querySelector('summary')?.focus()
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('keydown', onKeyDown)
-    }
+    if (!details || !identityGroupOpenOnMount.current) return
+    details.open = true
+    identityGroupOpenOnMount.current = false
   }, [])
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -656,11 +639,7 @@ export function AdminShell({
                     <span>{tr('web.hub.identity_group')}</span>
                     <ChevronRight className={ac('identity-chevron')} size={14} />
                   </summary>
-                  <div
-                    onClick={() => {
-                      if (identityGroupRef.current) identityGroupRef.current.open = false
-                    }}
-                  >
+                  <div>
                     {visibleSecondary.map((id) => secondaryLink(id))}
                     {secondaryPluginNav.map(renderPluginNavLink)}
                   </div>
