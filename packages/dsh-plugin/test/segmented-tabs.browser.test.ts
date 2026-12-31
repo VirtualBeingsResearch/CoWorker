@@ -55,6 +55,10 @@ const fixture = `
     return <PromptTemplateEditor data={data} draft={draft} dirty={draft !== data.desired_template}
       onDraftChange={setDraft} variant={variant} descriptions={{}} onSave={async () => {}} />
   }
+  // Pin the admin i18n language to Chinese: PromptTemplateEditor renders via
+  // useAdminI18n(), so the labels below would otherwise follow the browser
+  // navigator locale (zh on localized dev machines, en on CI).
+  localStorage.setItem('coworker-language', 'zh')
   createRoot(document.querySelector('#fixture')).render(<AdminLanguageProvider>
     <button type="button">Before relay</button>
     <ConfirmProvider defaults={{ cancelLabel: 'Cancel', confirmLabel: 'Confirm' }}><RemoteTabsFixture /></ConfirmProvider>
