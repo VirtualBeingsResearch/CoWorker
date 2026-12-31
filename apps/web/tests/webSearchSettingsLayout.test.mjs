@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { loadWebBrowserDeps } from './helpers/browserTest.mjs'
+import { loadWebBrowserDeps, loadWebBundleReadiness } from './helpers/browserTest.mjs'
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
 const publicDir = path.join(repoRoot, 'packages/server/public')
@@ -27,22 +27,12 @@ function loadServerServe() {
 const serverServe =
   existsSync(serverCliDist) && existsSync(serverAppDist) ? loadServerServe() : null
 const e2eReady = Boolean(deps && serverServe)
+const webSearchBundleReady = loadWebBundleReadiness(['tool-web-search'])
 
-test('web-search plugin ships bilingual locales, built dist/web bundle, and zero static host coupling', () => {
+test('web-search plugin ships bilingual locales and zero static host coupling', () => {
   const zh = JSON.parse(readFileSync(path.join(pluginRoot, 'locales/zh-CN.json'), 'utf8'))
   const en = JSON.parse(readFileSync(path.join(pluginRoot, 'locales/en.json'), 'utf8'))
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
-
-  const manifestPath = path.join(pluginRoot, 'dist/web/manifest.json')
-  assert.equal(
-    existsSync(manifestPath),
-    true,
-    'plugins/tool-web-search/dist/web/manifest.json exists',
-  )
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  assert.equal(manifest.webApiVersion, 1)
-  assert.equal(manifest.entryFile, 'index.js')
-  assert.equal(existsSync(path.join(pluginRoot, 'dist/web/THIRD_PARTY_NOTICES.md')), true)
 
   const registry = readFileSync(
     new URL('../src/admin/settings/registry.ts', import.meta.url),
@@ -60,6 +50,23 @@ test('web-search plugin ships bilingual locales, built dist/web bundle, and zero
     false,
   )
 })
+
+test(
+  'web-search plugin ships a built dist/web bundle with manifest and notices',
+  { skip: !webSearchBundleReady },
+  () => {
+    const manifestPath = path.join(pluginRoot, 'dist/web/manifest.json')
+    assert.equal(
+      existsSync(manifestPath),
+      true,
+      'plugins/tool-web-search/dist/web/manifest.json exists',
+    )
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    assert.equal(manifest.webApiVersion, 1)
+    assert.equal(manifest.entryFile, 'index.js')
+    assert.equal(existsSync(path.join(pluginRoot, 'dist/web/THIRD_PARTY_NOTICES.md')), true)
+  },
+)
 
 test(
   'tool-web-search loads dynamically as a Tier 2 ESM plugin, persists changes, supports reorder/drawer/i18n, and cleans up cleanly on live disable',

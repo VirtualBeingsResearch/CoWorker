@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { loadWebBrowserDeps } from './helpers/browserTest.mjs'
+import { loadWebBrowserDeps, loadWebBundleReadiness } from './helpers/browserTest.mjs'
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
 const publicDir = path.join(repoRoot, 'packages/server/public')
@@ -26,17 +26,14 @@ function loadServerServe() {
 const serverServe =
   existsSync(serverCliDist) && existsSync(serverAppDist) ? loadServerServe() : null
 const e2eReady = Boolean(deps && serverServe)
+const netBundleReady = loadWebBundleReadiness(['net-relay', 'net-tunnel'])
 
-test('net-relay and net-tunnel ship bilingual locales, built dist/web bundles, and zero static host coupling', () => {
+test('net-relay and net-tunnel ship bilingual locales and zero static host coupling', () => {
   for (const slug of ['net-relay', 'net-tunnel']) {
     const root = path.join(repoRoot, 'plugins', slug)
     const zh = JSON.parse(readFileSync(path.join(root, 'locales/zh-CN.json'), 'utf8'))
     const en = JSON.parse(readFileSync(path.join(root, 'locales/en.json'), 'utf8'))
     assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), slug)
-    const manifest = JSON.parse(readFileSync(path.join(root, 'dist/web/manifest.json'), 'utf8'))
-    assert.equal(manifest.webApiVersion, 1, slug)
-    assert.equal(manifest.entryFile, 'index.js', slug)
-    assert.equal(existsSync(path.join(root, 'dist/web/THIRD_PARTY_NOTICES.md')), true, slug)
   }
 
   const runtime = readFileSync(new URL('../src/admin/pluginRuntime.tsx', import.meta.url), 'utf8')
@@ -47,6 +44,20 @@ test('net-relay and net-tunnel ship bilingual locales, built dist/web bundles, a
   assert.equal(existsSync(new URL('../src/admin/styles/relay.css', import.meta.url)), false)
   assert.equal(existsSync(new URL('../src/admin/styles/tunnel.css', import.meta.url)), false)
 })
+
+test(
+  'net-relay and net-tunnel ship built dist/web bundles with manifest and notices',
+  { skip: !netBundleReady },
+  () => {
+    for (const slug of ['net-relay', 'net-tunnel']) {
+      const root = path.join(repoRoot, 'plugins', slug)
+      const manifest = JSON.parse(readFileSync(path.join(root, 'dist/web/manifest.json'), 'utf8'))
+      assert.equal(manifest.webApiVersion, 1, slug)
+      assert.equal(manifest.entryFile, 'index.js', slug)
+      assert.equal(existsSync(path.join(root, 'dist/web/THIRD_PARTY_NOTICES.md')), true, slug)
+    }
+  },
+)
 
 test(
   'net-relay and net-tunnel mount independently under connections, handle live disable and legacy ?section=relay, and revoke capability paths',

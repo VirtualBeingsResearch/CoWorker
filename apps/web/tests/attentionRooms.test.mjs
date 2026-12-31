@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { loadWebBrowserDeps } from './helpers/browserTest.mjs'
+import { loadWebBrowserDeps, loadWebBundleReadiness } from './helpers/browserTest.mjs'
 import {
   attentionOwnerPath,
   buildChannelModeRequest,
@@ -18,6 +18,7 @@ import {
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
 const publicDir = path.join(repoRoot, 'packages/server/public')
 const imWebDist = path.join(repoRoot, 'plugins/im/dist/web')
+const imBundleReady = loadWebBundleReadiness(['im'])
 const deps = loadWebBrowserDeps()
 const serverCliDist = path.join(repoRoot, 'packages/server/dist/cli.js')
 const serverAppDist = path.join(repoRoot, 'packages/server/dist/app.js')
@@ -66,7 +67,7 @@ test('attention helpers build exact admin policy requests and treat zero hops as
   assert.deepEqual(buildFocusRequest([' focus ', 'focus', '']), { active_focus: ['focus'] })
 })
 
-test('IM plugin owns its frontend bundle using node-admin while host stays free of IM and node-admin', async () => {
+test('IM plugin owns its frontend sources using node-admin while host stays free of IM and node-admin', async () => {
   const api = await readFile(new URL('../../../plugins/im/src/web/api.ts', import.meta.url), 'utf8')
   const model = await readFile(
     new URL('../../../plugins/im/src/web/model.ts', import.meta.url),
@@ -90,18 +91,6 @@ test('IM plugin owns its frontend bundle using node-admin while host stays free 
   const runtime = await readFile(new URL('../src/admin/pluginRuntime.tsx', import.meta.url), 'utf8')
   assert.doesNotMatch(runtime, /IM_PLUGIN_ID/)
 
-  const manifest = JSON.parse(readFileSync(path.join(imWebDist, 'manifest.json'), 'utf8'))
-  assert.equal(manifest.webApiVersion, 1)
-  assert.equal(manifest.entryFile, 'index.js')
-  assert.equal(existsSync(path.join(imWebDist, 'THIRD_PARTY_NOTICES.md')), true)
-
-  const imJs = collectJsFiles(imWebDist)
-    .map((file) => readFileSync(file, 'utf8'))
-    .join('\n')
-  assert.match(imJs, /data-network-reachability/)
-  assert.match(imJs, /@coworker\/ui\/primitives/)
-  assert.match(imJs, /@coworker\/ui\/patterns/)
-
   const hostNotices = readFileSync(path.join(publicDir, 'THIRD_PARTY_NOTICES.md'), 'utf8')
   assert.doesNotMatch(hostNotices, /node-admin/)
   const hostJs = collectJsFiles(path.join(publicDir, 'assets'))
@@ -110,6 +99,24 @@ test('IM plugin owns its frontend bundle using node-admin while host stays free 
   assert.doesNotMatch(hostJs, /data-network-reachability/)
   assert.doesNotMatch(hostJs, /MAX_PREVIEW_BYTES|decodeBase64UrlUtf8/)
 })
+
+test(
+  'IM plugin ships a built web bundle with manifest, notices, and shared UI primitives',
+  { skip: !imBundleReady },
+  () => {
+    const manifest = JSON.parse(readFileSync(path.join(imWebDist, 'manifest.json'), 'utf8'))
+    assert.equal(manifest.webApiVersion, 1)
+    assert.equal(manifest.entryFile, 'index.js')
+    assert.equal(existsSync(path.join(imWebDist, 'THIRD_PARTY_NOTICES.md')), true)
+
+    const imJs = collectJsFiles(imWebDist)
+      .map((file) => readFileSync(file, 'utf8'))
+      .join('\n')
+    assert.match(imJs, /data-network-reachability/)
+    assert.match(imJs, /@coworker\/ui\/primitives/)
+    assert.match(imJs, /@coworker\/ui\/patterns/)
+  },
+)
 
 test(
   'IM console loads dynamically on /admin/p/im, redirects legacy ?section=attention, switches lazy tabs, and tears down cleanly on disable',

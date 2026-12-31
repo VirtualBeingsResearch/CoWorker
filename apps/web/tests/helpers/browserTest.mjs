@@ -80,3 +80,28 @@ export function loadWebBrowserDeps({ needEsbuild = false } = {}) {
 
   return { chromium: playwright.chromium, build }
 }
+
+/**
+ * Decide whether assertions on built web-plugin bundles can run.
+ *
+ * The lightweight Frontend (Web) CI job installs only @coworker/web and never
+ * builds plugins/*, so plugins/<slug>/dist/web does not exist there. Returns
+ * false in that case so tests can pass `{ skip: !ready }`; when
+ * WEB_BROWSER_TEST_REQUIRED=1 or COWORKER_BROWSER_TEST_REQUIRED=1, a missing
+ * bundle throws a clear error so CI fails loudly instead of silently
+ * skipping. The full TypeScript CI job runs web:test after `pnpm run build`,
+ * where the bundles always exist and the assertions stay enforced.
+ */
+export function loadWebBundleReadiness(slugs) {
+  const ready = slugs.every((slug) =>
+    existsSync(new URL(`plugins/${slug}/dist/web/manifest.json`, repoRoot)),
+  )
+  if (!ready && browserTestsRequired()) {
+    throw new Error(
+      `Built web plugin bundles are required (${slugs.join(', ')}), but ` +
+        'plugins/*/dist/web has not been built. ' +
+        'Run `pnpm run build`, then re-run the tests.',
+    )
+  }
+  return ready
+}
