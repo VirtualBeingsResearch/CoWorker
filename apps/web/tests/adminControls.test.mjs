@@ -26,7 +26,7 @@ function openingTags(source, tagName) {
 test('first-run form retains a submit button and non-submitting catalog discovery', async () => {
   const bootstrap = await read('AdminBootstrap')
   const bootstrapForm = openingTags(bootstrap, 'form').find((tag) =>
-    /\bclassName="bootstrap-form"/.test(tag),
+    /\bclassName=\{ac\('bootstrap-form'\)\}/.test(tag),
   )
   assert.ok(bootstrapForm, 'bootstrap form must exist')
   assert.match(
@@ -52,7 +52,7 @@ test('first-run form retains a submit button and non-submitting catalog discover
 test('pinned memory creation retains required fields and native form submission', async () => {
   const memory = await read('AdminMemoryPage')
   const pinForm = memory.match(
-    /<form className="hub-pin-form" onSubmit=\{addPin\}>([\s\S]*?)<\/form>/,
+    /<form className=\{ac\('hub-pin-form'\)\} onSubmit=\{addPin\}>([\s\S]*?)<\/form>/,
   )?.[1]
   assert.ok(pinForm)
   assert.match(pinForm, /<Input\s+required\b/)

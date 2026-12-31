@@ -1,0 +1,39 @@
+{
+  "name": "coworker-example-fullstack-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "coworker": {
+    "web": {
+      "entry": "src/web/index.tsx"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node ../../packages/plugin-build/dist/cli.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@coworker/plugin-sdk": "link:../../packages/plugin-sdk",
+    "@coworker/server-contracts": "link:../../packages/server-contracts"
+  },
+  "devDependencies": {
+    "@coworker/plugin-build": "link:../../packages/plugin-build",
+    "@coworker/ui": "link:../../packages/ui",
+    "@coworker/web-contracts": "link:../../packages/web-contracts",
+    "@coworker/web-testing": "link:../../packages/web-testing",
+    "@types/node": "^24.19.5",
+    "@types/react": "link:../../packages/ui/node_modules/@types/react",
+    "lucide-react": "^1.92.0",
+    "react": "^19.3.1",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

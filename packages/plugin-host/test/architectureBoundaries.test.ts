@@ -16,6 +16,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, '../../..')
 const PACKAGES_DIR = path.join(REPO_ROOT, 'packages')
 const PLUGINS_DIR = path.join(REPO_ROOT, 'plugins')
+const APPS_WEB_SRC_DIR = path.join(REPO_ROOT, 'apps/web/src')
+const SERVER_PUBLIC_DIR = path.join(REPO_ROOT, 'packages/server/public')
 
 interface PackageManifest {
   name?: string
@@ -471,5 +473,320 @@ describe('Four-layer plugin architecture boundary guards', () => {
     expect(entries).toEqual([])
     expect(host.extensionPoints.list(CANARY_EXT)).toEqual([])
     await host.shutdown()
+  })
+
+  it('keeps apps/web/src free of concrete plugin imports and hardcoded business plugin IDs', () => {
+    const isConcretePluginSpec = (spec: string): boolean =>
+      /^@coworker\/plugin-/.test(spec) &&
+      spec !== '@coworker/plugin-sdk' &&
+      !spec.startsWith('@coworker/plugin-sdk/') &&
+      spec !== '@coworker/plugin-host' &&
+      !spec.startsWith('@coworker/plugin-host/')
+    const hardcodedBusinessPluginId = /\bbuiltin:(?:tool|channel|net|im)(?:[-.:/\s'"`]|$)/
+
+    const files = collectSourceFiles(APPS_WEB_SRC_DIR, ['.ts', '.tsx', '.mts', '.mjs'])
+    expect(files.length).toBeGreaterThan(0)
+    for (const file of files) {
+      const rel = path.relative(REPO_ROOT, file).replaceAll('\\', '/')
+      const raw = fs.readFileSync(file, 'utf8')
+      for (const spec of extractSpecifiers(raw)) {
+        expect(isConcretePluginSpec(spec), `${rel} must not import concrete plugin ${spec}`).toBe(
+          false,
+        )
+        if (spec.startsWith('.')) {
+          const resolved = path.resolve(path.dirname(file), spec)
+          const relFromPlugins = path.relative(PLUGINS_DIR, resolved)
+          expect(
+            !relFromPlugins.startsWith('..') && !path.isAbsolute(relFromPlugins),
+            `${rel} escaped into plugins/ via ${spec}`,
+          ).toBe(false)
+        } else {
+          expect(spec.includes('/plugins/'), `${rel} must not import from plugins/: ${spec}`).toBe(
+            false,
+          )
+        }
+      }
+      const codeOnly = stripComments(raw)
+      expect(
+        hardcodedBusinessPluginId.test(codeOnly),
+        `${rel} must not reference hardcoded builtin:(tool|channel|net|im) plugin IDs`,
+      ).toBe(false)
+    }
+  })
+
+  it('keeps @coworker/channel-contracts pinned to the public contract packages only', () => {
+    const manifest = readJson<Record<string, Record<string, string>>>(
+      path.join(REPO_ROOT, 'packages/channel-contracts/package.json'),
+    )
+    const deps = { ...(manifest.dependencies ?? {}) }
+    expect(
+      Object.keys(deps).sort(),
+      'channel-contracts may only depend on @coworker/contracts + @coworker/plugin-sdk',
+    ).toEqual(['@coworker/contracts', '@coworker/plugin-sdk'])
+    expect(deps['@coworker/contracts']).toBe('workspace:*')
+    expect(deps['@coworker/plugin-sdk']).toBe('workspace:*')
+    for (const source of collectSourceFiles(
+      path.join(REPO_ROOT, 'packages/channel-contracts/src'),
+      ['.ts'],
+    )) {
+      const rel = path.relative(REPO_ROOT, source).replaceAll('\\', '/')
+      for (const spec of extractSpecifiers(fs.readFileSync(source, 'utf8'))) {
+        if (!spec.startsWith('@coworker/')) continue
+        expect(
+          spec === '@coworker/contracts' ||
+            spec === '@coworker/plugin-sdk' ||
+            spec.startsWith('@coworker/contracts/') ||
+            spec.startsWith('@coworker/plugin-sdk/'),
+          `${rel} must not import ${spec} (contracts package only reaches its two pinned deps)`,
+        ).toBe(true)
+      }
+    }
+  })
+
+  it('keeps builtin channel implementations free of base internals', () => {
+    const forbidden = ['@coworker/core', '@coworker/channels']
+    for (const plugin of ['channel-telegram', 'channel-wecom', 'channel-weixin']) {
+      const srcDir = path.join(PLUGINS_DIR, plugin, 'src')
+      for (const source of collectSourceFiles(srcDir, ['.ts', '.tsx'])) {
+        if (source.replaceAll('\\', '/').includes(`${path.sep}web${path.sep}`)) continue
+        const rel = path.relative(REPO_ROOT, source).replaceAll('\\', '/')
+        for (const spec of extractSpecifiers(fs.readFileSync(source, 'utf8'))) {
+          expect(
+            forbidden.includes(spec),
+            `${rel} must not import ${spec} (channels reach the base only through @coworker/channel-contracts)`,
+          ).toBe(false)
+        }
+      }
+    }
+  })
+
+  it('keeps channel names out of the base packages', () => {
+    // The base must learn channels from descriptors: no source-level mentions
+    // of concrete channel names outside comments. The only exception is the
+    // v1 progress-file migration, which upgrades legacy Telegram placeholders
+    // written before descriptors existed.
+    const allowed = new Set(['packages/channels/src/shared/progress.ts'])
+    const channelName = /\b(?:telegram|wecom|weixin)\b/i
+    const baseDirs = [
+      'packages/plugin-sdk/src',
+      'packages/plugin-host/src',
+      'packages/channel-contracts/src',
+      'packages/channels/src',
+      'packages/core/src',
+    ]
+    for (const dir of baseDirs) {
+      for (const source of collectSourceFiles(path.join(REPO_ROOT, dir), ['.ts'])) {
+        const rel = path.relative(REPO_ROOT, source).replaceAll('\\', '/')
+        if (allowed.has(rel)) continue
+        const codeOnly = stripComments(fs.readFileSync(source, 'utf8'))
+        expect(
+          channelName.test(codeOnly),
+          `${rel} hard-codes a channel name; resolve channels through descriptors instead`,
+        ).toBe(false)
+      }
+    }
+  })
+
+  it('isolates plugins/*/src/web from host/backend packages, enforces CSS Modules, and aligns locale keys', () => {
+    if (!fs.existsSync(PLUGINS_DIR)) return
+    const pluginDirs = fs
+      .readdirSync(PLUGINS_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(PLUGINS_DIR, entry.name))
+    const allPluginPackageNames = new Set(
+      pluginDirs
+        .map((dir) => path.join(dir, 'package.json'))
+        .filter((pkgPath) => fs.existsSync(pkgPath))
+        .map((pkgPath) => readJson<PackageManifest>(pkgPath).name)
+        .filter((name): name is string => typeof name === 'string'),
+    )
+    const forbiddenWebPackages = [
+      '@coworker/server',
+      '@coworker/server-contracts',
+      '@coworker/logging',
+      '@coworker/core',
+      '@coworker/channels',
+      '@coworker/memory',
+      '@coworker/plugin-host',
+      'cordis',
+      '@cordisjs/core',
+    ]
+
+    let webPluginCount = 0
+    for (const pluginDir of pluginDirs) {
+      const pkgPath = path.join(pluginDir, 'package.json')
+      if (!fs.existsSync(pkgPath)) continue
+      const pkg = readJson<PackageManifest>(pkgPath)
+      const webDir = path.join(pluginDir, 'src/web')
+      const localesDir = path.join(pluginDir, 'locales')
+      const hasWeb = fs.existsSync(webDir)
+      const hasLocales = fs.existsSync(localesDir)
+
+      if (hasWeb) {
+        webPluginCount += 1
+        // Every stylesheet in plugins/*/src/web must be a CSS Module.
+        const cssFiles = collectSourceFiles(webDir, ['.css'])
+        const nonModuleCss = cssFiles
+          .filter((file) => !file.endsWith('.module.css'))
+          .map((file) => path.relative(REPO_ROOT, file).replaceAll('\\', '/'))
+        expect(nonModuleCss, `${pkg.name} src/web must contain only .module.css files`).toEqual([])
+
+        const forbidden = [
+          ...forbiddenWebPackages,
+          ...[...allPluginPackageNames].filter((name) => name !== pkg.name),
+        ]
+        for (const file of collectSourceFiles(webDir, ['.ts', '.tsx', '.mts', '.mjs'])) {
+          const rel = path.relative(REPO_ROOT, file).replaceAll('\\', '/')
+          for (const spec of extractSpecifiers(fs.readFileSync(file, 'utf8'))) {
+            expect(
+              forbidden.some((f) => spec === f || spec.startsWith(`${f}/`)),
+              `${rel} must not import ${spec}`,
+            ).toBe(false)
+            expect(
+              spec.includes('apps/web') || spec.includes('/plugins/'),
+              `${rel} must not reach into apps/web or other plugins via ${spec}`,
+            ).toBe(false)
+            if (spec.startsWith('.')) {
+              const resolved = path.resolve(path.dirname(file), spec)
+              const relFromWeb = path.relative(webDir, resolved)
+              const relFromLocales = path.relative(localesDir, resolved)
+              const insideWeb = !relFromWeb.startsWith('..') && !path.isAbsolute(relFromWeb)
+              const insideLocales =
+                !relFromLocales.startsWith('..') && !path.isAbsolute(relFromLocales)
+              expect(
+                insideWeb || insideLocales,
+                `${rel} relative import "${spec}" must stay inside src/web/ or locales/`,
+              ).toBe(true)
+            }
+          }
+        }
+      }
+
+      if (hasWeb || hasLocales) {
+        const zhPath = path.join(localesDir, 'zh-CN.json')
+        const enPath = path.join(localesDir, 'en.json')
+        expect(fs.existsSync(zhPath), `${pkg.name} missing locales/zh-CN.json`).toBe(true)
+        expect(fs.existsSync(enPath), `${pkg.name} missing locales/en.json`).toBe(true)
+        const zhKeys = Object.keys(readJson<Record<string, unknown>>(zhPath)).sort()
+        const enKeys = Object.keys(readJson<Record<string, unknown>>(enPath)).sort()
+        expect(zhKeys, `${pkg.name} locales zh-CN/en keys must align`).toEqual(enKeys)
+      }
+    }
+    expect(webPluginCount).toBeGreaterThan(0)
+  })
+
+  it('validates Import Map integrity in packages/server/public/index.html', () => {
+    const htmlPath = path.join(SERVER_PUBLIC_DIR, 'index.html')
+    if (!fs.existsSync(htmlPath)) return
+
+    const sharedModulesSrc = fs.readFileSync(
+      path.join(PACKAGES_DIR, 'web-contracts/src/sharedModules.ts'),
+      'utf8',
+    )
+    const listMatch = sharedModulesSrc.match(/SHARED_IMPORT_MAP_SPECIFIERS\s*=\s*\[([\s\S]*?)\]/)
+    expect(listMatch, 'Could not locate SHARED_IMPORT_MAP_SPECIFIERS').toBeTruthy()
+    const requiredSpecifiers = [...listMatch![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!)
+    expect(requiredSpecifiers.length).toBeGreaterThanOrEqual(10)
+
+    const html = fs.readFileSync(htmlPath, 'utf8')
+    const importMapMatch = html.match(/<script\s+type="importmap">([\s\S]*?)<\/script>/i)
+    expect(importMapMatch, 'index.html must contain <script type="importmap">').toBeTruthy()
+    const moduleScriptIdx = html.search(/<script\b[^>]*type="module"/i)
+    expect(moduleScriptIdx).toBeGreaterThan(importMapMatch!.index!)
+
+    const parsed = JSON.parse(importMapMatch![1]!) as { imports?: Record<string, string> }
+    expect(parsed.imports).toBeDefined()
+    const imports = parsed.imports!
+    for (const specifier of requiredSpecifiers) {
+      const target = imports[specifier]
+      expect(target, `Missing Import Map entry for ${specifier}`).toBeTruthy()
+      expect(target!.startsWith('/assets/'), `${specifier} must map under /assets/`).toBe(true)
+      const diskPath = path.join(SERVER_PUBLIC_DIR, target!.slice(1))
+      expect(fs.existsSync(diskPath), `Missing Import Map asset on disk: ${target}`).toBe(true)
+    }
+    for (const forbidden of ['@coworker/ui/im', '@coworker/ui/node-admin']) {
+      expect(forbidden in imports, `${forbidden} must never be in the host Import Map`).toBe(false)
+    }
+  })
+
+  it('validates built plugins/*/dist/web/ artifacts exclude shared singletons and ship THIRD_PARTY_NOTICES.md', () => {
+    if (!fs.existsSync(PLUGINS_DIR)) return
+    const pluginDirs = fs
+      .readdirSync(PLUGINS_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(PLUGINS_DIR, entry.name))
+
+    const bundledReactSignatures = [
+      'react.transitional.element',
+      '__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE',
+      '__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED',
+    ]
+
+    let checkedCount = 0
+    for (const pluginDir of pluginDirs) {
+      const distWebDir = path.join(pluginDir, 'dist/web')
+      if (!fs.existsSync(distWebDir)) continue
+      checkedCount += 1
+      const relPlugin = path.relative(REPO_ROOT, pluginDir).replaceAll('\\', '/')
+
+      const manifestPath = path.join(distWebDir, 'manifest.json')
+      expect(fs.existsSync(manifestPath), `${relPlugin} missing dist/web/manifest.json`).toBe(true)
+      const manifest = readJson<{
+        webApiVersion?: unknown
+        entryFile?: unknown
+        cssFiles?: unknown
+        contentHash?: unknown
+      }>(manifestPath)
+      expect(Number.isInteger(manifest.webApiVersion), `${relPlugin} invalid webApiVersion`).toBe(
+        true,
+      )
+      expect(
+        typeof manifest.entryFile === 'string' && manifest.entryFile.length > 0,
+        `${relPlugin} invalid entryFile`,
+      ).toBe(true)
+      expect(
+        typeof manifest.contentHash === 'string' && manifest.contentHash.length > 0,
+        `${relPlugin} invalid contentHash`,
+      ).toBe(true)
+      const entryPath = path.resolve(distWebDir, manifest.entryFile as string)
+      expect(
+        entryPath.startsWith(path.resolve(distWebDir) + path.sep) && fs.existsSync(entryPath),
+        `${relPlugin} missing entry file ${String(manifest.entryFile)}`,
+      ).toBe(true)
+      expect(Array.isArray(manifest.cssFiles), `${relPlugin} cssFiles must be an array`).toBe(true)
+      for (const cssRel of manifest.cssFiles as string[]) {
+        const cssPath = path.resolve(distWebDir, cssRel)
+        expect(
+          cssPath.startsWith(path.resolve(distWebDir) + path.sep) && fs.existsSync(cssPath),
+          `${relPlugin} missing css file ${cssRel}`,
+        ).toBe(true)
+      }
+
+      const noticesPath = path.join(distWebDir, 'THIRD_PARTY_NOTICES.md')
+      expect(
+        fs.existsSync(noticesPath),
+        `${relPlugin} missing dist/web/THIRD_PARTY_NOTICES.md`,
+      ).toBe(true)
+      const notices = fs.readFileSync(noticesPath, 'utf8')
+      expect(
+        notices.startsWith('# Third-party notices'),
+        `${relPlugin} invalid notices header`,
+      ).toBe(true)
+      expect(
+        /^- (?:react|react-dom)@/m.test(notices),
+        `${relPlugin} must not bundle react or react-dom`,
+      ).toBe(false)
+
+      for (const jsFile of collectSourceFiles(distWebDir, ['.js', '.mjs'])) {
+        const code = fs.readFileSync(jsFile, 'utf8')
+        const relJs = path.relative(REPO_ROOT, jsFile).replaceAll('\\', '/')
+        for (const sig of bundledReactSignatures) {
+          expect(code.includes(sig), `${relJs} appears to bundle React runtime (${sig})`).toBe(
+            false,
+          )
+        }
+      }
+    }
+    expect(checkedCount).toBeGreaterThan(0)
   })
 })

@@ -23,7 +23,12 @@ import {
   type PreparedAdminConfigPatch,
 } from '../../adminConfigSnapshot.js'
 import { writeBootstrapStartupIntent } from '../../startupIntent.js'
-import { serverTimezone, findBootstrapManagedPath, buildLiveUsageWindow } from './helpers.js'
+import {
+  BOOTSTRAP_MANAGED_PATHS,
+  serverTimezone,
+  findBootstrapManagedPath,
+  buildLiveUsageWindow,
+} from './helpers.js'
 import { type AdminContext } from './context.js'
 
 export function registerSessionAndOverviewRoutes(app: Hono, ctx: AdminContext): void {
@@ -70,7 +75,18 @@ export function registerSessionAndOverviewRoutes(app: Hono, ctx: AdminContext): 
   app.get('/bootstrap', (c) => {
     const configSnap = buildAdminConfigSnapshot(inheritedConfig, runtime, adminToken, {
       pendingRestart: runtime.state.restart_requested || pendingRestartReasons.size > 0,
+      pluginSecretDescriptors: ctx.pluginHost?.listSecretConfigDescriptors(),
+      pluginSectionBridges: ctx.pluginSectionBridges,
     })
+    // Config groups the system manages itself: the assembled legacy channel
+    // bridges plus the bootstrap-managed paths, so the console derives its
+    // hidden-group list from the server instead of hard-coding it.
+    const managedConfigGroups = [
+      ...new Set([
+        ...ctx.legacyManagedConfigGroups,
+        ...[...BOOTSTRAP_MANAGED_PATHS].map((p) => p.split('.')[0] ?? p),
+      ]),
+    ].sort()
     return c.json({
       required: runtime.state.setup_mode,
       setup_required: runtime.state.setup_mode,
@@ -80,6 +96,7 @@ export function registerSessionAndOverviewRoutes(app: Hono, ctx: AdminContext): 
       profile: config.profile,
       memory_store: runtime.memory.storeName,
       memory_embedder: runtime.memory.embedderName,
+      managed_config_groups: managedConfigGroups,
       providers: listSupportedProviderTypes({ includeModels: true }).map((item) => ({
         type: item.type,
         label: item.label,

@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useState, type FormEvent } from 'react'
 import { Button, Select } from '@coworker/ui/primitives'
 import { useText } from '../text'
@@ -114,7 +115,7 @@ export function SelectsSection() {
           </form>
         </Row>
         {channel && (
-          <p className="demo-caption">
+          <p className={dc('demo-caption')}>
             {text('已提交通道：', 'Submitted channel: ')}
             <code>{channel}</code>
           </p>

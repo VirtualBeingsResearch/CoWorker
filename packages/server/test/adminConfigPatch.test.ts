@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { configureLogging, resetLogging } from '@coworker/core'
 import { tr } from '@coworker/i18n'
+import { prepareAdminConfigPatch } from '../src/adminConfigSnapshot.js'
 import type { ServerAppOptions } from '../src/app.js'
 import { createHarness, mountApp, type HarnessOptions } from './helpers/runtimeHarness.js'
 
@@ -283,5 +284,28 @@ describe('PATCH /api/admin/config validation', () => {
     } finally {
       resetLogging()
     }
+  })
+
+  it('writes plugin secrets for dotted plugin ids without splitting the id into path segments', async () => {
+    // `secrets` keys are `plugins.config.<pluginId>.<rel>`; the plugin id
+    // itself may contain dots, so the write must resolve per plugin object.
+    const { harness } = await boot()
+    const prepared = await prepareAdminConfigPatch(
+      harness.config,
+      harness.runtime,
+      {
+        secrets: {
+          'plugins.config.com.acme.alpha.bots.default.secret': 'sk-dotted-1',
+        },
+      },
+      { pluginSecretDescriptors: [{ pluginId: 'com.acme.alpha', relPath: 'bots.*.secret' }] },
+    )
+    const pluginDoc = (prepared.overrides['plugins'] as { config: Record<string, unknown> })
+      ?.config['com.acme.alpha'] as { bots?: Record<string, { secret?: string }> }
+    expect(pluginDoc?.bots?.default?.secret).toBe('sk-dotted-1')
+    // No mis-placed `com`/`acme` sections may appear next to the plugin id.
+    const configSection = (prepared.overrides['plugins'] as { config: Record<string, unknown> })
+      .config
+    expect(Object.keys(configSection)).toEqual(['com.acme.alpha'])
   })
 })

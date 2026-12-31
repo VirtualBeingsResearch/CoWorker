@@ -108,7 +108,13 @@ export const Globe = (p: IconProps) =>
   )
 export const Proposal = (p: IconProps) => line(p, <path d="M7 3h10v18H7zM10 8h4M10 12h4M10 16h2" />)
 export const Eye = (p: IconProps) =>
-  line(p, <path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z" />)
+  line(
+    p,
+    <>
+      <path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z" />
+      <circle cx="12" cy="12" r="3" />
+    </>,
+  )
 export const EyeOff = (p: IconProps) =>
   line(
     p,

@@ -1,6 +1,6 @@
 import { forwardRef, type TextareaHTMLAttributes } from 'react'
 import { CodeEditorField } from '@coworker/ui/patterns'
-import { t } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 
 type LineNumberTextareaProps = Omit<
   TextareaHTMLAttributes<HTMLTextAreaElement>,
@@ -13,12 +13,13 @@ type LineNumberTextareaProps = Omit<
 
 export const LineNumberTextarea = forwardRef<HTMLTextAreaElement, LineNumberTextareaProps>(
   function LineNumberTextarea({ showSummary = true, ...props }, ref) {
+    const { t } = useAdminI18n()
     return (
       <CodeEditorField
         {...props}
         ref={ref}
         renderSummary={
-          showSummary ? (counts) => t('{{lines}} 行 · {{blank}} 个空白行', counts) : undefined
+          showSummary ? (counts) => t('identity.lines_lines_blank_blank_lines', counts) : undefined
         }
       />
     )

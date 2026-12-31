@@ -99,7 +99,10 @@ test('validates price identity, currency, rates, and duplicate pairs before savi
   assert.equal(validateModelPrices([{ ...price, cached_input_per_million: -0.1 }]), 'cached_rate')
   assert.equal(validateModelPrices([price, { ...price }]), 'duplicate')
   assert.match(forms, /const validationError = validateModelPrices\(value\)/)
-  assert.match(forms, /validationMessage && \(\s*<p className="field-error" role="alert">/)
+  assert.match(
+    forms,
+    /validationMessage && \(\s*<p className=\{ac\(['"]field-error['"]\)\} role="alert">/,
+  )
 })
 
 test('suggests common localized currencies while retaining custom codes', () => {
@@ -134,15 +137,15 @@ test('suggests common localized currencies while retaining custom codes', () => 
   assert.match(editableComboboxCss, /\.root > \.input\s*\{[^}]*inline-size: 100%/)
   assert.doesNotMatch(forms, /provider-price-card-heading/)
   assert.match(forms, /provider-price-remove/)
-  assert.match(forms, /可选择常用币种，也可输入其他三字母代码/)
+  assert.match(forms, /settings\.choose_a_common_currency_or_enter_another_three/)
 })
 
 test('keeps multi-currency spend compact and links summaries to pricing', () => {
   assert.match(costSummary, /entries\.slice\(0, collapsedLimit\)/)
   assert.match(costSummary, /aria-expanded=\{expanded\}/)
   assert.match(overview, /<CurrencyCostSummary\s+costs=\{windowStats\.estimated_costs\}/)
-  assert.match(overview, /className="usage-pricing-shortcut" href=\{pricingHref\}/)
-  assert.match(analytics, /usage-metric-link" href=\{pricingHref\}/)
+  assert.match(overview, /className=\{ac\(['"]usage-pricing-shortcut['"]\)\} href=\{pricingHref\}/)
+  assert.match(analytics, /className=\{ac\(['"]usage-metric-link['"]\)\} href=\{pricingHref\}/)
   assert.match(adminApp, /pricingHref=\{modelPricingHref\(\)\}/)
   assert.match(settings, /scrollIntoView\(\{ behavior: 'smooth', block: 'start' \}\)/)
   // Eight analytics cards form two balanced rows; the five-card overview stays

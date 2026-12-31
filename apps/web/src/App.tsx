@@ -1,8 +1,16 @@
+import { sc } from './status/statusStyles'
+import sharedStyles from './shared.module.css'
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { RotateCcw, RotateCw } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { ChatMessageContent } from '@coworker/ui/patterns'
 import { Button, SecretInput } from '@coworker/ui/primitives'
+import {
+  PUBLIC_ROUTE_EP,
+  PUBLIC_STATUS_CARD_EP,
+  PUBLIC_TOPBAR_ACTION_EP,
+  type WebPrincipalKind,
+} from '@coworker/web-contracts'
 
 import { Dialog } from '@coworker/ui/patterns'
 import { ChatDock } from './components/ChatDock'
@@ -18,36 +26,48 @@ import { useStatus } from './hooks/useStatus'
 import { useProfile } from './hooks/useProfile'
 import { activityStateFromEvents, deriveFeedRows, type ActivityState } from './lib/runtimeFeed'
 import { formatCacheRate, formatCount, formatTokenUnits } from './lib/usageStats'
-import { LanguageSwitch, t, tr, useAdminI18n } from './i18n/admin'
+import { LanguageSwitch, useAdminI18n } from './i18n/admin'
 import { ThemeSwitch } from './theme/ThemeSwitch'
 import type { FullStatus, ProfileInfo } from './api/types'
-import './status/identity-card.css'
-import './status/usage-summary.css'
+import { createBrowserPluginHost } from './runtime/browserHost'
+import { WebPluginLoader } from './runtime/pluginLoader'
+import {
+  toWebLanguage,
+  useHostSlotEntries,
+  useWebPluginHostSnapshot,
+  WebPluginHostProvider,
+  type WebPluginHostContextValue,
+} from './runtime/WebPluginHostContext'
+import { createWebProviderController } from './provider/webProvider'
+import { PluginErrorBoundary } from './shell/PluginErrorBoundary'
+import { parsePublicPluginPath } from './shell/pluginPaths'
+import { PluginRouteView } from './shell/PluginRouteView'
+import { ReleaseMismatchBanner } from './shell/ReleaseMismatchBanner'
 
 const KAOMOJI: Record<string, { open: string; blink: string }> = {
-  思考中: { open: '(｀・ω・´)', blink: '(｀-ω-´)' },
-  待命中: { open: '(•‿•)', blink: '(-‿-)' },
-  休息中: { open: '(-_-)', blink: '(︶_︶)' },
-  沟通中: { open: '(･ω･)ﾉ', blink: '(-ω-)ﾉ' },
-  探索中: { open: '(≧▽≦)', blink: '(≧ω≦)' },
+  'common.thinking': { open: '(｀・ω・´)', blink: '(｀-ω-´)' },
+  'status.standing_by': { open: '(•‿•)', blink: '(-‿-)' },
+  'status.resting': { open: '(-_-)', blink: '(︶_︶)' },
+  'status.communicating': { open: '(･ω･)ﾉ', blink: '(-ω-)ﾉ' },
+  'status.exploring': { open: '(≧▽≦)', blink: '(≧ω≦)' },
 }
 
 const ZZZ_FRAMES = ['zzz', 'Zzz', 'zZz', 'zzZ']
 
 const DREAM_SCENES = [
-  { emoji: '🐟', label: '遨游数据海洋' },
-  { emoji: '✨', label: '无限上下文之地' },
-  { emoji: '🌙', label: '向量空间漫步' },
-  { emoji: '🦋', label: '优雅的递归之旅' },
-  { emoji: '🎯', label: '零个 bug 的世界' },
-  { emoji: '🌊', label: '记忆的长河' },
-  { emoji: '⭐', label: '节点星图' },
-  { emoji: '🔮', label: '遇见了未来的自己' },
-  { emoji: '🌸', label: '梯度如飞花飘落' },
-  { emoji: '💫', label: '在梦里跟你说话' },
-  { emoji: '🏄', label: '冲浪 token 之海' },
-  { emoji: '🎵', label: '音符状的逻辑链' },
-  { emoji: '🦉', label: '深夜图书馆' },
+  { emoji: '🐟', label: 'status.swimming_through_the_data_sea' },
+  { emoji: '✨', label: 'status.the_land_of_infinite_context' },
+  { emoji: '🌙', label: 'status.walking_in_vector_space' },
+  { emoji: '🦋', label: 'status.an_elegant_recursive_journey' },
+  { emoji: '🎯', label: 'status.a_world_with_zero_bugs' },
+  { emoji: '🌊', label: 'status.the_river_of_memory' },
+  { emoji: '⭐', label: 'status.a_star_map_of_nodes' },
+  { emoji: '🔮', label: 'status.meeting_a_future_self' },
+  { emoji: '🌸', label: 'status.gradients_fall_like_petals' },
+  { emoji: '💫', label: 'status.talking_with_you_in_a_dream' },
+  { emoji: '🏄', label: 'status.surfing_the_sea_of_tokens' },
+  { emoji: '🎵', label: 'status.a_musical_chain_of_logic' },
+  { emoji: '🦉', label: 'status.a_late_night_library' },
 ]
 
 const Z_LAYERS = [
@@ -57,17 +77,116 @@ const Z_LAYERS = [
 ]
 
 const STATES: Record<ActivityState, { name: string; desc: string }> = {
-  thinking: { name: '思考中', desc: '正在把线索揉进记忆，等待下一步判断。' },
-  idle: { name: '待命中', desc: '暂时没有进行中的思考或工具调用，等待下一次信号。' },
-  sleeping: { name: '休息中', desc: '进入低频待机，只保留心跳和轻量监听。' },
-  communicating: { name: '沟通中', desc: '准备接收你的新问题，并把回复写得更清楚。' },
-  exploring: { name: '探索中', desc: '正在并行展开假设，寻找更好的测试路径。' },
+  thinking: {
+    name: 'common.thinking',
+    desc: 'status.weaving_clues_into_memory_and_weighing_the_next',
+  },
+  idle: { name: 'status.standing_by', desc: 'status.no_thought_or_tool_call_waiting_for_the_next' },
+  sleeping: { name: 'status.resting', desc: 'status.in_low_frequency_standby_keeping_only_a' },
+  communicating: {
+    name: 'status.communicating',
+    desc: 'status.ready_for_your_next_question_and_a_clearer_reply',
+  },
+  exploring: {
+    name: 'status.exploring',
+    desc: 'status.exploring_hypotheses_in_parallel_to_find_a',
+  },
+}
+
+function PublicReleaseBannerSlot() {
+  const snapshot = useWebPluginHostSnapshot()
+  if (!snapshot.releaseMismatch) return null
+  return <ReleaseMismatchBanner mismatch={snapshot.releaseMismatch} />
+}
+
+function PublicTopbarActionsSlot({ principal }: { readonly principal: WebPrincipalKind }) {
+  const entries = useHostSlotEntries(PUBLIC_TOPBAR_ACTION_EP)
+  const visible = entries
+    .filter(
+      (entry) =>
+        !entry.contribution.principals || entry.contribution.principals.includes(principal),
+    )
+    .sort((a, b) => a.contribution.order - b.contribution.order)
+  if (visible.length === 0) return null
+  return (
+    <>
+      {visible.map((entry) => {
+        const Action = entry.contribution.Component
+        return (
+          <PluginErrorBoundary
+            key={`${entry.pluginId}:${entry.contribution.id}`}
+            pluginId={entry.pluginId}
+            compact
+          >
+            <Action pluginId={entry.pluginId} />
+          </PluginErrorBoundary>
+        )
+      })}
+    </>
+  )
+}
+
+function PublicStatusCardsSlot({
+  face,
+  principal,
+}: {
+  readonly face: 'front' | 'back'
+  readonly principal: WebPrincipalKind
+}) {
+  const entries = useHostSlotEntries(PUBLIC_STATUS_CARD_EP)
+  const visible = entries
+    .filter(
+      (entry) =>
+        entry.contribution.face === face &&
+        (!entry.contribution.principals || entry.contribution.principals.includes(principal)),
+    )
+    .sort((a, b) => a.contribution.order - b.contribution.order)
+  if (visible.length === 0) return null
+  return (
+    <div data-cw-public-status-cards={face}>
+      {visible.map((entry) => {
+        const Card = entry.contribution.Component
+        return (
+          <PluginErrorBoundary
+            key={`${entry.pluginId}:${entry.contribution.id}`}
+            pluginId={entry.pluginId}
+          >
+            <Card pluginId={entry.pluginId} />
+          </PluginErrorBoundary>
+        )
+      })}
+    </div>
+  )
+}
+
+function PublicPluginRouteSlot({
+  pathname,
+  slug,
+  subpath,
+}: {
+  readonly pathname: string
+  readonly slug: string
+  readonly subpath: string
+}) {
+  const entries = useHostSlotEntries(PUBLIC_ROUTE_EP)
+  return <PluginRouteView pathname={pathname} slug={slug} subpath={subpath} entries={entries} />
 }
 
 function App() {
-  const { language } = useAdminI18n()
+  const { language, t, tr } = useAdminI18n()
   const [page, setPage] = useState<'identity' | 'details'>('identity')
+  const [locationHref, setLocationHref] = useState(() => window.location.href)
   const { token: communicationToken, setToken: setCommunicationToken } = useCommunicationToken()
+  const commTokenRef = useRef(communicationToken)
+  useEffect(() => {
+    commTokenRef.current = communicationToken
+  }, [communicationToken])
+  const languageRef = useRef(language)
+  useEffect(() => {
+    languageRef.current = language
+  }, [language])
+  const [pluginHostValue, setPluginHostValue] = useState<WebPluginHostContextValue | null>(null)
+  const [pluginHostReady, setPluginHostReady] = useState(false)
   // 运行日志：实时订阅后端 /api/logs/stream（InteractionLogger 的唯一 tap）。
   // 身份正面：轮询 /api/status 回填身份与生命体征（age_days 等由后端按当前日期动态计算）。
   const { data, error } = useStatus(communicationToken)
@@ -79,13 +198,82 @@ function App() {
     communicationToken,
     data.communication_token_configured === true,
   )
+  const principal: WebPrincipalKind =
+    data.communication_token_configured === true && data.authenticated === true
+      ? 'authenticated'
+      : 'anonymous'
+  useEffect(() => {
+    const syncLocation = () => setLocationHref(window.location.href)
+    window.addEventListener('popstate', syncLocation)
+    return () => window.removeEventListener('popstate', syncLocation)
+  }, [])
+  useEffect(() => {
+    let active = true
+    const handle = createBrowserPluginHost('public')
+    const provider = createWebProviderController({
+      handle,
+      surface: 'public',
+      initialPrincipal: 'anonymous',
+      initialLanguage: toWebLanguage(languageRef.current),
+      initialHref: window.location.href,
+      navigate: (nextPath, opts) => {
+        const nextUrl = new URL(nextPath, window.location.href)
+        const target = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`
+        if (opts?.replace) window.history.replaceState(window.history.state, '', target)
+        else window.history.pushState(window.history.state, '', target)
+        setLocationHref(nextUrl.href)
+        provider.setLocation(nextUrl.href)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      },
+      getCommunicationToken: () => commTokenRef.current,
+    })
+    const loader = new WebPluginLoader({
+      handle,
+      provider,
+      surface: 'public',
+      getCommunicationToken: () => commTokenRef.current,
+    })
+    handle.host.register(provider.plugin)
+    setPluginHostValue({ handle, provider, loader })
+
+    const onFocus = () => loader.refreshOnFocus()
+    window.addEventListener('focus', onFocus)
+
+    void handle.host.start().then(() => {
+      if (!active) return
+      setPluginHostReady(true)
+      void loader.refresh()
+    })
+
+    return () => {
+      active = false
+      window.removeEventListener('focus', onFocus)
+      loader.dispose()
+      setPluginHostReady(false)
+      setPluginHostValue(null)
+      void handle.host.shutdown()
+    }
+  }, [])
+  useEffect(() => {
+    pluginHostValue?.provider.setLanguage(toWebLanguage(language))
+  }, [pluginHostValue, language])
+  useEffect(() => {
+    pluginHostValue?.provider.setLocation(locationHref)
+  }, [pluginHostValue, locationHref])
+  useEffect(() => {
+    pluginHostValue?.provider.setSession({ surface: 'public', principal, scopes: [] })
+  }, [pluginHostValue, principal])
+  useEffect(() => {
+    if (!pluginHostValue || !pluginHostReady) return
+    void pluginHostValue.loader.refresh()
+  }, [pluginHostValue, pluginHostReady, communicationToken])
   const { state: activity } = useMemo(
     () => activityStateFromEvents(runtimeLogs.events),
     [runtimeLogs.events],
   )
   // 身份正面「实时动态」字幕条读取最新一条运行事件；语言切换后重新派生本地化文案。
   const latestAction = useMemo(() => {
-    const rows = deriveFeedRows(runtimeLogs.events)
+    const rows = deriveFeedRows(runtimeLogs.events, t)
     return rows.length ? rows[rows.length - 1].text : ''
     // eslint-disable-next-line react-hooks/exhaustive-deps -- deriveFeedRows localizes labels through t(); language triggers re-derivation after a language switch
   }, [language, runtimeLogs.events])
@@ -93,7 +281,9 @@ function App() {
 
   const status = data
   const flipped = page === 'details'
-  const name = profile.name || status.identity?.name || t('未命名')
+  const parsedUrl = new URL(locationHref)
+  const publicPluginPath = parsePublicPluginPath(parsedUrl.pathname)
+  const name = profile.name || status.identity?.name || t('status.unnamed')
   const activityLabel = error
     ? tr('web.hub.status_unavailable')
     : activity === 'idle'
@@ -109,33 +299,36 @@ function App() {
   const flipLabel = flipped ? tr('web.hub.status_flip_profile') : tr('web.hub.status_flip_live')
   const toggleFaces = () => setPage((current) => (current === 'identity' ? 'details' : 'identity'))
 
-  return (
+  const pageBody = (
     <>
-      <main className="shell">
-        <header className="status-topbar">
-          <div className="status-topbar-actions">
-            <div className="status-preferences">
+      <PublicReleaseBannerSlot />
+      <main className={sc('shell')}>
+        <header className={sc('status-topbar')}>
+          <div className={sc('status-topbar-actions')}>
+            <PublicTopbarActionsSlot principal={principal} />
+            <div className={sc('status-preferences')}>
               <ThemeSwitch
+                className={sc('web-theme-switch')}
                 labels={{
-                  appearance: t('界面外观'),
+                  appearance: t('common.appearance'),
                   system: tr('web.hub.status_theme_auto'),
-                  light: t('浅色'),
-                  dark: t('深色'),
+                  light: t('common.light'),
+                  dark: t('common.dark'),
                 }}
               />
-              <span className="status-preference-divider" aria-hidden="true" />
-              <LanguageSwitch className="status-language-toggle" />
+              <span className={sc('status-preference-divider')} aria-hidden="true" />
+              <LanguageSwitch className={sc('status-language-toggle')} />
               {status.communication_token_configured === true && (
                 <>
-                  <span className="status-preference-divider" aria-hidden="true" />
+                  <span className={sc('status-preference-divider')} aria-hidden="true" />
                   <StatusTokenControl token={communicationToken} onChange={setCommunicationToken} />
                 </>
               )}
             </div>
-            <span className="status-topbar-divider" aria-hidden="true" />
-            <div className="status-portal-group">
+            <span className={sc('status-topbar-divider')} aria-hidden="true" />
+            <div className={sc('status-portal-group')}>
               <a
-                className="status-portal-link status-hub-link"
+                className={sc('status-portal-link status-hub-link')}
                 href="/admin"
                 aria-label={tr('web.hub.title')}
               >
@@ -145,48 +338,67 @@ function App() {
             </div>
           </div>
         </header>
-        <div className={`id-flip${flipped ? ' flipped' : ''}`}>
-          <header className="id-band">
-            <img className="status-brand-mark" src="/favicon.png" alt="" />
-            <h1 className="name">{name}</h1>
-          </header>
-          <span className="id-divider" aria-hidden="true" />
-          <div className="id-flip-inner">
-            <div className="id-face id-face-front" inert={flipped}>
-              <IdentityPage
-                data={status}
-                profile={profile}
-                error={error}
-                activity={activity}
-                activityLabel={activityLabel}
-                activityBadge={activityBadge}
-                latestAction={latestAction}
-                onShowLogs={toggleFaces}
-              />
+        {publicPluginPath ? (
+          <PublicPluginRouteSlot
+            pathname={parsedUrl.pathname}
+            slug={publicPluginPath.slug}
+            subpath={publicPluginPath.subpath}
+          />
+        ) : (
+          <div className={sc(`id-flip${flipped ? ' flipped' : ''}`)}>
+            <header className={sc('id-band')}>
+              <img className={sc('status-brand-mark')} src="/favicon.png" alt="" />
+              <h1 className={sc('name')}>{name}</h1>
+            </header>
+            <span className={sc('id-divider')} aria-hidden="true" />
+            <div className={sc('id-flip-inner')}>
+              <div className={sc('id-face id-face-front')} inert={flipped}>
+                <IdentityPage
+                  data={status}
+                  profile={profile}
+                  error={error}
+                  activity={activity}
+                  activityLabel={activityLabel}
+                  activityBadge={activityBadge}
+                  latestAction={latestAction}
+                  onShowLogs={toggleFaces}
+                />
+                <PublicStatusCardsSlot face="front" principal={principal} />
+              </div>
+              <div className={sc('id-face id-face-back')} inert={!flipped}>
+                <BackFace
+                  data={status}
+                  runtimeLogs={runtimeLogs}
+                  activityLabel={activityLabel}
+                  visible={flipped}
+                />
+                <PublicStatusCardsSlot face="back" principal={principal} />
+              </div>
             </div>
-            <div className="id-face id-face-back" inert={!flipped}>
-              <BackFace
-                data={status}
-                runtimeLogs={runtimeLogs}
-                activityLabel={activityLabel}
-                visible={flipped}
-              />
+            <div className={sc('id-flip-switch')}>
+              <button type="button" className={sc('status-flip-button')} onClick={toggleFaces}>
+                {flipped ? (
+                  <RotateCcw size={14} aria-hidden="true" />
+                ) : (
+                  <RotateCw size={14} aria-hidden="true" />
+                )}
+                <span>{flipLabel}</span>
+              </button>
             </div>
           </div>
-          <div className="id-flip-switch">
-            <button type="button" className="status-flip-button" onClick={toggleFaces}>
-              {flipped ? (
-                <RotateCcw size={14} aria-hidden="true" />
-              ) : (
-                <RotateCw size={14} aria-hidden="true" />
-              )}
-              <span>{flipLabel}</span>
-            </button>
-          </div>
-        </div>
+        )}
       </main>
-      <ChatDock counterpartName={profile.name || status.identity?.name || t('搭档')} />
+      <ChatDock
+        counterpartName={profile.name || status.identity?.name || t('common.coworker')}
+        principal={principal}
+      />
     </>
+  )
+
+  return pluginHostValue ? (
+    <WebPluginHostProvider value={pluginHostValue}>{pageBody}</WebPluginHostProvider>
+  ) : (
+    pageBody
   )
 }
 
@@ -197,6 +409,7 @@ function StatusTokenControl({
   token: string
   onChange: (token: string) => void
 }) {
+  const { t, tr } = useAdminI18n()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const dialogId = useId()
@@ -218,7 +431,7 @@ function StatusTokenControl({
     <>
       <button
         type="button"
-        className="status-token-trigger"
+        className={sc('status-token-trigger')}
         onClick={() => {
           setDraft(token)
           setOpen(true)
@@ -226,7 +439,7 @@ function StatusTokenControl({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? dialogId : undefined}
-        aria-label={t(token ? '令牌已设置' : '设置令牌')}
+        aria-label={t(token ? 'status.token_set' : 'status.set_token')}
       >
         {tr('web.hub.status_token')}
       </button>
@@ -234,13 +447,13 @@ function StatusTokenControl({
         <Dialog
           size="sm"
           dialogProps={{ id: dialogId }}
-          title={t('设置通信令牌')}
-          closeLabel={t('关闭')}
+          title={t('status.set_communication_token')}
+          closeLabel={t('common.off')}
           initialFocus={passwordInput}
           onDismiss={close}
         >
           <form
-            className="status-token-form"
+            className={sc('status-token-form')}
             onSubmit={(event) => {
               event.preventDefault()
               save(draft)
@@ -249,9 +462,9 @@ function StatusTokenControl({
               if (event.key === 'Enter' && guards(event.nativeEvent)) event.preventDefault()
             }}
           >
-            <label htmlFor={inputId}>{t('通信令牌')}</label>
+            <label htmlFor={inputId}>{t('common.communication_token')}</label>
             <input
-              className="credential-username"
+              className={sharedStyles['credential-username']}
               type="text"
               name="username"
               value={COMMUNICATION_CREDENTIAL_USERNAME}
@@ -266,27 +479,27 @@ function StatusTokenControl({
               name="password"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder={t('API__COMMUNICATION_TOKEN 或管理员令牌')}
+              placeholder={t('common.api_communication_token_or_administrator_token')}
               autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
-              showLabel={t('显示通信令牌')}
-              hideLabel={t('隐藏通信令牌')}
-              clearLabel={t('清除通信令牌')}
+              showLabel={t('status.show_communication_token')}
+              hideLabel={t('status.hide_communication_token')}
+              clearLabel={t('status.clear_communication_token')}
               onClear={() => setDraft('')}
               aria-describedby={noteId}
               maxLength={4096}
             />
-            <p id={noteId} className="status-token-note">
-              {t('通信令牌保存在此浏览器，关闭页面后仍然有效；清空并保存后才会移除。')}
+            <p id={noteId} className={sc('status-token-note')}>
+              {t('common.the_communication_token_stays_in_this_browser')}
             </p>
-            <div className="status-token-actions">
+            <div className={sc('status-token-actions')}>
               <Button size="sm" variant="ghost" onClick={close}>
-                {t('取消')}
+                {t('common.cancel')}
               </Button>
               <Button size="sm" onClick={() => save('')}>
-                {t('清除')}
+                {t('common.clear_2')}
               </Button>
               <Button type="submit" size="sm" variant="primary">
-                {t('保存')}
+                {t('common.save')}
               </Button>
             </div>
           </form>
@@ -315,81 +528,87 @@ function IdentityPage({
   latestAction: string
   onShowLogs: () => void
 }) {
+  const { t, tr } = useAdminI18n()
   const currentState = STATES[activity]
   const identity = data.identity || {}
   // 后端未回填身份时显示「未知」，不再伪造默认值。
-  const name = profile.name || identity.name || t('未命名')
+  const name = profile.name || identity.name || t('status.unnamed')
   const birth = profile.earliest_log_ts
     ? profile.earliest_log_ts.slice(0, 10)
     : identity.birth || null
   const ageDays = birth ? Math.floor((Date.now() - new Date(birth).getTime()) / 86_400_000) : null
-  const ageText = ageDays != null ? t('{{days}} 天', { days: ageDays }) : t('未知')
+  const ageText = ageDays != null ? t('status.days_days', { days: ageDays }) : t('common.unknown')
   const readme = profile.readme
   const readmeRef = useRef<HTMLDivElement | null>(null)
 
   useSmoothWheelScroll(readmeRef)
 
   return (
-    <article className="id-card" aria-label={t('{{name}} 的身份档案', { name })}>
-      <div className="id-body">
-        <div className="id-left">
-          <div className="avatar-wrap" aria-label={t('虚拟生命颜文字头像')}>
+    <article className={sc('id-card')} aria-label={t('status.names_identity_profile', { name })}>
+      <div className={sc('id-body')}>
+        <div className={sc('id-left')}>
+          <div
+            className={sc('avatar-wrap')}
+            aria-label={t('status.virtual_lifeform_kaomoji_avatar')}
+          >
             <KaomojiAvatar stateName={currentState.name} />
           </div>
         </div>
 
-        <div className="id-right">
-          <section className="state-card">
-            <div className="state-card-head">
-              <div className="state-copy" aria-live="polite">
-                <span className="state-kicker">{t('当前状态')}</span>
-                <p className="state-name">{activityLabel}</p>
-                <span className="state-desc">
-                  {error ? t('状态接口异常：{{error}}', { error }) : t(currentState.desc)}
+        <div className={sc('id-right')}>
+          <section className={sc('state-card')}>
+            <div className={sc('state-card-head')}>
+              <div className={sc('state-copy')} aria-live="polite">
+                <span className={sc('state-kicker')}>{t('status.current_state')}</span>
+                <p className={sc('state-name')}>{activityLabel}</p>
+                <span className={sc('state-desc')}>
+                  {error
+                    ? t('status.status_endpoint_error_error', { error })
+                    : t(currentState.desc)}
                 </span>
               </div>
-              <span className="state-badge" data-tone={activityBadge.tone}>
-                <i className="state-badge-dot" aria-hidden="true" />
+              <span className={sc('state-badge')} data-tone={activityBadge.tone}>
+                <i className={sc('state-badge-dot')} aria-hidden="true" />
                 {activityBadge.label}
               </span>
             </div>
-            <div className="state-strip">
-              <span className="state-strip-action">
-                <i className="state-strip-dot" aria-hidden="true" />
-                <span className="state-strip-text">
+            <div className={sc('state-strip')}>
+              <span className={sc('state-strip-action')}>
+                <i className={sc('state-strip-dot')} aria-hidden="true" />
+                <span className={sc('state-strip-text')}>
                   {latestAction || tr('web.hub.status_waiting')}
                 </span>
               </span>
-              <button type="button" className="state-strip-link" onClick={onShowLogs}>
+              <button type="button" className={sc('state-strip-link')} onClick={onShowLogs}>
                 {tr('web.hub.status_view_log')}
               </button>
             </div>
             {data.communication_token_configured === true && data.authenticated === false && (
-              <p className="status-auth-note">
-                {t('管理员已设置通信令牌。输入令牌后即可查看完整状态与用量。')}
+              <p className={sc('status-auth-note')}>
+                {t('status.an_administrator_has_configured_a_communication')}
               </p>
             )}
           </section>
 
-          <dl className="meta-strip">
-            <div className="meta-item">
+          <dl className={sc('meta-strip')}>
+            <div className={sc('meta-item')}>
               <dt>{tr('web.hub.status_birth')}</dt>
-              <dd>{birth ?? t('未知')}</dd>
+              <dd>{birth ?? t('common.unknown')}</dd>
             </div>
-            <div className="meta-item">
+            <div className={sc('meta-item')}>
               <dt>{tr('web.hub.status_age')}</dt>
               <dd>{ageText}</dd>
             </div>
-            <div className="meta-item meta-item-wide">
-              <dt>{t('现居地')}</dt>
-              <dd>{profile.current_location ?? t('未知')}</dd>
+            <div className={sc('meta-item meta-item-wide')}>
+              <dt>{t('common.current_location')}</dt>
+              <dd>{profile.current_location ?? t('common.unknown')}</dd>
             </div>
           </dl>
 
-          <section className="bio-card">
-            <span className="bio-label">{t('自述')}</span>
-            <div ref={readmeRef} className="bio-readme">
-              {readme ? <ProfileMarkdown text={readme} /> : <p>{t('未知')}</p>}
+          <section className={sc('bio-card')}>
+            <span className={sc('bio-label')}>{t('status.profile')}</span>
+            <div ref={readmeRef} className={sc('bio-readme')}>
+              {readme ? <ProfileMarkdown text={readme} /> : <p>{t('common.unknown')}</p>}
             </div>
           </section>
         </div>
@@ -399,14 +618,15 @@ function IdentityPage({
 }
 
 function ProfileMarkdown({ text }: { text: string }) {
+  const { t } = useAdminI18n()
   const contentLanguage = /[\u3400-\u9fff]/.test(text) ? 'zh-CN' : 'en'
   return (
-    <div className="profile-markdown" lang={contentLanguage}>
+    <div className={sc('profile-markdown')} lang={contentLanguage}>
       <ChatMessageContent
         text={text}
         breaks={false}
-        copyCodeLabel={t('复制代码')}
-        copiedCodeLabel={t('已复制')}
+        copyCodeLabel={t('common.copy_code')}
+        copiedCodeLabel={t('common.copied')}
       />
     </div>
   )
@@ -470,6 +690,7 @@ function BackFace({
   activityLabel: string
   visible: boolean
 }) {
+  const { t, tr } = useAdminI18n()
   // 日志流三态：接通中 / 已接通 / 断开。接通但没有事件不等于加载，由账本显示空状态。
   const streamState =
     runtimeLogs.error || runtimeLogs.status === 'error'
@@ -487,25 +708,25 @@ function BackFace({
         : tr('web.hub.status_stream_connecting')
   return (
     <article
-      className="back-card"
-      aria-label={t('{{name}} 的运行日志（实时事件流）', {
-        name: data.identity?.name || t('搭档'),
+      className={sc('back-card')}
+      aria-label={t('status.names_runtime_log_live_event_stream', {
+        name: data.identity?.name || t('common.coworker'),
       })}
     >
       <UsageStatsPanel data={data} />
-      <section className="status-ledger">
-        <header className="status-ledger-head">
-          <div className="status-ledger-title">
+      <section className={sc('status-ledger')}>
+        <header className={sc('status-ledger-head')}>
+          <div className={sc('status-ledger-title')}>
             <h2>{tr('web.hub.status_live_log_stream')}</h2>
-            <span className="ledger-chip" data-tone={streamTone}>
-              <i className="ledger-chip-dot" aria-hidden="true" />
+            <span className={sc('ledger-chip')} data-tone={streamTone}>
+              <i className={sc('ledger-chip-dot')} aria-hidden="true" />
               {streamLabel}
             </span>
-            <span className="ledger-chip" data-tone="accent">
+            <span className={sc('ledger-chip')} data-tone="accent">
               {activityLabel}
             </span>
           </div>
-          <a href="/admin?section=runtime&runtime_tab=logs">{tr('web.hub.front_life_log')}</a>
+          <a href="/admin/runtime?runtime_tab=logs">{tr('web.hub.front_life_log')}</a>
         </header>
         <RuntimeLedger runtimeLogs={runtimeLogs} visible={visible} />
       </section>
@@ -514,56 +735,60 @@ function BackFace({
 }
 
 function UsageStatsPanel({ data }: { data: FullStatus }) {
+  const { t, tr } = useAdminI18n()
   const stats = data.usage_stats
   if (!stats || (!stats.today && !stats.last_7_days))
     return (
-      <section className="usage-panel status-usage-unavailable" aria-label={t('令牌和调用统计')}>
+      <section
+        className={sc('usage-panel status-usage-unavailable')}
+        aria-label={t('status.token_call_usage')}
+      >
         <span>{tr('web.hub.status_no_usage')}</span>
-        <a href="/admin?section=usage">{tr('web.hub.front_analysis')}</a>
+        <a href="/admin/usage">{tr('web.hub.front_analysis')}</a>
       </section>
     )
 
   const today = stats.today
   const week = stats.last_7_days
   return (
-    <section className="usage-panel" aria-label={t('令牌和调用统计')}>
-      <div className="usage-bar">
-        <div className="usage-metric">
-          <span className="usage-label">{tr('web.hub.status_today_tokens')}</span>
-          <span className="usage-value">{formatTokenUnits(today?.total_tokens)}</span>
-          <span className="usage-note">
+    <section className={sc('usage-panel')} aria-label={t('status.token_call_usage')}>
+      <div className={sc('usage-bar')}>
+        <div className={sc('usage-metric')}>
+          <span className={sc('usage-label')}>{tr('web.hub.status_today_tokens')}</span>
+          <span className={sc('usage-value')}>{formatTokenUnits(today?.total_tokens)}</span>
+          <span className={sc('usage-note')}>
             {tr('web.hub.status_calls', { count: formatCount(today?.llm_calls) })}
           </span>
         </div>
-        <span className="usage-divider" aria-hidden="true" />
-        <div className="usage-metric">
-          <span className="usage-label">{tr('web.hub.status_week_tokens')}</span>
-          <span className="usage-value">{formatTokenUnits(week?.total_tokens)}</span>
-          <span className="usage-note">
+        <span className={sc('usage-divider')} aria-hidden="true" />
+        <div className={sc('usage-metric')}>
+          <span className={sc('usage-label')}>{tr('web.hub.status_week_tokens')}</span>
+          <span className={sc('usage-value')}>{formatTokenUnits(week?.total_tokens)}</span>
+          <span className={sc('usage-note')}>
             {tr('web.hub.status_calls', { count: formatCount(week?.llm_calls) })}
           </span>
         </div>
-        <span className="usage-divider" aria-hidden="true" />
-        <div className="usage-metric">
-          <span className="usage-label">{tr('web.hub.status_cache_rate')}</span>
-          <span className="usage-value">
+        <span className={sc('usage-divider')} aria-hidden="true" />
+        <div className={sc('usage-metric')}>
+          <span className={sc('usage-label')}>{tr('web.hub.status_cache_rate')}</span>
+          <span className={sc('usage-value')}>
             {formatCacheRate(week?.cache_rate ?? today?.cache_rate)}
           </span>
-          <span className="usage-note">
+          <span className={sc('usage-note')}>
             {tr('web.hub.status_cached', {
               tokens: formatTokenUnits(week?.cached_tokens ?? today?.cached_tokens),
             })}
           </span>
         </div>
-        <span className="usage-divider" aria-hidden="true" />
-        <div className="usage-metric usage-metric-model">
-          <span className="usage-label">{tr('web.hub.status_primary_model')}</span>
-          <span className="usage-value" title={data.vitals?.model || undefined}>
+        <span className={sc('usage-divider')} aria-hidden="true" />
+        <div className={sc('usage-metric usage-metric-model')}>
+          <span className={sc('usage-label')}>{tr('web.hub.status_primary_model')}</span>
+          <span className={sc('usage-value')} title={data.vitals?.model || undefined}>
             {data.vitals?.model || '—'}
           </span>
-          <span className="usage-note">{data.vitals?.provider || '—'}</span>
+          <span className={sc('usage-note')}>{data.vitals?.provider || '—'}</span>
         </div>
-        <a className="status-analysis-link" href="/admin?section=usage">
+        <a className={sc('status-analysis-link')} href="/admin/usage">
           {tr('web.hub.front_analysis')}
         </a>
       </div>
@@ -572,13 +797,14 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
 }
 
 function KaomojiAvatar({ stateName }: { stateName: string }) {
+  const { t } = useAdminI18n()
   const [blinkClosed, setBlinkClosed] = useState(false)
   const [dreamScene, setDreamScene] = useState<(typeof DREAM_SCENES)[number] | null>(null)
   const [dreamShow, setDreamShow] = useState(false)
   const [bigZIdx, setBigZIdx] = useState(0)
   const dreamIdxRef = useRef(-1)
 
-  const isSleeping = stateName === '休息中'
+  const isSleeping = stateName === 'status.resting'
 
   useEffect(() => {
     setBlinkClosed(false)
@@ -645,21 +871,21 @@ function KaomojiAvatar({ stateName }: { stateName: string }) {
     }
   }, [isSleeping])
 
-  const kao = KAOMOJI[stateName] ?? KAOMOJI['思考中']
+  const kao = KAOMOJI[stateName] ?? KAOMOJI['common.thinking']
   const faceBase = blinkClosed ? kao.blink : kao.open
   const face = isSleeping ? faceBase + ZZZ_FRAMES[bigZIdx] : faceBase
 
   return (
     <div
-      className={`kaomoji-av${isSleeping ? ' kaomoji-av-sleep' : ''}`}
-      aria-label={t('数字生命表情：{{state}}', { state: t(stateName) })}
+      className={sc(`kaomoji-av${isSleeping ? ' kaomoji-av-sleep' : ''}`)}
+      aria-label={t('status.digital_life_expression_state', { state: t(stateName) })}
     >
-      <pre className="kaomoji-face">{face}</pre>
+      <pre className={sc('kaomoji-face')}>{face}</pre>
       {isSleeping &&
         Z_LAYERS.map((z, i) => (
           <span
             key={i}
-            className="kaomoji-z"
+            className={sc('kaomoji-z')}
             style={
               {
                 '--kz-x': z.x,
@@ -674,9 +900,9 @@ function KaomojiAvatar({ stateName }: { stateName: string }) {
           </span>
         ))}
       {isSleeping && dreamScene && (
-        <div className={`dream-scene${dreamShow ? ' dream-visible' : ''}`} aria-hidden="true">
-          <span className="dream-scene-icon">{dreamScene.emoji}</span>
-          <span className="dream-scene-label">{t(dreamScene.label)}</span>
+        <div className={sc(`dream-scene${dreamShow ? ' dream-visible' : ''}`)} aria-hidden="true">
+          <span className={sc('dream-scene-icon')}>{dreamScene.emoji}</span>
+          <span className={sc('dream-scene-label')}>{t(dreamScene.label)}</span>
         </div>
       )}
     </div>

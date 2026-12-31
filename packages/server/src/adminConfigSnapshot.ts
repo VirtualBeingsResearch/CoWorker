@@ -6,10 +6,10 @@ import type {
   ChannelRegistry,
 } from '@coworker/channels'
 import {
+  CORE_ATOMIC_MAP_PATHS,
   createLLMProvider,
   defaultModelForType,
   effectiveCommunicationToken,
-  foldLegacyWeComConfig,
   getLogger,
   loadAdminOverrides,
   loadExternalProviders,
@@ -26,12 +26,15 @@ import {
   type AgentRuntime,
   type BubbleManager,
   type CommunicationTokenRegistry,
+  type ConfigLayerOptions,
+  type ConfigLayerReconciler,
   type JsonObject,
   type ModelPriceSpec,
   type RuntimeConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import type { AdminConfigPatchedEvent, WebSearchProviderConfig } from '@coworker/server-contracts'
+import { legacyInheritedSections } from './plugins/channelConfigBridges.js'
 
 const log = getLogger('server.adminConfigSnapshot')
 const memory = log.child('memory')
@@ -47,7 +50,6 @@ const TOP_LEVEL_SECRET_PATHS = [
   'relay.instance_private_key',
   'tunnel.token',
   'desktop_updates.admin_token',
-  'wecom.secret',
   'web_search.bocha_api_key',
   'web_search.zhipu_api_key',
   'web_search.zhipu_prime_api_key',
@@ -100,10 +102,7 @@ const HOT_RELOADABLE_PATHS = [
   'memory.mem0_llm_model',
   'memory.mem0_llm_thinking',
   'plugins.config',
-  'telegram',
   'web_search',
-  'wecom',
-  'weixin',
 ]
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -242,7 +241,10 @@ function redactPluginSecretsInRoot(
   }
 }
 
-function redactStandardSecretsInOverrides(overrides: JsonObject): void {
+function redactStandardSecretsInOverrides(
+  overrides: JsonObject,
+  legacySecretPaths: readonly string[] = [],
+): void {
   for (const p of TOP_LEVEL_SECRET_PATHS) {
     if (getPath(overrides, p) !== undefined) setPath(overrides, p, '')
   }
@@ -252,22 +254,34 @@ function redactStandardSecretsInOverrides(overrides: JsonObject): void {
       apiSec['communication_tokens'][key] = ''
     }
   }
-  const tgSec = overrides['telegram']
-  if (isRecord(tgSec) && isRecord(tgSec['bots'])) {
-    for (const bot of Object.values(tgSec['bots'])) {
-      if (isRecord(bot) && 'bot_token' in bot) bot['bot_token'] = ''
-    }
-  }
-  const wecomSec = overrides['wecom']
-  if (isRecord(wecomSec) && isRecord(wecomSec['bots'])) {
-    for (const bot of Object.values(wecomSec['bots'])) {
-      if (isRecord(bot) && 'secret' in bot) bot['secret'] = ''
-    }
-  }
   const llmSec = overrides['llm']
   if (isRecord(llmSec) && Array.isArray(llmSec['managed_providers'])) {
     for (const entry of llmSec['managed_providers']) {
       if (isRecord(entry) && 'api_key' in entry) entry['api_key'] = ''
+    }
+  }
+  redactLegacySecrets(overrides, legacySecretPaths)
+}
+
+/**
+ * Masks the legacy bridges' secret paths (`telegram.bots.*.bot_token`,
+ * `wecom.bots.*.secret`, …) wherever they appear, optionally recording the
+ * secret statuses the admin console displays.
+ */
+function redactLegacySecrets(
+  target: JsonObject,
+  legacySecretPaths: readonly string[],
+  statuses?: Record<string, SecretStatus>,
+): void {
+  for (const template of legacySecretPaths) {
+    const concretePaths = template.includes('*')
+      ? expandWildcardPath(target, template.split('.'))
+      : [template]
+    for (const p of concretePaths) {
+      const val = getPath(target, p)
+      if (val === undefined) continue
+      if (statuses) statuses[p] = secretStatus(val)
+      setPath(target, p, '')
     }
   }
 }
@@ -362,31 +376,6 @@ export function buildInheritedConfig(
 ): JsonObject {
   const externalProviders = loadExternalProviders(env, config.llm.providersFile)
   const firstExternal = externalProviders[0]
-
-  const flatWeCom = foldLegacyWeComConfig({
-    enabled: parseBoolEnv(env['WECOM__ENABLED'], false),
-    bot_id: env['WECOM__BOT_ID']?.trim() || '',
-    secret: env['WECOM__SECRET']?.trim() || '',
-    ws_url: env['WECOM__WS_URL']?.trim() || '',
-    bots: parseOptionalJsonObject(env['WECOM__BOTS']),
-  })
-
-  const telegramBots: Record<string, unknown> = {
-    ...parseOptionalJsonObject(env['TELEGRAM__BOTS']),
-  }
-  if (env['TELEGRAM__BOT_TOKEN']?.trim() && !telegramBots['default']) {
-    telegramBots['default'] = {
-      enabled: true,
-      display_name: 'Telegram Bot (default)',
-      bot_token: env['TELEGRAM__BOT_TOKEN'].trim(),
-      api_base_url: 'https://api.telegram.org',
-      local_mode: false,
-      max_download_mb: 20,
-      max_upload_mb: 50,
-      upload_timeout_seconds: 60,
-      poll_timeout_seconds: 30,
-    }
-  }
 
   const rawSearchOrder = env['WEB_SEARCH__PROVIDER_ORDER']
   const providerOrder =
@@ -490,7 +479,9 @@ export function buildInheritedConfig(
       concurrency_hint_cooldown_seconds: config.agent.concurrencyHintCooldownSeconds,
       bubble_handoff_transparency_participant_matches: parseJsonStringList(
         env['AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES'],
-        ['wecom:*', 'weixin:*', 'telegram:*', 'tg:*', 'coworker-desktop:*:local:*'],
+        // Only the stream channel's local-actor rule: which channels are
+        // transparent by default is declared on their descriptors.
+        ['coworker-desktop:*:local:*'],
       ),
       bubble_handoff_transparency_stream_transports: parseJsonStringList(
         env['AGENT__BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS'],
@@ -573,16 +564,9 @@ export function buildInheritedConfig(
       binary: config.tunnel.binary,
       quick_allowed_emails: [...config.tunnel.quickAllowedEmails],
     },
-    telegram: {
-      bots: telegramBots,
-    },
-    wecom: flatWeCom,
-    weixin: {
-      enabled: config.weixin.enabled,
-      max_download_mb: config.weixin.maxDownloadMb,
-      max_upload_mb: config.weixin.maxUploadMb,
-      upload_timeout_seconds: config.weixin.uploadTimeoutSeconds,
-    },
+    // Legacy channel sections (telegram/wecom/weixin) come from the assembled
+    // legacy config bridges, keeping this module free of channel knowledge.
+    ...legacyInheritedSections(env),
     plugins: {
       allow_external: config.plugins.allowExternal,
       disabled: [...config.plugins.disabled],
@@ -607,13 +591,18 @@ export function buildEffectiveConfig(
   config: RuntimeConfig,
   adminToken: string,
   env: NodeJS.ProcessEnv = process.env,
+  options?: { pluginSectionBridges?: readonly PluginSectionBridge[] },
 ): { inherited: JsonObject; overrides: JsonObject; effective: JsonObject } {
   const inherited = buildInheritedConfig(config, adminToken, env)
   const overrides = loadAdminOverrides(config.admin.configFile)
   if (isRecord(overrides['memory']) && overrides['memory']['backend'] === 'sqlite') {
     overrides['memory'] = { ...overrides['memory'], backend: 'mem0' }
   }
-  const effective = mergeConfigLayers(inherited, overrides)
+  const effective = mergeConfigLayers(
+    inherited,
+    overrides,
+    bridgeLayerOptions(options?.pluginSectionBridges),
+  )
   if (isRecord(effective['admin'])) {
     effective['admin'] = { ...effective['admin'], config_file: config.admin.configFile }
   }
@@ -710,9 +699,13 @@ export function buildAdminConfigSnapshot(
     pendingRestart?: boolean
     extraSecretPaths?: readonly string[]
     pluginSecretDescriptors?: ReadonlyArray<{ pluginId: string; relPath: string }>
+    pluginSectionBridges?: readonly PluginSectionBridge[]
   },
 ): JsonObject {
-  const { overrides, effective } = buildEffectiveConfig(config, adminToken)
+  const legacySecretPaths = bridgeSecretPaths(options?.pluginSectionBridges)
+  const { overrides, effective } = buildEffectiveConfig(config, adminToken, process.env, {
+    pluginSectionBridges: options?.pluginSectionBridges,
+  })
   const redactedOverrides = deepClone(overrides)
   // A model ID its provider retired is shown the way start-up replaces it
   // (`migrate_model_configuration`): the value is rewritten when the new
@@ -767,7 +760,8 @@ export function buildAdminConfigSnapshot(
   // segments such as `bots.*.bot_token`) in both `config` and `overrides`.
   redactPluginSecretsInRoot(merged, options?.pluginSecretDescriptors, statuses)
   redactPluginSecretsInRoot(redactedOverrides, options?.pluginSecretDescriptors)
-  redactStandardSecretsInOverrides(redactedOverrides)
+  redactLegacySecrets(merged, legacySecretPaths, statuses)
+  redactStandardSecretsInOverrides(redactedOverrides, legacySecretPaths)
 
   const apiSection = merged['api']
   if (isRecord(apiSection) && isRecord(apiSection['communication_tokens'])) {
@@ -777,24 +771,6 @@ export function buildAdminConfigSnapshot(
       maskedTokens[name] = ''
     }
     apiSection['communication_tokens'] = maskedTokens
-  }
-
-  const tgSection = merged['telegram']
-  if (isRecord(tgSection) && isRecord(tgSection['bots'])) {
-    for (const [instanceId, bot] of Object.entries(tgSection['bots'])) {
-      if (!isRecord(bot)) continue
-      statuses[`telegram.bots.${instanceId}.bot_token`] = secretStatus(bot['bot_token'])
-      bot['bot_token'] = ''
-    }
-  }
-
-  const wecomSection = merged['wecom']
-  if (isRecord(wecomSection) && isRecord(wecomSection['bots'])) {
-    for (const [instanceId, bot] of Object.entries(wecomSection['bots'])) {
-      if (!isRecord(bot)) continue
-      statuses[`wecom.bots.${instanceId}.secret`] = secretStatus(bot['secret'])
-      bot['secret'] = ''
-    }
   }
 
   const llmSection = merged['llm']
@@ -870,7 +846,12 @@ export function buildAdminConfigSnapshot(
     provider_types: listSupportedProviderTypes({ includeModels: false }),
     secret_status: statuses,
     overridden_fields: collectOverriddenFields(overrides),
-    hot_reloadable: [...HOT_RELOADABLE_PATHS].sort(),
+    hot_reloadable: [
+      ...new Set([
+        ...HOT_RELOADABLE_PATHS,
+        ...(options?.pluginSectionBridges ?? []).flatMap((bridge) => [...bridge.triggers]),
+      ]),
+    ].sort(),
     override_path: overridePath,
     pending_restart: Boolean(options?.pendingRestart ?? runtime.state.restart_requested),
     sources: {
@@ -896,6 +877,18 @@ export interface PluginSectionBridge {
   readonly label?: string
   /** Maps the desired effective config onto the plugin's SDK v2 config. */
   readonly map: (desiredEffective: JsonObject) => Record<string, unknown>
+  /** Config-root map paths (e.g. `wecom.bots`) replaced as whole tables. */
+  readonly atomicMapPaths?: readonly string[]
+  /**
+   * Config-root secret paths (e.g. `wecom.bots.*.secret`) owned by the legacy
+   * section: writable as plain secrets, redacted in snapshots, and restored
+   * from overrides when an edit submits a masked-empty value.
+   */
+  readonly secretRelPaths?: readonly string[]
+  /** Legacy section reconciler run when the override layer touched `section`. */
+  readonly layerReconciler?: ConfigLayerReconciler
+  /** Top-level config groups this bridge manages (for `managed_config_groups`). */
+  readonly managedSections?: readonly string[]
 }
 
 export interface AdminConfigHotHooks {
@@ -920,6 +913,12 @@ export interface AdminConfigHotHooks {
   pluginSectionBridges?: readonly PluginSectionBridge[]
   onAdminConfigPatched?: (event: AdminConfigPatchedEvent) => void
   pluginSecretDescriptors?: ReadonlyArray<{ pluginId: string; relPath: string }>
+  /** Root-relative plugin atomic map paths (`plugins.config.<id>.<path>`). */
+  pluginAtomicConfigPaths?: readonly string[]
+  /** Plugin-declared `atomicConfigPaths` tables, resolved per plugin object. */
+  pluginAtomicConfigDescriptors?: ReadonlyArray<{ pluginId: string; relPath: string }>
+  /** Ids of registered plugins, enabling plugin-path `clear_overrides`. */
+  pluginConfigIds?: ReadonlySet<string>
   onRestartReasons?: (reasons: string[]) => void
   /** Whether an earlier patch is still waiting for a restart. */
   pendingRestart?: boolean
@@ -943,28 +942,85 @@ export const EXTRA_TOKEN_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/
 export const RESERVED_EXTRA_TOKEN_NAMES = new Set(['api', 'control'])
 
 const MANAGED_PROVIDER_SECRET_RE = /^llm\.managed_providers\.\d+\.api_key$/
-const TELEGRAM_BOT_SECRET_RE = /^telegram\.bots\.([a-z][a-z0-9_-]{0,31})\.bot_token$/
-const WECOM_BOT_SECRET_RE = /^wecom\.bots\.([a-z][a-z0-9_-]{0,31})\.secret$/
 const COMMUNICATION_EXTRA_SECRET_RE = /^api\.communication_tokens\.([a-z][a-z0-9_-]{0,31})$/
+
+/**
+ * A secret path template's `*` matches one safe key segment: a single-part
+ * name a human typed, not another dotted path or something exotic.
+ */
+const SECRET_WILDCARD_SEGMENT = /^[a-zA-Z0-9_-]{1,64}$/
+
+function secretTemplateMatches(template: readonly string[], concrete: readonly string[]): boolean {
+  if (template.length !== concrete.length) return false
+  return template.every((part, i) =>
+    part === '*' ? SECRET_WILDCARD_SEGMENT.test(concrete[i]!) : part === concrete[i],
+  )
+}
 
 type WritableSecretKind = 'plain' | 'extra_token'
 
-/** Classify a `secrets` key; `null` means the path is not a writable secret. */
-function writableSecretKind(secretPath: string): WritableSecretKind | null {
+/** Input describing who owns which secret paths (bridges + plugin manifests). */
+export interface WritableSecretContext {
+  /** Config-root wildcard secret paths owned by the legacy bridges. */
+  legacySecretPaths?: readonly string[]
+  /** Plugin-declared `secretConfigPaths` under `plugins.config.<id>`. */
+  pluginSecretDescriptors?: ReadonlyArray<{ pluginId: string; relPath: string }>
+}
+
+/**
+ * Classify a `secrets` key; `null` means the path is not a writable secret.
+ * Legacy bridge paths and plugin `secretConfigPaths` templates (with `*`
+ * matching one segment) are writable as plain secrets, so an external channel
+ * plugin can manage multi-instance credentials through `plugins.config.<id>`.
+ */
+function writableSecretKind(
+  secretPath: string,
+  context?: WritableSecretContext,
+): WritableSecretKind | null {
   if (TOP_LEVEL_SECRET_PATHS.some((p) => p === secretPath)) return 'plain'
-  if (
-    MANAGED_PROVIDER_SECRET_RE.test(secretPath) ||
-    TELEGRAM_BOT_SECRET_RE.test(secretPath) ||
-    WECOM_BOT_SECRET_RE.test(secretPath)
-  ) {
-    return 'plain'
-  }
+  if (MANAGED_PROVIDER_SECRET_RE.test(secretPath)) return 'plain'
   if (COMMUNICATION_EXTRA_SECRET_RE.test(secretPath)) return 'extra_token'
+  const parts = secretPath.split('.')
+  for (const template of context?.legacySecretPaths ?? []) {
+    if (secretTemplateMatches(template.split('.'), parts)) return 'plain'
+  }
+  // Plugin-declared `secretConfigPaths` under `plugins.config.<id>`: matched
+  // per descriptor (never by splitting the whole path), so dotted plugin ids
+  // (`com.acme.alpha`) keep working.
+  const pluginPrefix = 'plugins.config.'
+  if (secretPath.startsWith(pluginPrefix)) {
+    const rest = secretPath.slice(pluginPrefix.length)
+    for (const descriptor of context?.pluginSecretDescriptors ?? []) {
+      const relPrefix = `${descriptor.pluginId}.`
+      if (!rest.startsWith(relPrefix)) continue
+      const rel = rest.slice(relPrefix.length)
+      if (secretTemplateMatches(descriptor.relPath.split('.'), rel.split('.'))) return 'plain'
+    }
+  }
   return null
 }
 
-/** Python `_config_field_exists`: only real two-part schema paths can be cleared. */
-function configFieldExists(inherited: JsonObject, dotPath: string): boolean {
+/**
+ * Python `_config_field_exists`: only real schema paths can be cleared. Beyond
+ * the two-part sections, `plugins.config.<pluginId>` and
+ * `plugins.config.<pluginId>.<relPath>` are clearable when the plugin is
+ * registered (clearing its whole config or one field's override value). The
+ * plugin id is matched per registered id, so dotted ids keep working.
+ */
+function configFieldExists(
+  inherited: JsonObject,
+  dotPath: string,
+  pluginConfigIds?: ReadonlySet<string>,
+): boolean {
+  const pluginPrefix = 'plugins.config.'
+  if (dotPath.startsWith(pluginPrefix)) {
+    const rest = dotPath.slice(pluginPrefix.length)
+    if (!rest) return false
+    for (const pluginId of pluginConfigIds ?? []) {
+      if (rest === pluginId || rest.startsWith(`${pluginId}.`)) return true
+    }
+    return false
+  }
   const parts = dotPath.split('.')
   if (parts.length !== 2) return false
   const [section, fieldName] = parts as [string, string]
@@ -973,9 +1029,30 @@ function configFieldExists(inherited: JsonObject, dotPath: string): boolean {
   return isRecord(sectionData) && fieldName in sectionData
 }
 
-function isHotPath(p: string): boolean {
-  return (
-    HOT_RELOADABLE_PATHS.includes(p) ||
+/** Layer options assembled from the core-fixed paths plus the legacy bridges. */
+function bridgeLayerOptions(bridges?: readonly PluginSectionBridge[]): ConfigLayerOptions {
+  const atomicMapPaths = new Set(CORE_ATOMIC_MAP_PATHS)
+  const reconcilers: ConfigLayerReconciler[] = []
+  for (const bridge of bridges ?? []) {
+    for (const p of bridge.atomicMapPaths ?? []) atomicMapPaths.add(p)
+    if (bridge.layerReconciler) reconcilers.push(bridge.layerReconciler)
+  }
+  return { atomicMapPaths, reconcilers }
+}
+
+/** Secret paths declared by the legacy bridges (config-root relative). */
+function bridgeSecretPaths(bridges?: readonly PluginSectionBridge[]): string[] {
+  const out: string[] = []
+  for (const bridge of bridges ?? []) {
+    for (const p of bridge.secretRelPaths ?? []) out.push(p)
+  }
+  return out
+}
+
+/** Whether a changed path is hot-applied: static list, bridges, or generic tails. */
+function isHotPath(p: string, bridges?: readonly PluginSectionBridge[]): boolean {
+  if (HOT_RELOADABLE_PATHS.includes(p)) return true
+  if (
     p === 'web_search' ||
     p.startsWith('web_search.') ||
     p === 'channel_access' ||
@@ -984,18 +1061,24 @@ function isHotPath(p: string): boolean {
     p.startsWith('api.communication_tokens.') ||
     p.startsWith('llm.managed_providers') ||
     p.startsWith('llm.model_prices') ||
-    p.startsWith('telegram.') ||
-    p.startsWith('wecom.') ||
-    p.startsWith('weixin.') ||
     p === 'plugins.config' ||
     p.startsWith('plugins.config.')
-  )
+  ) {
+    return true
+  }
+  for (const bridge of bridges ?? []) {
+    for (const trigger of bridge.triggers) {
+      if (p === trigger || p.startsWith(`${trigger}.`)) return true
+    }
+  }
+  return false
 }
 
 function sanitizeIncomingChanges(
   rawChanges: JsonObject,
   currentOverrides: JsonObject,
   pluginSecretDescriptors?: ReadonlyArray<{ pluginId: string; relPath: string }>,
+  legacySecretPaths: readonly string[] = [],
 ): JsonObject {
   const safeChanges = deepClone(rawChanges)
 
@@ -1048,48 +1131,13 @@ function sanitizeIncomingChanges(
     }
   }
 
-  // Telegram bots: strip masked empty bot_token & restore only tokens already in overrides (never copy from .env)
-  const changedTgBots = getPath(safeChanges, 'telegram.bots')
-  const prevTgBots = getPath(currentOverrides, 'telegram.bots')
-  if (isRecord(changedTgBots)) {
-    for (const [id, bot] of Object.entries(changedTgBots)) {
-      if (!isRecord(bot)) continue
-      const tok = typeof bot['bot_token'] === 'string' ? bot['bot_token'].trim() : ''
-      if (!tok) {
-        delete bot['bot_token']
-        if (isRecord(prevTgBots) && isRecord(prevTgBots[id])) {
-          const prevTok =
-            typeof prevTgBots[id]['bot_token'] === 'string'
-              ? prevTgBots[id]['bot_token'].trim()
-              : ''
-          if (prevTok) bot['bot_token'] = prevTok
-        }
-      }
-    }
-  }
-
-  // WeCom bots: strip masked empty secret & restore only secrets already in overrides
-  const changedWeComBots = getPath(safeChanges, 'wecom.bots')
-  const prevWeComBots = getPath(currentOverrides, 'wecom.bots')
-  if (isRecord(changedWeComBots)) {
-    for (const [id, bot] of Object.entries(changedWeComBots)) {
-      if (!isRecord(bot)) continue
-      const sec = typeof bot['secret'] === 'string' ? bot['secret'].trim() : ''
-      if (!sec) {
-        delete bot['secret']
-        if (isRecord(prevWeComBots) && isRecord(prevWeComBots[id])) {
-          const prevSec =
-            typeof prevWeComBots[id]['secret'] === 'string'
-              ? prevWeComBots[id]['secret'].trim()
-              : ''
-          if (prevSec) bot['secret'] = prevSec
-        }
-      }
-    }
-  }
-
+  // Legacy-bridge secrets (root-relative wildcard templates; segment ids never
+  // contain dots): strip masked empty strings and restore override-owned values.
+  restoreOverrideOwnedSecrets(safeChanges, currentOverrides, legacySecretPaths)
   // Plugin-declared secretConfigPaths: strip masked empty strings and preserve
-  // override-owned secrets so editing sibling fields never wipes stored credentials.
+  // override-owned secrets so editing sibling fields never wipes stored
+  // credentials. Resolved per plugin object (never by splitting the full root
+  // path), so dotted plugin ids (`com.acme.alpha`) keep working.
   if (pluginSecretDescriptors && pluginSecretDescriptors.length > 0) {
     const changedPlugins = isRecord(safeChanges['plugins']) ? safeChanges['plugins'] : undefined
     const changedPluginConfigs =
@@ -1125,6 +1173,129 @@ function sanitizeIncomingChanges(
   }
 
   return safeChanges
+}
+
+/**
+ * Strips masked-empty values under secret templates and restores the value
+ * already stored in the overrides document (never from the inherited env).
+ */
+function restoreOverrideOwnedSecrets(
+  changes: JsonObject,
+  currentOverrides: JsonObject,
+  templates: readonly string[],
+): void {
+  for (const template of templates) {
+    const concretePaths = template.includes('*')
+      ? expandWildcardPath(changes, template.split('.'))
+      : [template]
+    for (const p of concretePaths) {
+      const incoming = getPath(changes, p)
+      if (incoming === '' || incoming === null) {
+        const prev = getPath(currentOverrides, p)
+        if (typeof prev === 'string' && prev.trim()) {
+          setPath(changes, p, prev)
+        } else {
+          deletePath(changes, p)
+        }
+      }
+    }
+  }
+}
+
+const PLUGIN_CONFIG_PREFIX = 'plugins.config.'
+
+/** Resolves `plugins.config` inside a changes document without dot-splitting ids. */
+function pluginConfigSection(doc: JsonObject): Record<string, unknown> | undefined {
+  const plugins = doc['plugins']
+  const config = isRecord(plugins) ? plugins['config'] : undefined
+  return isRecord(config) ? config : undefined
+}
+
+/**
+ * Clears `plugins.config.<pluginId>` or `plugins.config.<pluginId>.<field>`
+ * from the overrides document. The plugin id is matched per registered id, so
+ * dotted plugin ids keep working.
+ */
+function clearPluginConfigOverride(
+  next: JsonObject,
+  clearPath: string,
+  pluginConfigIds?: ReadonlySet<string>,
+): void {
+  const rest = clearPath.slice(PLUGIN_CONFIG_PREFIX.length)
+  const pluginConfig = pluginConfigSection(next)
+  if (!pluginConfig) return
+  for (const pluginId of pluginConfigIds ?? []) {
+    if (rest === pluginId) {
+      delete pluginConfig[pluginId]
+      return
+    }
+    if (rest.startsWith(`${pluginId}.`)) {
+      const pluginDoc = pluginConfig[pluginId]
+      if (isRecord(pluginDoc)) {
+        deletePath(pluginDoc, rest.slice(pluginId.length + 1))
+      }
+      return
+    }
+  }
+}
+
+/**
+ * Replaces plugin-declared `atomicConfigPaths` tables as whole maps: the
+ * incoming table wins over the stored one, so removed entries are deleted.
+ * Resolved per plugin object so dotted plugin ids keep working.
+ */
+function replacePluginAtomicMaps(
+  changes: JsonObject,
+  next: JsonObject,
+  descriptors: ReadonlyArray<{ pluginId: string; relPath: string }>,
+): void {
+  if (descriptors.length === 0) return
+  const changedConfigs = pluginConfigSection(changes)
+  const nextConfigs = pluginConfigSection(next)
+  if (!changedConfigs || !nextConfigs) return
+  for (const { pluginId, relPath } of descriptors) {
+    const incoming = changedConfigs[pluginId]
+    if (!isRecord(incoming)) continue
+    const incomingTable = getPath(incoming, relPath)
+    if (!isRecord(incomingTable)) continue
+    const stored = isRecord(nextConfigs[pluginId]) ? nextConfigs[pluginId] : undefined
+    if (!stored) continue
+    setPath(stored, relPath, deepClone(incomingTable))
+    deletePath(incoming, relPath)
+  }
+}
+
+/**
+ * Writes one `plugins.config.<pluginId>.<rel>` secret value. The plugin id is
+ * resolved against the declared secret descriptors (never by dot-splitting the
+ * whole path), so dotted plugin ids keep working.
+ */
+function writePluginConfigValue(
+  next: JsonObject,
+  secretPath: string,
+  descriptors: ReadonlyArray<{ pluginId: string; relPath: string }>,
+  val: string,
+): void {
+  const rest = secretPath.slice(PLUGIN_CONFIG_PREFIX.length)
+  let target: { pluginId: string; rel: string } | null = null
+  for (const descriptor of descriptors) {
+    if (!rest.startsWith(`${descriptor.pluginId}.`)) continue
+    const rel = rest.slice(descriptor.pluginId.length + 1)
+    if (secretTemplateMatches(descriptor.relPath.split('.'), rel.split('.'))) {
+      target = { pluginId: descriptor.pluginId, rel }
+      break
+    }
+  }
+  if (!target) return
+  // Ensure the `plugins.config` intermediates and the plugin object itself
+  // (per id, never via dot-splitting the whole root path).
+  if (!isRecord(next['plugins'])) next['plugins'] = {}
+  const plugins = next['plugins'] as JsonObject
+  if (!isRecord(plugins['config'])) plugins['config'] = {}
+  const config = plugins['config'] as JsonObject
+  if (!isRecord(config[target.pluginId])) config[target.pluginId] = {}
+  const pluginDoc = config[target.pluginId] as JsonObject
+  setPath(pluginDoc, target.rel, val)
 }
 
 interface AdminConfigPatchResult {
@@ -1216,7 +1387,12 @@ export async function prepareAdminConfigPatch(
   if (isRecord(current['memory']) && current['memory']['backend'] === 'sqlite') {
     current['memory'] = { ...current['memory'], backend: 'mem0' }
   }
-  const beforeEffective = mergeConfigLayers(inherited, current)
+  const layerOptions = bridgeLayerOptions(hooks.pluginSectionBridges)
+  const legacySecretPaths = bridgeSecretPaths(hooks.pluginSectionBridges)
+  // Dot-path atomic maps (core-fixed + legacy bridges); plugin-declared tables
+  // are resolved per plugin object by `replacePluginAtomicMaps`.
+  const atomicMapPaths = new Set(layerOptions.atomicMapPaths)
+  const beforeEffective = mergeConfigLayers(inherited, current, layerOptions)
 
   // A restart is already pending and no model is available to serve it: refuse
   // further edits until the process has actually been restarted.
@@ -1240,11 +1416,15 @@ export async function prepareAdminConfigPatch(
 
   // Secrets are typed `dict[str, str | None]`: anything else is a validation
   // error, and must never be coerced to "" (which would silently clear it).
+  const secretContext: WritableSecretContext = {
+    legacySecretPaths,
+    pluginSecretDescriptors: hooks.pluginSecretDescriptors,
+  }
   for (const [secretPath, value] of Object.entries(secrets)) {
     if (value !== null && typeof value !== 'string') {
       throw new AdminConfigError(422, tr('api.admin.secret_value_invalid', { path: secretPath }))
     }
-    const kind = writableSecretKind(secretPath)
+    const kind = writableSecretKind(secretPath, secretContext)
     if (!kind) {
       throw new AdminConfigError(400, tr('api.admin.secret_not_writable', { path: secretPath }))
     }
@@ -1256,7 +1436,7 @@ export async function prepareAdminConfigPatch(
     }
   }
   for (const clearPath of clearOverrides) {
-    if (!configFieldExists(inherited, clearPath)) {
+    if (!configFieldExists(inherited, clearPath, hooks.pluginConfigIds)) {
       throw new AdminConfigError(
         400,
         tr('api.admin.config_field_not_clearable', { path: clearPath }),
@@ -1264,12 +1444,24 @@ export async function prepareAdminConfigPatch(
     }
   }
 
-  const safeChanges = sanitizeIncomingChanges(rawChanges, current, hooks.pluginSecretDescriptors)
+  const safeChanges = sanitizeIncomingChanges(
+    rawChanges,
+    current,
+    hooks.pluginSecretDescriptors,
+    legacySecretPaths,
+  )
   let next = deepClone(current)
   for (const clearPath of clearOverrides) {
-    deletePath(next, clearPath)
+    if (clearPath.startsWith(PLUGIN_CONFIG_PREFIX)) {
+      clearPluginConfigOverride(next, clearPath, hooks.pluginConfigIds)
+    } else {
+      deletePath(next, clearPath)
+    }
   }
-  // Replace whole atomic maps rather than deep-merging so removed entries are deleted
+  // Replace whole atomic maps rather than deep-merging so removed entries are
+  // deleted: the core-fixed tables and the legacy bridges' bot maps (dot
+  // paths), then every plugin-declared `atomicConfigPaths` table resolved per
+  // plugin object so dotted plugin ids keep working.
   const replaceAtomicMap = (dotPath: string) => {
     const incoming = getPath(safeChanges, dotPath)
     if (isRecord(incoming)) {
@@ -1277,25 +1469,29 @@ export async function prepareAdminConfigPatch(
       deletePath(safeChanges, dotPath)
     }
   }
-  replaceAtomicMap('wecom.bots')
-  replaceAtomicMap('telegram.bots')
-  replaceAtomicMap('api.communication_tokens')
-  replaceAtomicMap('channel_access')
+  for (const dotPath of atomicMapPaths) {
+    replaceAtomicMap(dotPath)
+  }
+  replacePluginAtomicMaps(safeChanges, next, hooks.pluginAtomicConfigDescriptors ?? [])
 
-  next = mergeConfigLayers(next, safeChanges)
+  next = mergeConfigLayers(next, safeChanges, layerOptions)
 
   for (const [secretPath, rawVal] of Object.entries(secrets)) {
     const val = typeof rawVal === 'string' ? rawVal.trim() : ''
-    const kind = writableSecretKind(secretPath)!
+    const kind = writableSecretKind(secretPath, secretContext)!
     if (kind === 'extra_token') {
       if (val) setPath(next, secretPath, val)
       else deletePath(next, secretPath)
+    } else if (secretPath.startsWith(PLUGIN_CONFIG_PREFIX)) {
+      // Resolved per plugin object: the full path must never be dot-split,
+      // or dotted plugin ids (`com.acme.alpha`) would land in the wrong place.
+      writePluginConfigValue(next, secretPath, hooks.pluginSecretDescriptors ?? [], val)
     } else {
       setPath(next, secretPath, val)
     }
   }
 
-  const desiredEffective = mergeConfigLayers(inherited, next)
+  const desiredEffective = mergeConfigLayers(inherited, next, layerOptions)
   const desiredAgentCheck = isRecord(desiredEffective['agent']) ? desiredEffective['agent'] : {}
   if (typeof desiredAgentCheck['system_prompt_template'] === 'string') {
     try {
@@ -1318,13 +1514,20 @@ export async function prepareAdminConfigPatch(
 
   const changedPaths = collectChangedPaths(beforeEffective, desiredEffective)
 
+  // Whole-map plugin tables survive sparsification too (colon-style plugin ids
+  // split cleanly on dots; dotted ids keep their sub-maps via merge parity).
+  const sparseAtomicPaths = new Set(atomicMapPaths)
+  for (const { pluginId, relPath } of hooks.pluginAtomicConfigDescriptors ?? []) {
+    sparseAtomicPaths.add(`plugins.config.${pluginId}.${relPath}`)
+  }
+
   return {
     inherited,
     overrides: next,
     beforeEffective,
     desiredEffective,
     changedPaths,
-    sparse: sparseAdminOverrides(next, inherited),
+    sparse: sparseAdminOverrides(next, inherited, sparseAtomicPaths),
   }
 }
 
@@ -1344,7 +1547,7 @@ async function patchAdminConfig(
   const restartReasons = new Set<string>()
 
   for (const p of changedPaths) {
-    if (!isHotPath(p)) {
+    if (!isHotPath(p, hooks.pluginSectionBridges)) {
       restartReasons.add(p)
     }
   }
@@ -1773,7 +1976,7 @@ async function patchAdminConfig(
 
   const redactedOverrides = deepClone(sparse)
   redactPluginSecretsInRoot(redactedOverrides, hooks.pluginSecretDescriptors)
-  redactStandardSecretsInOverrides(redactedOverrides)
+  redactStandardSecretsInOverrides(redactedOverrides, bridgeSecretPaths(hooks.pluginSectionBridges))
 
   const requiresRestart = [...restartReasons].sort()
   hooks.onRestartReasons?.(requiresRestart)

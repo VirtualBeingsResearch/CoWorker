@@ -145,6 +145,7 @@ invalid_target = "Invalid message target '{{target}}'; use 'main' or 'sprite:<id
 sprite_target_desktop = "Desktop envelopes cannot target a sprite directly; use a normal Web Chat message instead."
 invalid_participant = "Invalid sender_id '{{participant}}'; internal, host control, and empty addresses cannot start a direct Web Chat."
 sprite_manager_unavailable = "The sprite runtime is not ready yet."
+channels_not_started = "Channel services are not ready yet; try again shortly."
 
 [api.relay]
 client_not_ready = "Relay client is not ready"

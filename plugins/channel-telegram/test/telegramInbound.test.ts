@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createInMemoryChannelContext } from '@coworker/channels'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -446,8 +447,8 @@ describe('Telegram inbound media and malformed updates through the channel', () 
     }
     const dir = tmpDir('coworker-tg-inbound-')
     const channel = new TelegramChannel({
+      context: createInMemoryChannelContext({ channelId: 'telegram', dataDir: dir }),
       botToken: 'tok',
-      dataDir: dir,
       maxDownloadMb: 1,
       createBot: () => bot,
       fetchImpl: (async (input: string | URL) => {
@@ -586,8 +587,11 @@ describe('Telegram inbound media and malformed updates through the channel', () 
       stop() {},
     }
     const channel = new TelegramChannel({
+      context: createInMemoryChannelContext({
+        channelId: 'telegram',
+        dataDir: tmpDir('coworker-tg-drop-'),
+      }),
       botToken: 'tok',
-      dataDir: tmpDir('coworker-tg-drop-'),
       retrySeconds: 0.02,
       createBot: () => bot,
     })
@@ -642,8 +646,11 @@ describe('Telegram inbound media and malformed updates through the channel', () 
       stop() {},
     }
     const channel = new TelegramChannel({
+      context: createInMemoryChannelContext({
+        channelId: 'telegram',
+        dataDir: tmpDir('coworker-tg-receiver-'),
+      }),
       botToken: 'tok',
-      dataDir: tmpDir('coworker-tg-receiver-'),
       retrySeconds: 0.02,
       createBot: () => bot,
     })

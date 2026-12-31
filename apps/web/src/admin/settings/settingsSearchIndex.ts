@@ -21,14 +21,13 @@ const GROUP_LABEL_KEY: Record<string, string> = {
   i18n: 'web.hub.runtime_language',
   memory: 'web.hub.memory_system',
   agent: 'web.hub.agent_loop',
-  web_search: 'web.hub.web_search',
   api: 'web.hub.api',
 }
 
 const EXTRA_INDEX_GROUPS: Array<{ group: string; cardTitle: string; fields: string[] }> = [
   {
     group: 'llm',
-    cardTitle: '启动默认值',
+    cardTitle: 'settings.startup_defaults',
     fields: [
       'default_provider',
       'default_model',
@@ -39,18 +38,12 @@ const EXTRA_INDEX_GROUPS: Array<{ group: string; cardTitle: string; fields: stri
       'vision_thinking_effort',
     ],
   },
-  {
-    group: 'web_search',
-    cardTitle: '搜索策略',
-    fields: ['strategy', 'provider', 'timeout_seconds'],
-  },
 ]
 
 function settingsFieldHref(group: string, field: string) {
   const params = new URLSearchParams()
-  params.set('section', 'settings')
   params.set('group', group)
-  return `/admin?${params.toString()}#setting-${field}`
+  return `/admin/settings?${params.toString()}#setting-${field}`
 }
 
 function buildSettingsFieldIndex(): SettingsFieldIndexEntry[] {

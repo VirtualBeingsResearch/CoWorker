@@ -1,5 +1,6 @@
 import path from 'node:path'
-import { CHANNEL_SERVICE } from '@coworker/channels'
+import { type ChannelDescriptor, CHANNEL_SERVICE } from '@coworker/channel-contracts'
+import { tr } from '@coworker/i18n'
 import {
   TOOL_SERVICE,
   coworkerVersion,
@@ -13,7 +14,12 @@ import {
   type CoworkerPlugin,
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
-import { NODE_HOST_ENV_SERVICE, PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
+import {
+  NODE_HOST_ENV_SERVICE,
+  PUBLIC_HTTP_SERVICE,
+  SERVER_RUNTIME_INFO_SERVICE,
+  WEB_UI_EXTENSION_POINT,
+} from '@coworker/server-contracts'
 import {
   OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS,
   type OpenAiCompatPluginRuntimeConfig,
@@ -26,6 +32,14 @@ export { OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS, openaiCompatConfigFromApiSection 
 export type { OpenAiCompatPluginRuntimeConfig } from './config.js'
 
 export const OPENAI_COMPAT_PLUGIN_ID = 'builtin:channel-openai-compat'
+
+export const openaiCompatDescriptor: ChannelDescriptor = {
+  id: 'openai',
+  displayName: { 'zh-CN': 'OpenAI 兼容 API', en: 'OpenAI-Compatible API' },
+  prefixes: ['openai:'],
+  requiresKnownParticipant: true,
+  controlParticipants: ['openai:control'],
+}
 
 const openaiCompatConfigSchema: PluginConfigSchema<OpenAiCompatPluginRuntimeConfig> = {
   validate(raw: unknown) {
@@ -103,6 +117,9 @@ export function createOpenAiCompatChannelPlugin(
         // Host data directories; explicit plugin options take precedence and
         // pure unit-test hosts fall back to the process working directory.
         NODE_HOST_ENV_SERVICE.id,
+        // Setup-mode gating of the public `/v1` routes; a bare test host
+        // without the runtime-info service never gates.
+        SERVER_RUNTIME_INFO_SERVICE.id,
       ],
       defaultEnabled: true,
     },
@@ -134,23 +151,44 @@ export function createOpenAiCompatChannelPlugin(
 
       // The channels provider wraps registration in a caller-bound effect, so
       // the adapter is revoked with this context.
-      await channels.register(channel)
+      await channels.register(openaiCompatDescriptor, channel, {
+        promptInstructions: () => tr('prompt.channel.openai'),
+      })
       ctx.config.onUpdate((next) => {
         channel.setTimeoutSeconds(next.timeoutSeconds)
         channel.setToolResultFoldChars(next.toolResultFoldChars)
       })
 
       // The `/v1` prefix is reserved for this plugin; the server assembly
-      // grants the ownership rule on the public dispatcher.
+      // grants the ownership rule on the public dispatcher. The routes answer
+      // for themselves during first-run setup (`allowBeforeSetup`): an
+      // OpenAI-style `503 setup_required` JSON error instead of the console
+      // redirect the host middleware would send.
       const service = createOpenAICompatService({
         runtime: options.runtime,
         tokens: options.tokens,
         openaiChannel: channel,
       })
+      const serverInfo = ctx.services.optional(SERVER_RUNTIME_INFO_SERVICE)
       publicHttp.registerRoute({
         method: 'ALL',
         path: '/v1/*',
-        handler: ({ request }) => service.fetch(request),
+        allowBeforeSetup: true,
+        handler: ({ request }) => {
+          if (request.method !== 'OPTIONS' && serverInfo?.isSetupMode() === true) {
+            return Response.json(
+              {
+                error: {
+                  message: tr('api.openai.setup_required'),
+                  type: 'invalid_request_error',
+                  code: 'setup_required',
+                },
+              },
+              { status: 503 },
+            )
+          }
+          return service.fetch(request)
+        },
       })
 
       // `call_client_tool` exists per tool scope; its native-name guard reads
@@ -166,6 +204,91 @@ export function createOpenAiCompatChannelPlugin(
         const clientTool = createClientTool(channel, () => new Set(scope.toolNames?.() ?? []))
         return { tools: [clientTool] }
       })
+
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'settings',
+          surface: 'admin',
+          declarativeConfig: {
+            binding: {
+              mode: 'legacy_group',
+              group: 'api',
+              keys: ['compat_timeout_seconds', 'compat_tool_result_fold_chars'],
+            },
+            settingsGroup: 'channels',
+            navId: 'openai-compat',
+            titleKey: 'title',
+            descriptionKey: 'description',
+            order: 40,
+            cards: [
+              {
+                id: 'compat',
+                titleKey: 'card.compat.title',
+                descriptionKey: 'card.compat.description',
+                fields: [
+                  {
+                    key: 'compat_timeout_seconds',
+                    type: 'integer',
+                    labelKey: 'field.compat_timeout_seconds.label',
+                    hintKey: 'field.compat_timeout_seconds.hint',
+                    hotReload: true,
+                    min: 1,
+                    max: 3600,
+                    step: 1,
+                  },
+                  {
+                    key: 'compat_tool_result_fold_chars',
+                    type: 'integer',
+                    labelKey: 'field.compat_tool_result_fold_chars.label',
+                    hintKey: 'field.compat_tool_result_fold_chars.hint',
+                    hotReload: true,
+                    min: 1,
+                    max: 1_000_000,
+                    step: 1,
+                  },
+                ],
+              },
+            ],
+          },
+          channelMeta: {
+            channelId: 'openai',
+            labelKey: 'channel.label',
+            iconName: 'Plug',
+          },
+          locales: {
+            'zh-CN': {
+              title: 'OpenAI 兼容接口',
+              description: '管理 /v1 Chat Completions 兼容端点与 call_client_tool 桥接参数。',
+              'channel.label': 'OpenAI 兼容 API',
+              'card.compat.title': '兼容接口参数',
+              'card.compat.description': '请求超时与工具结果折叠阈值，保存后立即生效。',
+              'field.compat_timeout_seconds.label': 'OpenAI 兼容请求超时（秒）',
+              'field.compat_timeout_seconds.hint':
+                '单次 /v1 兼容请求等待完成的最长秒数（1–3600）。',
+              'field.compat_tool_result_fold_chars.label': '工具结果折叠阈值（字符）',
+              'field.compat_tool_result_fold_chars.hint':
+                '单个工具结果超过该字符数时折叠为可读的详情文件，避免占满上下文。',
+            },
+            en: {
+              title: 'OpenAI-Compatible API',
+              description:
+                'Configure the /v1 Chat Completions compatibility endpoint and call_client_tool bridge.',
+              'channel.label': 'OpenAI-Compatible API',
+              'card.compat.title': 'Compatibility Parameters',
+              'card.compat.description':
+                'Request timeout and tool-result folding threshold; applied immediately on save.',
+              'field.compat_timeout_seconds.label': 'OpenAI-compatible request timeout (seconds)',
+              'field.compat_timeout_seconds.hint':
+                'Maximum seconds a /v1 compatibility request waits to complete (1–3600).',
+              'field.compat_tool_result_fold_chars.label': 'Tool result folding threshold (chars)',
+              'field.compat_tool_result_fold_chars.hint':
+                'Tool results longer than this character count fold into a readable detail file to preserve context.',
+            },
+          },
+        },
+        { key: 'settings' },
+      )
     },
   }
 }

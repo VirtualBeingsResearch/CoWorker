@@ -1,3 +1,4 @@
+import { ac } from '../adminStyles'
 /**
  * The settings-page surfaces from the "搭档中枢" design: the optional page
  * intro, the stacked white cards with a header/description/status pill, the
@@ -9,7 +10,7 @@ import { RotateCcw } from 'lucide-react'
 import { SectionCard } from '@coworker/ui/patterns'
 import { Chip } from '@coworker/ui/primitives'
 
-import { t } from '../../i18n/admin'
+import { type TranslateFn, useAdminI18n } from '../../i18n/admin'
 
 export function SettingsPage({
   children,
@@ -18,13 +19,13 @@ export function SettingsPage({
   children: ReactNode
   className?: string
 }) {
-  return <div className={`settings-page${className ? ` ${className}` : ''}`}>{children}</div>
+  return <div className={ac(`settings-page${className ? ` ${className}` : ''}`)}>{children}</div>
 }
 
 /** The 24px page title block the pricing frame places above its cards. */
 export function SettingsIntro({ title, note }: { title: ReactNode; note?: ReactNode }) {
   return (
-    <header className="settings-intro">
+    <header className={ac('settings-intro')}>
       <h2>{title}</h2>
       {note ? <p>{note}</p> : null}
     </header>
@@ -53,11 +54,11 @@ export function SettingsCard({
 }) {
   return (
     <SectionCard
-      className={`hub-settings-card${className ? ` ${className}` : ''}`}
-      headerClassName="hub-settings-card-head"
-      headingClassName="hub-settings-card-heading"
-      actionsClassName="hub-settings-card-actions"
-      bodyClassName="hub-settings-card-body"
+      className={ac(`hub-settings-card${className ? ` ${className}` : ''}`)}
+      headerClassName={ac('hub-settings-card-head')}
+      headingClassName={ac('hub-settings-card-heading')}
+      actionsClassName={ac('hub-settings-card-actions')}
+      bodyClassName={ac('hub-settings-card-body')}
       title={title}
       description={description}
       badge={badge ? { label: badge.label, tone: badge.tone || 'neutral' } : undefined}
@@ -71,7 +72,7 @@ export function SettingsCard({
 
 export function SettingsFacts({ facts }: { facts: Array<{ label: ReactNode; value: ReactNode }> }) {
   return (
-    <section className="hub-facts-strip">
+    <section className={ac('hub-facts-strip')}>
       {facts.map((fact, index) => (
         <div key={index}>
           <span>{fact.label}</span>
@@ -102,25 +103,26 @@ export function SettingsOverrideStrip({
   onToggle: (path: string) => void
   onToggleAll: () => void
 }) {
+  const { t } = useAdminI18n()
   const allPending = items.length > 0 && items.every((item) => item.pending)
   return (
-    <section className="hub-override-strip">
+    <section className={ac('hub-override-strip')}>
       <header>
-        <b>
-          {t('管理端覆盖（{{count}} 项已脱离环境变量继承，可随时恢复）', { count: items.length })}
-        </b>
-        <button type="button" className="hub-override-all" onClick={onToggleAll}>
-          {t(allPending ? '撤销全部恢复' : '全部恢复继承')}
+        <b>{t('common.admin_overrides_count_fields_no_longer_inherit', { count: items.length })}</b>
+        <button type="button" className={ac('hub-override-all')} onClick={onToggleAll}>
+          {t(allPending ? 'common.undo_all_restores' : 'common.restore_all_to_inherited')}
         </button>
       </header>
-      <div className="hub-override-chips">
+      <div className={ac('hub-override-chips')}>
         {items.map((item) => (
           <Chip
             key={item.path}
             onClick={() => onToggle(item.path)}
-            className={item.pending ? 'pending' : undefined}
-            aria-label={`${t(item.pending ? '保存后恢复继承' : '恢复继承')}：${item.label}`}
-            title={t(item.pending ? '保存后恢复继承' : '恢复继承')}
+            className={ac(item.pending ? 'pending' : undefined)}
+            aria-label={`${t(item.pending ? 'common.restore_inherited_on_save' : 'common.restore_inherited')}：${item.label}`}
+            title={t(
+              item.pending ? 'common.restore_inherited_on_save' : 'common.restore_inherited',
+            )}
           >
             <span>{item.label}</span>
             <RotateCcw size={12} aria-hidden="true" />
@@ -136,9 +138,11 @@ export function hotReloadBadge(
   paths: string[],
   isHot: (path: string) => boolean,
   group: string,
+  t: TranslateFn,
 ): SettingsBadge {
   const hot = paths.filter((key) => isHot(`${group}.${key}`)).length
-  if (paths.length > 0 && hot === paths.length) return { label: t('热更新生效'), tone: 'success' }
-  if (hot > 0) return { label: t('部分修改立即生效'), tone: 'warning' }
-  return { label: t('修改后需安全重启'), tone: 'neutral' }
+  if (paths.length > 0 && hot === paths.length)
+    return { label: t('common.applies_without_restart'), tone: 'success' }
+  if (hot > 0) return { label: t('common.some_changes_apply_immediately'), tone: 'warning' }
+  return { label: t('common.requires_a_safe_restart'), tone: 'neutral' }
 }

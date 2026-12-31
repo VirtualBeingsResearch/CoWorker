@@ -9,6 +9,7 @@ import {
   ChannelAccessPolicy,
   ChannelProgressCoordinator,
   ChannelRegistry,
+  createInMemoryChannelContext,
 } from '@coworker/channels'
 import { TelegramChannel, TelegramChannelManager, type TelegramBotLike } from '../src/index.js'
 
@@ -53,7 +54,13 @@ describe('@coworker/plugin-channel-telegram', () => {
     const registry = new ChannelRegistry(
       new ChannelAccessPolicy({ telegram: { allowlist: ['tg:default:42'] } }),
     )
-    registry.register(new TelegramChannel({ botToken: 'fake', createBot: () => fakeBot }))
+    registry.register(
+      new TelegramChannel({
+        context: createInMemoryChannelContext({ channelId: 'telegram' }),
+        botToken: 'fake',
+        createBot: () => fakeBot,
+      }),
+    )
 
     const received: string[] = []
     await registry.startAll(async (msg) => {
@@ -162,14 +169,26 @@ describe('@coworker/plugin-channel-telegram', () => {
       })
       registry.setProgressCoordinator(coordinator)
       const tgMgr = new TelegramChannelManager({
-        dataDir: tmp,
-        workspaceRoot: tmp,
         bots: {
           default: { enabled: true, bot_token: 'tg-tok', max_upload_mb: 1 },
         },
         createBot: () => fakeBot,
       })
-      registry.register(tgMgr)
+      registry.setContextFactory((id) =>
+        registry.createContext(id, { dataDir: tmp, stateDir: tmp, workspaceRoot: tmp }),
+      )
+      registry.registerDescriptor(
+        {
+          id: 'telegram',
+          displayName: 'Telegram',
+          prefixes: ['tg:'],
+          requiresKnownParticipant: true,
+        },
+        tgMgr,
+        {
+          trustTier: 'builtin',
+        },
+      )
 
       const inboundEvents: Array<{ source?: string; participant_id: string; content: string }> = []
       await registry.startAll(async (msg) => {
@@ -187,6 +206,14 @@ describe('@coworker/plugin-channel-telegram', () => {
         message: { text: 'send all three' },
       })
       await coordinator.flush('tg:default:8905877830')
+      console.log(
+        'DEBUG placeholders',
+        JSON.stringify(coordinator.livePlaceholders()),
+        'messages',
+        messages.length,
+        'inbound',
+        inboundEvents.length,
+      )
       expect(coordinator.livePlaceholders()).toHaveLength(1)
 
       const overwriteResult = await registry.dispatch({
@@ -280,8 +307,8 @@ describe('@coworker/plugin-channel-telegram', () => {
       // 5) localMode sends file:// URL string
       const localDocs: Array<InputFile | string> = []
       const localTg = new TelegramChannel({
+        context: createInMemoryChannelContext({ channelId: 'telegram', workspaceRoot: tmp }),
         botToken: 'local-tok',
-        workspaceRoot: tmp,
         localMode: true,
         createBot: () => ({
           on() {},

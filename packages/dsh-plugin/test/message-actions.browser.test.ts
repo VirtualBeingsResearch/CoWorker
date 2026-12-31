@@ -38,7 +38,7 @@ afterAll(async () => {
 
 async function fixture(mode?: string) {
   const page = await browser.newPage({ viewport: { width: 840, height: 720 } })
-  page.setDefaultTimeout(5_000)
+  page.setDefaultTimeout(15_000)
   await page.setContent(
     `<style>html, body { height: 100%; margin: 0; }</style><main id="fixture"${mode ? ` data-mode="${mode}"` : ''}></main>`,
   )

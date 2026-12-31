@@ -45,6 +45,8 @@ function makeWorkspace(): string {
   write('packages/server/src/other.ts', 'export const other = 1\n')
   write('plugins/tool-browser/package.json', '{"name":"@coworker/plugin-tool-browser"}\n')
   write('plugins/tool-browser/src/index.ts', 'export const tool = "browser"\n')
+  write('plugins/tool-browser/locales/en.json', '{"title":"Browser"}\n')
+  write('plugins/tool-browser/locales/zh-CN.json', '{"title":"浏览器"}\n')
   // None of these feed `pnpm run build`.
   write('packages/server/test/cli.test.ts', 'it("does nothing", () => {})\n')
   write('packages/server/public/index.html', '<html></html>\n')
@@ -70,6 +72,8 @@ const BUILD_INPUTS = [
   'packages/server/src/cli.ts',
   'packages/server/src/other.ts',
   'packages/server/tsconfig.json',
+  'plugins/tool-browser/locales/en.json',
+  'plugins/tool-browser/locales/zh-CN.json',
   'plugins/tool-browser/package.json',
   'plugins/tool-browser/src/index.ts',
 ]
@@ -86,11 +90,13 @@ describe('build stamp', () => {
     expect(listBuildInputs(root)).toEqual([...BUILD_INPUTS].sort())
   })
 
-  it('includes tool plugin packages in the build inputs', () => {
+  it('includes tool plugin packages and locales in the build inputs', () => {
     const root = makeWorkspace()
     const inputs = listBuildInputs(root)
     expect(inputs).toContain('plugins/tool-browser/package.json')
     expect(inputs).toContain('plugins/tool-browser/src/index.ts')
+    expect(inputs).toContain('plugins/tool-browser/locales/en.json')
+    expect(inputs).toContain('plugins/tool-browser/locales/zh-CN.json')
   })
 
   it('changes with a build input and with nothing else', () => {
@@ -115,6 +121,7 @@ describe('build stamp', () => {
     const changes: Array<[string, string]> = [
       ['packages/server/src/cli.ts', 'console.log("changed")\n'],
       ['plugins/tool-browser/src/index.ts', 'export const tool = "browser-v2"\n'],
+      ['plugins/tool-browser/locales/zh-CN.json', '{"title":"浏览器工具"}\n'],
       ['packages/i18n/catalogs/en/common.toml', 'hello = "Hi"\n'],
       ['pnpm-lock.yaml', 'lockfileVersion: 9\n# changed\n'],
     ]

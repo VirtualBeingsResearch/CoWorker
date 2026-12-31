@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useState } from 'react'
 import { EditableCombobox } from '@coworker/ui/primitives'
 import { useText } from '../text'
@@ -38,7 +39,7 @@ export function ComboboxSection() {
           toggleLabel={text('展开推荐模型', 'Show suggested models')}
         />
       </Row>
-      <p className="demo-caption">
+      <p className={dc('demo-caption')}>
         {text('当前值：', 'Current value: ')}
         <code>{model}</code>
       </p>

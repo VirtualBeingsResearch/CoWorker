@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { Button } from '@coworker/ui/primitives'
 import {
   ConnectionIndicator,
@@ -68,27 +69,27 @@ export function StatusSection() {
         flow="col"
       >
         <Row>
-          <div className="demo-labeled-sample">
+          <div className={dc('demo-labeled-sample')}>
             <EmptyState
               message={text('还没有房间', 'No rooms yet')}
               action={<Button size="sm">{text('创建第一个房间', 'Create the first room')}</Button>}
             />
-            <p className="demo-caption">{text('空态与动作', 'Empty state with an action')}</p>
+            <p className={dc('demo-caption')}>{text('空态与动作', 'Empty state with an action')}</p>
           </div>
-          <div className="demo-labeled-sample">
+          <div className={dc('demo-labeled-sample')}>
             <EmptyState
               announce
               align="center"
               message={text('没有匹配的结果', 'No matching results')}
             />
-            <p className="demo-caption">{text('无结果空态', 'No-results empty state')}</p>
+            <p className={dc('demo-caption')}>{text('无结果空态', 'No-results empty state')}</p>
           </div>
-          <div className="demo-labeled-sample">
+          <div className={dc('demo-labeled-sample')}>
             <LoadingState
               align="center"
               message={text('正在加载人物目录…', 'Loading the people directory…')}
             />
-            <p className="demo-caption">{text('加载态', 'Loading state')}</p>
+            <p className={dc('demo-caption')}>{text('加载态', 'Loading state')}</p>
           </div>
         </Row>
       </Demo>

@@ -40,6 +40,7 @@ describe('admin response shapes and status codes', () => {
         serverInfo: {
           identityName: () => 'test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),

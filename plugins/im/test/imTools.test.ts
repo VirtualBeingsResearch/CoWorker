@@ -358,6 +358,7 @@ describe('ImToolService.listConnections', () => {
       `peer:${secondPeer}:main`,
     ])
     expect(connections.every((entry) => tool.isDestination(entry.participant_id))).toBe(true)
+    expect(connections.every((entry) => Boolean(entry.compact_label))).toBe(true)
   })
 })
 

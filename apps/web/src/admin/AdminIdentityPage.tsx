@@ -1,9 +1,10 @@
+import { ac } from './adminStyles'
 import { Button, Input, Textarea, DisclosureRow } from '@coworker/ui/primitives'
 import { NoticeBanner, useConfirm } from '@coworker/ui/patterns'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { TriangleAlert, Save, RefreshCw } from 'lucide-react'
 import { type AdminIdentity } from './AdminLogin'
-import { t, useAdminI18n } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 import {
   SpriteIdentitySubject,
   type IdentityFields,
@@ -27,15 +28,15 @@ import { usePageChrome } from './pageChrome'
 import { api, Empty, Field, Loading, Panel, useLoad } from './primitives'
 
 const SYSTEM_PROMPT_VARIABLE_DESCRIPTIONS: Record<string, string> = {
-  IDENTITY: '姓名、位置与人格身份',
-  ENVIRONMENT: '操作系统、Node.js 运行时、目录与时区',
-  INSTINCTS: '内置本能与新生指引',
-  GUIDELINES: '通用行为与记忆指引',
-  LANGUAGE_POLICY: '参与者回复语言策略',
-  THINKING: 'thinking.md 中的可选思维内容',
-  CHANNELS: '当前信道的可选操作指引',
-  SKILLS: '已加载 Skill 的可选注册表',
-  PALACES: '已加载 Palace 的可选注册表',
+  IDENTITY: 'identity.name_location_and_personality_identity',
+  ENVIRONMENT: 'identity.operating_system_node_js_runtime_directory_and',
+  INSTINCTS: 'identity.built_in_instincts_and_newborn_guidance',
+  GUIDELINES: 'common.general_behavior_and_memory_guidance',
+  LANGUAGE_POLICY: 'common.participant_reply_language_policy',
+  THINKING: 'common.optional_thinking_content_from_thinking_md',
+  CHANNELS: 'common.optional_guidance_for_active_channels',
+  SKILLS: 'common.optional_registry_of_loaded_skills',
+  PALACES: 'common.optional_registry_of_loaded_palaces',
 }
 
 const MAIN_FIELDS = ['name', 'current_location', 'personality'] as const
@@ -63,7 +64,7 @@ export function Identity({
   onIdentity: (identity: AdminIdentity) => void
   hostName: string
 }) {
-  const { language } = useAdminI18n()
+  const { language, t } = useAdminI18n()
   const subject = useAdminSubject(hostName)
   const { subjectId } = subject
   const scope = useMemo(() => ({ id: subjectId }), [subjectId])
@@ -120,9 +121,9 @@ export function Identity({
     }
     void (async () => {
       const ok = await request({
-        title: t('当前页面有未保存修改，确定离开？'),
+        title: t('common.this_page_has_unsaved_changes_leave_anyway'),
         tone: 'primary',
-        confirmLabel: t('离开'),
+        confirmLabel: t('common.leave'),
       })
       if (ok) proceed()
     })()
@@ -189,10 +190,10 @@ export function Identity({
       updateDraft((current) => ({ ...current, saved: true }))
     } catch (error) {
       const saveError = subjectId
-        ? spriteErrorText(error, t('保存失败'))
+        ? spriteErrorText(error, t('common.save_failed'), t)
         : error instanceof Error
           ? error.message
-          : t('保存失败')
+          : t('common.save_failed')
       updateDraft((current) => ({ ...current, saveError }))
     } finally {
       updateDraft((current) => ({ ...current, saving: false }))
@@ -241,13 +242,13 @@ export function Identity({
   }
 
   return (
-    <div className="identity-page">
+    <div className={ac('identity-page')}>
       {subject.unavailable && (
-        <NoticeBanner tone="danger" role="alert" className="identity-unavailable">
+        <NoticeBanner tone="danger" role="alert" className={ac('identity-unavailable')}>
           {t('web.hub.sprite_unavailable')}
         </NoticeBanner>
       )}
-      <div className="identity-column">
+      <div className={ac('identity-column')}>
         {subjectId ? (
           <SpriteIdentitySubject archived={subject.archived} {...profileProps} />
         ) : (
@@ -255,45 +256,45 @@ export function Identity({
         )}
         {(subjectId || draft) && (
           <Panel
-            className="identity-prompt-cache"
-            title="当前 System Prompt（运行缓存）"
+            className={ac('identity-prompt-cache')}
+            title="identity.current_system_prompt_runtime_cache"
             action={
               <Button
                 variant="outline"
                 size="sm"
-                className="ghost mini"
+                className={ac('ghost mini')}
                 disabled={systemPrompt.loading}
                 onClick={() => void systemPrompt.reload()}
               >
                 <RefreshCw size={14} />
-                {t('重新读取')}
+                {t('common.reload')}
               </Button>
             }
           >
             {systemPrompt.loading || !promptData ? (
               <Loading error={systemPrompt.error} />
             ) : subjectId && !promptData.content ? (
-              <Empty text="精灵已归档，没有运行中的提示词；可在上方模板编辑器的「预览最终 Prompt」查看渲染效果。" />
+              <Empty text="identity.the_sprite_is_archived_and_has_no_running" />
             ) : (
               <>
-                <div className="system-prompt-facts">
+                <div className={ac('system-prompt-facts')}>
                   <span>
                     <b>{(promptData.characters ?? 0).toLocaleString()}</b>
-                    {t('字符')}
+                    {t('identity.characters')}
                   </span>
                   <span>
                     <b>{promptData.lines ?? 0}</b>
-                    {t('行')}
+                    {t('identity.lines')}
                   </span>
-                  <em>{t('只读')}</em>
-                  <em>{t('不含工具 Schema')}</em>
+                  <em>{t('identity.read_only')}</em>
+                  <em>{t('identity.no_tool_schema')}</em>
                 </div>
                 <DisclosureRow
-                  className="system-prompt-preview"
+                  className={ac('system-prompt-preview')}
                   summary={
                     <>
-                      <span>{t('展开完整 System Prompt')}</span>
-                      <small>{t('内容可选择复制，但不能在这里编辑')}</small>
+                      <span>{t('identity.show_full_system_prompt')}</span>
+                      <small>{t('identity.select_and_copy_the_content_editing_is_disabled')}</small>
                     </>
                   }
                 >
@@ -306,15 +307,15 @@ export function Identity({
           </Panel>
         )}
       </div>
-      <div className="identity-column">
+      <div className={ac('identity-column')}>
         {(subjectId || draft) && (
           <Panel
-            className="identity-template-card"
-            title="System Prompt 模板"
+            className={ac('identity-template-card')}
+            title="identity.system_prompt_template"
             note={
               subjectId
-                ? '每个精灵有完整的提示词模板；默认布局把专属定位放在最前。可随时切换预览最终效果。'
-                : '通过只读分段变量组合 Prompt；自定义正文和方括号标题会原样保留。保存后需要安全重启。'
+                ? 'identity.each_sprite_has_a_full_prompt_template_the'
+                : 'identity.compose_the_prompt_from_read_only_section'
             }
           >
             {!promptData ? (
@@ -340,8 +341,8 @@ export function Identity({
                   subjectId
                     ? t(
                         subject.archived
-                          ? '精灵已归档：模板会保存，唤醒后才使用。'
-                          : '保存后精灵从下一轮起使用新模板。',
+                          ? 'identity.the_sprite_is_archived_the_template_is_saved'
+                          : 'identity.after_saving_the_sprite_uses_the_new_template',
                       )
                     : undefined
                 }
@@ -364,38 +365,48 @@ function MainIdentity({
   change,
   save,
 }: IdentityProfileProps) {
+  const { t } = useAdminI18n()
   if (!draft)
     return (
       <Panel
-        title="身份信息"
-        note="保存会直接写入身份文件，并立即刷新 System Prompt 缓存以保持一致；后续推理将使用新身份。"
+        title="common.identity_details"
+        note="identity.saving_writes_directly_to_the_identity_file_and"
       >
         <Loading error={loadError} />
       </Panel>
     )
   return (
     <Panel
-      title="身份信息"
-      note="保存会直接写入身份文件，并立即刷新 System Prompt 缓存以保持一致；后续推理将使用新身份。"
+      title="common.identity_details"
+      note="identity.saving_writes_directly_to_the_identity_file_and"
     >
-      <div className="identity-form">
-        <Field label="姓名" hint="留空时，她可以自己决定称呼。">
+      <div className={ac('identity-form')}>
+        <Field
+          label="identity.name"
+          hint="identity.leave_blank_and_she_can_decide_what_to_be_called"
+        >
           <Input
             value={draft.name || ''}
-            placeholder={t('尚未命名')}
+            placeholder={t('identity.not_named_yet')}
             onChange={(event) => change('name', event.target.value)}
           />
         </Field>
-        <Field label="现居地" hint="写入环境上下文与生命体主页档案">
+        <Field
+          label="common.current_location"
+          hint="identity.written_into_the_environment_context_and_the"
+        >
           <Input
             value={draft.current_location || ''}
             onChange={(event) => change('current_location', event.target.value)}
           />
         </Field>
-        <Field label="人格与表达方式" hint="描述她如何说话、如何做选择，以及希望保持的边界。">
+        <Field
+          label="identity.personality_expression"
+          hint="identity.describe_how_she_speaks_makes_choices_and_the"
+        >
           <Textarea
             value={draft.personality || ''}
-            placeholder={t('描述她如何说话、如何做选择，以及希望保持的边界。')}
+            placeholder={t('identity.describe_how_she_speaks_makes_choices_and_the')}
             onChange={(event) => change('personality', event.target.value)}
           />
         </Field>
@@ -408,21 +419,21 @@ function MainIdentity({
       )}
       {saved && (
         <NoticeBanner tone="success" role="status">
-          {t('身份档案与 System Prompt 缓存已同步更新。')}
+          {t('identity.identity_profile_and_system_prompt_cache')}
         </NoticeBanner>
       )}
-      <div className="panel-actions">
-        <span className={'save-state ' + (identityDirty ? 'dirty' : '')}>
-          {t(identityDirty ? '有未保存修改' : '身份档案已同步')}
+      <div className={ac('panel-actions')}>
+        <span className={ac('save-state ' + (identityDirty ? 'dirty' : ''))}>
+          {t(identityDirty ? 'common.unsaved_changes' : 'common.identity_profile_is_synced')}
         </span>
         <Button
           variant="primary"
-          className="primary"
+          className={ac('primary')}
           disabled={saving || !identityDirty}
           onClick={save}
         >
           <Save size={15} />
-          {t(saving ? '正在保存…' : '保存档案')}
+          {t(saving ? 'common.saving' : 'common.save_profile')}
         </Button>
       </div>
     </Panel>

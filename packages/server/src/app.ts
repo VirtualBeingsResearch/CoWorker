@@ -14,6 +14,7 @@ import {
   renderDesktopInbound,
   resolveAttachmentMeta,
   saveInboundAttachment,
+  ChannelAccessDeniedError,
   type ChannelProgressCoordinator,
   type ChannelRegistry,
   type ChannelTrafficStore,
@@ -52,7 +53,7 @@ import {
   type WebhookTriggerSource,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
-import type { ConfigApplyResult } from '@coworker/plugin-sdk'
+import { PluginHostError, type ConfigApplyResult } from '@coworker/plugin-sdk'
 import { runMigrationPreflight } from '@coworker/migrate'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
@@ -64,6 +65,12 @@ import {
   type WebSearchProviderConfig,
 } from '@coworker/server-contracts'
 import type { ServerPluginDispatchers } from './plugins/serverRuntimeDispatchers.js'
+import {
+  buildReleaseInfoFromEntry,
+  WebUiRegistry,
+  type WebReleaseInfo,
+} from './plugins/webUiRegistry.js'
+import { adminTokenMatches } from './routes/admin/helpers.js'
 import type { AdminAuditStore } from './auditLog.js'
 import type { PluginSectionBridge } from './adminConfigSnapshot.js'
 import {
@@ -197,6 +204,8 @@ export interface ServerAppOptions {
   bootstrapReconnectProof?: string
   pluginHost?: CoworkerPluginHost
   pluginDispatchers?: ServerPluginDispatchers
+  webUiRegistry?: WebUiRegistry
+  releaseInfo?: WebReleaseInfo
   onWebSearchChange?: (
     next: WebSearchProviderConfig,
   ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
@@ -204,6 +213,13 @@ export interface ServerAppOptions {
   webSearchPluginId?: string
   /** Legacy section -> plugin config bridges applied on hot patches. */
   pluginSectionBridges?: readonly PluginSectionBridge[]
+  /**
+   * Reserved `/status` extension-point keys and the sole plugin allowed to
+   * contribute each (assembly-injected; e.g. `{ node_id: IM_PLUGIN_ID }`).
+   */
+  statusFieldReservedKeyOwners?: Record<string, string>
+  /** Top-level config groups the legacy bridges manage (bootstrap payload). */
+  legacyManagedConfigGroups?: readonly string[]
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
 
@@ -272,6 +288,10 @@ function setupRequestAllowed(
     (method === 'GET' || method === 'HEAD') &&
     (pathname === '/admin' ||
       pathname === '/admin/' ||
+      pathname.startsWith('/admin/') ||
+      pathname === '/api/admin/plugins/ui-manifest' ||
+      pathname === '/api/admin/events' ||
+      pathname.startsWith('/api/plugin-assets/') ||
       pathname === '/favicon.png' ||
       pathname === '/health' ||
       pathname.startsWith('/assets/'))
@@ -335,6 +355,9 @@ export function createApp(options: ServerAppOptions): Hono {
 
   // Until the first model connection is configured, every route outside the setup
   // allow-list redirects to the console (Python `set_setup_required` is unconditional).
+  // Public plugin routes (`allowBeforeSetup`) answer for themselves: the
+  // OpenAI-compatible endpoint returns a `503 setup_required` JSON error from
+  // its own handler via `SERVER_RUNTIME_INFO_SERVICE.isSetupMode()`.
   app.use('*', async (c, next) => {
     if (
       !runtime.state.setup_mode ||
@@ -343,26 +366,6 @@ export function createApp(options: ServerAppOptions): Hono {
     ) {
       await next()
       return
-    }
-    const isV1Path = c.req.path === '/v1' || c.req.path.startsWith('/v1/')
-    const openaiCompatDisabled =
-      Boolean(options.pluginHost?.has('builtin:channel-openai-compat')) &&
-      options.pluginHost?.getStatus('builtin:channel-openai-compat')?.state !== 'active'
-    if (isV1Path && !openaiCompatDisabled) {
-      if (c.req.method === 'OPTIONS') {
-        await next()
-        return
-      }
-      return c.json(
-        {
-          error: {
-            message: tr('api.openai.setup_required'),
-            type: 'invalid_request_error',
-            code: 'setup_required',
-          },
-        },
-        503,
-      )
     }
     c.header('Cache-Control', 'no-store')
     return c.redirect('/admin', 303)
@@ -456,12 +459,16 @@ export function createApp(options: ServerAppOptions): Hono {
       : []
     const isBuiltinContributor = (pluginId: string): boolean =>
       options.pluginHost?.getStatus(pluginId)?.trustTier === 'builtin'
-    const resolveImNodeId = (visibility: StatusVisibility): unknown => {
-      // `node_id` retains its public semantics exclusively for the IM owner
-      // (`builtin:im`) and is omitted when IM is disabled; other plugins cannot
-      // claim or shadow `node_id` because it is in `RESERVED_STATUS_KEYS`.
+    // Reserved keys have exactly one assembly-named owner (e.g. `node_id` for
+    // the IM owner); other plugins cannot claim or shadow them because they
+    // are in `RESERVED_STATUS_KEYS`.
+    const reservedKeyOwner = (key: string): string | null =>
+      options.statusFieldReservedKeyOwners?.[key] ?? null
+    const resolveReservedNode = (visibility: StatusVisibility): unknown => {
+      const owner = reservedKeyOwner('node_id')
+      if (!owner) return undefined
       for (const entry of statusFieldEntries) {
-        if (entry.pluginId !== 'builtin:im') continue
+        if (entry.pluginId !== owner) continue
         const contribution = entry.contribution
         if (contribution.key !== 'node_id' || !contribution.visibility.includes(visibility)) {
           continue
@@ -491,7 +498,7 @@ export function createApp(options: ServerAppOptions): Hono {
       }
       return out
     }
-    const nodeId = (visibility: StatusVisibility) => resolveImNodeId(visibility)
+    const nodeId = (visibility: StatusVisibility) => resolveReservedNode(visibility)
 
     if (tokens.isExplicit) {
       const authenticated = tokens.matches(c.req.header('authorization'))
@@ -634,30 +641,6 @@ export function createApp(options: ServerAppOptions): Hono {
     return c.json({ sprites })
   })
 
-  /**
-   * Policy namespace governing a non-Desktop REST inbound message.
-   *
-   * Python routes `/messages` through the channel that owns `sender_id` and checks
-   * that channel's rules; participants without a more specific owner fall back to
-   * the generic `stream` channel, so `{"stream": {"inbound_deny": [...]}}` applies.
-   */
-  const restInboundAccessChannel = (senderId: string): string => {
-    let owner: string | null = null
-    if (options.channels) {
-      try {
-        const { adapter } = options.channels.resolveParticipant(senderId)
-        owner = (adapter ?? options.channels.fallbackChannel)?.name ?? null
-      } catch {
-        owner = null
-      }
-    }
-    return owner && owner !== 'stream'
-      ? owner
-      : senderId.startsWith('coworker-desktop:')
-        ? 'desktop'
-        : 'stream'
-  }
-
   app.post('/messages', async (c) => {
     let rawBody: unknown
     try {
@@ -674,6 +657,13 @@ export function createApp(options: ServerAppOptions): Hono {
       message.sender_id.startsWith('coworker-desktop:') ||
       (message.message_id !== undefined && message.message_id !== null) ||
       (message.type !== undefined && message.type !== null)
+    const accessDenied = (channel: string, participant: string) =>
+      c.json(
+        {
+          detail: tr('api.message.channel_access_denied', { channel, participant }),
+        },
+        403,
+      )
 
     // Ordinary REST inbound is protected once a communication token is configured,
     // and every request relayed through the end-to-end encrypted tunnel is forced
@@ -716,25 +706,17 @@ export function createApp(options: ServerAppOptions): Hono {
           400,
         )
       }
-      const accessChannel = restInboundAccessChannel(senderId)
-      if (options.channels && !options.channels.access.allows(accessChannel, 'inbound', senderId)) {
-        trafficStore?.record({
-          direction: 'inbound',
-          channel: accessChannel,
-          participant_id: senderId,
-          status: 'denied',
-          source: 'rest',
-          reason: 'policy',
-        })
-        return c.json(
-          {
-            detail: tr('api.message.channel_access_denied', {
-              channel: accessChannel,
-              participant: senderId,
-            }),
-          },
-          403,
-        )
+      if (options.channels) {
+        // One gate for every REST inbound: the registry records the denied
+        // traffic row itself before the typed error surfaces here.
+        try {
+          options.channels.checkInboundAccess(senderId, { source: 'rest' })
+        } catch (err) {
+          if (err instanceof ChannelAccessDeniedError) {
+            return accessDenied(err.channel, senderId)
+          }
+          throw err
+        }
       }
       const target = spriteParticipantId(spriteId)
       const manifest = options.sprites.getManifest(spriteId)
@@ -798,28 +780,18 @@ export function createApp(options: ServerAppOptions): Hono {
       if (message.payload === null || message.payload === undefined) {
         return c.json({ detail: tr('api.message.payload_required') }, 422)
       }
-      const desktopDenied =
-        options.channels &&
-        (!options.channels.access.allows('desktop', 'inbound', message.sender_id) ||
-          !options.channels.access.allows('coworker_desktop', 'inbound', message.sender_id))
-      if (desktopDenied) {
-        trafficStore?.record({
-          direction: 'inbound',
-          channel: 'coworker_desktop',
-          participant_id: message.sender_id,
-          status: 'denied',
-          source: 'coworker_desktop',
-          reason: 'policy',
-        })
-        return c.json(
-          {
-            detail: tr('api.message.channel_access_denied', {
-              channel: 'desktop',
-              participant: message.sender_id,
-            }),
-          },
-          403,
-        )
+      if (options.channels) {
+        // The registry gate resolves the Desktop policy namespace
+        // (`descriptor.accessChannelFor`) instead of the duplicated
+        // desktop/coworker_desktop pair this handler used to check.
+        try {
+          options.channels.checkInboundAccess(message.sender_id, { source: 'coworker_desktop' })
+        } catch (err) {
+          if (err instanceof ChannelAccessDeniedError) {
+            return accessDenied(err.channel, message.sender_id)
+          }
+          throw err
+        }
       }
       if (!desktopDedup.remember(message.message_id)) {
         log.debug(`Duplicate desktop message_id ${message.message_id} ignored`, {
@@ -841,28 +813,15 @@ export function createApp(options: ServerAppOptions): Hono {
         })
       }
     } else {
-      const accessChannel = restInboundAccessChannel(message.sender_id)
-      if (
-        options.channels &&
-        !options.channels.access.allows(accessChannel, 'inbound', message.sender_id)
-      ) {
-        trafficStore?.record({
-          direction: 'inbound',
-          channel: accessChannel,
-          participant_id: message.sender_id,
-          status: 'denied',
-          source: 'rest',
-          reason: 'policy',
-        })
-        return c.json(
-          {
-            detail: tr('api.message.channel_access_denied', {
-              channel: accessChannel,
-              participant: message.sender_id,
-            }),
-          },
-          403,
-        )
+      if (options.channels) {
+        try {
+          options.channels.checkInboundAccess(message.sender_id, { source: 'rest' })
+        } catch (err) {
+          if (err instanceof ChannelAccessDeniedError) {
+            return accessDenied(err.channel, message.sender_id)
+          }
+          throw err
+        }
       }
     }
 
@@ -937,31 +896,59 @@ export function createApp(options: ServerAppOptions): Hono {
     }
 
     const inboundChannel = isDesktop ? 'coworker_desktop' : 'rest'
-    // A message that carries neither text nor an attachment is not a message.
-    // The caller is acknowledged as usual, so an integration that posts an
-    // empty body keeps working, but nothing reaches the model as an empty turn.
-    const deliverable = hasInboundContent(effectiveContent, savedAttachments)
-    trafficStore?.record({
-      direction: 'inbound',
-      channel: isDesktop ? 'coworker_desktop' : restInboundAccessChannel(message.sender_id),
-      participant_id: message.sender_id,
-      conversation_id: message.conversation_id ?? null,
-      status: 'received',
-      source: inboundChannel,
-      ...(deliverable ? {} : { reason: 'empty' }),
-    })
-
-    if (deliverable) {
-      runtime.enqueue({
-        sender_id: message.sender_id,
-        content: effectiveContent,
-        conversation_id: message.conversation_id ?? null,
-        source: inboundChannel,
-        ...(savedAttachments.length > 0 ? { attachments: savedAttachments } : {}),
-        raw: rawBody as Record<string, unknown>,
-      })
+    if (options.channels) {
+      // Unified submission through the channel registry: access was
+      // pre-checked above; the gate owns the empty-frame filter, the traffic
+      // row, and the activity bookkeeping for every inbound transport.
+      let result: Awaited<ReturnType<ChannelRegistry['submitInbound']>>
+      try {
+        result = await options.channels.submitInbound({
+          participant_id: message.sender_id,
+          conversation_id: message.conversation_id ?? null,
+          content: effectiveContent,
+          source: inboundChannel,
+          ...(savedAttachments.length > 0 ? { attachments: savedAttachments } : {}),
+        })
+      } catch (err) {
+        // Requests racing the channel startup answer 503 instead of 500.
+        if (err instanceof PluginHostError && err.code === 'channels_not_started') {
+          return c.json({ detail: tr('api.message.channels_not_started') }, 503)
+        }
+        throw err
+      }
+      if (result.status === 'denied') {
+        return accessDenied(result.accessChannel, message.sender_id)
+      }
+      if (result.status === 'empty') {
+        log.debug(`Dropped empty inbound message from ${message.sender_id} via ${inboundChannel}`)
+      }
     } else {
-      log.debug(`Dropped empty inbound message from ${message.sender_id} via ${inboundChannel}`)
+      // No registry wired (embedded harnesses): the legacy inline delivery.
+      // A message that carries neither text nor an attachment is not a message.
+      // The caller is acknowledged as usual, so an integration that posts an
+      // empty body keeps working, but nothing reaches the model as an empty turn.
+      const deliverable = hasInboundContent(effectiveContent, savedAttachments)
+      trafficStore?.record({
+        direction: 'inbound',
+        channel: isDesktop ? 'coworker_desktop' : 'stream',
+        participant_id: message.sender_id,
+        conversation_id: message.conversation_id ?? null,
+        status: 'received',
+        source: inboundChannel,
+        ...(deliverable ? {} : { reason: 'empty' }),
+      })
+      if (deliverable) {
+        runtime.enqueue({
+          sender_id: message.sender_id,
+          content: effectiveContent,
+          conversation_id: message.conversation_id ?? null,
+          source: inboundChannel,
+          ...(savedAttachments.length > 0 ? { attachments: savedAttachments } : {}),
+          raw: rawBody as Record<string, unknown>,
+        })
+      } else {
+        log.debug(`Dropped empty inbound message from ${message.sender_id} via ${inboundChannel}`)
+      }
     }
 
     if (message.message_id) {
@@ -1733,6 +1720,134 @@ export function createApp(options: ServerAppOptions): Hono {
   app.post('/api/triggers/webhook/:token', handleWebhook)
   app.post('/api/triggers/webhook', handleWebhook)
 
+  const webUiRegistry =
+    options.webUiRegistry ??
+    (options.pluginHost
+      ? new WebUiRegistry({
+          pluginHost: options.pluginHost,
+          ...(options.releaseInfo ? { releaseInfo: options.releaseInfo } : {}),
+        })
+      : undefined)
+  // Live channel health rides the admin event stream as throttled
+  // `channel.status_changed` events, so the console workbench shows real
+  // run states without polling.
+  if (webUiRegistry && options.channels) {
+    const throttleMs = 500
+    const lastSentAt = new Map<string, number>()
+    const trailing = new Map<string, NodeJS.Timeout>()
+    const pendingReports = new Map<
+      string,
+      Parameters<typeof webUiRegistry.emitChannelStatusChanged>[1]
+    >()
+    options.channels.onHealthChange((channelId, report) => {
+      const now = Date.now()
+      const last = lastSentAt.get(channelId) ?? 0
+      if (now - last >= throttleMs) {
+        const existingTimer = trailing.get(channelId)
+        if (existingTimer) {
+          clearTimeout(existingTimer)
+          trailing.delete(channelId)
+        }
+        pendingReports.delete(channelId)
+        lastSentAt.set(channelId, now)
+        webUiRegistry!.emitChannelStatusChanged(channelId, report)
+        return
+      }
+      // Keep the latest report within the throttle window so rapid transitions
+      // (e.g. degraded -> error -> healthy) emit the newest state, never stale data.
+      pendingReports.set(channelId, report)
+      if (trailing.has(channelId)) return
+      const timer = setTimeout(
+        () => {
+          trailing.delete(channelId)
+          const latest = pendingReports.get(channelId) ?? report
+          pendingReports.delete(channelId)
+          lastSentAt.set(channelId, Date.now())
+          webUiRegistry!.emitChannelStatusChanged(channelId, latest)
+        },
+        throttleMs - (now - last),
+      )
+      timer.unref?.()
+      trailing.set(channelId, timer)
+    })
+  }
+  const releaseInfo = options.releaseInfo ?? webUiRegistry?.release ?? buildReleaseInfoFromEntry()
+  const resolvedAdminToken = (options.adminToken ?? process.env['ADMIN__TOKEN'] ?? '').trim()
+
+  app.get('/api/public/plugins/ui-manifest', (c) => {
+    const principal =
+      tokens.isExplicit && tokens.matches(c.req.header('authorization'))
+        ? 'authenticated'
+        : 'anonymous'
+    c.header('Cache-Control', 'no-store')
+    if (!webUiRegistry) {
+      return c.json({
+        webApiVersion: 1,
+        surface: 'public',
+        principal,
+        release: releaseInfo,
+        plugins: [],
+      })
+    }
+    return c.json(webUiRegistry.buildManifest({ surface: 'public', principal }))
+  })
+
+  app.get('/api/plugin-assets/:token/*', (c) => {
+    if (!webUiRegistry) return c.text('Not Found', 404)
+    const token = c.req.param('token') ?? ''
+    if (!token) return c.text('Not Found', 404)
+    // Inspect the raw request URL pathname before framework normalization so
+    // dot-segment traversals (`/../`) are rejected explicitly.
+    let rawPathname: string
+    try {
+      rawPathname = new URL(c.req.raw.url).pathname
+    } catch {
+      return c.text('Not Found', 404)
+    }
+    const prefix = `/api/plugin-assets/${token}/`
+    const prefixIndex = rawPathname.indexOf(prefix)
+    const relPath =
+      prefixIndex >= 0
+        ? rawPathname.slice(prefixIndex + prefix.length)
+        : c.req.path.replace(/^\/api\/plugin-assets\/[^/]+\/?/, '')
+    return webUiRegistry.serveAsset(token, relPath)
+  })
+
+  const handleStandalonePage = async (c: Context, next: () => Promise<void>) => {
+    if (!webUiRegistry) return c.text('Not Found', 404)
+    const slug = c.req.param('slug') ?? ''
+    const auth = c.req.header('authorization')
+    const principal =
+      resolvedAdminToken &&
+      auth?.startsWith('Bearer ') &&
+      adminTokenMatches(auth.slice('Bearer '.length), resolvedAdminToken)
+        ? 'admin'
+        : tokens.isExplicit && tokens.matches(auth)
+          ? 'authenticated'
+          : 'anonymous'
+    let rawPathname: string
+    try {
+      rawPathname = new URL(c.req.raw.url).pathname
+    } catch {
+      return c.text('Not Found', 404)
+    }
+    const basePrefix = `/p/${slug}`
+    const relPath =
+      rawPathname.length > basePrefix.length && rawPathname.startsWith(`${basePrefix}/`)
+        ? rawPathname.slice(basePrefix.length + 1)
+        : ''
+    const response = webUiRegistry.serveStandalonePage(slug, relPath, principal)
+    if (response) return response
+    if (!path.extname(relPath) && webUiRegistry.hasPublicClientBundle(principal)) {
+      await next()
+      return
+    }
+    return c.text('Not Found', 404)
+  }
+
+  app.get('/p/:slug', handleStandalonePage)
+  app.get('/p/:slug/*', handleStandalonePage)
+
   app.route(
     '/api/admin',
     createAdminRouter({
@@ -1756,9 +1871,12 @@ export function createApp(options: ServerAppOptions): Hono {
       resolvedDirs: options.resolvedDirs,
       pluginHost: options.pluginHost,
       pluginDispatchers: options.pluginDispatchers,
+      webUiRegistry,
+      releaseInfo,
       onWebSearchChange: options.onWebSearchChange,
       webSearchPluginId: options.webSearchPluginId,
       pluginSectionBridges: options.pluginSectionBridges,
+      legacyManagedConfigGroups: options.legacyManagedConfigGroups,
       onBubbleThinkingChange: options.onBubbleThinkingChange,
     }),
   )

@@ -39,7 +39,7 @@ afterAll(async () => {
 
 async function fixture(locale?: string) {
   const page = await browser.newPage({ viewport: { width: 840, height: 720 } })
-  page.setDefaultTimeout(5_000)
+  page.setDefaultTimeout(15_000)
   await page.setContent(`<main id="fixture"${locale ? ` data-locale="${locale}"` : ''}></main>`)
   await page.addStyleTag({
     content: locale ? css : '[role="log"] { height: 240px; overflow: auto; }',

@@ -6,12 +6,10 @@ const log = getLogger('channels.outboundUpload')
 
 export const CHANNEL_UPLOAD_SOURCE = 'channel_upload'
 
-export class AttachmentValidationError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'AttachmentValidationError'
-  }
-}
+// The validation error is a pure protocol primitive shared with plugins.
+export { AttachmentValidationError } from '@coworker/channel-contracts'
+
+import { AttachmentValidationError } from '@coworker/channel-contracts'
 
 export interface UploadBatchStart {
   textSent: boolean

@@ -1,8 +1,9 @@
+import { ac } from './adminStyles'
 /** The profile fields for a sprite on the shared, subject-scoped identity page. */
 import { Button, Input, Textarea } from '@coworker/ui/primitives'
 import { Save, TriangleAlert } from 'lucide-react'
 import { Field, Loading, Panel } from './primitives'
-import { t } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 import { NoticeBanner } from '@coworker/ui/patterns'
 
 export type IdentityFields = {
@@ -35,41 +36,39 @@ export function SpriteIdentitySubject({
   change,
   save,
 }: IdentityProfileProps & { archived: boolean }) {
+  const { t } = useAdminI18n()
   return (
     <Panel
-      title="身份信息"
+      title="common.identity_details"
       note={
         archived
-          ? '精灵已归档：修改会保存，唤醒后才生效。'
-          : '保存会立即更新精灵档案并刷新提示词；精灵从下一轮起生效。'
+          ? 'sprites.the_sprite_is_archived_changes_are_saved_and'
+          : 'sprites.saving_updates_the_sprites_profile_and'
       }
     >
       {!draft ? (
         <Loading error={loadError} />
       ) : (
-        <div className="identity-form">
-          <Field label="名字" hint="像给一个真实的生命体取名：唯一、不与主线同名，也不占用地址。">
+        <div className={ac('identity-form')}>
+          <Field label="sprites.name" hint="sprites.name_it_as_a_real_living_being_unique_not_the">
             <Input
               value={draft.name || ''}
               maxLength={32}
               onChange={(event) => change('name', event.target.value)}
             />
           </Field>
-          <Field label="职责">
+          <Field label="sprites.scope">
             <Input
               value={draft.role || ''}
               maxLength={200}
               onChange={(event) => change('role', event.target.value)}
             />
           </Field>
-          <Field
-            label="专属定位（Overlay）"
-            hint="默认模板中会放在最前面，定义它的工作方式、领域口径或特别约定。"
-          >
+          <Field label="sprites.overlay" hint="sprites.placed_first_in_the_default_template_how_it">
             <Textarea
               value={draft.system_prompt_overlay || ''}
               maxLength={16000}
-              placeholder={t('例如：只负责后端接口巡检，回复尽量给可直接执行的排查命令。')}
+              placeholder={t('sprites.e_g_only_responsible_for_backend_api_monitoring')}
               onChange={(event) => change('system_prompt_overlay', event.target.value)}
             />
           </Field>
@@ -83,21 +82,21 @@ export function SpriteIdentitySubject({
       )}
       {saved && (
         <NoticeBanner tone="success" role="status">
-          {t('身份档案与提示词已同步更新。')}
+          {t('sprites.identity_and_prompt_are_up_to_date')}
         </NoticeBanner>
       )}
-      <div className="panel-actions">
-        <span className={'save-state ' + (identityDirty ? 'dirty' : '')}>
-          {t(identityDirty ? '有未保存修改' : '身份档案已同步')}
+      <div className={ac('panel-actions')}>
+        <span className={ac('save-state ' + (identityDirty ? 'dirty' : ''))}>
+          {t(identityDirty ? 'common.unsaved_changes' : 'common.identity_profile_is_synced')}
         </span>
         <Button
           variant="primary"
-          className="primary"
+          className={ac('primary')}
           disabled={saving || !identityDirty || !draft?.name.trim() || !draft?.role?.trim()}
           onClick={save}
         >
           <Save size={15} />
-          {t(saving ? '正在保存…' : '保存档案')}
+          {t(saving ? 'common.saving' : 'common.save_profile')}
         </Button>
       </div>
     </Panel>

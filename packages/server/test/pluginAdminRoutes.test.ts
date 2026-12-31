@@ -1,5 +1,12 @@
+import { mkdtempSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { CHANNEL_SERVICE, createChannelProvider, type ChannelAdapter } from '@coworker/channels'
+import { CHANNEL_SERVICE, createChannelProvider } from '@coworker/channels'
+import type {
+  ChannelAdapter as ContractChannelAdapter,
+  ChannelService as ChannelServiceContract,
+} from '@coworker/channel-contracts'
 import {
   PROMPT_INSTRUCTIONS_EXTENSION_POINT,
   SpriteSystemPromptBuilder,
@@ -50,6 +57,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),
@@ -236,6 +244,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),
@@ -385,6 +394,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),
@@ -445,7 +455,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
     let stolenRegisterPublic:
       ((route: { method: 'GET'; path: string; handler: () => Response }) => unknown) | undefined
     let stolenRegisterTools: ToolService['register'] | undefined
-    let stolenRegisterChannel: ((adapter: ChannelAdapter) => unknown) | undefined
+    let stolenRegisterChannel: ChannelServiceContract['register'] | undefined
     let pluginAUpdates = 0
     let lastSecretCfg: Record<string, unknown> | undefined
 
@@ -460,6 +470,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         serverInfo: {
           identityName: () => 'Test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),
@@ -546,14 +557,15 @@ describe('plugin admin API and dynamic HTTP routing', () => {
       expect(harness.runtime.tools.get('leaked_tool')).toBeUndefined()
       await expect(
         Promise.resolve(
-          stolenRegisterChannel?.({
-            name: 'leaked_ch',
-            participantPrefix: 'leaked:',
-            start: async () => undefined,
-            stop: async () => undefined,
-            send: async () => undefined,
-            status: () => ({ name: 'leaked_ch', enabled: true, running: false, connected: false }),
-          }),
+          stolenRegisterChannel?.(
+            { id: 'leaked_ch', displayName: 'leaked_ch', prefixes: ['leaked:'] },
+            {
+              start: async () => undefined,
+              stop: async () => undefined,
+              send: async () => undefined,
+              status: () => ({ name: 'leaked_ch', health: 'stopped', running: false }),
+            },
+          ),
         ),
       ).rejects.toThrow(/inactive context/)
       expect(harness.channels.get('leaked_ch')).toBeUndefined()
@@ -670,9 +682,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
     await harness.channels.startAll(async () => undefined)
 
     let startedAdapter = false
-    const makeChannel = (name: string, failStart: boolean): ChannelAdapter => ({
-      name,
-      participantPrefix: `${name}:`,
+    const makeChannel = (name: string, failStart: boolean): ContractChannelAdapter => ({
       async start() {
         await new Promise((r) => setTimeout(r, 20))
         if (failStart) throw new Error(`${name} startOne boom`)
@@ -682,13 +692,23 @@ describe('plugin admin API and dynamic HTTP routing', () => {
       async send() {},
       status: () => ({
         name,
-        enabled: true,
+        health: startedAdapter ? 'healthy' : 'stopped',
         running: startedAdapter,
-        connected: startedAdapter,
       }),
+    })
+    const makeDescriptor = (name: string) => ({
+      id: name,
+      displayName: name,
+      prefixes: [`${name}:`],
     })
 
     host.register(createCoreProvider({ toolRegistry: harness.runtime.tools }))
+    harness.channels.setContextFactory((id) =>
+      harness.channels.createContext(id, {
+        dataDir: mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-ch-')),
+        workspaceRoot: process.cwd(),
+      }),
+    )
     host.register(createChannelProvider({ registry: harness.channels }))
     host.register({
       manifest: {
@@ -700,7 +720,9 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         requires: [CHANNEL_SERVICE.id],
       },
       async apply(ctx) {
-        await ctx.services.require(CHANNEL_SERVICE).register(makeChannel('hot_ok', false))
+        await ctx.services
+          .require(CHANNEL_SERVICE)
+          .register(makeDescriptor('hot_ok'), makeChannel('hot_ok', false))
       },
     })
     host.register({
@@ -713,7 +735,9 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         requires: [CHANNEL_SERVICE.id],
       },
       async apply(ctx) {
-        await ctx.services.require(CHANNEL_SERVICE).register(makeChannel('hot_fail', true))
+        await ctx.services
+          .require(CHANNEL_SERVICE)
+          .register(makeDescriptor('hot_fail'), makeChannel('hot_fail', true))
       },
     })
     host.register({
@@ -878,6 +902,7 @@ describe('plugin admin API and dynamic HTTP routing', () => {
         serverInfo: {
           identityName: () => 'ShortcutHost',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),

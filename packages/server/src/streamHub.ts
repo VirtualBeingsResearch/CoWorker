@@ -1,4 +1,5 @@
-import { getLogger, hasInboundContent, tr } from '@coworker/core'
+import { getLogger, tr } from '@coworker/core'
+import { type ChannelAdapter, type ChannelRuntimeContext } from '@coworker/channel-contracts'
 import { randomBytes } from 'node:crypto'
 import {
   existsSync,
@@ -12,17 +13,14 @@ import {
 import type { IncomingMessage, Server } from 'node:http'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
+import { ChannelAccessDeniedError, type ChannelRegistry } from '@coworker/channels'
 import type { DesktopRegistry } from '@coworker/channels'
 import {
   ATTACHMENT_EXT_TO_MIME,
   resolveAttachmentMeta,
   resolveOutboundAttachmentPath,
   saveInboundAttachment,
-  type ChannelAccessPolicy,
-  type ChannelAdapter,
   type ChannelCapabilities,
-  type ChannelStatusSnapshot,
-  type ChannelTrafficStore,
   type OutboundChannelMessage,
 } from '@coworker/channels'
 import type {
@@ -75,29 +73,39 @@ export interface StreamOutboundPayload {
   timestamp: string
 }
 
-/** Normalized inbound frame published to the agent after policy checks. */
-export interface StreamInboundMessage {
-  participant_id: string
-  source: 'websocket'
-  content: string
-  conversation_id: string | null
-  attachments: IncomingAttachment[]
+/**
+ * The unified inbound gate the stream channel adapter wires from the
+ * `ChannelRegistry`: access control, empty-frame filtering, traffic
+ * accounting, and activity bookkeeping all live behind it.
+ */
+export interface StreamInboundGate {
+  /**
+   * Access check for frames that are consumed before delivery (Desktop
+   * identities deliver over POST /messages). Throws
+   * `ChannelAccessDeniedError` — after recording the denied traffic row — when
+   * the inbound policy refuses the sender.
+   */
+  checkAccess(participantId: string, options?: { source?: string }): string
+  /** Unified gated submission of one stream frame. */
+  submit(msg: {
+    participant_id: string
+    conversation_id: string | null
+    content: string
+    attachments: IncomingAttachment[]
+  }): Promise<{ status: 'delivered' | 'denied' | 'empty'; accessChannel: string }>
+  /** Records the outbound rejection-notice row after a denied frame. */
+  recordRejectionNotice(participantId: string, policyChannel: string, noticeSent: boolean): void
 }
 
 export interface StreamHubAttachOptions {
   tokens: CommunicationTokenRegistry
   pathPrefix?: string
-  /** Live channel access policy; inbound frames from denied participants are rejected. */
-  access?: ChannelAccessPolicy
-  /** Traffic log receiving the denied / rejection-notice / received records. */
-  traffic?: ChannelTrafficStore
   /** Data directory used to persist inbound base64 attachments (`<dataDir>/attachments`). */
   dataDir?: string
   /** Server ping interval; a socket that misses two consecutive pings is dropped. 0 disables. */
   heartbeatMs?: number
   /** Return true to leave an upgrade pathname for another listener (e.g. plugin WS routes). */
   shouldDeferUpgrade?: (pathname: string) => boolean
-  onInbound?: (message: StreamInboundMessage) => void
 }
 
 export interface GenericStreamFrame {
@@ -150,13 +158,6 @@ export function parseGenericStreamFrame(text: string): GenericStreamFrame {
     conversation_id: typeof conversation === 'string' ? conversation : null,
     attachments: rawAttachments,
   }
-}
-
-/** Policy namespaces that govern inbound traffic for a stream participant. */
-export function streamInboundAccessChannels(participantId: string): string[] {
-  return participantId.startsWith(DESKTOP_PARTICIPANT_PREFIX)
-    ? ['desktop', 'coworker_desktop']
-    : ['stream']
 }
 
 export function streamConnectionRejectedMessage(participantId: string): string {
@@ -215,9 +216,16 @@ export class StreamHub {
   private registrationsCache: CommunicateRegistration[] = []
   private registrationsLoaded = false
   private wss: WebSocketServer | null = null
+  /** Unified inbound gate wired by the stream channel adapter at start. */
+  private inboundGate: StreamInboundGate | null = null
 
   constructor(options: { registrationsPath?: string } = {}) {
     this.registrationsPath = options.registrationsPath ?? null
+  }
+
+  /** Installs (or clears) the unified inbound gate; the adapter calls this at start/stop. */
+  setInboundGate(gate: StreamInboundGate | null): void {
+    this.inboundGate = gate
   }
 
   private loadRegistrations(): CommunicateRegistration[] {
@@ -481,97 +489,106 @@ export class StreamHub {
     text: string,
     options: StreamHubAttachOptions,
   ): void {
-    const accessChannels = streamInboundAccessChannels(participantId)
-    const policyChannel = accessChannels[0]!
-    const denied =
-      Boolean(options.access) &&
-      accessChannels.some((channel) => !options.access!.allows(channel, 'inbound', participantId))
-    if (denied) {
-      options.traffic?.record({
-        direction: 'inbound',
-        channel: policyChannel,
-        participant_id: participantId,
-        status: 'denied',
-        source: 'websocket',
-        reason: 'policy',
-      })
-      log.info(
-        tr('channel.access.inbound_denied', {
-          channel: policyChannel,
-          participant: participantId,
-        }),
-      )
-      let noticeSent = false
-      if (ws.readyState === WebSocket.OPEN) {
-        try {
-          ws.send(tr('channel.access.inbound_denied_reply'))
-          noticeSent = true
-        } catch (err) {
-          // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
-          log.warn(
-            tr('channel.access.inbound_denied_reply_failed', {
-              channel: policyChannel,
-              participant: participantId,
-              error: '',
-            }),
-            err,
-          )
-        }
-      }
-      options.traffic?.record({
-        direction: 'outbound',
-        channel: policyChannel,
-        participant_id: participantId,
-        status: noticeSent ? 'sent' : 'failed',
-        source: 'access_policy',
-        reason: 'rejection_notice',
-      })
-      ws.close(
-        ACCESS_DENIED_CLOSE_CODE,
-        closeReason(tr('api.message.channel_access_denied_websocket')),
-      )
+    void this.deliverStreamFrame(ws, participantId, text, options).catch((err) => {
+      log.warn(`WS inbound handling failed for ${participantId}:`, err)
+    })
+  }
+
+  /**
+   * One WS/SSE frame through the unified `ChannelRegistry` gate: access
+   * control, empty-frame filtering, traffic accounting, and activity
+   * bookkeeping all happen behind `inboundGate`, exactly as for messages the
+   * channel plugins publish.
+   */
+  private async deliverStreamFrame(
+    ws: WebSocket,
+    participantId: string,
+    text: string,
+    options: StreamHubAttachOptions,
+  ): Promise<void> {
+    const gate = this.inboundGate
+    if (!gate) {
+      // The stream channel plugin owns the gate; without it there is nothing
+      // safe to deliver to (the registry has not started).
+      log.warn(`Dropped WS frame from ${participantId}: channel registry gate not wired`)
       return
     }
 
-    this.recordReceived(participantId)
-    // Desktop identities deliver inbound traffic through POST /messages; a frame
-    // sent on the raw stream carries no Desktop envelope and is consumed.
-    if (participantId.startsWith(DESKTOP_PARTICIPANT_PREFIX)) return
+    // Desktop identities deliver inbound traffic through POST /messages; a
+    // frame sent on the raw stream carries no Desktop envelope: access-checked,
+    // activity-counted, and consumed.
+    if (participantId.startsWith(DESKTOP_PARTICIPANT_PREFIX)) {
+      try {
+        gate.checkAccess(participantId, { source: 'websocket' })
+      } catch (err) {
+        if (err instanceof ChannelAccessDeniedError) {
+          this.handleDeniedFrame(ws, participantId, err.channel)
+          return
+        }
+        throw err
+      }
+      this.recordReceived(participantId)
+      return
+    }
 
     const frame = parseGenericStreamFrame(text)
     const attachments = options.dataDir
       ? saveStreamInboundAttachments(frame.attachments, options.dataDir)
       : []
-    // A frame that carries neither text nor an attachment is not a message: a
-    // client keepalive, or an envelope for something that is not a message.
-    // Publishing it would only leave the model answering an empty turn.
-    if (!hasInboundContent(frame.content, attachments)) {
-      options.traffic?.record({
-        direction: 'inbound',
-        channel: policyChannel,
+    let result: { status: 'delivered' | 'denied' | 'empty'; accessChannel: string }
+    try {
+      result = await gate.submit({
         participant_id: participantId,
-        status: 'received',
-        source: 'websocket',
-        reason: 'empty',
+        conversation_id: frame.conversation_id ?? null,
+        content: frame.content,
+        attachments,
       })
-      log.debug(`Dropped empty inbound frame from ${participantId}`)
+    } catch (err) {
+      if (err instanceof ChannelAccessDeniedError) {
+        this.handleDeniedFrame(ws, participantId, err.channel)
+        return
+      }
+      throw err
+    }
+    if (result.status === 'denied') {
+      this.handleDeniedFrame(ws, participantId, result.accessChannel)
       return
     }
-    options.traffic?.record({
-      direction: 'inbound',
-      channel: policyChannel,
-      participant_id: participantId,
-      conversation_id: frame.conversation_id ?? null,
-      status: 'received',
-      source: 'websocket',
-    })
-    options.onInbound?.({
-      participant_id: participantId,
-      source: 'websocket',
-      content: frame.content,
-      conversation_id: frame.conversation_id,
-      attachments,
-    })
+    if (result.status === 'empty') {
+      // The gate recorded the traffic row; the frame still counts as activity.
+      this.recordReceived(participantId)
+      log.debug(`Dropped empty inbound frame from ${participantId}`)
+    }
+  }
+
+  /**
+   * Sends the localized rejection notice, records the outbound notice row, and
+   * closes the socket. The denied *inbound* row and log line are already
+   * recorded by the registry gate before control reaches here.
+   */
+  private handleDeniedFrame(ws: WebSocket, participantId: string, policyChannel: string): void {
+    let noticeSent = false
+    if (ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(tr('channel.access.inbound_denied_reply'))
+        noticeSent = true
+      } catch (sendErr) {
+        // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
+        log.warn(
+          tr('channel.access.inbound_denied_reply_failed', {
+            channel: policyChannel,
+            participant: participantId,
+            error: '',
+          }),
+          sendErr,
+        )
+      }
+    }
+    this.inboundGate?.recordRejectionNotice(participantId, policyChannel, noticeSent)
+    ws.close(
+      ACCESS_DENIED_CLOSE_CODE,
+      closeReason(tr('api.message.channel_access_denied_websocket')),
+    )
   }
 
   /** Whether a WebSocket or SSE stream currently owns `participantId`. */
@@ -842,11 +859,16 @@ export class StreamChannelAdapter implements ChannelAdapter {
   readonly requiresKnownParticipant = false
 
   private desktopRegistry?: DesktopRegistry
+  private runtimeContext: ChannelRuntimeContext | null = null
+  private started = false
+  private unsubscribeConnections: (() => void) | null = null
 
   constructor(
     private readonly hub: StreamHub,
     private readonly workspaceRoot?: string,
     desktopRegistry?: DesktopRegistry,
+    /** The registry whose unified gate every stream frame goes through. */
+    private readonly registry?: ChannelRegistry,
   ) {
     this.desktopRegistry = desktopRegistry
   }
@@ -861,10 +883,6 @@ export class StreamChannelAdapter implements ChannelAdapter {
       attachments: true,
       extra: true,
     }
-  }
-
-  agentInstructions(): string {
-    return tr('prompt.channel.stream')
   }
 
   knownParticipantIds(): string[] {
@@ -915,8 +933,68 @@ export class StreamChannelAdapter implements ChannelAdapter {
     return connections
   }
 
-  async start(): Promise<void> {}
-  async stop(): Promise<void> {}
+  /**
+   * Wires the unified `ChannelRegistry` gate into the hub: from here on every
+   * WS/SSE frame passes the same access/traffic/activity pipeline as the
+   * messages the other channel plugins publish. `ctx.publishInbound` keeps
+   * messages flowing through the per-channel gate, and the registry surface
+   * answers the pre-delivery access checks for consumed Desktop frames.
+   */
+  async start(ctx: ChannelRuntimeContext): Promise<void> {
+    this.runtimeContext = ctx
+    this.started = true
+    const publishConnected = (connected: number) => {
+      ctx.reportHealth({
+        state: 'healthy',
+        metrics: { connected },
+      })
+    }
+    this.unsubscribeConnections?.()
+    this.unsubscribeConnections = this.hub.onConnectionsChange((ids) => publishConnected(ids.size))
+    publishConnected(this.hub.connectedParticipants().length)
+    const registry = this.registry
+    if (!registry) {
+      log.warn('stream channel started without a registry: inbound frames are not gated')
+      return
+    }
+    this.hub.setInboundGate({
+      checkAccess: (participantId, options) =>
+        registry.checkInboundAccess(participantId, {
+          channelId: this.name,
+          source: options?.source,
+        }),
+      submit: (msg) =>
+        registry.submitInbound(
+          {
+            channel: this.name,
+            participant_id: msg.participant_id,
+            conversation_id: msg.conversation_id,
+            content: msg.content,
+            source: 'websocket',
+            attachments: msg.attachments,
+          },
+          { channelId: this.name },
+        ),
+      recordRejectionNotice: (participantId, policyChannel, noticeSent) => {
+        registry.traffic.record({
+          direction: 'outbound',
+          channel: policyChannel,
+          participant_id: participantId,
+          status: noticeSent ? 'sent' : 'failed',
+          source: 'access_policy',
+          reason: 'rejection_notice',
+        })
+      },
+    })
+  }
+
+  async stop(): Promise<void> {
+    this.started = false
+    this.unsubscribeConnections?.()
+    this.unsubscribeConnections = null
+    this.hub.setInboundGate(null)
+    this.runtimeContext = null
+  }
 
   async send(message: OutboundChannelMessage): Promise<string> {
     const encodedAttachments =
@@ -964,10 +1042,16 @@ export class StreamChannelAdapter implements ChannelAdapter {
     })
   }
 
-  status(): ChannelStatusSnapshot {
+  status(): {
+    name: string
+    running: boolean
+    health: 'healthy' | 'stopped'
+    details?: Record<string, unknown>
+  } {
     return {
       name: this.name,
-      running: true,
+      running: this.started,
+      health: this.started ? 'healthy' : 'stopped',
       details: { connected: this.hub.connectedParticipants().length },
     }
   }

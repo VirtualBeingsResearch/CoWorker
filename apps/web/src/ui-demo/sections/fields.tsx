@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useState } from 'react'
 import {
   Chip,
@@ -30,15 +31,15 @@ export function FieldsSection() {
         ]}
       >
         <Row>
-          <label className="demo-field" htmlFor="demo-name">
+          <label className={dc('demo-field')} htmlFor="demo-name">
             <span>{text('名称', 'Name')}</span>
             <Input id="demo-name" placeholder={text('精灵名称', 'Sprite name')} />
           </label>
-          <label className="demo-field" htmlFor="demo-token">
+          <label className={dc('demo-field')} htmlFor="demo-token">
             <span>{text('只读值', 'Read-only value')}</span>
             <Input id="demo-token" readOnly value="cw_demo_4f2a" />
           </label>
-          <label className="demo-field" htmlFor="demo-notes">
+          <label className={dc('demo-field')} htmlFor="demo-notes">
             <span>{text('备注', 'Notes')}</span>
             <Textarea id="demo-notes" rows={3} placeholder={text('多行文本', 'Multi-line text')} />
           </label>
@@ -131,11 +132,11 @@ export function FieldsSection() {
         ]}
       >
         <Row>
-          <label className="demo-check">
+          <label className={dc('demo-check')}>
             <Checkbox checked={remember} onChange={(event) => setRemember(event.target.checked)} />
             {text('记住这台设备', 'Remember this device')}
           </label>
-          <label className="demo-check">
+          <label className={dc('demo-check')}>
             <Radio name="demo-radio" readOnly checked={false} />
             {text('单选', 'Choice')}
           </label>

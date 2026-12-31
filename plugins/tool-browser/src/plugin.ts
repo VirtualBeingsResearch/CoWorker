@@ -7,7 +7,7 @@ import {
   type ToolScopeContext,
 } from '@coworker/core'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
-import { NODE_HOST_ENV_SERVICE } from '@coworker/server-contracts'
+import { NODE_HOST_ENV_SERVICE, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { BrowserSessionStore, createBrowserTools, type BrowserDriver } from './browserTools.js'
 
 export const TOOL_BROWSER_PLUGIN_ID = 'builtin:tool-browser'
@@ -122,6 +122,47 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
       // tools and awaits per-scope session closes before stopping the store.
       ctx.effect(() => dispose, 'browser:session-store')
       tools.registerScopedFactory(factory)
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'settings',
+          surface: 'admin',
+          declarativeConfig: {
+            binding: { mode: 'plugin_config', pluginId: TOOL_BROWSER_PLUGIN_ID },
+            settingsGroup: 'tools',
+            navId: 'tool-browser',
+            titleKey: 'title',
+            descriptionKey: 'description',
+            order: 10,
+            cards: [
+              {
+                id: 'runtime',
+                titleKey: 'card.runtime.title',
+                descriptionKey: 'card.runtime.description',
+                fields: [],
+              },
+            ],
+          },
+          locales: {
+            'zh-CN': {
+              title: '浏览器工具',
+              description: '共享单个 Chromium 会话池，为各作用域提供网页自动化能力。',
+              'card.runtime.title': '运行状态',
+              'card.runtime.description':
+                '浏览器工具按需惰性启动 Playwright Chromium；停用插件将立即关闭全部会话并注销 browser_* 工具。',
+            },
+            en: {
+              title: 'Browser Tools',
+              description:
+                'Shares a single Chromium session store to provide web automation across scopes.',
+              'card.runtime.title': 'Runtime Status',
+              'card.runtime.description':
+                'Launches Playwright Chromium lazily on demand; disabling this plugin closes all sessions and removes browser_* tools immediately.',
+            },
+          },
+        },
+        { key: 'settings' },
+      )
     },
   }
 }

@@ -9,6 +9,7 @@ import {
   type CoworkerPlugin,
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
+import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { createWebTools, type WebSearchProviderConfig } from './webTools.js'
 
 export const TOOL_WEB_SEARCH_PLUGIN_ID = 'builtin:tool-web-search'
@@ -149,6 +150,18 @@ export function createToolWebSearchPlugin(
           ...options,
           getSearchConfig,
         }),
+      )
+      const clientBundle = resolvePluginWebBundle(import.meta.url, {
+        devEntry: 'plugins/tool-web-search/src/web/index.tsx',
+      })
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'settings',
+          surface: 'admin',
+          clientBundle,
+        },
+        { key: 'settings' },
       )
     },
   }

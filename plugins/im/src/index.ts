@@ -26,3 +26,4 @@ export {
 export { createImRuntime, PeerRegistry, type ImDiagnoseContext } from '@coworker/im-runtime'
 export type { ImRuntime } from '@coworker/im-runtime'
 export { isImAddress, formatImAddress, parseImAddress } from '@virtualbeings/im-proto/wire'
+export { imDescriptor } from './plugin.js'

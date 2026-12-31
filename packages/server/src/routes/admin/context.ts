@@ -63,6 +63,7 @@ import {
   type WebSearchProviderConfig,
 } from '@coworker/server-contracts'
 import type { ServerPluginDispatchers } from '../../plugins/serverRuntimeDispatchers.js'
+import { type WebReleaseInfo, type WebUiRegistry } from '../../plugins/webUiRegistry.js'
 import {
   AdminConfigError,
   buildEffectiveConfig,
@@ -112,6 +113,8 @@ export interface AdminRouterOptions {
   }
   pluginHost?: CoworkerPluginHost
   pluginDispatchers?: ServerPluginDispatchers
+  webUiRegistry?: WebUiRegistry
+  releaseInfo?: WebReleaseInfo
   onWebSearchChange?: (
     next: WebSearchProviderConfig,
   ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
@@ -119,6 +122,8 @@ export interface AdminRouterOptions {
   webSearchPluginId?: string
   /** Legacy section -> plugin config bridges applied on hot patches. */
   pluginSectionBridges?: readonly PluginSectionBridge[]
+  /** Top-level config groups the legacy bridges manage (bootstrap payload). */
+  legacyManagedConfigGroups?: readonly string[]
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
 
@@ -224,8 +229,16 @@ export function createAdminContext(options: AdminRouterOptions) {
     pluginSectionBridges: options.pluginSectionBridges,
     onAdminConfigPatched: (event) => {
       pluginHost?.events.emit(ADMIN_CONFIG_PATCHED_EVENT, event)
+      const groups = [
+        ...new Set(event.changedPaths.map((p) => p.split('.')[0] ?? p).filter(Boolean)),
+      ]
+      options.webUiRegistry?.emitConfigPatched(groups)
     },
     pluginSecretDescriptors: pluginHost?.listSecretConfigDescriptors(),
+    // Whole-map plugin tables (`plugins.config.<id>.<path>`) replaced atomically.
+    pluginAtomicConfigDescriptors: pluginHost?.listAtomicConfigDescriptors(),
+    // Registered plugin ids: `clear_overrides` may target plugin config paths.
+    pluginConfigIds: new Set(pluginHost?.listStatuses().map((s) => s.id) ?? []),
     // Reasons accumulate across patches: a path that still differs from the
     // running process keeps requiring a restart until the process restarts,
     // even when a later patch only touches hot-reloadable values.
@@ -1026,6 +1039,7 @@ export function createAdminContext(options: AdminRouterOptions) {
   }
 
   return {
+    options,
     config,
     runtime,
     tokens,
@@ -1034,6 +1048,9 @@ export function createAdminContext(options: AdminRouterOptions) {
     progressCoordinator,
     pluginHost,
     pluginDispatchers,
+    webUiRegistry: options.webUiRegistry,
+    pluginSectionBridges: options.pluginSectionBridges,
+    legacyManagedConfigGroups: options.legacyManagedConfigGroups ?? [],
     inheritedConfig,
     alarms,
     bubbles,

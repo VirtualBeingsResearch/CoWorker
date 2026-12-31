@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useState } from 'react'
 import {
   SegmentedControl,
@@ -25,7 +26,7 @@ export function TabsSection() {
         ]}
       >
         <Row>
-          <div className="demo-labeled-sample">
+          <div className={dc('demo-labeled-sample')}>
             <SegmentedControl
               label={text('同步频率')}
               value={frequency}
@@ -36,9 +37,9 @@ export function TabsSection() {
                 { value: 'hourly', label: text('每小时', 'Hourly'), disabled: true },
               ]}
             />
-            <p className="demo-caption">{text('同步频率', 'Sync frequency')}</p>
+            <p className={dc('demo-caption')}>{text('同步频率', 'Sync frequency')}</p>
           </div>
-          <div className="demo-labeled-sample">
+          <div className={dc('demo-labeled-sample')}>
             <SegmentedControl
               label={text('视图密度')}
               value="compact"
@@ -48,7 +49,7 @@ export function TabsSection() {
                 { value: 'cozy', label: text('舒适', 'Cozy') },
               ]}
             />
-            <p className="demo-caption">{text('视图密度', 'View density')}</p>
+            <p className={dc('demo-caption')}>{text('视图密度', 'View density')}</p>
           </div>
         </Row>
       </Demo>
@@ -71,10 +72,12 @@ export function TabsSection() {
             ]}
           />
           <SegmentedTabPanel tabsId="demo-tabs" value="overview" active={mode === 'overview'}>
-            <p className="demo-caption">{text('总览面板内容。', 'Overview panel content.')}</p>
+            <p className={dc('demo-caption')}>
+              {text('总览面板内容。', 'Overview panel content.')}
+            </p>
           </SegmentedTabPanel>
           <SegmentedTabPanel tabsId="demo-tabs" value="detail" active={mode === 'detail'} focusable>
-            <p className="demo-caption">
+            <p className={dc('demo-caption')}>
               {text('明细面板内容（面板可聚焦）。', 'Detail panel content (focusable panel).')}
             </p>
           </SegmentedTabPanel>
@@ -89,7 +92,7 @@ export function TabsSection() {
       >
         <SegmentedTabs
           tabsId="demo-pill-tabs"
-          className="demo-pill-tabs"
+          className={dc('demo-pill-tabs')}
           label={text('模板模式')}
           value={pill}
           onChange={setPill}
@@ -119,10 +122,10 @@ export function TabsSection() {
           ]}
         />
         <TabPanel tabsId="demo-underline-tabs" value="logs" active={underline === 'logs'}>
-          <p className="demo-caption">{text('调用日志内容', 'Call log content')}</p>
+          <p className={dc('demo-caption')}>{text('调用日志内容', 'Call log content')}</p>
         </TabPanel>
         <TabPanel tabsId="demo-underline-tabs" value="usage" active={underline === 'usage'}>
-          <p className="demo-caption">{text('用量统计内容', 'Usage content')}</p>
+          <p className={dc('demo-caption')}>{text('用量统计内容', 'Usage content')}</p>
         </TabPanel>
       </Demo>
     </>

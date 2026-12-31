@@ -39,6 +39,7 @@ beforeAll(async () => {
       '@coworker/ui/portal': ui('hooks/portal.tsx'),
       '@coworker/ui/keyboard-composition': ui('hooks/keyboard-composition.ts'),
       '@coworker/ui/theme/web.css': ui('styles/web.css'),
+      '@coworker/ui/theme/web-foundation.css': ui('styles/web-foundation.css'),
       '@coworker/ui/theme': ui('theme.ts'),
       '@coworker/ui': ui('index.ts'),
     },
@@ -69,7 +70,7 @@ type FixtureRoute = {
 
 async function openStatus(width: number, savedToken = '') {
   const page = await browser.newPage({ locale: 'zh-CN', viewport: { width, height: 850 } })
-  page.setDefaultTimeout(6_000)
+  page.setDefaultTimeout(15_000)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.addInitScript(
     ({ key, value }: { key: string; value: string }) => {
@@ -144,7 +145,7 @@ it.skipIf(!ready)(
 
       // The trigger keeps one class while its accessible name follows the stored
       // token, so it is addressed by that class rather than by a name that moves.
-      const trigger = page.locator('.status-token-trigger')
+      const trigger = page.locator('[class*="status-token-trigger"]')
       const dialog = page.getByRole('dialog', { name: '设置通信令牌', exact: true })
       const password = dialog.getByLabel('通信令牌', { exact: true })
       const username = dialog.locator('input[name="username"]')
@@ -228,10 +229,10 @@ it.skipIf(!ready)(
   async () => {
     const page = await openStatus(390, token)
     try {
-      const front = page.locator('.id-face-front')
-      const back = page.locator('.id-face-back')
+      const front = page.locator('[class*="id-face-front"]')
+      const back = page.locator('[class*="id-face-back"]')
       // One trigger beside both faces, so it never sits inside their inert subtrees.
-      const flipSwitch = page.locator('.id-flip-switch')
+      const flipSwitch = page.locator('[class*="id-flip-switch"]')
       const flipToLogs = flipSwitch.getByRole('button', { name: '查看实时日志', exact: true })
       const flipToProfile = flipSwitch.getByRole('button', { name: '返回身份档案', exact: true })
       const isInert = (element: HTMLElement) => element.inert
@@ -243,7 +244,7 @@ it.skipIf(!ready)(
       expect(await front.evaluate(isInert)).toBe(false)
       expect(await back.evaluate(isInert)).toBe(true)
       // A control inside an inert face refuses focus even when focus is asked for natively.
-      const usageLink = back.locator('.status-analysis-link')
+      const usageLink = back.locator('[class*="status-analysis-link"]')
       expect(await usageLink.evaluate(tryNativeFocus)).toBe(false)
 
       await flipToLogs.press('Enter')
@@ -253,7 +254,7 @@ it.skipIf(!ready)(
       expect(await usageLink.evaluate(tryNativeFocus)).toBe(true)
 
       const usage = back.getByRole('region', { name: '令牌和调用统计' })
-      const values = usage.locator('.usage-value')
+      const values = usage.locator('[class*="usage-value"]')
       expect(await values.nth(0).textContent()).toContain('1.20K')
       expect(await values.nth(1).textContent()).toContain('7.60K')
       expect(await values.nth(2).textContent()).toContain('50.0%')

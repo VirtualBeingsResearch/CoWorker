@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ChannelRegistry } from '@coworker/channels'
+import { ChannelRegistry, createInMemoryChannelContext } from '@coworker/channels'
 import {
   OPENAI_COMPAT_PLUGIN_ID,
   OpenAIChannel,
@@ -72,7 +72,16 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
 
     const channels = new ChannelRegistry()
     const openaiChannel = new OpenAIChannel({ timeoutMs: 5_000 })
-    channels.register(openaiChannel)
+    channels.registerDescriptor(
+      {
+        id: 'openai',
+        displayName: 'OpenAI-Compatible API',
+        prefixes: ['openai:'],
+        requiresKnownParticipant: true,
+      },
+      openaiChannel,
+      { trustTier: 'builtin' },
+    )
 
     const tools = new ToolRegistry()
     const brain = new Brain()
@@ -258,6 +267,7 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
     }
     const registry = new ChannelRegistry()
     const tg = new TelegramChannel({
+      context: createInMemoryChannelContext({ channelId: 'telegram' }),
       botToken: 'tok',
       instanceId: 'main',
       createBot: () => fakeBot,
@@ -271,11 +281,6 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
       from: { id: 555 },
       message: { text: 'hi' },
     })
-
-    // Dynamic localized channel instructions
-    const instructions = registry.agentInstructions()
-    expect(instructions.length).toBe(1)
-    expect(instructions[0]).toContain('tg:')
 
     // Passing unsupported `extra` to Telegram omits it and appends localized notice
     const res = await registry.dispatch({

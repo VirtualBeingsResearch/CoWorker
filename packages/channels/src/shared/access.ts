@@ -1,4 +1,5 @@
 import { tr } from '@coworker/core'
+import { ChannelAccessDeniedError as ChannelAccessDeniedErrorBase } from '@coworker/channel-contracts'
 
 export type AccessDirection = 'inbound' | 'outbound'
 
@@ -10,13 +11,18 @@ export function inboundAccessDeniedMessage(): string {
   return tr('channel.access.inbound_denied_reply')
 }
 
-export class ChannelAccessDeniedError extends Error {
-  constructor(
-    readonly channel: string,
-    readonly participantId: string,
-  ) {
-    super(tr('api.message.channel_access_denied', { channel, participant: participantId }))
-    this.name = 'ChannelAccessDeniedError'
+/**
+ * Localized throw-site of the contract-level denial error: the registry throws
+ * this so the message reads in the active locale, while channel plugins catch
+ * (and re-identify) the base class from `@coworker/channel-contracts`.
+ */
+export class ChannelAccessDeniedError extends ChannelAccessDeniedErrorBase {
+  constructor(channel: string, participantId: string) {
+    super(
+      channel,
+      participantId,
+      tr('api.message.channel_access_denied', { channel, participant: participantId }),
+    )
   }
 }
 

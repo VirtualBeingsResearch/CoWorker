@@ -899,6 +899,19 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     await host.shutdown()
   })
 
+  it('lists atomic config map paths declared via manifest.atomicConfigPaths', async () => {
+    const host = createHost()
+    host.register(makePlugin('com.acme.atomic', () => undefined, { atomicConfigPaths: ['bots'] }))
+    host.register(makePlugin('com.acme.plain', () => undefined))
+    await host.start()
+
+    expect(host.listAtomicConfigDescriptors()).toEqual([
+      { pluginId: 'com.acme.atomic', relPath: 'bots' },
+    ])
+    expect(host.listAtomicConfigPaths()).toEqual(['plugins.config.com.acme.atomic.bots'])
+    await host.shutdown()
+  })
+
   it('does not adopt failed restart config on reload and applies latest config updated while waiting_deps', async () => {
     interface Cfg {
       mode: string

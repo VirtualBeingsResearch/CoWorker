@@ -6,6 +6,7 @@ import {
   type ToolScopeContext,
 } from '@coworker/core'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import { WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { CodeJobRunner, createCodeTools } from './codeTools.js'
 
 export const TOOL_CODE_EXEC_PLUGIN_ID = 'builtin:tool-code-exec'
@@ -76,6 +77,62 @@ export function createToolCodeExecPlugin(options: ToolCodeExecPluginOptions = {}
         throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')
       }
       tools.registerScopedFactory(createScopeBundle)
+      ctx.extensionPoints.contribute(
+        WEB_UI_EXTENSION_POINT,
+        {
+          id: 'settings',
+          surface: 'admin',
+          declarativeConfig: {
+            binding: { mode: 'legacy_group', group: 'agent', keys: ['code_hard_timeout'] },
+            settingsGroup: 'tools',
+            navId: 'tool-code-exec',
+            titleKey: 'title',
+            descriptionKey: 'description',
+            order: 20,
+            cards: [
+              {
+                id: 'execution',
+                titleKey: 'card.execution.title',
+                descriptionKey: 'card.execution.description',
+                fields: [
+                  {
+                    key: 'code_hard_timeout',
+                    type: 'integer',
+                    labelKey: 'field.code_hard_timeout.label',
+                    hintKey: 'field.code_hard_timeout.hint',
+                    hotReload: false,
+                    min: 1,
+                    step: 1,
+                  },
+                ],
+              },
+            ],
+          },
+          locales: {
+            'zh-CN': {
+              title: '代码执行',
+              description: '控制 execute_code、get_code_result 与 kill_code_job 的运行约束。',
+              'card.execution.title': '执行限制',
+              'card.execution.description': '为各作用域的后台代码作业设置硬超时上限。',
+              'field.code_hard_timeout.label': '代码执行硬超时（秒）',
+              'field.code_hard_timeout.hint':
+                '单个代码作业最长允许运行秒数；修改后需要安全重启生效。',
+            },
+            en: {
+              title: 'Code Execution',
+              description:
+                'Controls runtime limits for execute_code, get_code_result, and kill_code_job.',
+              'card.execution.title': 'Execution Limits',
+              'card.execution.description':
+                'Configures the hard timeout ceiling for background code jobs in every scope.',
+              'field.code_hard_timeout.label': 'Code execution hard timeout (seconds)',
+              'field.code_hard_timeout.hint':
+                'Maximum runtime allowed for a single code job; requires a safe restart to apply.',
+            },
+          },
+        },
+        { key: 'settings' },
+      )
     },
   }
 }

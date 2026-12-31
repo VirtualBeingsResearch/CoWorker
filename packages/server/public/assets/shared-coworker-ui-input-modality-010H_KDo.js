@@ -1,0 +1,1 @@
+export{t as installInputModality,n as isFocusNavigation}from"./input-modality-D108BbcH.js";

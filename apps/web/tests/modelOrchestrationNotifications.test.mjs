@@ -9,9 +9,9 @@ const adminApp = await readFile(
 
 test('model orchestration reports switch, save, and catalog refresh outcomes', () => {
   assert.match(adminApp, /next\.active_changed/)
-  assert.match(adminApp, /主线模型已切换至 \{\{provider\}\}\/\{\{model\}\}/)
-  assert.match(adminApp, /主线模型未变化/)
-  assert.match(adminApp, /模型编排已保存并热更新/)
+  assert.match(adminApp, /models\.main_model_switched_to_provider_model/)
+  assert.match(adminApp, /models\.main_model_unchanged_it_is_still_provider_model/)
+  assert.match(adminApp, /models\.model_orchestration_saved_and_hot_updated/)
   assert.match(adminApp, /failedProviders\.length/)
   assert.match(adminApp, /<NoticeBanner tone="success" role="status">/)
 })

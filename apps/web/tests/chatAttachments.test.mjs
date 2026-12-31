@@ -89,18 +89,18 @@ test(
       })
 
       await page.goto('http://chat.test/')
-      await page.locator('.chat-launcher-open').click()
+      await page.locator('[class*="_chat-launcher-open_"]').click()
       const composer = page.locator('#chat-composer-input')
       await composer.waitFor()
-      await page.locator('.chat-connection[data-state="connected"]').waitFor()
+      await page.locator('[class*="_chat-connection_"][data-state="connected"]').waitFor()
 
       // A picked file becomes a removable chip inside the composer card.
-      await page.locator('.chat-composer-card input[type=file]').setInputFiles({
+      await page.locator('[class*="_chat-composer-card_"] input[type=file]').setInputFiles({
         name: '验收清单.md',
         mimeType: 'text/markdown',
         buffer: Buffer.from('# 验收清单\n\n- 状态页\n- 聊天框\n'),
       })
-      const pending = page.locator('.chat-composer-card .chat-pending')
+      const pending = page.locator('[class*="_chat-composer-card_"] [class*="_chat-pending_"]')
       await pending.getByText('验收清单.md').waitFor()
 
       // A pasted image joins the same pending list.
@@ -166,8 +166,10 @@ test(
       await page.keyboard.press('Enter')
       await spriteList.waitFor({ state: 'hidden' })
       await page.keyboard.type('看下 **重点**')
-      await page.locator('.chat-send').click()
-      await page.waitForFunction(() => document.querySelectorAll('.chat-row-user').length > 0)
+      await page.locator('[class*="_chat-send_"]').click()
+      await page.waitForFunction(
+        () => document.querySelectorAll('[class*="_chat-row-user_"]').length > 0,
+      )
 
       assert.equal(sent.length, 1, 'one message request should be sent')
       const body = sent[0]
@@ -191,11 +193,14 @@ test(
       )
 
       // The local echo renders the file card, markdown bold, mention chip, and clears the composer.
-      const echo = page.locator('.chat-row-user').last()
+      const echo = page.locator('[class*="_chat-row-user_"]').last()
       await echo.getByText('验收清单.md').waitFor()
       assert.equal(await echo.locator('strong').textContent(), '重点')
       assert.equal(await echo.locator('[data-cw-message-mention="true"]').textContent(), '@Atlas')
-      assert.equal(await page.locator('.chat-composer-card .chat-pending').count(), 0)
+      assert.equal(
+        await page.locator('[class*="_chat-composer-card_"] [class*="_chat-pending_"]').count(),
+        0,
+      )
       assert.equal(await composer.textContent(), '')
       assert.deepEqual(pageErrors, [])
     } finally {

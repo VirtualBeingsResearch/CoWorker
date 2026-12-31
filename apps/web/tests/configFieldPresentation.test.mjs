@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { lookupCoreValue } from './helpers/i18nTestCatalog.mjs'
 import { configFieldPresentation } from '../src/admin/settings/configFieldPresentation.ts'
 
 test('uses the same bounded number metadata for every configuration surface', () => {
@@ -15,14 +16,24 @@ test('uses the same bounded number metadata for every configuration surface', ()
     minimum: 0,
     maximum: 1,
     step: 0.01,
-    hint: '压缩后上下文保留为窗口容量的比例；越小压缩越激进，也更频繁地触发摘要。',
+    hint: 'settings.share_of_the_window_kept_after_compression',
   })
+  assert.equal(
+    lookupCoreValue('zh-CN', configFieldPresentation('memory.compress_ratio').hint),
+    '压缩后上下文保留为窗口容量的比例；越小压缩越激进，也更频繁地触发摘要。',
+  )
 })
 
 test('describes active and passive idle timing without duplicating renderer logic', () => {
-  assert.match(configFieldPresentation('agent.idle_sleep_seconds').hint, /主动模式/)
   assert.match(
-    configFieldPresentation('agent.idle_sleep_seconds', { passiveMode: true }).hint,
+    lookupCoreValue('zh-CN', configFieldPresentation('agent.idle_sleep_seconds').hint),
+    /主动模式/,
+  )
+  assert.match(
+    lookupCoreValue(
+      'zh-CN',
+      configFieldPresentation('agent.idle_sleep_seconds', { passiveMode: true }).hint,
+    ),
     /Passive 模式/,
   )
 })
@@ -41,10 +52,22 @@ test('selects structured editors for list-like settings', () => {
 })
 
 test('describes channel processing placeholders in Chinese source copy', () => {
-  assert.match(configFieldPresentation('agent.channel_progress_enabled').hint, /处理中提示/)
   assert.match(
-    configFieldPresentation('agent.channel_progress_reply_reminder_seconds').hint,
+    lookupCoreValue('zh-CN', configFieldPresentation('agent.channel_progress_enabled').hint),
+    /处理中提示/,
+  )
+  assert.match(
+    lookupCoreValue(
+      'zh-CN',
+      configFieldPresentation('agent.channel_progress_reply_reminder_seconds').hint,
+    ),
     /催促/,
   )
-  assert.match(configFieldPresentation('agent.channel_progress_timeout_seconds').hint, /超时|结束/)
+  assert.match(
+    lookupCoreValue(
+      'zh-CN',
+      configFieldPresentation('agent.channel_progress_timeout_seconds').hint,
+    ),
+    /超时|结束/,
+  )
 })

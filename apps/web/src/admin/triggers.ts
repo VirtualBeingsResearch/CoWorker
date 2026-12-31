@@ -51,61 +51,61 @@ export const TRIGGER_MAX_HTTP_HEADER_BYTES = 8192
 export const TRIGGER_MAX_REGEX_LENGTH = 256
 
 export const TRIGGER_KIND_LABEL: Record<TriggerKind, string> = {
-  time: '定时',
-  cron: '日历周期',
-  message: '收到消息',
-  no_reply: '未回复',
-  idle: '静默',
-  lifecycle: '生命周期',
-  file: '文件变更',
+  time: 'triggers.scheduled_time',
+  cron: 'triggers.calendar_schedule',
+  message: 'common.message_received',
+  no_reply: 'triggers.no_reply',
+  idle: 'triggers.idle',
+  lifecycle: 'triggers.lifecycle',
+  file: 'triggers.file_change',
   webhook: 'Webhook',
-  http_poll: 'HTTP 轮询',
-  command_probe: '命令探针',
+  http_poll: 'triggers.http_poll',
+  command_probe: 'triggers.command_probe',
 }
 
 export const TRIGGER_STATUS_LABEL: Record<TriggerStatus, string> = {
-  active: '监听中',
-  paused: '已暂停',
-  fired: '已触发完成',
-  disarmed: '已自动撤防',
-  expired: '已过期',
-  cancelled: '已取消',
-  error: '异常',
+  active: 'triggers.listening',
+  paused: 'common.paused',
+  fired: 'triggers.fired',
+  disarmed: 'triggers.disarmed',
+  expired: 'triggers.expired',
+  cancelled: 'common.cancelled',
+  error: 'common.failed_2',
 }
 
 export const TRIGGER_STATUS_FILTER_LABEL: Record<TriggerStatusFilter, string> = {
-  active: '监听中',
-  paused: '已暂停',
-  all: '全部状态',
+  active: 'triggers.listening',
+  paused: 'common.paused',
+  all: 'common.all_statuses',
 }
 
 export const TRIGGER_MATCH_MODE_LABEL: Record<MatchMode, string> = {
-  contains: '包含文本',
-  regex: '正则匹配',
+  contains: 'triggers.contains_text',
+  regex: 'triggers.regex_match',
 }
 
 export const TRIGGER_LIFECYCLE_EVENT_LABEL: Record<LifecycleTriggerEvent, string> = {
-  startup: '启动完成',
-  task_status: '任务状态变化',
-  bubble_terminal: '泡泡结束',
-  code_job_done: '代码作业完成',
+  startup: 'triggers.startup_complete',
+  task_status: 'triggers.task_status_change',
+  bubble_terminal: 'triggers.bubble_finished',
+  code_job_done: 'triggers.code_job_finished',
 }
 
 export const TRIGGER_FILE_EVENT_LABEL: Record<FileTriggerEvent, string> = {
-  create: '新增',
-  modify: '修改',
-  delete: '删除',
+  create: 'common.new',
+  modify: 'triggers.modified',
+  delete: 'common.delete',
 }
 
 export const TRIGGER_HTTP_MODE_LABEL: Record<HttpPollMode, string> = {
-  diff: '结果变化',
-  match: '命中期望',
+  diff: 'triggers.result_changed',
+  match: 'triggers.matches_expectation',
 }
 
 export const TRIGGER_COMMAND_MODE_LABEL: Record<CommandProbeMode, string> = {
-  exit_code: '退出码匹配',
-  stdout_diff: '标准输出变化',
-  stdout_match: '标准输出匹配',
+  exit_code: 'triggers.exit_code_match',
+  stdout_diff: 'triggers.stdout_changed',
+  stdout_match: 'triggers.stdout_match',
 }
 
 export const TRIGGER_PROBE_LANGUAGE_LABEL: Record<CommandProbeLanguage, string> = {
@@ -115,18 +115,18 @@ export const TRIGGER_PROBE_LANGUAGE_LABEL: Record<CommandProbeLanguage, string> 
 }
 
 export const TRIGGER_OUTSIDE_POLICY_LABEL: Record<ActiveWindow['outside_policy'], string> = {
-  defer: '延后到窗口内',
-  drop: '直接丢弃',
+  defer: 'triggers.defer_into_the_window',
+  drop: 'triggers.drop',
 }
 
 export const TRIGGER_WEEKDAY_LABEL: readonly string[] = [
-  '周日',
-  '周一',
-  '周二',
-  '周三',
-  '周四',
-  '周五',
-  '周六',
+  'triggers.sunday',
+  'triggers.monday',
+  'triggers.tuesday',
+  'triggers.wednesday',
+  'triggers.thursday',
+  'triggers.friday',
+  'triggers.saturday',
 ]
 
 const HTTP_HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
@@ -310,23 +310,26 @@ export function parseHeaderLines(raw: string): HeaderParseResult {
     if (!line || line.startsWith('#')) continue
     const separator = line.indexOf(':')
     if (separator <= 0) {
-      errors.push({ text: '请求头必须使用 Name: Value 格式：{{line}}', values: { line } })
+      errors.push({
+        text: 'triggers.a_header_must_use_the_name_value_format_line',
+        values: { line },
+      })
       continue
     }
     const name = line.slice(0, separator).trim()
     const value = line.slice(separator + 1).trim()
     if (!HTTP_HEADER_NAME_PATTERN.test(name)) {
-      errors.push({ text: '请求头名称无效：{{name}}', values: { name } })
+      errors.push({ text: 'triggers.invalid_header_name_name', values: { name } })
       continue
     }
     if (FORBIDDEN_HTTP_HEADERS.has(name.toLowerCase())) {
-      errors.push({ text: '请求头 {{name}} 不能由触发器设置。', values: { name } })
+      errors.push({ text: 'triggers.the_header_name_cannot_be_set_by_a_trigger', values: { name } })
       continue
     }
     count += 1
     if (count > TRIGGER_MAX_HTTP_HEADERS) {
       errors.push({
-        text: '最多允许 {{max}} 个请求头。',
+        text: 'triggers.at_most_max_headers_are_allowed',
         values: { max: TRIGGER_MAX_HTTP_HEADERS },
       })
       break
@@ -334,7 +337,7 @@ export function parseHeaderLines(raw: string): HeaderParseResult {
     totalBytes += byteLength(`${name}: ${value}\r\n`)
     if (totalBytes > TRIGGER_MAX_HTTP_HEADER_BYTES) {
       errors.push({
-        text: '请求头总大小不能超过 {{max}} 字节。',
+        text: 'triggers.the_headers_may_not_exceed_max_bytes_in_total',
         values: { max: TRIGGER_MAX_HTTP_HEADER_BYTES },
       })
       break
@@ -360,13 +363,16 @@ export function redactedHeaderNames(headers?: Record<string, string>): string[] 
 
 function validateRegex(pattern: string): TriggerPhrase | null {
   if (pattern.length > TRIGGER_MAX_REGEX_LENGTH) {
-    return { text: '正则表达式最多 {{max}} 个字符。', values: { max: TRIGGER_MAX_REGEX_LENGTH } }
+    return {
+      text: 'triggers.a_regular_expression_may_contain_at_most_max',
+      values: { max: TRIGGER_MAX_REGEX_LENGTH },
+    }
   }
   try {
     new RegExp(pattern)
   } catch (error) {
     return {
-      text: '正则表达式无效：{{error}}',
+      text: 'triggers.invalid_regular_expression_error',
       values: { error: error instanceof Error ? error.message : String(error) },
     }
   }
@@ -375,41 +381,41 @@ function validateRegex(pattern: string): TriggerPhrase | null {
 
 function intervalPhrase(seconds: number): TriggerPhrase {
   if (seconds % 86400 === 0) {
-    return { text: '每 {{amount}} 天', values: { amount: seconds / 86400 } }
+    return { text: 'triggers.every_amount_days', values: { amount: seconds / 86400 } }
   }
   if (seconds % 3600 === 0) {
-    return { text: '每 {{amount}} 小时', values: { amount: seconds / 3600 } }
+    return { text: 'triggers.every_amount_hours', values: { amount: seconds / 3600 } }
   }
   if (seconds % 60 === 0) {
-    return { text: '每 {{amount}} 分钟', values: { amount: seconds / 60 } }
+    return { text: 'triggers.every_amount_minutes', values: { amount: seconds / 60 } }
   }
-  return { text: '每 {{seconds}} 秒', values: { seconds } }
+  return { text: 'triggers.every_seconds_seconds', values: { seconds } }
 }
 
 function repeatPhrase(seconds: number): TriggerPhrase {
   if (seconds % 86400 === 0) {
-    return { text: '每 {{amount}} 天重复', values: { amount: seconds / 86400 } }
+    return { text: 'triggers.repeats_every_amount_days', values: { amount: seconds / 86400 } }
   }
   if (seconds % 3600 === 0) {
-    return { text: '每 {{amount}} 小时重复', values: { amount: seconds / 3600 } }
+    return { text: 'triggers.repeats_every_amount_hours', values: { amount: seconds / 3600 } }
   }
   if (seconds % 60 === 0) {
-    return { text: '每 {{amount}} 分钟重复', values: { amount: seconds / 60 } }
+    return { text: 'triggers.repeats_every_amount_minutes', values: { amount: seconds / 60 } }
   }
-  return { text: '每 {{seconds}} 秒重复', values: { seconds } }
+  return { text: 'triggers.repeats_every_seconds_seconds', values: { seconds } }
 }
 
 function idlePhrase(seconds: number): TriggerPhrase {
   if (seconds % 86400 === 0) {
-    return { text: '静默 {{amount}} 天', values: { amount: seconds / 86400 } }
+    return { text: 'triggers.idle_for_amount_days', values: { amount: seconds / 86400 } }
   }
   if (seconds % 3600 === 0) {
-    return { text: '静默 {{amount}} 小时', values: { amount: seconds / 3600 } }
+    return { text: 'triggers.idle_for_amount_hours', values: { amount: seconds / 3600 } }
   }
   if (seconds % 60 === 0) {
-    return { text: '静默 {{amount}} 分钟', values: { amount: seconds / 60 } }
+    return { text: 'triggers.idle_for_amount_minutes', values: { amount: seconds / 60 } }
   }
-  return { text: '静默 {{seconds}} 秒', values: { seconds } }
+  return { text: 'triggers.idle_for_seconds_seconds', values: { seconds } }
 }
 
 export function triggerKindOf(record: TriggerRecord): TriggerKind {
@@ -479,19 +485,19 @@ export function triggerRuntimeParts(record: TriggerRecord): TriggerPhrase[] {
   const facts = triggerRuntimeFacts(record)
   const parts: TriggerPhrase[] = []
   if (facts.maxFires === null) {
-    parts.push({ text: '已触发 {{count}} 次', values: { count: facts.fireCount } })
+    parts.push({ text: 'triggers.fired_count_times', values: { count: facts.fireCount } })
   } else {
     parts.push({
-      text: '已触发 {{count}} 次 / 上限 {{max}}',
+      text: 'triggers.fired_count_times_limit_max',
       values: { count: facts.fireCount, max: facts.maxFires },
     })
   }
   const next = formatTriggerDateTime(facts.nextFireAt)
-  if (next) parts.push({ text: '下次触发 {{time}}', values: { time: next } })
+  if (next) parts.push({ text: 'triggers.next_fire_time', values: { time: next } })
   const last = formatTriggerDateTime(facts.lastFiredAt)
-  if (last) parts.push({ text: '上次触发 {{time}}', values: { time: last } })
+  if (last) parts.push({ text: 'triggers.last_fired_time', values: { time: last } })
   const cooldown = formatTriggerDateTime(facts.cooldownUntil)
-  if (cooldown) parts.push({ text: '冷却至 {{time}}', values: { time: cooldown } })
+  if (cooldown) parts.push({ text: 'triggers.cooling_down_until_time', values: { time: cooldown } })
   return parts
 }
 
@@ -500,29 +506,38 @@ export function triggerPolicyParts(record: TriggerRecord): TriggerPhrase[] {
   if (!policy) return []
   const parts: TriggerPhrase[] = []
   if (policy.max_fires === null) {
-    parts.push({ text: '不限触发次数' })
+    parts.push({ text: 'triggers.unlimited_fires' })
   } else {
-    parts.push({ text: '最多触发 {{count}} 次', values: { count: policy.max_fires } })
+    parts.push({ text: 'triggers.at_most_count_fires', values: { count: policy.max_fires } })
   }
   const expires = formatTriggerDateTime(policy.expires_at)
-  if (expires) parts.push({ text: '过期时间 {{time}}', values: { time: expires } })
-  if (policy.on_expire === 'fire') parts.push({ text: '过期时触发一次' })
+  if (expires) parts.push({ text: 'triggers.expires_at_time', values: { time: expires } })
+  if (policy.on_expire === 'fire') parts.push({ text: 'triggers.fire_once_on_expiry' })
   if (policy.cooldown_seconds != null && policy.cooldown_seconds > 0) {
-    parts.push({ text: '冷却 {{seconds}} 秒', values: { seconds: policy.cooldown_seconds } })
+    parts.push({
+      text: 'triggers.cooldown_seconds_seconds',
+      values: { seconds: policy.cooldown_seconds },
+    })
   }
   if (policy.debounce_ms != null && policy.debounce_ms > 0) {
-    parts.push({ text: '防抖 {{milliseconds}} 毫秒', values: { milliseconds: policy.debounce_ms } })
+    parts.push({
+      text: 'triggers.debounce_milliseconds_ms',
+      values: { milliseconds: policy.debounce_ms },
+    })
   }
   const window = policy.active_window ?? null
   if (window) {
     parts.push({
-      text: '生效时段 {{start}}–{{end}}',
+      text: 'triggers.active_window_start_end',
       values: { start: window.start, end: window.end },
     })
     if (window.timezone)
-      parts.push({ text: '生效时区 {{timezone}}', values: { timezone: window.timezone } })
+      parts.push({
+        text: 'triggers.window_timezone_timezone',
+        values: { timezone: window.timezone },
+      })
     if (window.days?.length) {
-      parts.push({ text: '生效星期' })
+      parts.push({ text: 'triggers.active_weekdays' })
       for (const day of [...new Set(window.days)].sort((a, b) => a - b)) {
         parts.push({ text: TRIGGER_WEEKDAY_LABEL[day] ?? String(day) })
       }
@@ -542,7 +557,11 @@ export function triggerConditionParts(record: TriggerRecord): TriggerPhrase[] {
   if (!trigger) {
     const parts: TriggerPhrase[] = []
     const at = formatTriggerDateTime(record.trigger_at ?? record.fire_at)
-    parts.push(at ? { text: '在 {{time}} 触发', values: { time: at } } : { text: '时间未知' })
+    parts.push(
+      at
+        ? { text: 'triggers.fires_at_time', values: { time: at } }
+        : { text: 'common.unknown_time' },
+    )
     if (record.repeat_seconds && record.repeat_seconds > 0) {
       parts.push(repeatPhrase(record.repeat_seconds))
     }
@@ -553,7 +572,9 @@ export function triggerConditionParts(record: TriggerRecord): TriggerPhrase[] {
     case 'time': {
       const at = formatTriggerDateTime(trigger.at)
       const parts: TriggerPhrase[] = [
-        at ? { text: '在 {{time}} 触发', values: { time: at } } : { text: '时间未知' },
+        at
+          ? { text: 'triggers.fires_at_time', values: { time: at } }
+          : { text: 'common.unknown_time' },
       ]
       if (trigger.repeat_seconds && trigger.repeat_seconds > 0) {
         parts.push(repeatPhrase(trigger.repeat_seconds))
@@ -562,10 +583,10 @@ export function triggerConditionParts(record: TriggerRecord): TriggerPhrase[] {
     }
     case 'cron': {
       const parts: TriggerPhrase[] = [
-        { text: 'Cron 表达式 {{expression}}', values: { expression: trigger.expression } },
+        { text: 'triggers.cron_expression_expression', values: { expression: trigger.expression } },
       ]
       if (trigger.timezone) {
-        parts.push({ text: '时区 {{timezone}}', values: { timezone: trigger.timezone } })
+        parts.push({ text: 'triggers.timezone_timezone', values: { timezone: trigger.timezone } })
       }
       return parts
     }
@@ -573,62 +594,65 @@ export function triggerConditionParts(record: TriggerRecord): TriggerPhrase[] {
       const parts: TriggerPhrase[] = []
       if (trigger.participant_id) {
         parts.push({
-          text: '参与者 {{participant}}',
+          text: 'triggers.participant_participant',
           values: { participant: trigger.participant_id },
         })
       }
       if (trigger.conversation_id) {
         parts.push({
-          text: '会话 {{conversation}}',
+          text: 'triggers.conversation_conversation',
           values: { conversation: trigger.conversation_id },
         })
       }
       if (trigger.source)
-        parts.push({ text: '来源 {{source}}', values: { source: trigger.source } })
+        parts.push({ text: 'triggers.source_source', values: { source: trigger.source } })
       if (trigger.pattern) {
-        parts.push({ text: '匹配内容“{{pattern}}”', values: { pattern: trigger.pattern } })
+        parts.push({ text: 'triggers.matching_text_pattern', values: { pattern: trigger.pattern } })
         parts.push({ text: TRIGGER_MATCH_MODE_LABEL[trigger.match_mode ?? 'contains'] })
-        if (trigger.case_insensitive !== false) parts.push({ text: '忽略大小写' })
+        if (trigger.case_insensitive !== false) parts.push({ text: 'triggers.ignore_case' })
       }
       return parts
     }
     case 'no_reply': {
       const parts: TriggerPhrase[] = [
-        { text: '等待 {{participant}} 回复', values: { participant: trigger.participant_id } },
+        {
+          text: 'triggers.waiting_for_participant_to_reply',
+          values: { participant: trigger.participant_id },
+        },
       ]
       if (trigger.conversation_id) {
         parts.push({
-          text: '会话 {{conversation}}',
+          text: 'triggers.conversation_conversation',
           values: { conversation: trigger.conversation_id },
         })
       }
       const deadline = formatTriggerDateTime(trigger.deadline_at)
-      if (deadline) parts.push({ text: '截止 {{deadline}}', values: { deadline } })
+      if (deadline) parts.push({ text: 'triggers.deadline_deadline', values: { deadline } })
       return parts
     }
     case 'idle': {
       const parts: TriggerPhrase[] = [idlePhrase(trigger.idle_seconds)]
       if (trigger.scope === 'participant') {
         parts.push({
-          text: '范围：参与者 {{participant}}',
+          text: 'triggers.scope_participant_participant',
           values: { participant: trigger.participant_id || '—' },
         })
       } else {
-        parts.push({ text: '范围：全局' })
+        parts.push({ text: 'triggers.scope_global' })
       }
       return parts
     }
     case 'lifecycle': {
       const parts: TriggerPhrase[] = [
-        { text: '生命周期事件' },
+        { text: 'triggers.lifecycle_event' },
         { text: TRIGGER_LIFECYCLE_EVENT_LABEL[trigger.event] },
       ]
       if (trigger.target_id) {
-        parts.push({ text: '目标 {{target}}', values: { target: trigger.target_id } })
+        parts.push({ text: 'triggers.target_target', values: { target: trigger.target_id } })
       }
       if (trigger.target_statuses?.length) {
         parts.push({
-          text: '目标状态 {{statuses}}',
+          text: 'triggers.target_statuses_statuses',
           values: { statuses: trigger.target_statuses.join(', ') },
         })
       }
@@ -636,18 +660,18 @@ export function triggerConditionParts(record: TriggerRecord): TriggerPhrase[] {
     }
     case 'file': {
       const parts: TriggerPhrase[] = [
-        { text: '监控路径 {{paths}}', values: { paths: trigger.paths.join('、') } },
+        { text: 'triggers.watched_paths_paths', values: { paths: trigger.paths.join('、') } },
       ]
       const events = trigger.events ?? ['create', 'modify']
       if (events.length) {
-        parts.push({ text: '变更类型' })
+        parts.push({ text: 'triggers.change_types' })
         for (const event of events) {
           parts.push({ text: TRIGGER_FILE_EVENT_LABEL[event] })
         }
       }
       if (trigger.content_pattern) {
         parts.push({
-          text: '按内容匹配“{{pattern}}”',
+          text: 'triggers.content_match_pattern',
           values: { pattern: trigger.content_pattern },
         })
         parts.push({ text: TRIGGER_MATCH_MODE_LABEL[trigger.match_mode ?? 'contains'] })
@@ -659,11 +683,11 @@ export function triggerConditionParts(record: TriggerRecord): TriggerPhrase[] {
         trigger.label
           ? { text: 'Webhook {{label}}', values: { label: trigger.label } }
           : { text: 'Webhook' },
-        { text: 'Token 前缀 {{preview}}', values: { preview: trigger.token_preview } },
+        { text: 'triggers.token_preview_preview', values: { preview: trigger.token_preview } },
       ]
       if (trigger.payload_pattern) {
         parts.push({
-          text: 'Payload 匹配“{{pattern}}”',
+          text: 'triggers.payload_match_pattern',
           values: { pattern: trigger.payload_pattern },
         })
       }
@@ -678,32 +702,32 @@ export function triggerConditionParts(record: TriggerRecord): TriggerPhrase[] {
       ]
       const headerCount = Object.keys(trigger.headers ?? {}).length
       if (headerCount > 0) {
-        parts.push({ text: '自定义请求头 {{count}} 个', values: { count: headerCount } })
+        parts.push({ text: 'triggers.count_custom_headers', values: { count: headerCount } })
       }
       const redacted = redactedHeaderNames(trigger.headers)
       if (redacted.length > 0) {
         parts.push({
-          text: '敏感请求头已脱敏（{{names}}）',
+          text: 'triggers.sensitive_headers_redacted_names',
           values: { names: redacted.join(', ') },
         })
       }
       const bodyBytes = trigger.body ? byteLength(trigger.body) : 0
       if (bodyBytes > 0) {
-        parts.push({ text: '请求体 {{bytes}} 字节', values: { bytes: bodyBytes } })
+        parts.push({ text: 'triggers.request_body_bytes_bytes', values: { bytes: bodyBytes } })
       }
-      if (trigger.edge_triggered !== false) parts.push({ text: '仅边缘触发' })
+      if (trigger.edge_triggered !== false) parts.push({ text: 'triggers.edge_triggered_only' })
       return parts
     }
     case 'command_probe': {
       const parts: TriggerPhrase[] = [
         {
-          text: '{{language}} 命令',
+          text: 'triggers.language_command',
           values: { language: TRIGGER_PROBE_LANGUAGE_LABEL[trigger.language] },
         },
         intervalPhrase(trigger.interval_seconds),
         { text: TRIGGER_COMMAND_MODE_LABEL[trigger.mode] },
       ]
-      if (trigger.edge_triggered !== false) parts.push({ text: '仅边缘触发' })
+      if (trigger.edge_triggered !== false) parts.push({ text: 'triggers.edge_triggered_only' })
       return parts
     }
   }
@@ -840,7 +864,7 @@ function buildPolicy(
       if (value === null) {
         return {
           ok: false,
-          error: { text: '最大触发次数必须是正整数，或填写 unlimited。' },
+          error: { text: 'triggers.maximum_fires_must_be_a_positive_whole_number' },
         }
       }
       policy.max_fires = value
@@ -850,10 +874,10 @@ function buildPolicy(
   if (draft.expires_at.trim()) {
     const expiresAt = parseTriggerTimestamp(draft.expires_at)
     if (!expiresAt) {
-      return { ok: false, error: { text: '请选择有效的过期时间。' } }
+      return { ok: false, error: { text: 'triggers.choose_a_valid_expiry_time' } }
     }
     if (Date.parse(expiresAt) <= now.getTime()) {
-      return { ok: false, error: { text: '过期时间必须是将来的时间。' } }
+      return { ok: false, error: { text: 'triggers.the_expiry_time_must_be_in_the_future' } }
     }
     policy.expires_at = expiresAt
   }
@@ -863,7 +887,10 @@ function buildPolicy(
   if (draft.cooldown_seconds.trim()) {
     const value = parseNonNegativeInteger(draft.cooldown_seconds)
     if (value === null) {
-      return { ok: false, error: { text: '冷却秒数必须是非负整数。' } }
+      return {
+        ok: false,
+        error: { text: 'triggers.cooldown_seconds_must_be_a_non_negative_whole' },
+      }
     }
     policy.cooldown_seconds = value
   }
@@ -871,7 +898,7 @@ function buildPolicy(
   if (draft.debounce_ms.trim()) {
     const value = parseNonNegativeInteger(draft.debounce_ms)
     if (value === null) {
-      return { ok: false, error: { text: '防抖毫秒必须是非负整数。' } }
+      return { ok: false, error: { text: 'triggers.debounce_milliseconds_must_be_a_non_negative' } }
     }
     policy.debounce_ms = value
   }
@@ -881,7 +908,10 @@ function buildPolicy(
       !/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.window_start) ||
       !/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.window_end)
     ) {
-      return { ok: false, error: { text: '生效时段需要开始和结束时间（HH:MM）。' } }
+      return {
+        ok: false,
+        error: { text: 'triggers.the_active_window_needs_start_and_end_times_hh' },
+      }
     }
     const days = [...new Set(draft.window_days)].sort((a, b) => a - b)
     policy.active_window = {
@@ -906,21 +936,24 @@ export function buildTriggerCreatePayload(
   now: Date = new Date(),
 ): TriggerCreatePayloadResult {
   const message = draft.message.trim()
-  if (!message) return { ok: false, error: { text: '请填写触发器消息。' } }
+  if (!message) return { ok: false, error: { text: 'triggers.enter_a_trigger_message' } }
 
   let trigger: TriggerSpecInput
   switch (draft.kind) {
     case 'time': {
       const at = parseTriggerTimestamp(draft.at)
-      if (!at) return { ok: false, error: { text: '请选择触发时间。' } }
+      if (!at) return { ok: false, error: { text: 'triggers.choose_a_trigger_time' } }
       if (Date.parse(at) <= now.getTime()) {
-        return { ok: false, error: { text: '触发时间必须是将来的时间。' } }
+        return { ok: false, error: { text: 'triggers.the_trigger_time_must_be_in_the_future' } }
       }
       let repeatSeconds: number | undefined
       if (draft.repeat_seconds.trim()) {
         const repeat = parsePositiveInteger(draft.repeat_seconds)
         if (repeat === null) {
-          return { ok: false, error: { text: '重复间隔必须是正整数秒。' } }
+          return {
+            ok: false,
+            error: { text: 'triggers.the_repeat_interval_must_be_a_positive_whole' },
+          }
         }
         repeatSeconds = repeat
       }
@@ -929,7 +962,7 @@ export function buildTriggerCreatePayload(
     }
     case 'cron': {
       const expression = draft.cron_expression.trim()
-      if (!expression) return { ok: false, error: { text: '请填写 Cron 表达式。' } }
+      if (!expression) return { ok: false, error: { text: 'triggers.enter_a_cron_expression' } }
       trigger = {
         kind: 'cron',
         expression,
@@ -945,7 +978,7 @@ export function buildTriggerCreatePayload(
       if (!participant && !conversation && !source && !pattern) {
         return {
           ok: false,
-          error: { text: '请至少填写参与者、会话、来源或匹配内容之一。' },
+          error: { text: 'triggers.fill_in_at_least_one_of_participant' },
         }
       }
       if (pattern && draft.match_mode === 'regex') {
@@ -967,12 +1000,12 @@ export function buildTriggerCreatePayload(
     case 'no_reply': {
       const participant = draft.participant_id.trim()
       if (!participant) {
-        return { ok: false, error: { text: '未回复触发器需要参与者 ID。' } }
+        return { ok: false, error: { text: 'triggers.a_no_reply_trigger_needs_a_participant_id' } }
       }
       const deadline = parseTriggerTimestamp(draft.deadline_at)
-      if (!deadline) return { ok: false, error: { text: '请选择未回复截止时间。' } }
+      if (!deadline) return { ok: false, error: { text: 'triggers.choose_a_no_reply_deadline' } }
       if (Date.parse(deadline) <= now.getTime()) {
-        return { ok: false, error: { text: '截止时间必须是将来的时间。' } }
+        return { ok: false, error: { text: 'triggers.the_deadline_must_be_in_the_future' } }
       }
       trigger = {
         kind: 'no_reply',
@@ -985,10 +1018,16 @@ export function buildTriggerCreatePayload(
     case 'idle': {
       const seconds = parsePositiveInteger(draft.idle_seconds)
       if (seconds === null) {
-        return { ok: false, error: { text: '静默秒数必须是正整数。' } }
+        return {
+          ok: false,
+          error: { text: 'triggers.idle_seconds_must_be_a_positive_whole_number' },
+        }
       }
       if (draft.idle_scope === 'participant' && !draft.participant_id.trim()) {
-        return { ok: false, error: { text: '指定参与者时需要填写参与者 ID。' } }
+        return {
+          ok: false,
+          error: { text: 'triggers.a_specific_participant_idle_trigger_needs_a' },
+        }
       }
       trigger = {
         kind: 'idle',
@@ -1012,9 +1051,10 @@ export function buildTriggerCreatePayload(
     }
     case 'file': {
       const paths = parseDelimitedList(draft.file_paths)
-      if (!paths.length) return { ok: false, error: { text: '请至少填写一个监控路径。' } }
+      if (!paths.length)
+        return { ok: false, error: { text: 'triggers.enter_at_least_one_watched_path' } }
       if (!draft.file_events.length) {
-        return { ok: false, error: { text: '请至少选择一种文件变更类型。' } }
+        return { ok: false, error: { text: 'triggers.choose_at_least_one_file_change_type' } }
       }
       const contentPattern = trimToUndefined(draft.content_pattern)
       if (contentPattern && draft.match_mode === 'regex') {
@@ -1043,34 +1083,40 @@ export function buildTriggerCreatePayload(
     }
     case 'http_poll': {
       const url = draft.http_url.trim()
-      if (!url) return { ok: false, error: { text: '请填写请求 URL。' } }
+      if (!url) return { ok: false, error: { text: 'triggers.enter_a_request_url' } }
       let parsed: URL
       try {
         parsed = new URL(url)
       } catch {
-        return { ok: false, error: { text: '请求 URL 必须是 http 或 https 地址。' } }
+        return {
+          ok: false,
+          error: { text: 'triggers.the_request_url_must_be_an_http_or_https_address' },
+        }
       }
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return { ok: false, error: { text: '请求 URL 必须是 http 或 https 地址。' } }
+        return {
+          ok: false,
+          error: { text: 'triggers.the_request_url_must_be_an_http_or_https_address' },
+        }
       }
       const headers = parseHeaderLines(draft.http_headers)
       if (headers.errors.length) return { ok: false, error: headers.errors[0] }
       const interval = parsePositiveInteger(draft.http_interval_seconds)
       if (interval === null) {
-        return { ok: false, error: { text: '轮询间隔必须是正整数秒。' } }
+        return { ok: false, error: { text: 'triggers.the_poll_interval_must_be_a_positive_whole' } }
       }
       if (interval < TRIGGER_MIN_POLL_INTERVAL_SECONDS) {
         return {
           ok: false,
           error: {
-            text: '轮询间隔至少为 {{min}} 秒。',
+            text: 'triggers.the_poll_interval_must_be_at_least_min_seconds',
             values: { min: TRIGGER_MIN_POLL_INTERVAL_SECONDS },
           },
         }
       }
       const expect = trimToUndefined(draft.http_expect)
       if (draft.http_mode === 'match' && !expect) {
-        return { ok: false, error: { text: '命中期望模式需要填写期望值。' } }
+        return { ok: false, error: { text: 'triggers.match_mode_needs_an_expected_value' } }
       }
       const extract: HttpPollExtract = {
         ...(draft.http_extract_status ? { status_code: true } : {}),
@@ -1095,16 +1141,16 @@ export function buildTriggerCreatePayload(
     }
     case 'command_probe': {
       const command = draft.probe_command.trim()
-      if (!command) return { ok: false, error: { text: '请填写探针命令。' } }
+      if (!command) return { ok: false, error: { text: 'triggers.enter_a_probe_command' } }
       const interval = parsePositiveInteger(draft.probe_interval_seconds)
       if (interval === null) {
-        return { ok: false, error: { text: '轮询间隔必须是正整数秒。' } }
+        return { ok: false, error: { text: 'triggers.the_poll_interval_must_be_a_positive_whole' } }
       }
       if (interval < TRIGGER_MIN_POLL_INTERVAL_SECONDS) {
         return {
           ok: false,
           error: {
-            text: '轮询间隔至少为 {{min}} 秒。',
+            text: 'triggers.the_poll_interval_must_be_at_least_min_seconds',
             values: { min: TRIGGER_MIN_POLL_INTERVAL_SECONDS },
           },
         }
@@ -1114,13 +1160,16 @@ export function buildTriggerCreatePayload(
         const raw = draft.probe_expect_exit_code.trim()
         const value = raw ? parseNonNegativeInteger(raw) : 0
         if (value === null || value > 255) {
-          return { ok: false, error: { text: '期望退出码必须是 0–255 的整数。' } }
+          return {
+            ok: false,
+            error: { text: 'triggers.the_expected_exit_code_must_be_an_integer_from' },
+          }
         }
         expectExitCode = value
       }
       const expectPattern = trimToUndefined(draft.probe_expect_pattern)
       if (draft.probe_mode === 'stdout_match' && !expectPattern) {
-        return { ok: false, error: { text: '标准输出匹配模式需要填写期望输出。' } }
+        return { ok: false, error: { text: 'triggers.stdout_match_needs_expected_output' } }
       }
       trigger = {
         kind: 'command_probe',

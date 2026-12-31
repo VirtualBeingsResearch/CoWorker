@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useId, useState } from 'react'
 import { DataTable, Pagination, TimelineFeed, type DataTableColumn } from '@coworker/ui/patterns'
 import { Button, ProgressBar } from '@coworker/ui/primitives'
@@ -79,7 +80,7 @@ export function TablesSection() {
           'Row headers and sort markers come from column declarations; empty rows render the empty state; overflowing tables scroll with keyboard access.',
         ]}
       >
-        <h3 id={tableTitle} className="demo-example-title">
+        <h3 id={tableTitle} className={dc('demo-example-title')}>
           {text('模型用量', 'Model usage')}
         </h3>
         <DataTable<ModelRow>
@@ -99,7 +100,7 @@ export function TablesSection() {
       >
         <DataTable<ModelRow>
           label={text('宽表样例')}
-          className="demo-wide-table"
+          className={dc('demo-wide-table')}
           rows={rows}
           columns={wideColumns}
           rowKey={(row) => row.id}
@@ -113,9 +114,9 @@ export function TablesSection() {
           'A named role=log scroll region; new entries are announced politely.',
         ]}
       >
-        <TimelineFeed className="demo-feed">
+        <TimelineFeed className={dc('demo-feed')}>
           {entries.map((entry) => (
-            <div key={entry.id} className="demo-feed-row">
+            <div key={entry.id} className={dc('demo-feed-row')}>
               <time>{entry.time}</time>
               <span>{entry.text}</span>
             </div>

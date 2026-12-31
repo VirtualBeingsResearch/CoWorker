@@ -1,4 +1,4 @@
-import { tr } from '@coworker/core'
+import { tr } from '@coworker/i18n'
 
 const QUOTE_CONTENT_MAX_LEN = 100
 

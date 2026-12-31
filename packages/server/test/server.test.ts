@@ -7,11 +7,8 @@ import path from 'node:path'
 import { serve } from '@hono/node-server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
-import {
-  ChannelProgressCoordinator,
-  ChannelRegistry,
-  type ChannelAdapter,
-} from '@coworker/channels'
+import { ChannelProgressCoordinator, ChannelRegistry } from '@coworker/channels'
+import type { ChannelAdapter as ContractChannelAdapter } from '@coworker/channel-contracts'
 import {
   OPENAI_COMPAT_PLUGIN_ID,
   OpenAIChannel,
@@ -58,6 +55,7 @@ import {
   StreamChannelAdapter,
   StreamHub,
 } from '../src/index.js'
+import { streamChannelDescriptor } from '../src/plugins/streamChannelPlugin.js'
 import { createHarness, mountApp, waitFor } from './helpers/runtimeHarness.js'
 
 describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS)', () => {
@@ -80,7 +78,16 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
 
     const channels = new ChannelRegistry()
     const openaiChannel = new OpenAIChannel({ timeoutMs: 5_000 })
-    channels.register(openaiChannel)
+    channels.registerDescriptor(
+      {
+        id: 'openai',
+        displayName: 'OpenAI-Compatible API',
+        prefixes: ['openai:'],
+        requiresKnownParticipant: true,
+      },
+      openaiChannel,
+      { trustTier: 'builtin' },
+    )
 
     const tools = new ToolRegistry()
     for (const t of createCommunicateTools({
@@ -162,6 +169,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
         serverInfo: {
           identityName: () => 'test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),
@@ -351,6 +359,32 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const runtime = new AgentRuntime({ brain, memory, setupMode: true })
     const tokens = new CommunicationTokenRegistry({ primaryToken: 'comm-token-123' })
 
+    // `/v1` is plugin-owned: mount the dispatcher with `allowBeforeSetup` and
+    // the OpenAI-style setup gate, mirroring the production plugin.
+    const dispatchers = new ServerPluginDispatchers({
+      publicReservedOwners: [{ prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID }],
+    })
+    dispatchers.publicHttp.register(OPENAI_COMPAT_PLUGIN_ID, {
+      method: 'ALL',
+      path: '/v1/*',
+      allowBeforeSetup: true,
+      handler: ({ request }) => {
+        if (request.method !== 'OPTIONS' && runtime.state.setup_mode) {
+          return Response.json(
+            {
+              error: {
+                message: tr('api.openai.setup_required'),
+                type: 'invalid_request_error',
+                code: 'setup_required',
+              },
+            },
+            { status: 503 },
+          )
+        }
+        return Response.json({ object: 'list', data: [] })
+      },
+    })
+
     const app = createApp({
       config,
       runtime,
@@ -358,6 +392,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       adminToken: 'admin-secret-xyz',
       webDistDir: webDir,
       pluginSectionBridges: createPluginSectionBridges(config),
+      pluginDispatchers: dispatchers,
     })
 
     const server = await new Promise<Server>((resolve) => {
@@ -447,8 +482,26 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const channels = new ChannelRegistry()
     const openaiChannel = new OpenAIChannel()
     const telegramManager = new TelegramChannelManager()
-    channels.register(openaiChannel)
-    channels.register(telegramManager)
+    channels.registerDescriptor(
+      {
+        id: 'openai',
+        displayName: 'OpenAI-Compatible API',
+        prefixes: ['openai:'],
+        requiresKnownParticipant: true,
+      },
+      openaiChannel,
+      { trustTier: 'builtin' },
+    )
+    channels.registerDescriptor(
+      {
+        id: 'telegram',
+        displayName: 'Telegram',
+        prefixes: ['tg:'],
+        requiresKnownParticipant: true,
+      },
+      telegramManager,
+      { trustTier: 'builtin' },
+    )
     const tokens = new CommunicationTokenRegistry({ primaryToken: 'init-tok' })
     let updatedSearchProvider = ''
     const adminHeaders = { authorization: 'Bearer cfg-admin-token' }
@@ -711,12 +764,37 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const channels = new ChannelRegistry()
     const telegramManager = new TelegramChannelManager()
     const weixinManager = new WeixinChannelManager({ dataDir, enabled: true })
-    channels.register(telegramManager)
-    channels.register(weixinManager)
+    channels.registerDescriptor(
+      {
+        id: 'telegram',
+        displayName: 'Telegram',
+        prefixes: ['tg:'],
+        requiresKnownParticipant: true,
+      },
+      telegramManager,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    channels.registerDescriptor(
+      {
+        id: 'weixin',
+        displayName: 'Weixin Claw',
+        prefixes: ['weixin:'],
+        requiresKnownParticipant: true,
+      },
+      weixinManager,
+      {
+        trustTier: 'builtin',
+      },
+    )
 
     const promptBuilder = new SystemPromptBuilder({
       identity,
-      channelInstructions: channels.agentInstructions(),
+      // No plugin host here: the two managers' instructions stand in for the
+      // unified prompt rail so the [CHANNELS] block (and its progress note)
+      // renders like production.
+      channelInstructions: () => [tr('prompt.channel.telegram'), tr('prompt.channel.weixin')],
       channelProgressEnabled: false,
     })
     const brain = new Brain('mock', 'm1')
@@ -975,6 +1053,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
 
     const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
     const booted = await createRuntimeFromConfig(config)
+    // Production starts channels before the port opens; mirror that here so
+    // the unified registry gate is live for POST /messages.
+    await booted.startChannels()
     // This suite drives an already-configured instance, so leave setup mode (otherwise
     // every non-setup route redirects to /admin) and give it a model: admin operations
     // that persist configuration are refused with 409 while a restart is pending and
@@ -1529,6 +1610,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
         serverInfo: {
           identityName: () => 'test',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),
@@ -3019,8 +3101,18 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const desktopDispatcher = new DesktopDispatcher(desktopRegistry)
     streamHub.onConnectionsChange((ids) => desktopRegistry.updateConnections(ids))
     const channels = new ChannelRegistry()
-    const streamAdapter = new StreamChannelAdapter(streamHub, tmp, desktopRegistry)
-    channels.register(streamAdapter)
+    const streamAdapter = new StreamChannelAdapter(streamHub, tmp, desktopRegistry, channels)
+    channels.registerDescriptor(streamChannelDescriptor, streamAdapter, { trustTier: 'builtin' })
+    // The unified registry gate needs the inbound destination wired.
+    await channels.startAll((msg) => {
+      runtime.enqueue({
+        sender_id: msg.participant_id,
+        content: msg.content,
+        conversation_id: msg.conversation_id,
+        source: msg.source ?? msg.channel,
+        attachments: msg.attachments,
+      })
+    })
 
     const app = createApp({
       config: cfg,
@@ -3297,27 +3389,39 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
           },
         })
         const closedOnRestart: string[] = []
-        const makeProbeAdapter = (closed: string[]): ChannelAdapter => ({
-          name: 'probe',
-          participantPrefix: 'probe:',
+        const makeProbeAdapter = (closed: string[]): ContractChannelAdapter => ({
           async start() {},
           async stop() {},
           async send() {},
-          status: () => ({ name: 'probe', running: true }),
+          status: () => ({ name: 'probe', running: true, health: 'healthy' }),
           capabilitiesFor: () => ({
             conversation_id: true,
             attachments: false,
             extra: false,
             progress: true,
           }),
-          async openProgress(event) {
-            return { channel: 'probe', participant_id: event.participant_id }
-          },
-          async closeProgress(_transport, text) {
-            closed.push(text)
+          progress: {
+            async open(event) {
+              return {
+                channel: 'probe',
+                participant_id: event.participant_id,
+                state: {},
+                restorable: false,
+              }
+            },
+            async overwrite() {
+              return { ok: true }
+            },
+            async close(_handle, text) {
+              closed.push(text)
+            },
           },
         })
-        booted.channels.register(makeProbeAdapter(closedOnRestart))
+        booted.channels.registerDescriptor(
+          { id: 'probe', displayName: 'probe', prefixes: ['probe:'] },
+          makeProbeAdapter(closedOnRestart),
+          { trustTier: 'builtin' },
+        )
         await withLocale(locale, async () => {
           await booted.progressCoordinator.onInbound({
             channel: 'probe',
@@ -3352,7 +3456,11 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
           },
         })
         const closedOnShutdown: string[] = []
-        booted2.channels.register(makeProbeAdapter(closedOnShutdown))
+        booted2.channels.registerDescriptor(
+          { id: 'probe', displayName: 'probe', prefixes: ['probe:'] },
+          makeProbeAdapter(closedOnShutdown),
+          { trustTier: 'builtin' },
+        )
         await withLocale(locale, async () => {
           await booted2.progressCoordinator.onInbound({
             channel: 'probe',

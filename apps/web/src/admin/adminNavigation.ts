@@ -4,7 +4,6 @@ import {
   Blocks,
   Bot,
   Brain,
-  CloudUpload,
   Database,
   FileCog,
   Fingerprint,
@@ -12,8 +11,6 @@ import {
   KeyRound,
   Languages,
   MessagesSquare,
-  Network,
-  Search,
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
@@ -32,9 +29,7 @@ export type Section =
   | 'identity'
   | 'people'
   | 'sprites'
-  | 'attention'
   | 'content'
-  | 'relay'
   | 'plugins'
   | 'audit'
 export type Workspace = 'overview' | 'operations' | 'configuration' | 'relationships' | 'advanced'
@@ -51,101 +46,85 @@ export const NAV: Array<{
 }> = [
   {
     id: 'overview',
-    label: '生命总览',
-    description: '状态、模型用量和关键运行指标',
+    label: 'shell.overview_2',
+    description: 'shell.status_model_usage_and_key_runtime_metrics',
     workspace: 'overview',
     icon: HeartPulse,
   },
   {
     id: 'usage',
-    label: '运行分析',
-    description: 'Token、工具、技能与自主执行结果',
+    label: 'shell.runtime_analytics',
+    description: 'shell.tokens_tools_skill_loads_and_autonomous',
     workspace: 'overview',
     icon: BarChart3,
   },
   {
     id: 'runtime',
-    label: '运行中心',
-    description: '任务、触发器、运行账本与维护',
+    label: 'common.runtime_center',
+    description: 'shell.tasks_triggers_runtime_ledger_and_maintenance',
     workspace: 'operations',
     icon: Activity,
   },
   {
     id: 'memory',
-    label: '记忆中心',
-    description: '短期上下文、长期召回与并行思考记录',
+    label: 'common.memory_center',
+    description: 'common.short_term_context_long_term_recall_and',
     workspace: 'operations',
     icon: Database,
   },
   {
     id: 'audit',
-    label: '诊断与审计',
-    description: '事件循环健康与管理员操作记录',
+    label: 'shell.diagnostics_audit',
+    description: 'shell.event_loop_health_and_administrator_activity',
     workspace: 'operations',
     icon: ShieldCheck,
   },
   {
     id: 'models',
-    label: '模型编排',
-    description: '主线模型、摘要与失败降级链',
+    label: 'shell.model_orchestration',
+    description: 'shell.primary_model_summarization_and_fallback_chain',
     workspace: 'configuration',
     icon: Brain,
   },
   {
     id: 'settings',
-    label: '运行设置',
-    description: '连接、记忆与循环参数',
+    label: 'shell.runtime_settings',
+    description: 'shell.connection_memory_and_loop_parameters',
     workspace: 'configuration',
     icon: Settings2,
   },
   {
     id: 'identity',
-    label: '身份档案',
-    description: '主线与精灵的姓名、人格和提示词',
+    label: 'shell.identity_profile',
+    description: 'shell.names_temperament_and_prompts_of_the_main_line',
     workspace: 'relationships',
     icon: Fingerprint,
   },
   {
     id: 'sprites',
-    label: '精灵',
-    description: '持久化精灵、直聊与独立记忆',
+    label: 'common.sprite',
+    description: 'shell.persistent_sprites_direct_chat_and_independent',
     workspace: 'relationships',
     icon: Bot,
   },
   {
     id: 'people',
-    label: '通信录',
-    description: '人物与跨信道身份',
+    label: 'shell.people',
+    description: 'shell.people_and_cross_channel_identities',
     workspace: 'relationships',
     icon: Users,
   },
   {
-    id: 'attention',
-    label: 'IM 网络与好友',
-    description: '节点、托管房间、中继队列与注意力策略',
-    workspace: 'relationships',
-    icon: Network,
-    pluginId: 'builtin:im',
-  },
-  {
     id: 'content',
-    label: '能力内容',
-    description: 'Skill、Palace 与潜意识模式',
+    label: 'common.capability_content',
+    description: 'shell.skills_palaces_and_subconscious_modes',
     workspace: 'advanced',
     icon: FileCog,
   },
   {
-    id: 'relay',
-    label: '远程访问',
-    description: '安全连接自托管 Relay 或 Cloudflare Tunnel',
-    workspace: 'advanced',
-    icon: CloudUpload,
-    pluginIds: ['builtin:net-relay', 'builtin:net-tunnel'],
-  },
-  {
     id: 'plugins',
-    label: '插件管理',
-    description: '管理外围插件状态、依赖链与运行时启停',
+    label: 'shell.plugins',
+    description: 'shell.manage_outer_plugin_status_dependency_chains',
     workspace: 'advanced',
     icon: Blocks,
   },
@@ -160,43 +139,43 @@ export const WORKSPACES: Array<{
 }> = [
   {
     id: 'overview',
-    label: '观测',
-    mobileLabel: '总览',
-    description: '状态、用量和关键指标',
+    label: 'shell.observability',
+    mobileLabel: 'shell.overview',
+    description: 'shell.status_usage_and_key_metrics',
     icon: HeartPulse,
     sections: ['overview', 'usage'],
   },
   {
     id: 'operations',
-    label: '运维',
-    mobileLabel: '运维',
-    description: '任务、记忆与运行诊断',
+    label: 'shell.ops',
+    mobileLabel: 'shell.ops',
+    description: 'shell.tasks_memory_and_runtime_diagnostics',
     icon: Activity,
     sections: ['runtime', 'memory', 'audit'],
   },
   {
     id: 'configuration',
-    label: '配置',
-    mobileLabel: '配置',
-    description: '模型连接与运行参数',
+    label: 'shell.config',
+    mobileLabel: 'shell.config',
+    description: 'shell.model_connections_and_runtime_parameters',
     icon: SlidersHorizontal,
     sections: ['models', 'settings'],
   },
   {
     id: 'relationships',
-    label: '关系',
-    mobileLabel: '人物',
-    description: '身份、精灵与群聊信道',
+    label: 'shell.relationships',
+    mobileLabel: 'common.people',
+    description: 'shell.identity_sprites_and_room_channels',
     icon: Users,
-    sections: ['identity', 'sprites', 'people', 'attention'],
+    sections: ['identity', 'sprites', 'people'],
   },
   {
     id: 'advanced',
-    label: '扩展',
-    mobileLabel: '高级',
-    description: '能力与远程接入',
+    label: 'shell.extensions',
+    mobileLabel: 'shell.advanced',
+    description: 'shell.capabilities_and_remote_access',
     icon: Sparkles,
-    sections: ['content', 'relay', 'plugins'],
+    sections: ['content', 'plugins'],
   },
 ]
 export const DEFAULT_SECTION_BY_WORKSPACE: Record<Workspace, Section> = {
@@ -278,15 +257,6 @@ export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[]
         labelKey: 'web.hub.agent_loop',
         groupLabelKey: 'web.hub.core_runtime',
       },
-      {
-        id: 'web-search',
-        section: 'settings',
-        group: 'web_search',
-        icon: Search,
-        labelKey: 'web.hub.web_search',
-        groupLabelKey: 'web.hub.core_runtime',
-        pluginId: 'builtin:tool-web-search',
-      },
     ],
   },
   {
@@ -296,20 +266,11 @@ export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[]
         id: 'channels',
         section: 'settings',
         group: 'channel_access',
-        channelGroup: ['channel_access', 'wecom', 'weixin', 'telegram', 'api'],
+        channelGroup: ['channel_access', 'api'],
         icon: MessagesSquare,
         labelKey: 'web.hub.channels',
         groupLabelKey: 'web.hub.connections',
         breadcrumbGroup: true,
-      },
-      {
-        id: 'relay',
-        section: 'relay',
-        icon: CloudUpload,
-        labelKey: 'web.hub.remote_access',
-        groupLabelKey: 'web.hub.connections',
-        breadcrumbGroup: true,
-        pluginIds: ['builtin:net-relay', 'builtin:net-tunnel'],
       },
     ],
   },
@@ -367,7 +328,6 @@ export function isSettingsSection(section: Section, params: URLSearchParams) {
     section === 'models' ||
     section === 'settings' ||
     section === 'audit' ||
-    section === 'relay' ||
     section === 'plugins' ||
     (section === 'runtime' && params.get('runtime_tab') === 'maintenance')
   )
@@ -376,13 +336,15 @@ export function isSettingsSection(section: Section, params: URLSearchParams) {
 export function activeSettingsItem(
   section: Section,
   params: URLSearchParams,
+  extraChannelGroups: readonly string[] = [],
 ): SettingsNavItem | null {
   const group = params.get('group') || 'llm'
   return (
     SETTINGS_ITEMS.find((item) => {
       if (item.section !== section) return false
       if (item.runtimeTab) return params.get('runtime_tab') === item.runtimeTab
-      if (item.channelGroup) return item.channelGroup.includes(group)
+      if (item.channelGroup)
+        return item.channelGroup.includes(group) || extraChannelGroups.includes(group)
       if (item.group) return item.group === group
       return true
     }) || null
@@ -393,8 +355,9 @@ export function activeSettingsItem(
 export function pageCrumbs(
   section: Section,
   params: URLSearchParams,
+  extraChannelGroups: readonly string[] = [],
 ): Array<{ labelKey: string; muted: boolean }> {
-  const item = activeSettingsItem(section, params)
+  const item = activeSettingsItem(section, params, extraChannelGroups)
   if (item) {
     const crumbs: Array<{ labelKey: string; muted: boolean }> = [
       { labelKey: 'web.hub.settings_root', muted: true },
@@ -428,13 +391,11 @@ export const SECTION_LABEL_KEY: Partial<Record<Section, string>> = {
   runtime: 'web.hub.runtime',
   memory: 'web.hub.memory',
   sprites: 'web.hub.sprites',
-  attention: 'web.hub.network',
   identity: 'web.hub.identity',
   people: 'web.hub.contacts',
   content: 'web.hub.capabilities',
   models: 'web.hub.model_orchestration',
   settings: 'web.hub.settings',
-  relay: 'web.hub.remote_access',
   plugins: 'web.hub.plugins',
   audit: 'web.hub.diagnostics',
 }
@@ -448,9 +409,36 @@ export function contentLayout(section: Section, params: URLSearchParams): Conten
   return 'page'
 }
 
+export function sectionPath(next: Section): string {
+  return `/admin/${next}`
+}
+
+/**
+ * Resolves a legacy `/admin?section=<coreSection>[&...]` bookmark to its
+ * canonical `/admin/<section>[?...]` path, returning `null` if no redirect applies.
+ */
+export function resolveLegacySectionRedirect(location = window.location.href): string | null {
+  const url = new URL(location, 'http://hub.local')
+  if (url.pathname !== '/admin' && url.pathname !== '/admin/') return null
+  const requested = url.searchParams.get('section')
+  if (!requested || !NAV.some((item) => item.id === requested)) return null
+  url.pathname = sectionPath(requested as Section)
+  url.searchParams.delete('section')
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
 export function sectionFromLocation(location = window.location.href): Section {
-  const requested = new URL(location).searchParams.get('section')
-  return NAV.some((item) => item.id === requested) ? (requested as Section) : 'overview'
+  const url = new URL(location, 'http://hub.local')
+  const pathMatch = /^\/admin\/([^/]+)\/?$/.exec(url.pathname)
+  if (pathMatch) {
+    const candidate = pathMatch[1]
+    if (NAV.some((item) => item.id === candidate)) return candidate as Section
+  }
+  if (url.pathname === '/admin' || url.pathname === '/admin/') {
+    const requested = url.searchParams.get('section')
+    if (NAV.some((item) => item.id === requested)) return requested as Section
+  }
+  return 'overview'
 }
 
 export function workspaceForSection(section: Section) {
@@ -459,61 +447,24 @@ export function workspaceForSection(section: Section) {
 }
 
 export function sectionHref(next: Section, location = window.location.href) {
-  const url = new URL(location)
-  const current = sectionFromLocation(location)
-  if (next === 'overview') url.searchParams.delete('section')
-  else url.searchParams.set('section', next)
-  if (next !== 'settings' || current !== 'settings') {
-    url.searchParams.delete('group')
-    url.searchParams.delete('source')
+  const path = sectionPath(next)
+  const url = new URL(location, 'http://hub.local')
+  const rawSubject = url.searchParams.get('subject') || ''
+  if (rawSubject && rawSubject !== 'all' && rawSubject !== 'main') {
+    return `${path}?subject=${encodeURIComponent(rawSubject)}`
   }
-  if (next !== 'runtime' || current !== 'runtime') {
-    url.searchParams.delete('runtime_tab')
-    url.searchParams.delete('log_start')
-    url.searchParams.delete('log_end')
-    url.searchParams.delete('log_type')
-    url.searchParams.delete('log_seq')
-    url.searchParams.delete('log_q')
-    url.searchParams.delete('log_seq_start')
-    url.searchParams.delete('log_seq_end')
-    url.searchParams.delete('log_cursor')
-  }
-  if (next === 'runtime' && url.searchParams.get('runtime_tab') === 'maintenance') {
-    url.searchParams.delete('runtime_tab')
-  }
-  if (next !== 'memory' || current !== 'memory') {
-    url.searchParams.delete('memory_tab')
-    url.searchParams.delete('thought_scope')
-    url.searchParams.delete('bubble_id')
-  }
-  if (next !== 'usage') {
-    const rawSubject = url.searchParams.get('subject') || ''
-    if (rawSubject === 'all' || rawSubject === 'main') {
-      url.searchParams.delete('subject')
-    }
-  }
-  if (next !== 'attention') {
-    url.searchParams.delete('attention_tab')
-    url.searchParams.delete('attention_owner')
-    url.searchParams.delete('attention_room')
-    url.searchParams.delete('im_ops_view')
-  }
-  url.hash = ''
-  return `${url.pathname}${url.search}${url.hash}`
+  return path
 }
 
-export function settingsItemHref(item: SettingsNavItem, location = window.location.href) {
-  const url = new URL(sectionHref(item.section, location), 'http://hub.local')
-  if (item.runtimeTab) url.searchParams.set('runtime_tab', item.runtimeTab)
-  else if (item.group) url.searchParams.set('group', item.group)
-  return `${url.pathname}${url.search}${url.hash}`
+export function settingsItemHref(item: SettingsNavItem) {
+  const params = new URLSearchParams()
+  if (item.runtimeTab) params.set('runtime_tab', item.runtimeTab)
+  else if (item.group) params.set('group', item.group)
+  const query = params.toString()
+  const path = sectionPath(item.section)
+  return query ? `${path}?${query}` : path
 }
 
-export function modelPricingHref(location = window.location.href) {
-  const url = new URL(location)
-  url.searchParams.set('section', 'settings')
-  url.searchParams.set('group', 'llm')
-  url.searchParams.delete('source')
-  url.hash = 'model-pricing'
-  return `${url.pathname}${url.search}${url.hash}`
+export function modelPricingHref() {
+  return `${sectionPath('settings')}?group=llm#model-pricing`
 }

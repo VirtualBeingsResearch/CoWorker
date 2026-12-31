@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 /**
  * Chrome slots the Hub shell renders outside a page body: the muted description
  * beside the topbar title, the subject switcher chip, page-level actions, and the
@@ -82,7 +83,7 @@ export function HubTabs<T extends string>({
   return (
     <Tabs
       variant="underline"
-      className="hub-tabs"
+      className={ac('hub-tabs')}
       label={label}
       value={value}
       onChange={onChange}

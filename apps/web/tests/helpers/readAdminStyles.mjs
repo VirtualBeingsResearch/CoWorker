@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 
-const entry = new URL('../../src/admin/AdminApp.tsx', import.meta.url)
+const adminCss = new URL('../../src/admin/admin.module.css', import.meta.url)
 
 export async function readImportedStyles(source) {
   const text = await readFile(source, 'utf8')
@@ -12,5 +12,5 @@ export async function readImportedStyles(source) {
 }
 
 export function readAdminStyles() {
-  return readImportedStyles(entry)
+  return readFile(adminCss, 'utf8')
 }

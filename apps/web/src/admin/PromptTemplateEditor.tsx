@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 /**
  * The System Prompt template workbench, shared by the main line's identity page
  * and a sprite's. The main line's template is an override in admin_config.json
@@ -11,7 +12,7 @@ import { type ReactNode, useId, useMemo, useRef, useState } from 'react'
 import { Eye, PencilLine, Plus, RotateCcw, Save, TriangleAlert } from 'lucide-react'
 import { LineNumberTextarea } from './LineNumberTextarea'
 import { renderPromptPreview, type PromptTemplateIssue } from './promptPreview'
-import { t } from '../i18n/admin'
+import { type TranslateFn, useAdminI18n } from '../i18n/admin'
 
 /** One section a template can include, as the server renders it right now. */
 export type PromptSectionPreview = {
@@ -44,26 +45,28 @@ export type PromptTemplateData = {
 
 const MAX_TEMPLATE_CHARS = 100000
 
-function formatIssue(issue: PromptTemplateIssue): string {
+function formatIssue(issue: PromptTemplateIssue, t: TranslateFn): string {
   switch (issue.code) {
     case 'too_long':
-      return t('模板超过 100000 字符上限。')
+      return t('identity.the_template_exceeds_the_100000_character_limit')
     case 'unknown_variable':
-      return t('包含未知变量 {{variable}}，保存会被拒绝。', { variable: `{{${issue.variable}}}` })
+      return t('identity.contains_the_unknown_variable_variable_saving', {
+        variable: `{{${issue.variable}}}`,
+      })
     case 'standalone_variable':
-      return t('变量 {{variable}} 必须独占一行，前后不能有其他文字。', {
+      return t('identity.the_variable_variable_must_stand_alone_on_its', {
         variable: `{{${issue.variable}}}`,
       })
     case 'duplicate_variable':
-      return t('变量 {{variable}} 重复出现，每个变量最多使用一次。', {
+      return t('identity.the_variable_variable_appears_more_than_once', {
         variable: `{{${issue.variable}}}`,
       })
     case 'conflicting_variable':
-      return t('区段 {{variable}} 同时引用了完整区段与仅正文变量，只能保留其一。', {
+      return t('identity.section_variable_uses_both_the_whole_section', {
         variable: issue.variable,
       })
     case 'missing_mandatory':
-      return t('此模板缺少必含变量：{{variables}}。保存会被拒绝；留空则使用默认布局。', {
+      return t('identity.this_template_lacks_the_required_variables', {
         variables: issue.variables.map((name) => `{{${name}}}`).join('、'),
       })
   }
@@ -105,6 +108,7 @@ export function PromptTemplateEditor({
   dirty,
   onDraftChange,
 }: PromptTemplateEditorProps) {
+  const { t } = useAdminI18n()
   const [mode, setMode] = useState<'edit' | 'preview'>('edit')
   const tabsId = useId()
   const [saving, setSaving] = useState(false)
@@ -145,7 +149,7 @@ export function PromptTemplateEditor({
 
   const save = async () => {
     if (!isSprite && !draft.trim()) {
-      setMessage({ kind: 'error', text: t('完整替换模式需要填写非空 System Prompt。') })
+      setMessage({ kind: 'error', text: t('identity.complete_replacement_requires_a_non_empty') })
       return
     }
     setSaving(true)
@@ -158,12 +162,15 @@ export function PromptTemplateEditor({
         kind: 'success',
         text: t(
           isSprite
-            ? '模板已保存，精灵从下一轮起使用新模板。'
-            : '模板已保存，将在安全重启后用于所有新推理。',
+            ? 'identity.template_saved_the_sprite_uses_it_from_its_next'
+            : 'identity.template_saved_it_will_be_used_for_all_new',
         ),
       })
     } catch (error) {
-      setMessage({ kind: 'error', text: error instanceof Error ? error.message : t('保存失败') })
+      setMessage({
+        kind: 'error',
+        text: error instanceof Error ? error.message : t('common.save_failed'),
+      })
     } finally {
       setSaving(false)
     }
@@ -174,9 +181,15 @@ export function PromptTemplateEditor({
     setMessage(null)
     try {
       await onRestoreInherited()
-      setMessage({ kind: 'success', text: t('管理端模板覆盖已清除，将在安全重启后恢复启动配置。') })
+      setMessage({
+        kind: 'success',
+        text: t('identity.the_administrator_template_override_has_been'),
+      })
     } catch (error) {
-      setMessage({ kind: 'error', text: error instanceof Error ? error.message : t('保存失败') })
+      setMessage({
+        kind: 'error',
+        text: error instanceof Error ? error.message : t('common.save_failed'),
+      })
     } finally {
       setSaving(false)
     }
@@ -220,44 +233,42 @@ export function PromptTemplateEditor({
     : ''
   const hasBlockingIssues = preview.issues.length > 0
   return (
-    <div className="system-prompt-template-workbench">
-      <div className="system-prompt-template-status">
+    <div className={ac('system-prompt-template-workbench')}>
+      <div className={ac('system-prompt-template-status')}>
         <span>
           <b>
             {t(
               custom
                 ? isSprite
-                  ? '自定义模板'
-                  : '管理端覆盖'
+                  ? 'identity.custom_template'
+                  : 'identity.admin_overrides'
                 : isSprite
-                  ? '默认模板'
-                  : '继承启动配置',
+                  ? 'identity.default_template'
+                  : 'identity.inherited_startup_configuration',
             )}
           </b>
           <small>
             {t(
               custom
                 ? isSprite
-                  ? '自定义模板保存在精灵清单里。'
-                  : '当前期望模板保存在 admin_config.json。'
+                  ? 'identity.the_custom_template_is_stored_in_the_sprites'
+                  : 'identity.the_desired_template_is_stored_in_admin_config'
                 : isSprite
-                  ? '当前使用默认布局：专属定位在最前，之后是身份与各项准则。'
-                  : '当前没有管理端模板覆盖。',
+                  ? 'identity.the_default_layout_is_in_use_the_overlay_first'
+                  : 'identity.there_is_no_administrator_template_override',
             )}
           </small>
         </span>
-        <em className={pendingRestart ? 'pending' : 'active'}>
-          {t(pendingRestart ? '等待安全重启' : '当前已生效')}
+        <em className={ac(pendingRestart ? 'pending' : 'active')}>
+          {t(pendingRestart ? 'common.waiting_for_safe_restart' : 'identity.currently_active')}
         </em>
       </div>
       {pendingRestart && (
         <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
-          <span>
-            {t('当前运行仍使用旧模板；安全重启后，主 Agent、Bubble 和潜意识会统一使用新模板。')}
-          </span>
-          <a className="ghost mini" href="?section=runtime&runtime_tab=maintenance">
-            {t('前往安全重启')}
+          <span>{t('identity.the_running_process_still_uses_the_old_template')}</span>
+          <a className={ac('ghost mini')} href="/admin/runtime?runtime_tab=maintenance">
+            {t('identity.go_to_safe_restart')}
           </a>
         </NoticeBanner>
       )}
@@ -269,78 +280,78 @@ export function PromptTemplateEditor({
       {!usesBuiltInSections && draft.trim() && mandatory.length === 0 && (
         <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
-          <span>
-            {t(
-              '此模板没有引用任何内置分段，将完全替换 Identity、语言策略、Skill、Palace 和 Channel 指引。',
-            )}
-          </span>
+          <span>{t('identity.this_template_references_no_built_in_sections')}</span>
         </NoticeBanner>
       )}
       {preview.issues.map((issue) => (
         <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
-          <span>{formatIssue(issue)}</span>
+          <span>{formatIssue(issue, t)}</span>
         </NoticeBanner>
       ))}
-      <div className="system-prompt-presets">
-        <span>{t('快捷预设')}</span>
+      <div className={ac('system-prompt-presets')}>
+        <span>{t('identity.quick_presets')}</span>
         <Button
           variant="outline"
           size="sm"
           type="button"
-          className="ghost mini"
+          className={ac('ghost mini')}
           onClick={() => changeDraft(data.default_template || '')}
         >
-          {t(isSprite ? '恢复默认模板' : '恢复标准模板')}
+          {t(isSprite ? 'identity.restore_default_template' : 'identity.restore_standard_template')}
         </Button>
         <Button
           variant="outline"
           size="sm"
           type="button"
-          className="ghost mini"
+          className={ac('ghost mini')}
           onClick={() => changeDraft(`${data.default_template}\n\n[CUSTOM]\n`)}
         >
-          {t(isSprite ? '在默认模板后追加' : '在标准模板后追加')}
+          {t(
+            isSprite
+              ? 'identity.append_to_the_default_template'
+              : 'identity.append_to_standard_template',
+          )}
         </Button>
         <Button
           variant="outline"
           size="sm"
           type="button"
-          className="ghost mini"
+          className={ac('ghost mini')}
           onClick={() => changeDraft(replacePreset)}
         >
-          {t('完全替换')}
+          {t('identity.replace_completely')}
         </Button>
       </div>
-      <div className="system-prompt-template-grid">
-        <div className="system-prompt-variable-list">
-          <b>{t('可用分段变量')}</b>
-          <small>
-            {t('展开区段可预览当前运行内容，并选择插入完整区段或仅正文；同一区段只能选择一种。')}
-          </small>
+      <div className={ac('system-prompt-template-grid')}>
+        <div className={ac('system-prompt-variable-list')}>
+          <b>{t('identity.available_section_variables')}</b>
+          <small>{t('identity.expand_a_section_to_preview_its_current_runtime')}</small>
           {sectionPreviews.map((section) => (
             <DisclosureRow
-              className="system-prompt-variable-card"
+              className={ac('system-prompt-variable-card')}
               key={section.name}
               summary={
                 <>
                   <span>
                     <code>{`{{${section.variable}}}`}</code>
                     {mandatory.includes(section.variable) && (
-                      <span className="prompt-variable-mandatory">{t('必含')}</span>
+                      <span className={ac('prompt-variable-mandatory')}>
+                        {t('identity.required')}
+                      </span>
                     )}
                     <small>{t(descriptions[section.name] || '')}</small>
                   </span>
                   <em>
                     {section.available
-                      ? t('{{count}} 行', { count: section.lines })
-                      : t('当前为空')}
+                      ? t('common.count_lines', { count: section.lines })
+                      : t('identity.currently_empty')}
                   </em>
                 </>
               }
             >
-              <div className="system-prompt-variable-card-body">
-                <div className="system-prompt-variable-actions">
+              <div className={ac('system-prompt-variable-card-body')}>
+                <div className={ac('system-prompt-variable-actions')}>
                   <button
                     type="button"
                     disabled={usedSections.has(section.name)}
@@ -348,7 +359,7 @@ export function PromptTemplateEditor({
                   >
                     <Plus size={12} />
                     <span>
-                      {t('完整区段')}
+                      {t('identity.full_section')}
                       <code>{`{{${section.variable}}}`}</code>
                     </span>
                   </button>
@@ -359,18 +370,18 @@ export function PromptTemplateEditor({
                   >
                     <Plus size={12} />
                     <span>
-                      {t('仅正文')}
+                      {t('identity.body_only')}
                       <code>{`{{${section.content_variable}}}`}</code>
                     </span>
                   </button>
                 </div>
                 {!section.available ? (
-                  <p>{t('当前运行实例中此可选区段为空；渲染时会自动省略。')}</p>
+                  <p>{t('identity.this_optional_section_is_empty_in_the_running')}</p>
                 ) : (
-                  <div className="system-prompt-section-previews">
-                    <span>{t('完整区段')}</span>
+                  <div className={ac('system-prompt-section-previews')}>
+                    <span>{t('identity.full_section')}</span>
                     <pre>{section.full_text}</pre>
-                    <span>{t('仅正文')}</span>
+                    <span>{t('identity.body_only')}</span>
                     <pre>{section.content}</pre>
                   </div>
                 )}
@@ -378,12 +389,12 @@ export function PromptTemplateEditor({
             </DisclosureRow>
           ))}
         </div>
-        <div className="system-prompt-template-editor">
-          <div className="system-prompt-editor-head">
+        <div className={ac('system-prompt-template-editor')}>
+          <div className={ac('system-prompt-editor-head')}>
             <SegmentedTabs
               tabsId={tabsId}
-              className="prompt-mode-switch"
-              label={t('模板编辑与预览')}
+              className={ac('prompt-mode-switch')}
+              label={t('identity.template_editing_and_preview')}
               value={mode}
               onChange={setMode}
               options={[
@@ -392,7 +403,7 @@ export function PromptTemplateEditor({
                   label: (
                     <>
                       <PencilLine size={13} aria-hidden="true" />
-                      {t('编辑模板')}
+                      {t('identity.edit_template')}
                     </>
                   ),
                 },
@@ -401,7 +412,7 @@ export function PromptTemplateEditor({
                   label: (
                     <>
                       <Eye size={13} aria-hidden="true" />
-                      {t('预览最终 Prompt')}
+                      {t('identity.preview_final_prompt')}
                     </>
                   ),
                 },
@@ -409,29 +420,29 @@ export function PromptTemplateEditor({
             />
             {mode === 'edit' ? (
               <small>
-                {t('{{lines}} 行 · {{blank}} 个空白行 · {{count}} / 100000 字符', {
+                {t('identity.lines_lines_blank_blank_lines_count_100000', {
                   lines: lines.length,
                   blank: blankLines,
                   count: draft.length,
                 })}
               </small>
             ) : (
-              <div className="prompt-preview-meta">
+              <div className={ac('prompt-preview-meta')}>
                 <small>
-                  {t('{{lines}} 行 · {{count}} 字符', {
+                  {t('identity.lines_lines_count_characters', {
                     lines: preview.lines,
                     count: preview.characters,
                   })}
-                  {dirty ? ` · ${t('草稿预览')}` : ''}
+                  {dirty ? ` · ${t('identity.draft_preview')}` : ''}
                 </small>
                 <CopyButton
                   variant="outline"
                   size="sm"
-                  className="ghost mini"
+                  className={ac('ghost mini')}
                   disabled={!preview.text}
                   value={preview.text}
-                  label={t('复制预览')}
-                  copiedLabel={t('已复制')}
+                  label={t('identity.copy_preview')}
+                  copiedLabel={t('common.copied')}
                 />
               </div>
             )}
@@ -439,17 +450,17 @@ export function PromptTemplateEditor({
           <SegmentedTabPanel tabsId={tabsId} value="edit" active={mode === 'edit'}>
             <LineNumberTextarea
               ref={editor}
-              wrapperClassName="system-prompt-line-number-field"
+              wrapperClassName={ac('system-prompt-line-number-field')}
               showSummary={false}
               maxLength={MAX_TEMPLATE_CHARS}
               spellCheck={false}
               value={draft}
-              aria-label={t('System Prompt 期望模板')}
+              aria-label={t('identity.desired_system_prompt_template')}
               onChange={(event) => changeDraft(event.target.value)}
               placeholder={t(
                 isSprite
-                  ? '留空使用默认布局，或填写完整模板并插入左侧分段变量。'
-                  : '填写完整 System Prompt，或插入左侧分段变量。',
+                  ? 'identity.leave_empty_for_the_default_layout_or_write_a'
+                  : 'identity.enter_the_full_system_prompt_or_insert_section',
               )}
             />
           </SegmentedTabPanel>
@@ -457,7 +468,7 @@ export function PromptTemplateEditor({
             tabsId={tabsId}
             value="preview"
             active={mode === 'preview'}
-            className="prompt-live-preview"
+            className={ac('prompt-live-preview')}
             focusable={!preview.text}
           >
             {preview.text ? (
@@ -465,18 +476,16 @@ export function PromptTemplateEditor({
                 <code>{preview.text}</code>
               </pre>
             ) : (
-              <div className="prompt-live-preview-empty">{t('当前模板渲染结果为空。')}</div>
+              <div className={ac('prompt-live-preview-empty')}>
+                {t('identity.this_template_renders_to_nothing')}
+              </div>
             )}
           </SegmentedTabPanel>
         </div>
       </div>
-      <div className="system-prompt-template-help">
+      <div className={ac('system-prompt-template-help')}>
         <code>{'\\{{NAME}}'}</code>
-        <span>
-          {t(
-            '用于输出字面量 {{NAME}}；未知、重复、未独占一行，或同一区段同时使用完整与正文变量都会被拒绝。',
-          )}
-        </span>
+        <span>{t('identity.outputs_a_literal_name_unknown_duplicate_non')}</span>
       </div>
       {message && (
         <NoticeBanner
@@ -486,31 +495,37 @@ export function PromptTemplateEditor({
           {message.text}
         </NoticeBanner>
       )}
-      <div className="panel-actions">
-        <span className={'save-state ' + (dirty ? 'dirty' : '')}>
-          {t(dirty ? '模板有未保存修改' : isSprite ? '模板已同步' : '期望模板已同步')}
+      <div className={ac('panel-actions')}>
+        <span className={ac('save-state ' + (dirty ? 'dirty' : ''))}>
+          {t(
+            dirty
+              ? 'identity.template_has_unsaved_changes'
+              : isSprite
+                ? 'identity.template_is_up_to_date'
+                : 'identity.desired_template_is_up_to_date',
+          )}
         </span>
         {onRestoreInherited && (
           <Button
             variant="outline"
             type="button"
-            className="ghost"
+            className={ac('ghost')}
             disabled={saving || !data.overridden}
             onClick={() => void restoreInherited()}
           >
             <RotateCcw size={15} />
-            {t('清除覆盖')}
+            {t('identity.clear_override')}
           </Button>
         )}
         <Button
           variant="primary"
           type="button"
-          className="primary"
+          className={ac('primary')}
           disabled={saving || !dirty || (!isSprite && !draft.trim()) || hasBlockingIssues}
           onClick={() => void save()}
         >
           <Save size={15} />
-          {t(saving ? '正在保存…' : '保存模板')}
+          {t(saving ? 'common.saving' : 'identity.save_template')}
         </Button>
       </div>
     </div>

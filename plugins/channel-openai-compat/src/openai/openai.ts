@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { tr, type ConnectionSummary, type IncomingAttachment, type Tool } from '@coworker/core'
-import { ChannelActivityStore } from '@coworker/channels'
+import type { ChannelRuntimeContext } from '@coworker/channel-contracts'
 import { DetailStore } from '@coworker/channels'
 import {
   imageAttachmentsFromMessages,
@@ -38,9 +38,7 @@ import {
   type ExtraTokenStore,
 } from './openaiTokens.js'
 import type {
-  ChannelAdapter,
   ChannelCapabilities,
-  ChannelStatusSnapshot,
   InboundHandler,
   OutboundChannelMessage,
 } from '@coworker/channels'
@@ -490,7 +488,7 @@ export interface OpenAIPersonStoreLike {
  * `communicate(..., extra={ end_turn: true })` or `call_client_tool(...)`,
  * and manages extra communication tokens through `openai:control`.
  */
-export class OpenAIChannel implements ChannelAdapter {
+export class OpenAIChannel {
   readonly name = 'openai'
   readonly participantPrefix = 'openai:'
   /**
@@ -513,7 +511,7 @@ export class OpenAIChannel implements ChannelAdapter {
   private inboundHandler: InboundHandler | null = null
   private running = true
   /** Last-send / last-receive times per participant (in memory, like Python's OpenAI channel). */
-  private readonly activity = new ChannelActivityStore()
+  private context: ChannelRuntimeContext | null = null
   /** Token holders the HTTP layer authenticated for at least one turn. */
   private readonly seenParticipants = new Set<string>()
 
@@ -593,10 +591,6 @@ export class OpenAIChannel implements ChannelAdapter {
     }
   }
 
-  agentInstructions(): string {
-    return tr('prompt.channel.openai')
-  }
-
   resolveParticipant(participantId: string): string | null {
     if (participantId === CONTROL_PARTICIPANT_ID) return participantId
     const name = tokenNameFromParticipant(participantId)
@@ -615,11 +609,11 @@ export class OpenAIChannel implements ChannelAdapter {
   }
 
   recordReceived(participantId: string): void {
-    this.activity.recordReceived(participantId)
+    this.context?.activity.recordReceived(participantId)
   }
 
   private recordSent(participantId: string): void {
-    this.activity.recordSent(participantId)
+    this.context?.activity.recordSent(participantId)
   }
 
   private noteParticipant(participantId: string): void {
@@ -630,7 +624,11 @@ export class OpenAIChannel implements ChannelAdapter {
 
   /** The control address, the primary token, every extra token, and any holder seen in a turn. */
   listConnections(): ConnectionSummary[] {
-    const activityOf = (participantId: string) => this.activity.activityFor(participantId)
+    const activityOf = (participantId: string) =>
+      this.context?.activity.get(participantId) ?? {
+        last_sent_at: null,
+        last_received_at: null,
+      }
     const out: ConnectionSummary[] = [
       {
         participant_id: CONTROL_PARTICIPANT_ID,
@@ -680,7 +678,10 @@ export class OpenAIChannel implements ChannelAdapter {
 
   private stopped = false
 
-  async start(onInbound: InboundHandler): Promise<void> {
+  async start(context: ChannelRuntimeContext): Promise<void> {
+    this.context = context
+    const onInbound = (msg: Parameters<ChannelRuntimeContext['publishInbound']>[0]) =>
+      context.publishInbound(msg)
     this.stopped = false
     this.inboundHandler = onInbound
     this.running = true
@@ -696,8 +697,8 @@ export class OpenAIChannel implements ChannelAdapter {
     this.promptPins.releaseAll()
   }
 
-  status(): ChannelStatusSnapshot {
-    return { name: this.name, running: this.running }
+  status(): { name: string; running: boolean; health: 'healthy' | 'stopped' } {
+    return { name: this.name, running: this.running, health: this.running ? 'healthy' : 'stopped' }
   }
 
   private wantsEndTurn(extra?: Record<string, unknown>): boolean {

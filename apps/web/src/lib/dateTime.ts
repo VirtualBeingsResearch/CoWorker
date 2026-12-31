@@ -14,13 +14,6 @@ const NAIVE_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(
 const ABSOLUTE_TIMESTAMP = /(?:Z|[+-]\d{2}:?\d{2})$/i
 const FIXED_OFFSET = /^([+-])(\d{2}):(\d{2})$/
 const timezoneFormatters = new Map<string, Intl.DateTimeFormat>()
-let serverTimezone = ''
-let dateTimeLocale: string | undefined
-
-/** Set the locale used when callers do not pass one explicitly. */
-export function setDateTimeLocale(locale: string | undefined): void {
-  dateTimeLocale = locale
-}
 
 function pad(value: number, width = 2): string {
   return String(value).padStart(width, '0')
@@ -58,15 +51,13 @@ function formatterFor(timezone: string): Intl.DateTimeFormat | null {
   }
 }
 
-/** Set the server timezone used to interpret offset-free API timestamps. */
-export function setServerTimezone(value: unknown): boolean {
+/** Validate and normalize a server timezone string (returns empty string if invalid). */
+export function normalizeServerTimezone(value: unknown): string {
   const timezone = typeof value === 'string' ? value.trim() : ''
   if (timezone && (fixedOffsetMilliseconds(timezone) != null || formatterFor(timezone))) {
-    serverTimezone = timezone
-    return true
+    return timezone
   }
-  serverTimezone = ''
-  return false
+  return ''
 }
 
 function parseLocalTimestamp(value: string): LocalTimestampParts | null {
@@ -153,7 +144,7 @@ function sameWallTime(left: LocalTimestampParts, right: LocalTimestampParts): bo
   )
 }
 
-function dateInServerTimezone(parts: LocalTimestampParts): Date | null {
+function dateInServerTimezone(parts: LocalTimestampParts, serverTimezone: string): Date | null {
   const wallClock = clockMilliseconds(parts)
   const fixedOffset = fixedOffsetMilliseconds(serverTimezone)
   if (fixedOffset != null) return new Date(wallClock - fixedOffset)
@@ -172,8 +163,8 @@ function dateInServerTimezone(parts: LocalTimestampParts): Date | null {
   return resolved && sameWallTime(resolved, parts) ? new Date(epoch) : null
 }
 
-/** Parse an API timestamp; offset-free strings belong to the configured server timezone. */
-export function parseTimestamp(value: TimestampValue): Date | null {
+/** Parse an API timestamp; offset-free strings belong to the supplied server timezone. */
+export function parseTimestamp(value: TimestampValue, serverTimezone = ''): Date | null {
   if (value == null || value === '') return null
   if (value instanceof Date) {
     const copy = new Date(value.getTime())
@@ -181,49 +172,52 @@ export function parseTimestamp(value: TimestampValue): Date | null {
   }
   if (typeof value === 'string' && !ABSOLUTE_TIMESTAMP.test(value)) {
     const parts = parseLocalTimestamp(value.trim())
-    return parts ? dateInServerTimezone(parts) : null
+    return parts ? dateInServerTimezone(parts, normalizeServerTimezone(serverTimezone)) : null
   }
   const date = new Date(value)
   return Number.isFinite(date.getTime()) ? date : null
 }
 
-export function timestampMillis(value: TimestampValue): number | null {
-  return parseTimestamp(value)?.getTime() ?? null
+export function timestampMillis(value: TimestampValue, serverTimezone = ''): number | null {
+  return parseTimestamp(value, serverTimezone)?.getTime() ?? null
 }
 
 export function formatDateTime(
   value: TimestampValue,
   locales?: Intl.LocalesArgument,
   options?: Intl.DateTimeFormatOptions,
+  serverTimezone = '',
 ): string {
-  const date = parseTimestamp(value)
+  const date = parseTimestamp(value, serverTimezone)
   if (!date) return typeof value === 'string' && value ? value : '—'
-  return date.toLocaleString(locales ?? dateTimeLocale, options)
+  return date.toLocaleString(locales, options)
 }
 
 export function formatDate(
   value: TimestampValue,
   locales?: Intl.LocalesArgument,
   options?: Intl.DateTimeFormatOptions,
+  serverTimezone = '',
 ): string {
-  const date = parseTimestamp(value)
+  const date = parseTimestamp(value, serverTimezone)
   if (!date) return typeof value === 'string' && value ? value : '—'
-  return date.toLocaleDateString(locales ?? dateTimeLocale, options)
+  return date.toLocaleDateString(locales, options)
 }
 
 export function formatTime(
   value: TimestampValue,
   locales?: Intl.LocalesArgument,
   options?: Intl.DateTimeFormatOptions,
+  serverTimezone = '',
 ): string {
-  const date = parseTimestamp(value)
+  const date = parseTimestamp(value, serverTimezone)
   if (!date) return typeof value === 'string' && value ? value : '—'
-  return date.toLocaleTimeString(locales ?? dateTimeLocale, options)
+  return date.toLocaleTimeString(locales, options)
 }
 
 /** Return YYYY-MM-DD using the browser's current time zone. */
-export function localDateKey(value: TimestampValue = new Date()): string {
-  const date = parseTimestamp(value)
+export function localDateKey(value: TimestampValue = new Date(), serverTimezone = ''): string {
+  const date = parseTimestamp(value, serverTimezone)
   if (!date) return ''
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
@@ -232,10 +226,11 @@ export function localDateKey(value: TimestampValue = new Date()): string {
 export function toLocalDateTimeInput(
   value: TimestampValue,
   precision: 'minute' | 'millisecond' = 'millisecond',
+  serverTimezone = '',
 ): string {
-  const date = parseTimestamp(value)
+  const date = parseTimestamp(value, serverTimezone)
   if (!date) return ''
-  const base = `${localDateKey(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const base = `${localDateKey(date, serverTimezone)}T${pad(date.getHours())}:${pad(date.getMinutes())}`
   if (precision === 'minute') return base
   return `${base}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`
 }
@@ -247,7 +242,11 @@ export function localDateTimeInputToIso(value: string): string {
 }
 
 /** Normalize a copied log timestamp for a datetime-local filter control. */
-export function pastedLogTimeToInput(value: string, boundary: 'start' | 'end'): string {
+export function pastedLogTimeToInput(
+  value: string,
+  boundary: 'start' | 'end',
+  serverTimezone = '',
+): string {
   const text = value.trim()
   if (!text) return ''
   const normalized = text
@@ -272,15 +271,15 @@ export function pastedLogTimeToInput(value: string, boundary: 'start' | 'end'): 
     )
     if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day)
       return ''
-    return toLocalDateTimeInput(date)
+    return toLocalDateTimeInput(date, 'millisecond', serverTimezone)
   }
 
-  // Raw persisted timestamps use an ISO ``T`` separator.  Offset-free raw
+  // Raw persisted timestamps use an ISO ``T`` separator. Offset-free raw
   // values belong to the configured server timezone, while copied display
   // text below is interpreted in the browser's local timezone.
   if (/^\d{4}-\d{2}-\d{2}T/.test(text)) {
-    const apiDate = parseTimestamp(text)
-    return apiDate ? toLocalDateTimeInput(apiDate) : ''
+    const apiDate = parseTimestamp(text, serverTimezone)
+    return apiDate ? toLocalDateTimeInput(apiDate, 'millisecond', serverTimezone) : ''
   }
 
   const yearFirst =
@@ -307,14 +306,67 @@ export function pastedLogTimeToInput(value: string, boundary: 'start' | 'end'): 
       date.getSeconds() !== Number(ss)
     )
       return ''
-    return toLocalDateTimeInput(date)
+    return toLocalDateTimeInput(date, 'millisecond', serverTimezone)
   }
 
   const parsed = new Date(text)
-  return Number.isFinite(parsed.getTime()) ? toLocalDateTimeInput(parsed) : ''
+  return Number.isFinite(parsed.getTime())
+    ? toLocalDateTimeInput(parsed, 'millisecond', serverTimezone)
+    : ''
 }
 
 /** Normalize an offset-bearing API timestamp for URLs and requests. */
-export function toAbsoluteIso(value: TimestampValue): string {
-  return parseTimestamp(value)?.toISOString() ?? ''
+export function toAbsoluteIso(value: TimestampValue, serverTimezone = ''): string {
+  return parseTimestamp(value, serverTimezone)?.toISOString() ?? ''
+}
+
+export interface DateTimeHelpers {
+  readonly serverTimezone: string
+  readonly locale: string | undefined
+  readonly parseTimestamp: (value: TimestampValue) => Date | null
+  readonly timestampMillis: (value: TimestampValue) => number | null
+  readonly formatDateTime: (
+    value: TimestampValue,
+    locales?: Intl.LocalesArgument,
+    options?: Intl.DateTimeFormatOptions,
+  ) => string
+  readonly formatDate: (
+    value: TimestampValue,
+    locales?: Intl.LocalesArgument,
+    options?: Intl.DateTimeFormatOptions,
+  ) => string
+  readonly formatTime: (
+    value: TimestampValue,
+    locales?: Intl.LocalesArgument,
+    options?: Intl.DateTimeFormatOptions,
+  ) => string
+  readonly localDateKey: (value?: TimestampValue) => string
+  readonly toLocalDateTimeInput: (
+    value: TimestampValue,
+    precision?: 'minute' | 'millisecond',
+  ) => string
+  readonly localDateTimeInputToIso: (value: string) => string
+  readonly pastedLogTimeToInput: (value: string, boundary: 'start' | 'end') => string
+  readonly toAbsoluteIso: (value: TimestampValue) => string
+}
+
+/** Create scoped date/time helpers bound to a specific server timezone and locale. */
+export function createDateTimeHelpers(serverTimezone = '', locale?: string): DateTimeHelpers {
+  const tz = normalizeServerTimezone(serverTimezone)
+  return {
+    serverTimezone: tz,
+    locale,
+    parseTimestamp: (value) => parseTimestamp(value, tz),
+    timestampMillis: (value) => timestampMillis(value, tz),
+    formatDateTime: (value, locales, options) =>
+      formatDateTime(value, locales ?? locale, options, tz),
+    formatDate: (value, locales, options) => formatDate(value, locales ?? locale, options, tz),
+    formatTime: (value, locales, options) => formatTime(value, locales ?? locale, options, tz),
+    localDateKey: (value = new Date()) => localDateKey(value, tz),
+    toLocalDateTimeInput: (value, precision = 'millisecond') =>
+      toLocalDateTimeInput(value, precision, tz),
+    localDateTimeInputToIso,
+    pastedLogTimeToInput: (value, boundary) => pastedLogTimeToInput(value, boundary, tz),
+    toAbsoluteIso: (value) => toAbsoluteIso(value, tz),
+  }
 }

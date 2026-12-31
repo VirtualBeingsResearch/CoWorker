@@ -404,6 +404,7 @@ describe('builtin tool plugins (browser / code-exec / web-search)', () => {
         serverInfo: {
           identityName: () => 'HostEnvTest',
           listActiveSpriteIds: () => [],
+          isSetupMode: () => false,
           publicEndpoints: () => [],
         },
       }),

@@ -22,6 +22,7 @@
     "./theme": "./src/theme.ts",
     "./theme/base.css": "./src/styles/base.css",
     "./theme/web.css": "./src/styles/web.css",
+    "./theme/web-foundation.css": "./src/styles/web-foundation.css",
     "./theme/dsh-host.css": "./src/styles/dsh-host.css"
   },
   "scripts": {

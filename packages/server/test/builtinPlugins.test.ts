@@ -113,6 +113,8 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       pluginHost: booted.pluginHost,
       pluginDispatchers: booted.pluginDispatchers,
       pluginSectionBridges: createPluginSectionBridges(config),
+      // `node_id` keeps its public semantics exclusively for the IM owner.
+      statusFieldReservedKeyOwners: { node_id: IM_PLUGIN_ID },
       auditStore: booted.auditStore,
       trafficStore: booted.trafficStore,
       interactionLogStore: booted.interactionLogStore,
@@ -217,7 +219,8 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
         { method: 'POST', headers: AUTH },
       )
       expect(disableWx.status).toBe(200)
-      expect(booted.channels.getManagement('weixin')).toBeUndefined()
+      // The pairing surface rides the plugin-owned admin routes now; disabling
+      // the plugin revokes them together with the channel.
       expect(
         (await app.request('/api/admin/channels/weixin/management', { headers: AUTH })).status,
       ).toBe(404)
@@ -227,7 +230,6 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
         { method: 'POST', headers: AUTH },
       )
       expect(enableWx.status).toBe(200)
-      expect(booted.channels.getManagement('weixin')).toBeDefined()
       expect(
         (await app.request('/api/admin/channels/weixin/management', { headers: AUTH })).status,
       ).toBe(200)

@@ -115,6 +115,7 @@ describe('builtin:tool-web-search scoped factory', () => {
       tavilyApiKey: 'key-v1',
     }
     let onUpdateHandler: ((next: WebSearchProviderConfig) => void) | undefined
+    const uiContributions: unknown[] = []
     const fakeCtx = {
       config: {
         get: () => currentConfig,
@@ -133,9 +134,24 @@ describe('builtin:tool-web-search scoped factory', () => {
           }
         },
       },
+      extensionPoints: {
+        contribute(_token: unknown, item: unknown) {
+          uiContributions.push(item)
+          return () => undefined
+        },
+      },
     } as unknown as PluginHostContext
 
     await plugin.apply(fakeCtx)
+    expect(uiContributions).toHaveLength(1)
+    expect(uiContributions[0]).toMatchObject({
+      id: 'settings',
+      surface: 'admin',
+      clientBundle: {
+        webApiVersion: 1,
+        devEntry: 'plugins/tool-web-search/src/web/index.tsx',
+      },
+    })
     const first = await mainRegistry.invoke('w1', 'search_web', { query: 'alpha' })
     expect(first.is_error).toBe(false)
     expect(first.content).toContain('apiKey=key-v1:q=alpha')

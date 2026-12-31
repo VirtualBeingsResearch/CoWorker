@@ -9,19 +9,45 @@ const web = createRequire(new URL('../../../apps/web/package.json', import.meta.
 const plugin = createRequire(new URL('../package.json', import.meta.url))
 const { chromium } = plugin('playwright')
 const fixture = `
-  import { useState } from 'react'
+  import { useId, useState } from 'react'
   import { createRoot } from 'react-dom/client'
   import { ConfirmProvider } from './packages/ui/src/patterns/ConfirmProvider.tsx'
-  import { RelayAccess } from './apps/web/src/admin/AdminRelayPage.tsx'
+  import { SegmentedTabPanel, SegmentedTabs } from './packages/ui/src/primitives/SegmentedTabs.tsx'
+  import { AdminLanguageProvider } from './apps/web/src/i18n/admin.tsx'
   import { PromptTemplateEditor } from './apps/web/src/admin/PromptTemplateEditor.tsx'
-  import './apps/web/src/admin/styles/identity-and-content.css'
-  import './apps/web/src/admin/styles/tunnel.css'
+  import './apps/web/src/admin/admin.module.css'
 
-  window.fetch = async (url) => {
-    if (String(url).endsWith('/api/admin/tunnel')) {
-      document.body.dataset.tunnelLoaded = 'true'
-    }
-    return Response.json({})
+  function RemoteTabsFixture() {
+    const tabsId = useId()
+    const [tab, setTab] = useState('relay')
+    const [loaded, setLoaded] = useState(false)
+    return (
+      <div>
+        <SegmentedTabs
+          tabsId={tabsId}
+          label="远程访问方式"
+          value={tab}
+          onChange={(next) => {
+            setTab(next)
+            if (next === 'tunnel' && !loaded) {
+              setLoaded(true)
+              document.body.dataset.tunnelLoaded = 'true'
+            }
+          }}
+          activation="manual"
+          options={[
+            { value: 'relay', label: '自托管中继（Relay）' },
+            { value: 'tunnel', label: '公网访问（Cloudflare Tunnel）' },
+          ]}
+        />
+        <SegmentedTabPanel tabsId={tabsId} value="relay" active={tab === 'relay'} focusable>
+          Relay panel
+        </SegmentedTabPanel>
+        <SegmentedTabPanel tabsId={tabsId} value="tunnel" active={tab === 'tunnel'} focusable>
+          Tunnel panel
+        </SegmentedTabPanel>
+      </div>
+    )
   }
   const data = { default_template: 'Starting draft', desired_template: 'Starting draft', variables: ['IDENTITY'] }
   function TemplateFixture({ variant }) {
@@ -29,12 +55,16 @@ const fixture = `
     return <PromptTemplateEditor data={data} draft={draft} dirty={draft !== data.desired_template}
       onDraftChange={setDraft} variant={variant} descriptions={{}} onSave={async () => {}} />
   }
-  createRoot(document.querySelector('#fixture')).render(<>
+  // Pin the admin i18n language to Chinese: PromptTemplateEditor renders via
+  // useAdminI18n(), so the labels below would otherwise follow the browser
+  // navigator locale (zh on localized dev machines, en on CI).
+  localStorage.setItem('coworker-language', 'zh')
+  createRoot(document.querySelector('#fixture')).render(<AdminLanguageProvider>
     <button type="button">Before relay</button>
-    <ConfirmProvider defaults={{ cancelLabel: 'Cancel', confirmLabel: 'Confirm' }}><RelayAccess /></ConfirmProvider>
+    <ConfirmProvider defaults={{ cancelLabel: 'Cancel', confirmLabel: 'Confirm' }}><RemoteTabsFixture /></ConfirmProvider>
     <TemplateFixture variant="main" />
     <TemplateFixture variant="sprite" />
-  </>)
+  </AdminLanguageProvider>)
 `
 
 const ready = chromiumReady(chromium) && webReactReady(repo)
@@ -56,6 +86,8 @@ it.skipIf(!ready)(
         '@coworker/ui/primitives': ui('primitives/index.ts'),
         '@coworker/ui/patterns': ui('patterns/index.ts'),
         '@coworker/ui/theme': ui('theme.ts'),
+        '@coworker/ui/portal': ui('hooks/portal.tsx'),
+        '@coworker/ui/keyboard-composition': ui('hooks/keyboard-composition.ts'),
       },
       define: { 'import.meta.env': '{}' },
       write: false,
@@ -149,9 +181,9 @@ it.skipIf(!ready)(
       expect(await editor.inputValue()).toBe('Unsaved draft')
 
       await previewTab.click()
-      const variableCard = page.locator('.system-prompt-variable-card').first()
+      const variableCard = page.locator('[class*="system-prompt-variable-card"]').first()
       await variableCard.locator('summary').click()
-      await variableCard.getByRole('button', { name: /完整区段/ }).click()
+      await variableCard.getByRole('button', { name: /完整区段|Whole section/ }).click()
       await expect.poll(() => editor.evaluate(isFocused)).toBe(true)
       expect(await editor.inputValue()).toBe('Unsaved draft\n{{IDENTITY}}')
     } finally {

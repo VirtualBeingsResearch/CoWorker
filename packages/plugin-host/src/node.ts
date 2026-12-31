@@ -15,6 +15,7 @@ export {
 } from './externalLoader.js'
 export type {
   CoworkerPluginHostOptions,
+  PluginGraphChangedEvent,
   PluginHostTarget,
   PluginLoadFailureEntry,
   PluginToggleState,

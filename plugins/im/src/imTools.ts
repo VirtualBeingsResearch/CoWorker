@@ -106,11 +106,13 @@ export class ImToolService {
       for (const peerActor of actors) {
         const participantId = `peer:${nodeId}:${peerActor}`
         if (!isImAddress(participantId)) continue
+        const label = tr('im.peer_summary', { name, state })
         out.push({
           participant_id: participantId,
           channel: 'im',
           kind: 'peer',
-          display_name: tr('im.peer_summary', { name, state }),
+          display_name: label,
+          compact_label: label,
           active: Boolean(peer.online),
           last_sent_at: null,
           last_received_at: null,
@@ -124,33 +126,35 @@ export class ImToolService {
           .sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))
           .slice(0, 3)
           .map((child) => child.name)
+        const label = tr('im.space_summary', {
+          name: view.name,
+          count: view.visible_rooms.length,
+          recent: recent.length ? recent.join(', ') : tr('tool_result.communicate.connection_none'),
+        })
         out.push({
           participant_id: `space:${view.room_id}@${view.host_node_id}`,
           channel: 'im',
           kind: 'space',
-          display_name: tr('im.space_summary', {
-            name: view.name,
-            count: view.visible_rooms.length,
-            recent: recent.length
-              ? recent.join(', ')
-              : tr('tool_result.communicate.connection_none'),
-          }),
+          display_name: label,
+          compact_label: label,
           active: view.reachable,
           last_sent_at: null,
           last_received_at: null,
         })
       } else {
         const state = view.reachable ? tr('im.reachable') : tr('im.unreachable')
+        const label = tr('im.room_summary', {
+          name: view.name,
+          kind: view.kind,
+          role: view.role,
+          state,
+        })
         out.push({
           participant_id: `room:${view.room_id}@${view.host_node_id}`,
           channel: 'im',
           kind: 'room',
-          display_name: tr('im.room_summary', {
-            name: view.name,
-            kind: view.kind,
-            role: view.role,
-            state,
-          }),
+          display_name: label,
+          compact_label: label,
           active: view.reachable,
           last_sent_at: null,
           last_received_at: null,

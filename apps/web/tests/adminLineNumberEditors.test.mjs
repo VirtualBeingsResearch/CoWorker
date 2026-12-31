@@ -11,17 +11,11 @@ const editorCss = await readFile(
   'utf8',
 )
 const foundationCss = await readFile(
-  new URL('../src/admin/styles/foundation.css', import.meta.url),
+  new URL('../src/admin/admin.module.css', import.meta.url),
   'utf8',
 )
-const formControlsCss = await readFile(
-  new URL('../src/admin/styles/form-controls.css', import.meta.url),
-  'utf8',
-)
-const modelsCss = await readFile(
-  new URL('../src/admin/styles/models-page.css', import.meta.url),
-  'utf8',
-)
+const formControlsCss = foundationCss
+const modelsCss = foundationCss
 const wrapper = await readFile(
   new URL('../src/admin/LineNumberTextarea.tsx', import.meta.url),
   'utf8',
@@ -50,7 +44,10 @@ test('the shared line editor marks blank lines and keeps its gutter synchronized
   assert.match(component, /text \? lines\.filter\(\(line\) => !line\.trim\(\)\)\.length : 0/)
   assert.match(component, /data-blank=\{!line\.trim\(\) \|\| undefined\}/)
   assert.match(component, /gutter\.current\.scrollTop = event\.currentTarget\.scrollTop/)
-  assert.match(wrapper, /\{\{lines\}\} 行 · \{\{blank\}\} 个空白行/)
+  assert.match(
+    wrapper,
+    /\{\{lines\}\} 行 · \{\{blank\}\} 个空白行|identity\.lines_lines_blank_blank_lines/,
+  )
 })
 
 test('the shared line editor keeps its gutter compact', () => {
@@ -62,15 +59,21 @@ test('the shared line editor keeps its gutter compact', () => {
 })
 
 test('line-oriented administration fields use the shared editor', () => {
-  assert.match(models, /<LineNumberTextarea\s+className="code-area"[^>]*showSummary=\{false\}/)
+  assert.match(
+    models,
+    /<LineNumberTextarea\s+className=\{ac\(['"]code-area['"]\)\}[^>]*showSummary=\{false\}/,
+  )
   assert.match(models, /value=\{fallbackText\}[\s\S]*?setFallbackEdits\(text\)/)
-  assert.match(forms, /<LineNumberTextarea\s+className=\{`code-area compact/)
-  assert.match(promptEditor, /wrapperClassName="system-prompt-line-number-field"/)
-  assert.match(promptEditor, /aria-label=\{t\('System Prompt 期望模板'\)\}/)
-  assert.match(people, /个性化备注（每行一条）'\)\}\s*>\s*<LineNumberTextarea/)
-  assert.match(content, /wrapperClassName="source-line-number-field"/)
-  assert.match(content, /\{\{count\}\} 个空白行/)
-  assert.match(channelAccess, /<LineNumberTextarea\s+aria-label=\{t\('批量添加规则'\)\}/)
+  assert.match(forms, /<LineNumberTextarea\s+className=\{ac\(`code-area compact/)
+  assert.match(promptEditor, /wrapperClassName=\{ac\(['"]system-prompt-line-number-field['"]\)\}/)
+  assert.match(promptEditor, /aria-label=\{t\(['"]identity\.desired_system_prompt_template['"]\)\}/)
+  assert.match(people, /['"]people\.notes_one_per_line['"]\)\}\s*>\s*<LineNumberTextarea/)
+  assert.match(content, /wrapperClassName=\{ac\(['"]source-line-number-field['"]\)\}/)
+  assert.match(content, /['"]content\.count_blank_lines['"]/)
+  assert.match(
+    channelAccess,
+    /<LineNumberTextarea\s+aria-label=\{t\(['"]settings\.add_rules_in_bulk['"]\)\}/,
+  )
 })
 
 test('admin resets do not clobber the shared line editor focus ring or line metrics', () => {
@@ -84,15 +87,15 @@ test('admin resets do not clobber the shared line editor focus ring or line metr
   )
   assert.match(
     foundationCss,
-    /\.admin-shell textarea:not\(:where\(\.line-number-editor > textarea\)\)/,
+    /\.admin-shell textarea:not\(:where\(:global\(\.line-number-editor\) > textarea\)\)/,
   )
   assert.match(
     foundationCss,
-    /\.admin-shell :where\(button, a, input, textarea\):not\(:where\(\[data-cw-select-trigger\], \.line-number-editor > textarea\)\):focus-visible/,
+    /\.admin-shell :where\(button, a, input, textarea\):not\(:where\(\[data-cw-select-trigger\], :global\(\.line-number-editor\) > textarea\)\):focus-visible/,
   )
   assert.match(
     formControlsCss,
-    /\.field textarea:not\(:where\(\[data-cw-field\], \.source-editor, \.code-area, \.line-number-editor > textarea\)\)/,
+    /\.field textarea:not\(:where\(\[data-cw-field\], \.source-editor, \.code-area, :global\(\.line-number-editor\) > textarea\)\)/,
   )
   assert.match(modelsCss, /\.hub-model-fallback-panel \.code-area \{[^}]*resize: none;/)
 })

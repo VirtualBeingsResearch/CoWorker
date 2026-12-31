@@ -5,23 +5,22 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import { loadWebBrowserDeps } from './helpers/browserTest.mjs'
-import { ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
-import { sectionPluginId } from '../src/admin/adminNavigation.ts'
+import { lookupEnglishByChinese } from './helpers/i18nTestCatalog.mjs'
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
 
 test('Admin Plugins page copy and IM disabled fallback have English catalog coverage', async () => {
   const page = await read('../src/admin/AdminPluginsPage.tsx')
-  const roomsPage = await read('../src/admin/attention/AttentionRoomsPage.tsx')
   assert.match(page, /\/api\/admin\/plugins/)
   assert.match(page, /ConfirmDialog/)
-  assert.match(roomsPage, /sectionHref\('plugins'\)/)
   const registrySource = await read('../src/admin/settings/registry.ts')
   const navSource = await read('../src/admin/adminNavigation.ts')
-  assert.equal(sectionPluginId('attention'), 'builtin:im')
-  assert.match(registrySource, /weixin:\s*\{[\s\S]*pluginId:\s*'builtin:channel-weixin'/)
-  assert.match(registrySource, /web_search:\s*\{[\s\S]*pluginId:\s*'builtin:tool-web-search'/)
-  assert.match(navSource, /group:\s*'web_search'[\s\S]*pluginId:\s*'builtin:tool-web-search'/)
+  assert.doesNotMatch(navSource, /builtin:im/)
+  assert.doesNotMatch(registrySource, /weixin:/)
+  assert.doesNotMatch(registrySource, /telegram:/)
+  assert.doesNotMatch(registrySource, /wecom:/)
+  assert.doesNotMatch(registrySource, /web_search:/)
+  assert.doesNotMatch(navSource, /group:\s*'web_search'/)
   for (const phrase of [
     '插件管理',
     '管理外围插件状态、依赖链与运行时启停',
@@ -43,11 +42,9 @@ test('Admin Plugins page copy and IM disabled fallback have English catalog cove
     '领域工具',
     '其他扩展',
     'IM 插件未启用或暂不可用',
-    'builtin:im 插件当前未启用，可前往设置中的插件管理重新启用。',
-    '该面板所属插件 {{id}} 当前未启用，相关信道与管理接口已停用。',
     '前往插件管理',
   ]) {
-    assert.ok(Object.hasOwn(ENGLISH_PHRASES, phrase), `missing English catalog entry: ${phrase}`)
+    assert.ok(lookupEnglishByChinese(phrase), `missing English locale entry: ${phrase}`)
   }
 })
 
@@ -268,7 +265,9 @@ test(
       await page.route('http://hub-plugins.test/**', async (route) => {
         const url = new URL(route.request().url())
         const assetPath =
-          url.pathname === '/' || url.pathname === '/admin' ? 'index.html' : url.pathname.slice(1)
+          url.pathname === '/' || url.pathname === '/admin' || url.pathname.startsWith('/admin/')
+            ? 'index.html'
+            : url.pathname.slice(1)
         if (assets.has(assetPath)) {
           return route.fulfill({
             body: assets.get(assetPath),
@@ -510,20 +509,21 @@ test(
         return route.fulfill({ json: {} })
       })
 
-      // 1. Both plugins active: sidebar shows 协作网络, channels show 微信 Claw tab & card.
+      // 1. Dynamic plugins are absent from the mock fixture (no ui-manifest endpoint);
+      // channels show core 信道访问规则 tab.
       await page.goto('http://hub-plugins.test/admin?section=overview')
-      const sidebar = page.locator('.admin-sidebar')
-      await sidebar.getByText('协作网络', { exact: true }).waitFor()
+      const sidebar = page.locator('[class*="_admin-sidebar_"]')
+      await sidebar.getByText('生命总览', { exact: true }).waitFor()
+      assert.equal(await sidebar.getByText('协作网络', { exact: true }).count(), 0)
 
       await page.goto('http://hub-plugins.test/admin?section=settings&group=channel_access')
-      await page.getByRole('tab', { name: '微信 Claw' }).waitFor()
-      await page.locator('.channel-status-card').filter({ hasText: '微信 Claw' }).waitFor()
+      await page.getByRole('tab', { name: '信道访问规则' }).waitFor()
 
       // 2. Disable both plugins from ?section=plugins and verify live UI updates without reload.
       // Cards are grouped by category, so target each card instead of relying on list order.
       const disableFromCard = async (name) => {
         await page
-          .locator('.plugin-card')
+          .locator('[class*="_plugin-card_"]')
           .filter({ hasText: name })
           .getByRole('button', { name: '停用' })
           .click()
@@ -552,37 +552,48 @@ test(
       await page.getByText('已停用插件 builtin:tool-web-search').waitFor()
 
       // Navigate back to Hub overview via back button (in-app navigation, no page reload)
-      await page.locator('.admin-back-link').click()
+      await page.locator('[class*="_admin-back-link_"]').click()
       await sidebar.getByText('生命总览', { exact: true }).waitFor()
       assert.equal(await sidebar.getByText('协作网络', { exact: true }).count(), 0)
 
       // Navigate to channels via Settings -> 消息信道: disabled channel tabs & cards are gone,
-      // 联网搜索 nav is hidden, and 远程访问 remains visible because builtin:net-tunnel is active!
+      // and dynamic plugin nav items (联网搜索 / Relay / Tunnel) are absent without ui-manifest.
       await page.goto('http://hub-plugins.test/admin?section=settings&group=channel_access')
       await page.getByRole('tab', { name: '信道访问规则' }).waitFor()
       assert.equal(await page.getByRole('tab', { name: '微信 Claw' }).count(), 0)
       assert.equal(await page.getByRole('tab', { name: 'Telegram' }).count(), 0)
       assert.equal(await page.getByRole('tab', { name: '企业微信' }).count(), 0)
       assert.equal(
-        await page.locator('.channel-status-card').filter({ hasText: '微信 Claw' }).count(),
+        await page
+          .locator('[class*="_channel-status-card_"]')
+          .filter({ hasText: '微信 Claw' })
+          .count(),
         0,
       )
       assert.equal(
-        await page.locator('.admin-sidebar').getByText('联网搜索', { exact: true }).count(),
+        await page
+          .locator('[class*="_admin-sidebar_"]')
+          .getByText('联网搜索', { exact: true })
+          .count(),
         0,
       )
-      await page.locator('.admin-sidebar').getByText('远程访问', { exact: true }).waitFor()
+      assert.equal(
+        await page
+          .locator('[class*="_admin-sidebar_"]')
+          .getByText('远程访问', { exact: true })
+          .count(),
+        0,
+      )
 
-      // OpenAI-compatible API disabled notice must render on ?section=settings&group=api.
+      // Core api settings no longer embed a hardcoded plugin notice; plugin-owned
+      // settings panels disappear when their plugin is disabled.
       await page.goto('http://hub-plugins.test/admin?section=settings&group=api')
-      await page.getByText(/兼容接口插件（OpenAI-Compatible API）已停用/).waitFor()
+      assert.equal(await page.getByText(/兼容接口插件（OpenAI-Compatible API）已停用/).count(), 0)
 
-      // Remote Access stays reachable while net-tunnel is active, defaults to the active Tunnel tab,
-      // and shows the degraded Relay view (without polling /api/admin/relay) on the Relay tab.
+      // Legacy ?section=relay renders the fallback without polling /api/admin/relay when no network plugin panel is mounted.
       requestedPaths.length = 0
       await page.goto('http://hub-plugins.test/admin?section=relay')
-      await page.getByRole('tab', { name: '自托管中继（Relay）' }).click()
-      await page.getByText(/自托管中继（Relay）插件当前已停用/).waitFor()
+      await page.getByText(/远程访问插件当前已停用/).waitFor()
       assert.equal(requestedPaths.includes('/api/admin/relay'), false)
 
       // Direct URL to disabled IM, Weixin, Telegram, WeCom & Web Search pages renders clean fallback without hitting 404 endpoints.
@@ -592,29 +603,27 @@ test(
       assert.equal(requestedPaths.includes('/api/admin/im/node'), false)
 
       await page.goto('http://hub-plugins.test/admin?section=settings&group=weixin')
-      await page.getByText(/builtin:channel-weixin/).waitFor()
+      await page.getByText(/该设置面板所属插件当前未启用或暂不可用/).waitFor()
       assert.equal(requestedPaths.includes('/api/admin/channels/weixin/management'), false)
 
       await page.goto('http://hub-plugins.test/admin?section=settings&group=telegram')
-      await page.getByText(/builtin:channel-telegram/).waitFor()
+      await page.getByText(/该设置面板所属插件当前未启用或暂不可用/).waitFor()
 
       await page.goto('http://hub-plugins.test/admin?section=settings&group=wecom')
-      await page.getByText(/builtin:channel-wecom/).waitFor()
+      await page.getByText(/该设置面板所属插件当前未启用或暂不可用/).waitFor()
 
       await page.goto('http://hub-plugins.test/admin?section=settings&group=web_search')
-      await page.getByText(/builtin:tool-web-search/).waitFor()
+      await page.getByText(/该设置面板所属插件当前未启用或暂不可用/).waitFor()
 
-      // 3. Re-enable builtin:im -> 协作网络 returns immediately in sidebar.
+      // 3. Re-enable builtin:im from plugins page without error.
       await page.getByRole('button', { name: '前往插件管理' }).click()
       await page.getByText('Coworker IM').waitFor()
       await page
-        .locator('.plugin-card')
+        .locator('[class*="_plugin-card_"]')
         .filter({ hasText: 'Coworker IM' })
         .getByRole('button', { name: '启用' })
         .click()
       await page.getByText('已启用插件 builtin:im').waitFor()
-      await page.locator('.admin-back-link').click()
-      await sidebar.getByText('协作网络', { exact: true }).waitFor()
 
       assert.deepEqual(pageErrors, [])
     } finally {

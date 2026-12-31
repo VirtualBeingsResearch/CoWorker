@@ -1,12 +1,8 @@
-import type { ContentBlock } from '@coworker/contracts'
-import { tr } from '@coworker/i18n'
+import type { ContentBlock, IncomingAttachment } from '@coworker/contracts'
+import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
+import { currentLocale, tr } from '@coworker/i18n'
 
-export interface IncomingAttachment {
-  filename: string
-  media_type: string
-  saved_path: string
-  data?: string | null
-}
+export type { IncomingAttachment } from '@coworker/contracts'
 
 export interface IncomingEvent {
   event_id?: string
@@ -19,22 +15,21 @@ export interface IncomingEvent {
   raw?: Record<string, unknown>
 }
 
-const SOURCE_LABEL_KEYS: Record<string, string> = {
+/**
+ * Non-channel system sources keep their catalog labels. External channel names
+ * are resolved dynamically through `channelMeta.resolveSourceLabel`; runtimes
+ * without channel metadata fall back to the generic `source.<id>` catalog key.
+ */
+const SYSTEM_SOURCE_KEYS: Record<string, string> = {
   file: 'source.file',
   rest: 'source.rest',
   web_chat: 'source.web_chat',
   websocket: 'source.websocket',
-  wecom: 'source.wecom',
-  weixin: 'source.weixin',
-  telegram: 'source.telegram',
-  coworker_desktop: 'source.coworker_desktop',
-  desktop: 'source.coworker_desktop',
   bubble: 'source.bubble',
   sprite: 'source.sprite',
   // The main line talking to a sprite; the sprite reads it as the sender.
   main: 'source.main',
   codex: 'source.codex',
-  openai: 'source.openai',
 }
 
 const SELF_DESCRIBING_SOURCES = new Set([
@@ -63,18 +58,32 @@ export function hasInboundContent(
 }
 
 /**
+ * Localized label of an inbound event's source: system sources from the
+ * catalog, live channels from the channel metadata, bare runtimes from the
+ * generic `source.<id>` catalog key, else the raw source string.
+ */
+function resolveSourceLabel(source: string, channelMeta?: ChannelMetadataQuery): string {
+  const systemKey = SYSTEM_SOURCE_KEYS[source]
+  if (systemKey) return tr(systemKey)
+  const dynamic = channelMeta?.resolveSourceLabel(source, currentLocale())
+  if (dynamic) return dynamic
+  const key = `source.${source}`
+  const label = tr(key)
+  return label === key ? source : label
+}
+
+/**
  * Formats a single inbound event identically to Python's
  * `src/coworker/agent/incoming_content.py::format_event_text`.
  */
-export function formatEventText(event: IncomingEvent): string {
+export function formatEventText(event: IncomingEvent, channelMeta?: ChannelMetadataQuery): string {
   if (SELF_DESCRIBING_SOURCES.has(event.source)) {
     return event.content
   }
   if (SYSTEM_SOURCES.has(event.source)) {
     return tr('incoming.system', { content: event.content })
   }
-  const sourceKey = SOURCE_LABEL_KEYS[event.source]
-  const sourceLabel = sourceKey ? tr(sourceKey) : event.source
+  const sourceLabel = resolveSourceLabel(event.source, channelMeta)
   const conversationLabel = event.conversation_id ? `[conversation:${event.conversation_id}]` : ''
   return tr('incoming.message', {
     source: sourceLabel,
@@ -88,16 +97,19 @@ export function formatEventText(event: IncomingEvent): string {
  * Builds model-facing content for one or more batched inbound events,
  * preserving sender, conversation_id, and attachments identically to Python.
  */
-export function buildContentBlocks(events: IncomingEvent[]): string | ContentBlock[] {
+export function buildContentBlocks(
+  events: IncomingEvent[],
+  channelMeta?: ChannelMetadataQuery,
+): string | ContentBlock[] {
   if (events.length === 1 && !(events[0]?.attachments && events[0].attachments.length > 0)) {
-    return formatEventText(events[0]!)
+    return formatEventText(events[0]!, channelMeta)
   }
 
   const blocks: ContentBlock[] = []
   for (const event of events) {
     const attachments = event.attachments ?? []
     if (event.content || attachments.length > 0) {
-      blocks.push({ type: 'text', text: formatEventText(event) })
+      blocks.push({ type: 'text', text: formatEventText(event, channelMeta) })
     }
     for (const att of attachments) {
       const attachmentKind = tr(

@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { ac, adminStyles } from './adminStyles'
+import { type TranslateFn } from '../i18n/admin'
+import { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react'
 import {
   TriangleAlert,
   Database,
@@ -10,6 +12,19 @@ import {
   Plus,
   Save,
 } from 'lucide-react'
+import {
+  ADMIN_CHANNEL_ITEM_EP,
+  ADMIN_SETTINGS_PANEL_EP,
+  WEB_CONFIG_PATCHED_EVENT,
+} from '@coworker/web-contracts'
+import {
+  useHostSlotEntries,
+  useWebPluginHost,
+  useWebPluginHostSnapshot,
+} from '../runtime/WebPluginHostContext'
+import { PluginErrorBoundary } from '../shell/PluginErrorBoundary'
+import { DefaultChannelSummaryCard } from '../shell/DefaultChannelSummaryCard'
+import { useChannelStatuses } from '../runtime/channelStatus'
 import { useNavigationGuard } from './useAdminNavigation'
 import { settingsPanelLabels, settingsPanelRegistration } from './settings/registry'
 import {
@@ -37,16 +52,10 @@ import {
   SettingsPage,
   hotReloadBadge,
 } from './settings/SettingsSurface'
-import { t, tr, useAdminI18n } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 import { sectionHref } from './adminNavigation'
 import { HubTabs, useHubNavigate, usePageChrome } from './pageChrome'
-import {
-  usePluginRuntime,
-  WEIXIN_PLUGIN_ID,
-  CHANNEL_WECOM_PLUGIN_ID,
-  CHANNEL_TELEGRAM_PLUGIN_ID,
-  OPENAI_COMPAT_PLUGIN_ID,
-} from './pluginRuntime'
+import { usePluginRuntime } from './pluginRuntime'
 import { useLoad, api, Loading, Panel, Field } from './primitives'
 import {
   ConfigurationField,
@@ -68,15 +77,22 @@ const GROUP_LABELS: Record<string, string> = {
   i18n: 'web.hub.runtime_language',
   memory: 'web.hub.memory_system',
   agent: 'web.hub.agent_loop',
-  web_search: 'web.hub.web_search',
   api: 'web.hub.api',
-  wecom: 'web.hub.wecom',
   admin: 'web.hub.access_tokens',
   channel_access: 'web.hub.channels',
 }
 
-/** The channel provider groups reachable through the 消息信道 page tabs. */
-const CHANNEL_GROUPS = ['channel_access', 'wecom', 'weixin', 'telegram', 'api']
+const CORE_SETTINGS_GROUPS = new Set([
+  'llm',
+  'i18n',
+  'memory',
+  'agent',
+  'api',
+  'admin',
+  'channel_access',
+])
+
+const CHANNEL_GROUPS = ['channel_access', 'api']
 
 /** Local drawer draft for one managed provider connection. The API key only
     lands in `secretInputs` once the drawer applies. */
@@ -89,28 +105,19 @@ type ManagedProviderDraft = {
   model_capabilities: Json[]
 }
 
-const CHANNEL_TABS: Array<{ group: string; label: string }> = [
-  { group: 'channel_access', label: '信道访问规则' },
-  { group: 'wecom', label: 'web.hub.wecom' },
-  { group: 'weixin', label: '微信 Claw' },
-  { group: 'telegram', label: 'web.hub.telegram' },
-  { group: 'api', label: 'REST 与 WebSocket' },
-]
-
-/** Short card captions for the channel pages; the config provenance moves to the card footer. */
+/** Short card captions for the core channel access page. */
 const CHANNEL_NOTES: Record<string, string> = {
-  channel_access:
-    '规则匹配完整 canonical participant_id；拒绝列表优先，允许列表为空时不限制。这里只控制通信地址，不识别真实人员，也不定义谁能唤醒 Agent。',
-  wecom: '每个实例独立保存 Bot ID、Secret 与长连接地址，建立一条独立的 WebSocket 连接。',
-  weixin: '一个 ClawBot 实例绑定一个微信账号，并对应一个独立 participant。',
-  telegram: '每个实例独立保存 Token、长轮询 offset 与已知 chat；同一 chat 可通过多个实例接入。',
+  channel_access: 'settings.rules_match_the_complete_canonical_participant',
 }
 
 const HIDDEN_CONFIG = new Set([
   'admin.token',
   'agent.system_prompt_template',
   'agent.paused',
+  'agent.code_hard_timeout',
   'api.communication_tokens',
+  'api.compat_timeout_seconds',
+  'api.compat_tool_result_fold_chars',
 ])
 
 /** The pricing frame's startup card keeps this fixed order and nothing else. */
@@ -126,17 +133,12 @@ const LLM_STARTUP_FIELDS = [
 
 function channelTabHref(targetGroup: string) {
   const url = new URL(window.location.href)
-  url.searchParams.set('section', 'settings')
+  url.pathname = '/admin/settings'
+  url.searchParams.delete('section')
   url.searchParams.set('group', targetGroup)
   url.searchParams.delete('source')
   url.hash = ''
   return `${url.pathname}${url.search}`
-}
-
-function botsOf(group: Json | undefined): Json[] {
-  const bots = group?.bots
-  if (!bots || typeof bots !== 'object' || Array.isArray(bots)) return []
-  return Object.values(bots as Record<string, Json>)
 }
 
 function accessRuleCount(value: Json | undefined, channel: string) {
@@ -148,86 +150,93 @@ function accessRuleCount(value: Json | undefined, channel: string) {
   )
 }
 
-/** The channel transports as compact status cards above the channel card. */
+/** The access-rule summary line of one channel ("N rules" / "Unrestricted"). */
+function accessRulesDetail(t: TranslateFn, section: Json | undefined, channelId: string) {
+  const count = accessRuleCount(section, channelId)
+  return count ? t('settings.count_rules', { count }) : t('settings.unrestricted')
+}
+
+/**
+ * Live status cards for every registered channel: plugin-contributed
+ * `SummaryCard`s render for the channels that provide one, and every other
+ * channel (builtin stream/desktop, Tier 1 declarative channels, external
+ * plugins) falls back to `DefaultChannelSummaryCard` fed by the real
+ * `GET /api/admin/channels` + SSE snapshot.
+ */
 function ChannelStatusRow({
   draft,
-  showWeixin,
-  wecomPluginActive,
-  telegramPluginActive,
+  channelEntries,
 }: {
   draft: Json
-  showWeixin: boolean
-  wecomPluginActive: boolean
-  telegramPluginActive: boolean
+  channelEntries: readonly {
+    pluginId: string
+    contribution: { channelId: string; SummaryCard?: ComponentType<{ pluginId: string }> }
+  }[]
 }) {
-  const localRules =
-    accessRuleCount(draft.channel_access, 'stream') +
-    accessRuleCount(draft.channel_access, 'desktop')
-  const wecomBots = botsOf(draft.wecom)
-  const wecomActive = wecomBots.filter((bot) => bot.enabled !== false).length
-  const telegramBots = botsOf(draft.telegram)
-  const telegramActive = telegramBots.filter((bot) => bot.enabled !== false).length
-  const weixinEnabled = draft.weixin?.enabled === true
+  const { t } = useAdminI18n()
+  const webHost = useWebPluginHost()
+  const navigate = useHubNavigate()
+  const statuses = useChannelStatuses()
+  const withCard = new Set(channelEntries.map((entry) => entry.contribution.channelId))
+  const fallbackChannels = statuses.filter((status) => !withCard.has(status.id))
   return (
-    <div className="channel-status-row">
-      <article className="channel-status-card">
-        <header>
-          <b>{t('桌面端')} / Stream</b>
-          <Tag shape="pill" tone={'success'} dot>
-            {t('已连接')}
-          </Tag>
-        </header>
-        <small>{localRules ? t('{{count}} 条规则', { count: localRules }) : t('未限制')}</small>
-      </article>
-      {wecomPluginActive && (
-        <article className="channel-status-card">
-          <header>
-            <b>{tr('web.hub.wecom')}</b>
-            <Tag shape="pill" tone={wecomActive ? 'accent' : 'neutral'} dot>
-              {t(wecomActive ? '运行中' : '未启用')}
-            </Tag>
-          </header>
-          <small>
-            {wecomBots.length
-              ? t('{{count}} 个 Bot 实例', { count: wecomBots.length })
-              : t('尚未配置 Bot')}
-          </small>
-        </article>
-      )}
-      {showWeixin && (
-        <article className="channel-status-card">
-          <header>
-            <b>{t('微信 Claw')}</b>
-            <Tag shape="pill" tone={weixinEnabled ? 'warning' : 'neutral'} dot>
-              {t(weixinEnabled ? '待扫码' : '未启用')}
-            </Tag>
-          </header>
-          <small>{weixinEnabled ? t('扫码连接微信') : t('微信 Claw 已停用')}</small>
-        </article>
-      )}
-      {telegramPluginActive && (
-        <article className="channel-status-card">
-          <header>
-            <b>{tr('web.hub.telegram')} Bot</b>
-            <Tag shape="pill" tone={telegramActive ? 'accent' : 'neutral'} dot>
-              {t(telegramActive ? '运行中' : '未启用')}
-            </Tag>
-          </header>
-          <small>
-            {telegramBots.length
-              ? t('{{count}} 个 Bot 实例', { count: telegramBots.length })
-              : t('尚未配置 Bot')}
-          </small>
-        </article>
-      )}
+    <div className={ac('channel-status-row')}>
+      {channelEntries.map((entry) => {
+        const CustomSummaryCard = entry.contribution.SummaryCard
+        return (
+          <PluginErrorBoundary
+            key={entry.contribution.channelId}
+            pluginId={entry.pluginId}
+            compact
+            onReloadPlugin={(id) => {
+              void webHost?.loader.reloadPlugin(id)
+            }}
+            onOpenPlugins={() => navigate(sectionHref('plugins'))}
+          >
+            {CustomSummaryCard ? (
+              <CustomSummaryCard pluginId={entry.pluginId} />
+            ) : (
+              <DefaultChannelSummaryCard
+                channelId={entry.contribution.channelId}
+                detail={accessRulesDetail(t, draft.channel_access, entry.contribution.channelId)}
+              />
+            )}
+          </PluginErrorBoundary>
+        )
+      })}
+      {fallbackChannels.map((status) => (
+        <DefaultChannelSummaryCard
+          key={status.id}
+          channelId={status.id}
+          detail={accessRulesDetail(t, draft.channel_access, status.id)}
+        />
+      ))}
     </div>
   )
 }
 
 export function Settings() {
-  const { data, error, setData } = useLoad(() => api<Json>('/api/admin/config'), [])
+  const { data, error, setData, reload } = useLoad(() => api<Json>('/api/admin/config'), [])
+  const webHost = useWebPluginHost()
+  useEffect(() => {
+    if (!webHost) return
+    const dispose = webHost.handle.host.events.on(
+      'core:admin-settings',
+      WEB_CONFIG_PATCHED_EVENT,
+      () => {
+        void reload()
+      },
+    )
+    return () => {
+      void dispose()
+    }
+  }, [webHost, reload])
+  const updateAndSync = (next: Json) => {
+    setData(next)
+    void webHost?.provider.configMirror.refresh()
+  }
   if (!data) return <Loading error={error} />
-  return <SettingsForm data={data} setData={setData} />
+  return <SettingsForm data={data} setData={updateAndSync} />
 }
 
 function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => void }) {
@@ -256,13 +265,29 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   useNavigationGuard('settings', dirtyGroups.size > 0 || invalidJsonDrafts.size > 0)
   const groupDirty = dirtyGroups.has(group) || invalidJsonDrafts.size > 0
   const navigate = useHubNavigate()
-  const { language } = useAdminI18n()
+  const { language, t, tr } = useAdminI18n()
   const requestConfirm = useConfirm()
   const notify = useToast()
   const { isPluginActive, managed: pluginsManaged, loaded: pluginsLoaded } = usePluginRuntime()
-  const weixinPluginActive = isPluginActive(WEIXIN_PLUGIN_ID)
-  const wecomPluginActive = isPluginActive(CHANNEL_WECOM_PLUGIN_ID)
-  const telegramPluginActive = isPluginActive(CHANNEL_TELEGRAM_PLUGIN_ID)
+  const webHost = useWebPluginHost()
+  const webHostSnapshot = useWebPluginHostSnapshot()
+  const slotSettingsPanels = useHostSlotEntries(ADMIN_SETTINGS_PANEL_EP)
+  const slotChannelEntries = useHostSlotEntries(ADMIN_CHANNEL_ITEM_EP)
+  const sortedChannelEntries = useMemo(
+    () => [...slotChannelEntries].sort((a, b) => a.contribution.order - b.contribution.order),
+    [slotChannelEntries],
+  )
+  const translatePlugin = useCallback(
+    (namespace: string, key: string) =>
+      webHost
+        ? webHost.provider.translate(namespace, key, undefined, language === 'zh' ? 'zh-CN' : 'en')
+        : key,
+    [webHost, language],
+  )
+  const slotSettingsEntry = slotSettingsPanels.find((entry) => entry.contribution.group === group)
+  const activeChannelEntry = sortedChannelEntries.find(
+    (entry) => entry.contribution.channelId === group,
+  )
   const panelRegistration = settingsPanelRegistration(group)
   const panelPluginId = panelRegistration?.pluginId
   const panelPluginPending = Boolean(panelPluginId && pluginsManaged && !pluginsLoaded)
@@ -286,11 +311,15 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const [providerEditor, setProviderEditor] = useState<number | 'new' | null>(null)
   const [providerDraft, setProviderDraft] = useState<ManagedProviderDraft | null>(null)
   const [providerError, setProviderError] = useState('')
-  const channelWorkspace = CHANNEL_GROUPS.includes(group)
-  const wecomCount = botsOf(draft.wecom).length
-  const visibleChannelTabs = CHANNEL_TABS.filter((tab) =>
-    isPluginActive(settingsPanelRegistration(tab.group)?.pluginId),
-  )
+  const channelWorkspace = CHANNEL_GROUPS.includes(group) || Boolean(activeChannelEntry)
+  const channelTabItems = [
+    { id: 'channel_access', label: t('settings.channel_access_rules') },
+    ...sortedChannelEntries.map((entry) => ({
+      id: entry.contribution.channelId,
+      label: translatePlugin(entry.contribution.namespace, entry.contribution.tabLabelKey),
+    })),
+    { id: 'api', label: t('settings.rest_and_websocket') },
+  ]
   // The channel routes share one sidebar entry, so the page owns their tabs.
   const channelTabs = (
     <HubTabs
@@ -299,20 +328,13 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       onChange={(next) => {
         if (next !== group) navigate(channelTabHref(next))
       }}
-      items={visibleChannelTabs.map((tab) => ({
-        id: tab.group,
-        label: tab.label.startsWith('web.hub.') ? tr(tab.label) : t(tab.label),
-        ...(tab.group === 'wecom' && wecomCount ? { count: wecomCount } : {}),
-      }))}
+      items={channelTabItems}
     />
   )
   usePageChrome(channelWorkspace ? { tabs: channelTabs } : null, [
     channelWorkspace,
     group,
-    wecomCount,
-    weixinPluginActive,
-    wecomPluginActive,
-    telegramPluginActive,
+    sortedChannelEntries,
     language,
   ])
   useEffect(() => {
@@ -324,8 +346,11 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       if (!target) return
       if (targetId.startsWith('setting-')) {
         target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        target.classList.add('setting-row-highlight')
-        timer = window.setTimeout(() => target.classList.remove('setting-row-highlight'), 2200)
+        target.classList.add(adminStyles['setting-row-highlight'])
+        timer = window.setTimeout(
+          () => target.classList.remove(adminStyles['setting-row-highlight']),
+          2200,
+        )
       } else {
         target.scrollIntoView({ behavior: 'smooth', block: 'start' })
       }
@@ -351,9 +376,9 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const adminToken = data.secret_status['admin.token']
   const activeAdminToken = adminToken
   const providerSource = data.sources?.providers
-    ? t('、{{source}}', { source: data.sources.providers })
+    ? t('settings.source', { source: data.sources.providers })
     : ''
-  const configNote = t('有效配置来自 {{env}}{{providers}}，并由 {{override}} 覆盖。', {
+  const configNote = t('common.effective_configuration_comes_from_envproviders', {
     env: '.env',
     providers: providerSource,
     override: data.override_path,
@@ -371,14 +396,16 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const CustomSettingsPanel = panelRegistration?.component
   const channelNote = CHANNEL_NOTES[group]
   const panelTitle =
-    group === 'channel_access' ? '信道访问控制（Inbound / Outbound 白黑名单）' : GROUP_LABELS[group]
+    group === 'channel_access'
+      ? 'settings.channel_access_control_inbound_outbound_allow'
+      : GROUP_LABELS[group]
   const saveBar = (
     <StickyActionBar
-      className="settings-save-bar"
+      className={ac('settings-save-bar')}
       sticky
       status={
-        <span className={`save-state${groupDirty ? ' dirty' : ''}`}>
-          {t(groupDirty ? '有未保存修改' : '当前分组已同步')}
+        <span className={ac(`save-state${groupDirty ? ' dirty' : ''}`)}>
+          {t(groupDirty ? 'common.unsaved_changes' : 'common.current_section_is_in_sync')}
         </span>
       }
       save={{
@@ -389,15 +416,19 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
             <Save size={15} />
             {t(
               saving
-                ? '正在保存…'
-                : ['wecom', 'weixin', 'telegram', 'channel_access'].includes(group)
-                  ? '保存并立即应用'
-                  : '保存覆盖',
+                ? 'common.saving'
+                : group === 'channel_access'
+                  ? 'settings.save_apply_now'
+                  : 'common.save_override',
             )}
           </>
         ),
       }}
-      cancel={{ disabled: saving || !groupDirty, onClick: resetGroup, children: t('放弃本组修改') }}
+      cancel={{
+        disabled: saving || !groupDirty,
+        onClick: resetGroup,
+        children: t('common.discard_section_changes'),
+      }}
     />
   )
   const messageNotice = message && (
@@ -431,8 +462,6 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     const path = `${group}.${key}`
     if (HIDDEN_CONFIG.has(path) || key === 'config_file' || path.endsWith('runtime_config_file'))
       return null
-    if (group === 'web_search' && (key === 'provider_order' || key === 'disabled_providers'))
-      return null
     if (
       group === 'llm' &&
       (key === 'providers_file' ||
@@ -456,12 +485,12 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
           id={`setting-${key}`}
           key={key}
           label={CONFIG_LABELS[path] || humanize(key)}
-          hint="空值沿用 Provider 默认；选择关闭思考即停止思考，其余档位按 Provider 原生能力映射"
+          hint="settings.empty_uses_the_provider_default_choosing"
         >
           <Select
             value={String(value || '')}
             onChange={(effort) => change(key, effort)}
-            options={thinkingEffortOptions()}
+            options={thinkingEffortOptions(t)}
           />
         </Field>
       )
@@ -471,7 +500,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
           id={`setting-${key}`}
           key={key}
           label={CONFIG_LABELS[path]}
-          hint="Coworker 启动后首先使用的连接"
+          hint="settings.connection_coworker_uses_first_at_startup"
         >
           <Select
             value={String(value)}
@@ -542,7 +571,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     if (!providerDraft || providerEditor === null) return
     const name = providerDraft.name.trim()
     if (!name) {
-      setProviderError(t('连接名称不能为空'))
+      setProviderError(t('settings.the_connection_name_is_required'))
       return
     }
     const providers = Array.isArray(draft.llm?.managed_providers)
@@ -571,17 +600,17 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       else delete next[secretPath]
       return next
     })
-    notify({ message: t('已应用到草稿，点击底部保存生效') })
+    notify({ message: t('settings.applied_to_draft_click_save_below_to_take_effect') })
     closeProviderEditor()
   }
 
   const removeManagedProvider = (index: number, provider: Json) => {
     void requestConfirm({
-      title: t('移除 Provider 连接“{{name}}”？', {
+      title: t('settings.remove_provider_connection_name', {
         name: String(provider.name || provider.type || index + 1),
       }),
       tone: 'danger',
-      confirmLabel: t('移除 Provider'),
+      confirmLabel: t('settings.remove_provider'),
       onConfirm: async () => {
         const providers = Array.isArray(draft.llm?.managed_providers)
           ? draft.llm.managed_providers
@@ -612,31 +641,31 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
 
   /** The provider editor used by the pricing card. */
   const renderProviderConnections = (value: Json[]) => (
-    <div className="provider-editor" key="managed_providers">
-      <div className="provider-source-note">
+    <div className={ac('provider-editor')} key="managed_providers">
+      <div className={ac('provider-source-note')}>
         <Database size={16} />
         <p>
-          <b>{t('配置来源彼此独立')}</b>
+          <b>{t('settings.configuration_sources_remain_separate')}</b>
           <span>
-            <code>.env</code> {t('和')} <code>providers.json</code>
-            {t('中的连接只读展示；下方只编辑管理端覆盖，不会复制或接管外部密钥。')}
+            <code>.env</code> {t('settings.and')} <code>providers.json</code>
+            {t('settings.connections_are_shown_read_only_edit_only_the')}
           </span>
         </p>
       </div>
       {externalProviders.length > 0 && (
-        <div className="provider-effective">
-          <b>{t('外部有效连接（只读）')}</b>
+        <div className={ac('provider-effective')}>
+          <b>{t('settings.active_external_connections_read_only')}</b>
           {externalProviders.map((provider: Json) => (
             <span key={provider.name}>
               <strong>{provider.name}</strong>
               <code>{provider.type}</code>
-              <small>{provider.base_url || t('协议默认地址')}</small>
+              <small>{provider.base_url || t('settings.protocol_default_endpoint')}</small>
             </span>
           ))}
         </div>
       )}
       {value.length ? (
-        <div className="provider-summaries">
+        <div className={ac('provider-summaries')}>
           {value.map((provider: Json, index: number) => {
             const secretPath = `llm.managed_providers.${index}.api_key`
             const status = data.secret_status[secretPath]
@@ -645,10 +674,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
               ? provider.model_capabilities
               : []
             return (
-              <article className="provider-summary" key={settingsRowKey(provider)}>
-                <div className="provider-summary-main">
-                  <div className="provider-summary-line">
-                    <b>{String(provider.name || t('未命名连接'))}</b>
+              <article className={ac('provider-summary')} key={settingsRowKey(provider)}>
+                <div className={ac('provider-summary-main')}>
+                  <div className={ac('provider-summary-line')}>
+                    <b>{String(provider.name || t('settings.unnamed_connection'))}</b>
                     <Tag tone="accent">{String(provider.type || 'openai')}</Tag>
                     <Tag
                       shape="pill"
@@ -656,44 +685,46 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                       tone={pendingKey ? 'warning' : status?.configured ? 'success' : 'neutral'}
                     >
                       {pendingKey
-                        ? t('待保存新密钥')
+                        ? t('settings.new_key_pending_save')
                         : status?.configured
-                          ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
-                          : t('当前未配置')}
+                          ? t('common.configured_ending_last4', { last4: status.last4 || '' })
+                          : t('common.not_configured')}
                     </Tag>
                   </div>
-                  <div className="provider-summary-meta">
+                  <div className={ac('provider-summary-meta')}>
                     <span>
-                      <em>{t('地址')}</em>
+                      <em>{t('settings.base_url')}</em>
                       {provider.base_url ? (
                         <code>{String(provider.base_url)}</code>
                       ) : (
-                        <span className="provider-meta-fallback">{t('协议默认地址')}</span>
+                        <span className={ac('provider-meta-fallback')}>
+                          {t('settings.protocol_default_endpoint')}
+                        </span>
                       )}
                     </span>
                     {provider.default_model ? (
                       <span>
-                        <em>{t('默认模型')}</em>
+                        <em>{t('settings.default_model')}</em>
                         <code>{String(provider.default_model)}</code>
                       </span>
                     ) : null}
                     {capabilities.length ? (
-                      <span className="provider-meta-plain">
-                        {t('{{count}} 项模型能力', { count: capabilities.length })}
+                      <span className={ac('provider-meta-plain')}>
+                        {t('settings.count_model_capabilities', { count: capabilities.length })}
                       </span>
                     ) : null}
                   </div>
                 </div>
-                <div className="row-actions">
+                <div className={ac('row-actions')}>
                   <Button size="sm" onClick={() => openProviderEditor(index)}>
-                    {t('编辑')}
+                    {t('common.edit')}
                   </Button>
                   <Button
                     size="sm"
                     variant="danger"
                     onClick={() => removeManagedProvider(index, provider)}
                   >
-                    {t('移除')}
+                    {t('settings.remove')}
                   </Button>
                 </div>
               </article>
@@ -702,35 +733,37 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         </div>
       ) : (
         <EmptyState
-          className="provider-empty"
-          message={t('还没有可用的 Provider 连接。点击“添加连接”配置模型服务。')}
+          className={ac('provider-empty')}
+          message={t('settings.no_provider_connections_are_available_select')}
         />
       )}
       {providerEditor !== null && providerDraft && (
         <Drawer
           size="md"
-          eyebrow={t('Provider 连接')}
-          title={providerEditor === 'new' ? t('添加连接') : t('编辑连接')}
-          description={t('应用到草稿后，仍需点击页面底部的保存才会生效。')}
-          closeLabel={t('关闭')}
+          eyebrow={t('settings.provider_connections')}
+          title={
+            providerEditor === 'new' ? t('settings.add_connection') : t('settings.edit_connection')
+          }
+          description={t('settings.after_applying_to_the_draft_use_the_page_footer')}
+          closeLabel={t('common.off')}
           footer={
             <>
               <Button variant="ghost" onClick={closeProviderEditor}>
-                {t('取消')}
+                {t('common.cancel')}
               </Button>
               <Button variant="primary" onClick={applyProviderDraft}>
-                {t('应用到草稿')}
+                {t('settings.apply_to_draft')}
               </Button>
             </>
           }
           onDismiss={closeProviderEditor}
         >
-          <div className="provider-drawer-form">
+          <div className={ac('provider-drawer-form')}>
             <SharedField
-              label={t('连接名称')}
+              label={t('settings.connection_name')}
               required
               error={providerError || undefined}
-              hint={t('在模型编排中引用的名称')}
+              hint={t('settings.name_referenced_by_model_orchestration')}
             >
               {(control) => (
                 <Input
@@ -740,21 +773,21 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                     setProviderDraft({ ...providerDraft, name: e.currentTarget.value })
                     if (providerError) setProviderError('')
                   }}
-                  placeholder={t('例如 openai-work')}
+                  placeholder={t('settings.for_example_openai_work')}
                 />
               )}
             </SharedField>
-            <SharedField label={t('接口协议')}>
+            <SharedField label={t('settings.protocol')}>
               {(control) => (
                 <Select
                   {...control}
                   value={providerDraft.type}
                   onChange={(type) => setProviderDraft({ ...providerDraft, type })}
-                  options={providerTypeSelectEntries(providerTypes, providerDraft.type)}
+                  options={providerTypeSelectEntries(providerTypes, providerDraft.type, t)}
                 />
               )}
             </SharedField>
-            <SharedField label={t('服务地址（Base URL）')}>
+            <SharedField label={t('settings.service_address_base_url')}>
               {(control) => (
                 <Input
                   {...control}
@@ -764,12 +797,16 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                   }
                   placeholder={
                     providerTypes.find((item: Json) => item.type === providerDraft.type)
-                      ?.default_base_url || t('留空使用协议默认地址')
+                      ?.default_base_url ||
+                    t('settings.leave_empty_to_use_the_protocol_default_endpoint')
                   }
                 />
               )}
             </SharedField>
-            <SharedField label={t('默认模型')} hint={t('调用未指定模型时使用')}>
+            <SharedField
+              label={t('settings.default_model')}
+              hint={t('settings.used_when_a_call_does_not_specify_a_model')}
+            >
               {(control) => (
                 <Input
                   {...control}
@@ -777,7 +814,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                   onChange={(e) =>
                     setProviderDraft({ ...providerDraft, default_model: e.currentTarget.value })
                   }
-                  placeholder={t('可留空')}
+                  placeholder={t('settings.may_be_empty')}
                 />
               )}
             </SharedField>
@@ -789,11 +826,11 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                   onChange={(e) =>
                     setProviderDraft({ ...providerDraft, apiKey: e.currentTarget.value })
                   }
-                  showLabel={t('显示 API Key')}
-                  hideLabel={t('隐藏 API Key')}
-                  clearLabel={t('清除 API Key')}
+                  showLabel={t('common.show_api_key')}
+                  hideLabel={t('common.hide_api_key')}
+                  clearLabel={t('settings.clear_api_key')}
                   onClear={() => setProviderDraft({ ...providerDraft, apiKey: '' })}
-                  placeholder={t('输入 API Key')}
+                  placeholder={t('settings.enter_api_key')}
                 />
               )}
             </SharedField>
@@ -836,9 +873,9 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
             key={meta.id}
             title={t(meta.title)}
             description={t(meta.description)}
-            badge={hotReloadBadge(fields, isHot, group)}
+            badge={hotReloadBadge(fields, isHot, group, t)}
           >
-            <div className="settings-rows">
+            <div className={ac('settings-rows')}>
               {fields.map((key) => renderField(key, entriesByKey.get(key), { row: true }))}
               {meta.id === 'tokens' && group === 'api' && (
                 <ExtraCommunicationTokens
@@ -861,10 +898,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         ))}
         {rest.length > 0 && (
           <SettingsCard
-            title={t('其他设置')}
-            description={t('这些选项不属于上方分组，但仍会随本页一起保存。')}
+            title={t('settings.other_settings')}
+            description={t('settings.these_options_are_not_part_of_the_groups_above')}
           >
-            <div className="settings-rows">
+            <div className={ac('settings-rows')}>
               {rest.map(([key, value]) => renderField(key, value, { row: true }))}
             </div>
           </SettingsCard>
@@ -879,7 +916,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         {data.pending_restart && (
           <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
-            {t('存在等待重启的修改')}
+            {t('common.changes_are_waiting_for_a_restart')}
           </NoticeBanner>
         )}
         {overrideStrip}
@@ -900,6 +937,40 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     )
   }
 
+  if (slotSettingsEntry) {
+    const SlotPanel = slotSettingsEntry.contribution.Component
+    const ownerPluginId = slotSettingsEntry.contribution.namespace || slotSettingsEntry.pluginId
+    return (
+      <PluginErrorBoundary
+        key={slotSettingsEntry.contribution.key}
+        pluginId={ownerPluginId}
+        onReloadPlugin={(id) => {
+          void webHost?.loader.reloadPlugin(id)
+        }}
+        onOpenPlugins={() => navigate(sectionHref('plugins'))}
+      >
+        <SlotPanel pluginId={ownerPluginId} />
+      </PluginErrorBoundary>
+    )
+  }
+
+  if (activeChannelEntry) {
+    const ChannelPanel = activeChannelEntry.contribution.Panel
+    const ownerPluginId = activeChannelEntry.contribution.namespace || activeChannelEntry.pluginId
+    return (
+      <PluginErrorBoundary
+        key={activeChannelEntry.contribution.channelId}
+        pluginId={ownerPluginId}
+        onReloadPlugin={(id) => {
+          void webHost?.loader.reloadPlugin(id)
+        }}
+        onOpenPlugins={() => navigate(sectionHref('plugins'))}
+      >
+        <ChannelPanel pluginId={ownerPluginId} />
+      </PluginErrorBoundary>
+    )
+  }
+
   if (panelPluginPending) {
     return <Loading error="" />
   }
@@ -907,18 +978,18 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   if (panelPluginDisabled && panelPluginId) {
     return (
       <SettingsPage
-        className={channelWorkspace ? 'settings-page-wide settings-layout-channels' : ''}
+        className={ac(channelWorkspace ? 'settings-page-wide settings-layout-channels' : '')}
       >
         <Panel
           title={panelTitle || group}
-          note={t('该面板所属插件 {{id}} 当前未启用，相关信道与管理接口已停用。', {
+          note={t('settings.plugin_id_is_currently_disabled_so_its_channel', {
             id: panelPluginId,
           })}
-          className="config-panel"
+          className={ac('config-panel')}
         >
-          <div className="row-actions">
+          <div className={ac('row-actions')}>
             <Button size="sm" variant="primary" onClick={() => navigate(sectionHref('plugins'))}>
-              {t('前往插件管理')}
+              {t('common.open_plugins')}
             </Button>
           </div>
         </Panel>
@@ -929,23 +1000,18 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   if (CustomSettingsPanel) {
     return (
       <SettingsPage
-        className={channelWorkspace ? 'settings-page-wide settings-layout-channels' : ''}
+        className={ac(channelWorkspace ? 'settings-page-wide settings-layout-channels' : '')}
       >
         {group === 'channel_access' && (
-          <ChannelStatusRow
-            draft={draft}
-            showWeixin={weixinPluginActive}
-            wecomPluginActive={wecomPluginActive}
-            telegramPluginActive={telegramPluginActive}
-          />
+          <ChannelStatusRow draft={draft} channelEntries={sortedChannelEntries} />
         )}
         {data.pending_restart && (
           <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
-            {t('存在等待重启的修改')}
+            {t('common.changes_are_waiting_for_a_restart')}
           </NoticeBanner>
         )}
-        <Panel title={panelTitle} note={channelNote || configNote} className="config-panel">
+        <Panel title={panelTitle} note={channelNote || configNote} className={ac('config-panel')}>
           {overrideStrip}
           <CustomSettingsPanel
             value={draft[group] || {}}
@@ -959,7 +1025,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
             secretStatus={data.secret_status || {}}
           />
           {channelNote && data.override_path && (
-            <p className="settings-source-note">{configNote}</p>
+            <p className={ac('settings-source-note')}>{configNote}</p>
           )}
         </Panel>
         {messageNotice}
@@ -970,64 +1036,76 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
 
   if (group === 'admin') {
     return (
-      <SettingsPage className="settings-page-wide">
+      <SettingsPage className={ac('settings-page-wide')}>
         {data.pending_restart && (
           <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
-            {t('存在等待重启的修改')}
+            {t('common.changes_are_waiting_for_a_restart')}
           </NoticeBanner>
         )}
-        <Panel title={GROUP_LABELS[group]} note={configNote} className="config-panel">
-          <div className="admin-settings-status">
+        <Panel title={GROUP_LABELS[group]} note={configNote} className={ac('config-panel')}>
+          <div className={ac('admin-settings-status')}>
             <section
-              className={`admin-security-hero ${activeAdminToken?.configured ? 'ready' : 'missing'}`}
+              className={ac(
+                `admin-security-hero ${activeAdminToken?.configured ? 'ready' : 'missing'}`,
+              )}
             >
-              <div className="security-seal">
+              <div className={ac('security-seal')}>
                 <ShieldCheck size={27} />
                 <i />
               </div>
               <div>
-                <span>{t('保护状态')}</span>
+                <span>{t('settings.protection_status')}</span>
                 <h3>
-                  {t(activeAdminToken?.configured ? '管理端访问已受保护' : '管理端令牌尚未配置')}
+                  {t(
+                    activeAdminToken?.configured
+                      ? 'settings.admin_access_is_protected'
+                      : 'settings.admin_token_is_not_configured',
+                  )}
                 </h3>
                 <p>
                   {activeAdminToken?.configured
-                    ? t('当前令牌已加载，仅显示尾号 {{last4}}。完整值不会发送到浏览器。', {
+                    ? t('settings.the_active_token_is_loaded_only_its_final_last4', {
                         last4: activeAdminToken.last4,
                       })
-                    : t('请在启动环境中设置 ADMIN__TOKEN，然后重启 Coworker。')}
+                    : t('settings.set_admin_token_in_the_startup_environment_then')}
                 </p>
               </div>
-              <b>{t(activeAdminToken?.configured ? '已启用' : '未启用')}</b>
+              <b>{t(activeAdminToken?.configured ? 'settings.enabled' : 'common.disabled_2')}</b>
             </section>
-            <div className="admin-setting-cards">
+            <div className={ac('admin-setting-cards')}>
               <article>
                 <KeyRound size={18} />
                 <div>
-                  <span>{t('令牌来源')}</span>
-                  <b>{adminToken?.configured ? 'ADMIN__TOKEN' : t('未配置')}</b>
-                  <small>{t('令牌只能通过启动配置轮换，管理页不会回显或覆盖。')}</small>
+                  <span>{t('settings.token_source')}</span>
+                  <b>{adminToken?.configured ? 'ADMIN__TOKEN' : t('settings.not_configured')}</b>
+                  <small>{t('settings.rotate_tokens_through_startup_configuration')}</small>
                 </div>
               </article>
               <article>
                 <FileCog size={18} />
                 <div>
-                  <span>{t('配置覆盖文件')}</span>
+                  <span>{t('settings.configuration_override_file')}</span>
                   <code>{data.override_path}</code>
-                  <small>{t('其他设置在这里持久化；管理员令牌不写入普通表单。')}</small>
+                  <small>{t('settings.other_settings_persist_here_the_administrator')}</small>
                 </div>
               </article>
               <article>
                 <RefreshCw size={18} />
                 <div>
-                  <span>{t('配置生效状态')}</span>
-                  <b>{t(data.pending_restart ? '等待安全重启' : '当前配置已加载')}</b>
+                  <span>{t('settings.configuration_status')}</span>
+                  <b>
+                    {t(
+                      data.pending_restart
+                        ? 'common.waiting_for_safe_restart'
+                        : 'settings.current_configuration_loaded',
+                    )}
+                  </b>
                   <small>
                     {t(
                       data.pending_restart
-                        ? '保存的修改会在下一次安全重启后生效。'
-                        : '当前没有等待重启的管理端修改。',
+                        ? 'settings.saved_changes_apply_after_the_next_safe_restart'
+                        : 'settings.no_admin_changes_are_waiting_for_a_restart',
                     )}
                   </small>
                 </div>
@@ -1035,19 +1113,19 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
               <article>
                 <Fingerprint size={18} />
                 <div>
-                  <span>{t('浏览器会话')}</span>
-                  <b>{t('关闭页面后仍然有效')}</b>
-                  <small>{t('管理员令牌保存在此浏览器，退出本次值守后才会移除。')}</small>
+                  <span>{t('settings.browser_session')}</span>
+                  <b>{t('settings.stays_after_you_close_the_page')}</b>
+                  <small>{t('settings.the_administrator_token_stays_in_this_browser')}</small>
                 </div>
               </article>
             </div>
-            <div className="admin-security-note">
+            <div className={ac('admin-security-note')}>
               <TriangleAlert size={16} />
               <p>
-                <b>{t('如何轮换管理员令牌')}</b>
+                <b>{t('settings.how_to_rotate_the_administrator_token')}</b>
                 <span>
-                  {t('修改部署环境中的')} <code>ADMIN__TOKEN</code>
-                  {t('，再执行安全重启。旧会话会在重启后失效。')}
+                  {t('settings.change')} <code>ADMIN__TOKEN</code>
+                  {t('settings.in_the_deployment_environment_then_run_a_safe')}
                 </span>
               </p>
             </div>
@@ -1063,51 +1141,52 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     const startupFields = LLM_STARTUP_FIELDS.filter((key) => entriesByKey.has(key))
     const prices = Array.isArray(draft.llm?.model_prices) ? draft.llm.model_prices : []
     return (
-      <SettingsPage className="settings-page-wide">
+      <SettingsPage className={ac('settings-page-wide')}>
         <SettingsIntro title={tr('web.hub.providers_pricing')} note={configNote} />
         {data.pending_restart && (
           <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
-            {t('存在等待重启的修改')}
+            {t('common.changes_are_waiting_for_a_restart')}
           </NoticeBanner>
         )}
         {overrideStrip}
         <SettingsFacts
           facts={[
             {
-              label: t('启动 Provider'),
-              value: String(draft.llm?.default_provider || t('未设置')),
+              label: t('settings.startup_provider'),
+              value: String(draft.llm?.default_provider || t('settings.not_set')),
             },
             {
-              label: t('启动模型'),
-              value: String(draft.llm?.default_model || t('使用 Provider 默认值')),
+              label: t('common.startup_model'),
+              value: String(draft.llm?.default_model || t('settings.use_provider_default')),
             },
             {
-              label: t('可用连接'),
-              value: t('{{count}} 个', { count: effectiveProviders.length }),
+              label: t('settings.available_connections'),
+              value: t('settings.count', { count: effectiveProviders.length }),
             },
-            { label: t('已定价模型'), value: t('{{count}} 个', { count: prices.length }) },
+            {
+              label: t('settings.priced_models'),
+              value: t('settings.count', { count: prices.length }),
+            },
           ]}
         />
         <SettingsCard
-          title={t('启动默认值')}
-          description={t('只在进程启动时读取；修改后需要安全重启。')}
-          badge={hotReloadBadge(startupFields, isHot, group)}
+          title={t('settings.startup_defaults')}
+          description={t('settings.read_only_when_the_process_starts_changes')}
+          badge={hotReloadBadge(startupFields, isHot, group, t)}
         >
-          <div className="config-fields hub-settings-grid">
+          <div className={ac('config-fields hub-settings-grid')}>
             {startupFields.map((key) => renderField(key, entriesByKey.get(key)))}
           </div>
         </SettingsCard>
         <SettingsCard
-          title={t('Provider 连接')}
-          description={t(
-            '一个连接代表一套模型服务地址、接口协议、访问密钥和模型能力。正在执行的单次调用不受影响，下一次调用使用新连接。',
-          )}
-          badge={{ label: t('修改后立即生效'), tone: 'accent' }}
+          title={t('settings.provider_connections')}
+          description={t('settings.a_connection_holds_a_model_endpoint_protocol')}
+          badge={{ label: t('settings.applies_immediately_after_changes'), tone: 'accent' }}
           action={
             <Button variant="outline" size="sm" onClick={() => openProviderEditor('new')}>
               <Plus size={14} />
-              {t('添加连接')}
+              {t('settings.add_connection')}
             </Button>
           }
         >
@@ -1126,17 +1205,33 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     )
   }
 
-  const openaiCompatDisabledNotice =
-    group === 'api' &&
-    pluginsManaged &&
-    pluginsLoaded &&
-    !isPluginActive(OPENAI_COMPAT_PLUGIN_ID) ? (
-      <NoticeBanner tone="neutral">
-        {t(
-          '兼容接口插件（OpenAI-Compatible API）已停用：/v1 接口与 call_client_tool 均不可用，可在“插件管理”页重新启用。',
-        )}
-      </NoticeBanner>
-    ) : null
+  const knownConfigGroup = Boolean(
+    CORE_SETTINGS_GROUPS.has(group) &&
+    data.config &&
+    Object.prototype.hasOwnProperty.call(data.config, group),
+  )
+  const declarativePending =
+    !CustomSettingsPanel && !knownConfigGroup && pluginsManaged && !webHostSnapshot.loaded
+  if (declarativePending) {
+    return <Loading error="" />
+  }
+  if (!CustomSettingsPanel && !knownConfigGroup) {
+    return (
+      <SettingsPage>
+        <Panel
+          title={group}
+          note={t('settings.the_plugin_owning_this_settings_panel_is')}
+          className={ac('config-panel')}
+        >
+          <div className={ac('row-actions')}>
+            <Button size="sm" variant="primary" onClick={() => navigate(sectionHref('plugins'))}>
+              {t('common.open_plugins')}
+            </Button>
+          </div>
+        </Panel>
+      </SettingsPage>
+    )
+  }
 
   if (settingsCards) {
     return (
@@ -1144,10 +1239,9 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         {data.pending_restart && (
           <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
-            {t('存在等待重启的修改')}
+            {t('common.changes_are_waiting_for_a_restart')}
           </NoticeBanner>
         )}
-        {openaiCompatDisabledNotice}
         {overrideStrip}
         {settingsCards}
         {messageNotice}
@@ -1171,13 +1265,13 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
           visibleEntries.map(([key]) => key),
           isHot,
           group,
+          t,
         )}
       >
-        <div className="config-fields hub-settings-grid">
+        <div className={ac('config-fields hub-settings-grid')}>
           {visibleEntries.map(([key, value]) => renderField(key, value))}
         </div>
       </SettingsCard>
-      {openaiCompatDisabledNotice}
       {group === 'api' && (
         <ExtraCommunicationTokens
           tokens={

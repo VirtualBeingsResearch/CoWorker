@@ -413,6 +413,7 @@ describe('tsconfig paths stay in step with package exports', () => {
       '@coworker/plugin-channel-telegram',
       '@coworker/plugin-channel-wecom',
       '@coworker/plugin-channel-weixin',
+      '@coworker/plugin-build',
       '@coworker/plugin-host',
       '@coworker/plugin-im',
       '@coworker/plugin-net-relay',
@@ -424,6 +425,8 @@ describe('tsconfig paths stay in step with package exports', () => {
       '@coworker/plugin-tool-web-search',
       '@coworker/server',
       '@coworker/server-contracts',
+      '@coworker/web-contracts',
+      '@coworker/web-testing',
       '@virtualbeings/im-proto',
     ])
     const expected = new Map<string, string>()

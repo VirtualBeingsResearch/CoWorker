@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { getLogger, tr } from '@coworker/core'
+import { getLogger } from '@coworker/logging'
+import { tr } from '@coworker/i18n'
 import type { TelegramChatKind, TelegramContactInfo } from './telegramAdapter.js'
 
 const log = getLogger('channels.telegramState')

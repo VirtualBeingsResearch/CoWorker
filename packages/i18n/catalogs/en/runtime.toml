@@ -127,6 +127,7 @@ replaced = "Got a follow-up message."
 superseded = "Already replied."
 expired = "Still working on this; I'll reply in a new message"
 restarting = "Restarting now; I'll reply in a new message"
+channel_stopped = "This channel just stopped; I'll reply in a new message once it is back"
 
 [channel.upload]
 succeeded_notice = "Sent: {{filename}}"

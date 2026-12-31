@@ -59,6 +59,13 @@ export interface ServerRuntimeInfo {
   identityName(): string
   listActiveSpriteIds(): string[]
   publicEndpoints(): string[]
+  /**
+   * Whether the instance is still in first-run setup. Public plugin routes
+   * marked `allowBeforeSetup` consult this to answer for themselves — e.g. the
+   * OpenAI-compatible endpoint returns a `503 setup_required` JSON error
+   * instead of the host's console redirect.
+   */
+  isSetupMode(): boolean
 }
 
 export type StatusVisibility = 'public_unauthenticated' | 'public_authenticated' | 'no_token'
@@ -239,3 +246,20 @@ export function registerUpgradeRoute(ctx: PluginHostContext, route: PluginUpgrad
   const registry = ctx.services.require(UPGRADE_ROUTE_SERVICE)
   return registry.registerUpgrade(route)
 }
+
+export {
+  WEB_CONTRACTS_API_VERSION,
+  WEB_UI_EXTENSION_POINT,
+  resolvePluginWebBundle,
+  type ChannelDisplayMeta,
+  type DeclarativeConfigCard,
+  type DeclarativeConfigUi,
+  type DeclarativeFieldOption,
+  type DeclarativeFieldSchema,
+  type ResolvePluginWebBundleOptions,
+  type StandalonePageDescriptor,
+  type WebClientBundleDescriptor,
+  type WebPrincipalKind,
+  type WebUiContribution,
+  type WebUiSurface,
+} from './webUi.js'

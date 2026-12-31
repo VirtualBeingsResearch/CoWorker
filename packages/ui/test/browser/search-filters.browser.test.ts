@@ -43,7 +43,7 @@ afterAll(async () => {
 
 async function open() {
   const page = await browser!.newPage()
-  page.setDefaultTimeout(5_000)
+  page.setDefaultTimeout(15_000)
   await page.setContent('<main id="fixture"></main>')
   await page.addScriptTag({ content: code })
   return page

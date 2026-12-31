@@ -1,4 +1,4 @@
-import type { PluginManifest } from './manifest.js'
+import type { PluginManifest, PluginTrustTier } from './manifest.js'
 import type { EventToken, ExtensionPointToken, ServiceToken } from './tokens.js'
 
 export type Dispose = () => void | Promise<void>
@@ -131,6 +131,8 @@ export interface PluginHostContext<
   TConfig = Record<string, unknown>,
 > extends BusinessContextExtensions {
   readonly pluginId: string
+  /** Trust tier of the owning plugin's manifest, enforced by caller-bound providers. */
+  readonly trustTier?: PluginTrustTier
   readonly instanceId: number
   readonly logger: PluginLogger
   /** Abort signal fired immediately when this execution begins unloading. */

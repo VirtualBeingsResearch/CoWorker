@@ -11,11 +11,12 @@ import {
   ChannelProgressCoordinator,
   ChannelRegistry,
   ChannelTrafficStore,
+  createInMemoryChannelContext,
   parseContentDispositionFilename,
   resolveAttachmentMeta,
   sniffMediaFromBuffer,
-  type ChannelAdapter,
 } from '@coworker/channels'
+import type { ChannelAdapter as ContractChannelAdapter } from '@coworker/channel-contracts'
 import { decryptWeComFile, splitWeComMarkdown } from '@coworker/plugin-channel-wecom'
 import { TelegramChannelManager, type TelegramBotLike } from '@coworker/plugin-channel-telegram'
 import {
@@ -103,9 +104,15 @@ describe('@coworker/channels', () => {
 
     const inbound: string[] = []
     const ac = new AbortController()
-    await manager.start((m) => {
-      inbound.push(`${m.participant_id}:${m.content}`)
-    }, ac.signal)
+    await manager.start(
+      createInMemoryChannelContext({
+        channelId: 'telegram',
+        signal: ac.signal,
+        onInbound: (m) => {
+          inbound.push(`${m.participant_id}:${m.content}`)
+        },
+      }),
+    )
 
     expect(manager.status().details).toMatchObject({ accounts: 2, active: 1, instances: ['alpha'] })
     expect(lines).toContainEqual(
@@ -188,7 +195,6 @@ describe('@coworker/channels', () => {
     const sockets = new Map<string, FakeWS>()
     try {
       const mgr = new WeComChannelManager({
-        dataDir: tmpDir,
         bots: {
           corp1: { enabled: true, bot_id: 'bot_a', secret: 'sec_a' },
         },
@@ -201,13 +207,19 @@ describe('@coworker/channels', () => {
 
       const inbound: Array<{ pid: string; conv: string | null; text: string }> = []
       const ac = new AbortController()
-      await mgr.start((msg) => {
-        inbound.push({
-          pid: msg.participant_id,
-          conv: msg.conversation_id ?? null,
-          text: msg.content,
-        })
-      }, ac.signal)
+      await mgr.start(
+        createInMemoryChannelContext({
+          channelId: 'wecom',
+          signal: ac.signal,
+          onInbound: (msg) => {
+            inbound.push({
+              pid: msg.participant_id,
+              conv: msg.conversation_id ?? null,
+              text: msg.content,
+            })
+          },
+        }),
+      )
 
       const ws1 = sockets.get('corp1')!
       ws1.emit('open', {})
@@ -399,7 +411,24 @@ describe('@coworker/channels', () => {
       },
       createBot: () => tgBot,
     })
-    registry.register(tgMgr)
+    registry.registerDescriptor(
+      {
+        id: 'telegram',
+        displayName: 'telegram',
+        prefixes: ['tg:'],
+        requiresKnownParticipant: true,
+      },
+      tgMgr,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    registry.setContextFactory((id) =>
+      registry.createContext(id, {
+        dataDir: mkdtempSync(path.join(os.tmpdir(), 'coworker-tg-progress-')),
+        workspaceRoot: '',
+      }),
+    )
     await registry.startAll(async () => {})
     expect(tgMgr.getInstanceConfig('default')).toMatchObject({
       apiBaseUrl: 'https://tg-proxy.local',
@@ -525,7 +554,24 @@ describe('@coworker/channels', () => {
         onNotice: notice,
       })
       registry.setProgressCoordinator(coordinator)
-      registry.register(tgManager())
+      registry.registerDescriptor(
+        {
+          id: 'telegram',
+          displayName: 'telegram',
+          prefixes: ['tg:'],
+          requiresKnownParticipant: true,
+        },
+        tgManager(),
+        {
+          trustTier: 'builtin',
+        },
+      )
+      registry.setContextFactory((id) =>
+        registry.createContext(id, {
+          dataDir: mkdtempSync(path.join(os.tmpdir(), 'coworker-tg-progress-')),
+          workspaceRoot: '',
+        }),
+      )
       await registry.startAll(async () => {})
       const participant = 'tg:default:9'
       // Through the channel's own inbound path, which also makes the participant known.
@@ -565,7 +611,7 @@ describe('@coworker/channels', () => {
       expect(pendingOnDisk()).toEqual([
         expect.objectContaining({
           participant_id: participant,
-          transport: expect.objectContaining({ telegram_message_id: 203 }),
+          handle: expect.objectContaining({ state: expect.objectContaining({ message_id: 203 }) }),
         }),
       ])
       const afterCrash = readFileSync(statePath, 'utf8')
@@ -575,7 +621,7 @@ describe('@coworker/channels', () => {
       await registry.stopAll()
       expect(tgEdited.at(-1)?.text).toBe(tr('channel.progress.expired'))
       expect(pendingOnDisk()).toEqual([
-        expect.objectContaining({ participant_id: participant, transport: null }),
+        expect.objectContaining({ participant_id: participant, handle: null }),
       ])
       // Exercise the harder case: the process crashed instead.
       writeFileSync(statePath, afterCrash, 'utf8')
@@ -585,33 +631,36 @@ describe('@coworker/channels', () => {
       fakeNowMs += 7_000_000
       const lateEdits: Array<{ messageId: number; text: string }> = []
       const lateSends: string[] = []
-      const lateChannel: ChannelAdapter = {
-        name: 'telegram-after-restart',
-        participantPrefix: 'tg:',
+      const lateChannel: ContractChannelAdapter = {
         async start() {},
         async stop() {},
         async send(message) {
           lateSends.push(message.content)
         },
-        status: () => ({ name: 'telegram-after-restart', running: true }),
+        status: () => ({ name: 'telegram-after-restart', running: true, health: 'healthy' }),
         capabilitiesFor: () => ({
           conversation_id: true,
           attachments: true,
           extra: false,
           progress: true,
         }),
-        async openProgress() {
-          return null
-        },
-        async overwriteProgress(transport, message) {
-          lateEdits.push({ messageId: transport.telegram_message_id ?? 0, text: message.content })
-          return { ok: true }
-        },
-        async closeProgress(transport, text) {
-          lateEdits.push({ messageId: transport.telegram_message_id ?? 0, text })
-        },
-        async updateProgress(transport, text) {
-          lateEdits.push({ messageId: transport.telegram_message_id ?? 0, text })
+        progress: {
+          async open() {
+            return null
+          },
+          async overwrite(handle, message) {
+            lateEdits.push({
+              messageId: Number(handle.state['message_id'] ?? 0),
+              text: message.content,
+            })
+            return { ok: true }
+          },
+          async close(handle, text) {
+            lateEdits.push({ messageId: Number(handle.state['message_id'] ?? 0), text })
+          },
+          async update(handle, text) {
+            lateEdits.push({ messageId: Number(handle.state['message_id'] ?? 0), text })
+          },
         },
       }
       const restarted = new ChannelRegistry()
@@ -623,7 +672,11 @@ describe('@coworker/channels', () => {
         onNotice: notice,
       })
       restarted.setProgressCoordinator(coordinatorAfterRestart)
-      restarted.register(lateChannel)
+      restarted.registerDescriptor(
+        { id: 'telegram', displayName: 'telegram', prefixes: ['tg:'] },
+        lateChannel,
+        { trustTier: 'builtin' },
+      )
       coordinatorAfterRestart.start()
       await coordinatorAfterRestart.flush()
       expect(notices).toEqual([
@@ -658,24 +711,32 @@ describe('@coworker/channels', () => {
       ] as const) {
         const statePath = path.join(tmp, `progress-${locale}.json`)
         const closedTexts: string[] = []
-        const adapter: ChannelAdapter = {
-          name: `probe-${locale}`,
-          participantPrefix: 'probe:',
+        const adapter: ContractChannelAdapter = {
           async start() {},
           async stop() {},
           async send() {},
-          status: () => ({ name: `probe-${locale}`, running: true }),
+          status: () => ({ name: `probe-${locale}`, running: true, health: 'healthy' }),
           capabilitiesFor: () => ({
-            conversation_id: true,
+            conversation_id: false,
             attachments: false,
             extra: false,
             progress: true,
           }),
-          async openProgress(event) {
-            return { channel: `probe-${locale}`, participant_id: event.participant_id }
-          },
-          async closeProgress(_transport, text) {
-            closedTexts.push(text)
+          progress: {
+            async open(event) {
+              return {
+                channel: `probe-${locale}`,
+                participant_id: event.participant_id,
+                state: {},
+                restorable: false,
+              }
+            },
+            async overwrite() {
+              return { ok: true }
+            },
+            async close(_handle, text) {
+              closedTexts.push(text)
+            },
           },
         }
         const registry = new ChannelRegistry()
@@ -685,7 +746,17 @@ describe('@coworker/channels', () => {
           statePath,
         })
         registry.setProgressCoordinator(coordinator)
-        registry.register(adapter)
+        registry.registerDescriptor(
+          // Descriptor ids are lowercase-only; keep the locale in the channel
+          // label instead (`probe-zh-CN` fails the id grammar).
+          {
+            id: locale === 'zh-CN' ? 'probe-zh' : 'probe-en',
+            displayName: `probe-${locale}`,
+            prefixes: ['probe:'],
+          },
+          adapter,
+          { trustTier: 'builtin' },
+        )
 
         await withLocale(locale, async () => {
           await coordinator.onInbound({
@@ -698,10 +769,10 @@ describe('@coworker/channels', () => {
         })
         expect(closedTexts).toEqual([expectedRestartNotice])
         const saved = JSON.parse(readFileSync(statePath, 'utf8')) as {
-          pending: Array<{ participant_id: string; transport: unknown }>
+          pending: Array<{ participant_id: string; handle: unknown }>
         }
         expect(saved.pending).toEqual([
-          expect.objectContaining({ participant_id: 'probe:u1', transport: null }),
+          expect.objectContaining({ participant_id: 'probe:u1', handle: null }),
         ])
 
         // Ordinary shutdown keeps the generic expiry notice.
@@ -752,7 +823,6 @@ describe('@coworker/channels', () => {
     try {
       let ws!: ProgressWS
       const wecom = new WeComChannelManager({
-        dataDir: tmp,
         bots: { corp: { enabled: true, bot_id: 'b', secret: 's', upload_timeout_seconds: 12 } },
         createWebSocket: () => {
           ws = new ProgressWS()
@@ -765,7 +835,14 @@ describe('@coworker/channels', () => {
         config: { enabled: true, replyReminderSeconds: 60, timeoutSeconds: 600 },
       })
       reg.setProgressCoordinator(coord)
-      reg.register(wecom)
+      reg.registerDescriptor(
+        { id: 'wecom', displayName: 'WeCom', prefixes: ['wecom:'], requiresKnownParticipant: true },
+        wecom,
+        {
+          trustTier: 'builtin',
+        },
+      )
+      reg.setContextFactory((id) => reg.createContext(id, { dataDir: tmp, workspaceRoot: '' }))
       await reg.startAll(async () => {})
       ws.emit('open', {})
       ws.emit('message', {
@@ -900,10 +977,23 @@ describe('@coworker/channels', () => {
         config: { enabled: true, replyReminderSeconds: 60, timeoutSeconds: 600 },
       })
       registry.setProgressCoordinator(coordinator)
-      registry.register(
+      registry.registerDescriptor(
+        {
+          id: 'telegram',
+          displayName: 'telegram',
+          prefixes: ['tg:'],
+          requiresKnownParticipant: true,
+        },
         new TelegramChannelManager({
           bots: { default: { enabled: true, bot_token: 'tok' } },
           createBot: () => slowBot,
+        }),
+        { trustTier: 'builtin' },
+      )
+      registry.setContextFactory((id) =>
+        registry.createContext(id, {
+          dataDir: mkdtempSync(path.join(os.tmpdir(), 'coworker-tg-slow-')),
+          workspaceRoot: '',
         }),
       )
 
@@ -1031,7 +1121,6 @@ describe('@coworker/channels', () => {
       }
 
       const mgr = new WeComChannelManager({
-        dataDir: tmp,
         bots: { default: { enabled: true, bot_id: 'bot1', secret: 'sec1' } },
         ackTimeoutMs: 2000,
         createWebSocket: () => mockWs,
@@ -1042,9 +1131,15 @@ describe('@coworker/channels', () => {
         conversation_id: string | null
         content: string
       }> = []
-      await mgr.start(async (msg) => {
-        inboundEvents.push(msg)
-      }, ac.signal)
+      await mgr.start(
+        createInMemoryChannelContext({
+          channelId: 'wecom',
+          signal: ac.signal,
+          onInbound: async (msg) => {
+            inboundEvents.push(msg)
+          },
+        }),
+      )
       await new Promise((r) => setTimeout(r, 20))
 
       // Inject an inbound callback frame to cache a fresh passive reply req_id
@@ -1181,7 +1276,6 @@ describe('@coworker/channels', () => {
         }>
       }> = []
       const wecomMgr = new WeComChannelManager({
-        dataDir: tmp,
         bots: { default: { enabled: true, bot_id: 'bot1', secret: 'sec1' } },
         createWebSocket: () => ({
           readyState: 1,
@@ -1220,9 +1314,15 @@ describe('@coworker/channels', () => {
         }) as typeof fetch,
       })
       const ac = new AbortController()
-      await wecomMgr.start(async (m) => {
-        wecomInbound.push(m)
-      }, ac.signal)
+      await wecomMgr.start(
+        createInMemoryChannelContext({
+          channelId: 'wecom',
+          signal: ac.signal,
+          onInbound: async (m) => {
+            wecomInbound.push(m)
+          },
+        }),
+      )
       await new Promise((r) => setTimeout(r, 20))
 
       emit('message', {
@@ -1336,9 +1436,17 @@ describe('@coworker/channels', () => {
         }) as typeof fetch,
       })
       const wxAc = new AbortController()
-      await wxMgr.start(async (m) => {
-        wxInbound.push(m)
-      }, wxAc.signal)
+      await wxMgr.start(
+        createInMemoryChannelContext({
+          channelId: 'weixin',
+          signal: wxAc.signal,
+          dataDir: tmp,
+          workspaceRoot: tmp,
+          onInbound: async (m) => {
+            wxInbound.push(m)
+          },
+        }),
+      )
       await new Promise((r) => setTimeout(r, 50))
       wxAc.abort()
       await wxMgr.stop()
@@ -1354,7 +1462,6 @@ describe('@coworker/channels', () => {
         attachments?: Array<{ filename: string; media_type: string; saved_path: string }>
       }> = []
       const tgMgr = new TelegramChannelManager({
-        dataDir: tmp,
         bots: {
           default: { enabled: true, bot_token: 'tg_tok', api_base_url: 'https://tg.invalid' },
         },
@@ -1380,9 +1487,17 @@ describe('@coworker/channels', () => {
         }),
       })
       const tgAc = new AbortController()
-      await tgMgr.start(async (m) => {
-        tgInbound.push(m)
-      }, tgAc.signal)
+      await tgMgr.start(
+        createInMemoryChannelContext({
+          channelId: 'telegram',
+          signal: tgAc.signal,
+          dataDir: tmp,
+          workspaceRoot: tmp,
+          onInbound: async (m) => {
+            tgInbound.push(m)
+          },
+        }),
+      )
       await tgHandler!({
         chat: { id: 1001, type: 'private' },
         from: { id: 1001 },
@@ -1501,9 +1616,17 @@ describe('@coworker/channels', () => {
 
       const statuses: Array<{ source?: string; content: string }> = []
       const ac = new AbortController()
-      await wxMgr.start(async (m) => {
-        statuses.push({ source: m.source, content: m.content })
-      }, ac.signal)
+      await wxMgr.start(
+        createInMemoryChannelContext({
+          channelId: 'weixin',
+          signal: ac.signal,
+          dataDir: tmp,
+          workspaceRoot: tmp,
+          onInbound: async (m) => {
+            statuses.push({ source: m.source, content: m.content })
+          },
+        }),
+      )
 
       const res = await wxMgr.send({
         participant_id: 'weixin:wx-bot-1',
@@ -1646,13 +1769,19 @@ describe('@coworker/channels', () => {
       }
 
       const mgr = new WeComChannelManager({
-        dataDir: tmp,
-        workspaceRoot: tmp,
         bots: { default: { enabled: true, bot_id: 'b1', secret: 's1' } },
         createWebSocket: () => mockWs,
       })
       const ac = new AbortController()
-      await mgr.start(async () => {}, ac.signal)
+      await mgr.start(
+        createInMemoryChannelContext({
+          channelId: 'wecom',
+          signal: ac.signal,
+          dataDir: tmp,
+          workspaceRoot: tmp,
+          onInbound: async () => {},
+        }),
+      )
       await new Promise((r) => setTimeout(r, 20))
 
       await mgr.send({

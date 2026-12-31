@@ -10,25 +10,25 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
-import { getLogger, tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
-import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from '@coworker/channels'
-import { ChannelActivityStore, channelActivityPath, channelStateDir } from '@coworker/channels'
-import { ChannelDeliveryError, sendFailedError } from '@coworker/channels'
-import {
-  ATTACHMENT_EXT_TO_MIME,
-  resolveAttachmentMeta,
-  safeAttachmentFilename,
-  saveInboundAttachment,
-} from '@coworker/channels'
+import { getLogger } from '@coworker/logging'
+import { tr } from '@coworker/i18n'
 import {
   AttachmentValidationError,
-  UploadTracker,
+  ChannelAccessDeniedError,
+  ChannelDeliveryError,
   attachmentDisplayName,
-  formatUploadToolResult,
-  pushUploadStatus,
+  channelStateDir,
+  describeSendError,
   resolveOutboundAttachmentPath,
-  safeUploadError,
-} from '@coworker/channels'
+  safeAttachmentFilename,
+  type ChannelCapabilities,
+  type ChannelRuntimeContext,
+  type ConnectionSummary,
+  type IncomingAttachment,
+  type InboundHandler,
+  type OutboundChannelMessage,
+  type UploadTrackerHandle,
+} from '@coworker/channel-contracts'
 // The product version is read from the workspace package.json at start-up.
 import { CHANNEL_VERSION, CLIENT_VERSION } from './version.js'
 import {
@@ -39,14 +39,6 @@ import {
   resolveWeixinMediaKey,
   renderWeixinLoginQr,
 } from './weixinMedia.js'
-import type {
-  ChannelAccessController,
-  ChannelAdapter,
-  ChannelCapabilities,
-  ChannelStatusSnapshot,
-  InboundHandler,
-  OutboundChannelMessage,
-} from '@coworker/channels'
 
 const log = getLogger('channels.weixinManager')
 
@@ -270,31 +262,23 @@ function extractMessageText(msg: Record<string, unknown>): string {
  * Multi-account Weixin ClawBot (Tencent iLink) channel & management service,
  * compatible with Python's `data/memory/weixin_connections.json` and `weixin_state.json`.
  */
-export class WeixinChannelManager implements ChannelAdapter {
+export class WeixinChannelManager {
   readonly name = 'weixin'
-  readonly participantPrefix = 'weixin:'
-  /**
-   * Only the control address and a connected account may be written to (Python
-   * `WeixinChannel.requires_known_participant`).
-   */
-  readonly requiresKnownParticipant = true
 
   private readonly connectionsPath: string
   private readonly statePath: string
   private readonly attachmentsDir: string
-  private readonly workspaceRoot?: string
   private readonly fetchImpl: typeof fetch
   private readonly retryMs: number
-  private readonly uploads = new UploadTracker()
+  private uploads: UploadTrackerHandle | null = null
   private enabled: boolean
   private maxDownloadMb: number
   private maxUploadMb: number
   private uploadTimeoutSeconds: number
   private connections = new Map<string, WeixinConnectionRecord>()
   private states = new Map<string, WeixinAccountState>()
-  /** Last-send / last-receive times per participant, kept across restarts. */
-  private readonly activity: ChannelActivityStore
-  private access: ChannelAccessController | null = null
+  /** Runtime context the host injected into the adapter start. */
+  private context: ChannelRuntimeContext | null = null
   /** Accounts whose last long poll failed; each failure streak is logged once. */
   private readonly pollingDegraded = new Set<string>()
   /** Accounts whose cursor or context tokens changed since the state file was written. */
@@ -309,18 +293,16 @@ export class WeixinChannelManager implements ChannelAdapter {
   private stopPromise: Promise<void> | null = null
   private stopped = false
 
-  constructor(options: WeixinManagerOptions) {
+  constructor(private readonly options: WeixinManagerOptions) {
     const memoryDir = path.resolve(channelStateDir(options.dataDir, options.stateDir))
     this.connectionsPath = path.join(memoryDir, 'weixin_connections.json')
     this.statePath = path.join(memoryDir, 'weixin_state.json')
     this.attachmentsDir = options.dataDir
-    this.workspaceRoot = options.workspaceRoot
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
     this.retryMs =
       typeof options.retrySeconds === 'number' && options.retrySeconds >= 0
         ? options.retrySeconds * 1000
         : POLL_RETRY_MS
-    this.activity = new ChannelActivityStore(channelActivityPath(options.dataDir, options.stateDir))
     this.enabled = Boolean(options.enabled)
     this.maxDownloadMb =
       typeof options.maxDownloadMb === 'number' && options.maxDownloadMb >= 1
@@ -342,8 +324,76 @@ export class WeixinChannelManager implements ChannelAdapter {
     this.loadStates()
   }
 
-  setAccessController(access: ChannelAccessController): void {
-    this.access = access
+  /** The host runtime context; runtime surfaces are unusable before `start()`. */
+  private ctx(): ChannelRuntimeContext {
+    if (!this.context) {
+      throw new Error('weixin channel is not started')
+    }
+    return this.context
+  }
+
+  /**
+   * The `communicate` result for a send whose files continue in the background.
+   * Local mirror of the host helper so a send before `start()` still reports
+   * its rejections instead of failing on the missing runtime context.
+   */
+  private formatToolResult(options: {
+    participant: string
+    textSent: boolean
+    started: readonly string[]
+    rejected: ReadonlyArray<readonly [string, string]>
+    sentKey: string
+    failedKey: string
+  }): { isError: boolean; content: string } {
+    const { participant, textSent, started, rejected, sentKey, failedKey } = options
+    if (!textSent && started.length === 0) {
+      const detail =
+        rejected.map(([name, error]) => `${name} (${error})`).join('; ') ||
+        tr('channel.upload.failed')
+      return { isError: true, content: tr(failedKey, { error: detail }) }
+    }
+    const parts: string[] = []
+    if (textSent) parts.push(tr(sentKey, { participant }))
+    if (started.length > 0) {
+      parts.push(
+        tr('tool_result.communicate.upload_started', {
+          participant,
+          filenames: started.join(', '),
+        }),
+      )
+    }
+    if (rejected.length > 0) {
+      parts.push(
+        tr('tool_result.communicate.upload_rejected', {
+          details: rejected.map(([name, error]) => `${name} (${error})`).join('; '),
+        }),
+      )
+    }
+    return { isError: false, content: parts.join('\n') }
+  }
+
+  /** Outbound attachment path: the host sandbox when started, the option root otherwise. */
+  private resolveOutboundPath(rawPath: string): string {
+    if (this.context) return this.context.attachments.resolveOutboundPath(rawPath)
+    return resolveOutboundAttachmentPath(rawPath, this.options.workspaceRoot)
+  }
+
+  private resolveFilename(value: string, fallback = 'weixin-attachment'): string {
+    if (this.context) return this.context.attachments.safeFilename(value, fallback)
+    return safeAttachmentFilename(value, fallback)
+  }
+
+  /** Activity times before the host context arrived: empty. */
+  private activityFor(participantId: string): {
+    last_sent_at: string | null
+    last_received_at: string | null
+  } {
+    return (
+      this.context?.activity.get(participantId) ?? {
+        last_sent_at: null,
+        last_received_at: null,
+      }
+    )
   }
 
   private loadConnections(): void {
@@ -433,10 +483,6 @@ export class WeixinChannelManager implements ChannelAdapter {
     }
   }
 
-  agentInstructions(): string {
-    return tr('prompt.channel.weixin')
-  }
-
   /** The control address and every usable connection. */
   knownParticipantIds(): string[] {
     return [
@@ -460,7 +506,7 @@ export class WeixinChannelManager implements ChannelAdapter {
   }
 
   recordReceived(participantId: string): void {
-    this.activity.recordReceived(participantId)
+    this.context?.activity.recordReceived(participantId)
   }
 
   listConnections(): ConnectionSummary[] {
@@ -481,17 +527,24 @@ export class WeixinChannelManager implements ChannelAdapter {
         kind: 'weixin:direct',
         display_name: c.display_name || c.weixin_user_id || c.bot_instance_id,
         active: this.enabled && c.enabled && this.accountAborts.has(c.bot_instance_id),
-        ...this.activity.activityFor(pid),
+        ...this.activityFor(pid),
       })
     }
     return out
   }
 
-  status(): ChannelStatusSnapshot {
+  status(): {
+    name: string
+    running: boolean
+    health: 'healthy' | 'stopped'
+    details?: Record<string, unknown>
+  } {
     const activeCount = this.accountAborts.size
+    const running = this.enabled && activeCount > 0
     return {
       name: this.name,
-      running: this.enabled && activeCount > 0,
+      running,
+      health: running ? 'healthy' : 'stopped',
       details: {
         enabled: this.enabled,
         accounts: this.connections.size,
@@ -503,11 +556,13 @@ export class WeixinChannelManager implements ChannelAdapter {
     }
   }
 
-  async start(onInbound: InboundHandler, signal: AbortSignal): Promise<void> {
+  async start(context: ChannelRuntimeContext): Promise<void> {
     this.stopped = false
     this.stopPromise = null
-    this.onInbound = onInbound
-    signal.addEventListener(
+    this.context = context
+    this.onInbound = (msg) => context.publishInbound(msg)
+    this.uploads = context.uploads.createTracker()
+    context.signal.addEventListener(
       'abort',
       () => {
         void this.stop()
@@ -527,7 +582,8 @@ export class WeixinChannelManager implements ChannelAdapter {
         ac.abort()
       }
       this.accountAborts.clear()
-      await this.uploads.cancel()
+      await this.uploads?.cancel()
+      this.uploads = null
       const tasks = [...this.pollerTasks]
       if (this.pairingTask) tasks.push(this.pairingTask)
       if (tasks.length > 0) {
@@ -544,7 +600,7 @@ export class WeixinChannelManager implements ChannelAdapter {
   }
 
   async drainUploads(): Promise<void> {
-    await this.uploads.drain()
+    await this.uploads?.drain()
   }
 
   reconfigure(
@@ -577,12 +633,41 @@ export class WeixinChannelManager implements ChannelAdapter {
     this.syncAccountPollers()
   }
 
+  private publishHealth(lastError?: string): void {
+    if (!this.context) return
+    const accounts = this.connections.size
+    const active = this.accountAborts.size
+    const degraded = this.pollingDegraded.size
+    let state: 'healthy' | 'degraded' | 'error' | 'stopped'
+    if (this.stopped || !this.enabled || active === 0) {
+      state = 'stopped'
+    } else if (degraded >= active) {
+      state = 'error'
+    } else if (degraded > 0) {
+      state = 'degraded'
+    } else {
+      state = 'healthy'
+    }
+    this.context.reportHealth({
+      state,
+      ...(lastError && state !== 'healthy' ? { error: lastError } : {}),
+      metrics: {
+        accounts,
+        active,
+        ...(degraded > 0 ? { degraded } : {}),
+      },
+    })
+  }
+
   private syncAccountPollers(): void {
     for (const ac of this.accountAborts.values()) {
       ac.abort()
     }
     this.accountAborts.clear()
-    if (this.stopped || !this.enabled || !this.onInbound) return
+    if (this.stopped || !this.enabled || !this.onInbound) {
+      this.publishHealth()
+      return
+    }
     for (const conn of this.connections.values()) {
       if (!conn.enabled || !conn.token) continue
       const ac = new AbortController()
@@ -594,6 +679,7 @@ export class WeixinChannelManager implements ChannelAdapter {
         })
       this.pollerTasks.add(task)
     }
+    this.publishHealth()
   }
 
   /**
@@ -695,7 +781,7 @@ export class WeixinChannelManager implements ChannelAdapter {
               ? 'video/mp4'
               : 'application/octet-stream'
 
-        const { filename, mediaType } = resolveAttachmentMeta({
+        const { filename, mediaType } = this.ctx().attachments.resolveMeta({
           buffer: buf,
           preferredFilename: declaredFilename || null,
           contentDisposition: res.headers.get('content-disposition'),
@@ -705,7 +791,7 @@ export class WeixinChannelManager implements ChannelAdapter {
           fallbackMime,
         })
         attachments.push(
-          saveInboundAttachment({
+          this.ctx().attachments.saveInbound({
             // Attachments belong to the data directory, not to the state directory.
             dataDir: this.attachmentsDir,
             buffer: buf,
@@ -750,6 +836,7 @@ export class WeixinChannelManager implements ChannelAdapter {
         await this.pollAccountOnce(conn, signal)
         if (this.pollingDegraded.delete(conn.bot_instance_id)) {
           log.info(tr('channel.weixin.poll_recovered', { account: conn.bot_instance_id }))
+          this.publishHealth()
         }
       } catch (err) {
         if (signal.aborted) break
@@ -761,8 +848,12 @@ export class WeixinChannelManager implements ChannelAdapter {
           account: conn.bot_instance_id,
           error: '',
         })
-        if (firstFailure) log.warn(failed, err)
-        else log.debug(failed, err)
+        if (firstFailure) {
+          log.warn(failed, err)
+          this.publishHealth(describeError(err))
+        } else {
+          log.debug(failed, err)
+        }
         await this.pauseBeforeRetry(signal)
       }
     }
@@ -828,7 +919,7 @@ export class WeixinChannelManager implements ChannelAdapter {
 
     // The inbound policy runs before any context token is remembered, so a
     // denied sender leaves no trace.
-    if (this.access && !this.access.allows(this.name, participantId, 'inbound')) {
+    if (!this.ctx().access.allows('inbound', participantId, this.name)) {
       await this.rejectInbound(conn, participantId, fromUserId, ctxTok)
       return
     }
@@ -836,7 +927,7 @@ export class WeixinChannelManager implements ChannelAdapter {
       st.context_tokens[fromUserId] = ctxTok
       this.dirtyAccounts.add(conn.bot_instance_id)
     }
-    this.activity.recordReceived(participantId)
+    this.ctx().activity.recordReceived(participantId)
     const inboundHandler = this.onInbound
     if (!inboundHandler) {
       log.warn(tr('channel.weixin.inbound_unhandled'))
@@ -899,11 +990,10 @@ export class WeixinChannelManager implements ChannelAdapter {
     contextToken: string,
     options: { recordInbound?: boolean } = {},
   ): Promise<void> {
-    const traffic = this.access?.traffic
+    const traffic = this.ctx().traffic
     if (options.recordInbound !== false) {
-      traffic?.record({
+      traffic.record({
         direction: 'inbound',
-        channel: this.name,
         participant_id: participantId,
         status: 'denied',
         source: this.name,
@@ -917,21 +1007,19 @@ export class WeixinChannelManager implements ChannelAdapter {
       await this.sendItem(
         conn,
         userId,
-        { type: TEXT_ITEM_TYPE, text_item: { text: inboundAccessDeniedMessage() } },
+        { type: TEXT_ITEM_TYPE, text_item: { text: tr('channel.access.inbound_denied_reply') } },
         contextToken || undefined,
       )
-      traffic?.record({
+      traffic.record({
         direction: 'outbound',
-        channel: this.name,
         participant_id: participantId,
         status: 'sent',
         source: 'access_policy',
         reason: 'rejection_notice',
       })
     } catch (error) {
-      traffic?.record({
+      traffic.record({
         direction: 'outbound',
-        channel: this.name,
         participant_id: participantId,
         status: 'failed',
         source: 'access_policy',
@@ -1003,7 +1091,7 @@ export class WeixinChannelManager implements ChannelAdapter {
     if (!rawPath) {
       throw new AttachmentValidationError(tr('channel.weixin.attachment_path_required'))
     }
-    const absPath = resolveOutboundAttachmentPath(rawPath, this.workspaceRoot)
+    const absPath = this.resolveOutboundPath(rawPath)
     if (!absPath || !existsSync(absPath) || !statSync(absPath).isFile()) {
       throw new AttachmentValidationError(
         tr('channel.weixin.attachment_missing', { path: rawPath }),
@@ -1021,10 +1109,7 @@ export class WeixinChannelManager implements ChannelAdapter {
       )
     }
     const rawFilename = String(attachment['filename'] ?? '').trim()
-    const filename = safeAttachmentFilename(
-      rawFilename || path.basename(absPath),
-      'weixin-attachment',
-    )
+    const filename = this.resolveFilename(rawFilename || path.basename(absPath))
     const mediaType = String(attachment['media_type'] ?? '')
       .trim()
       .toLowerCase()
@@ -1152,7 +1237,7 @@ export class WeixinChannelManager implements ChannelAdapter {
     }
     const rawfilemd5 = createHash('md5').update(plaintext).digest('hex')
     const ext = path.extname(item.filename).toLowerCase()
-    const effectiveMime = item.mediaType || ATTACHMENT_EXT_TO_MIME[ext] || ''
+    const effectiveMime = item.mediaType || this.ctx().attachments.extToMime[ext] || ''
     const kind: 'image' | 'video' | 'file' = effectiveMime.startsWith('video/')
       ? 'video'
       : item.declared === 'image' || effectiveMime.startsWith('image/')
@@ -1201,7 +1286,7 @@ export class WeixinChannelManager implements ChannelAdapter {
     if (error instanceof AttachmentValidationError && !error.message.includes('://')) {
       return error.message
     }
-    return safeUploadError(error)
+    return this.context?.uploads.safeError(error) ?? describeSendError(error)
   }
 
   /**
@@ -1219,7 +1304,10 @@ export class WeixinChannelManager implements ChannelAdapter {
     try {
       return await this.deliver(message)
     } catch (err) {
-      throw sendFailedError('weixin', err)
+      if (err instanceof ChannelDeliveryError) throw err
+      throw new ChannelDeliveryError(
+        tr('tool_result.communicate.weixin_failed', { error: describeSendError(err) }),
+      )
     }
   }
 
@@ -1259,7 +1347,7 @@ export class WeixinChannelManager implements ChannelAdapter {
         contextToken,
       )
       textSent = true
-      this.activity.recordSent(message.participant_id)
+      this.context?.activity.recordSent(message.participant_id)
     }
 
     if (attachments.length > 0) {
@@ -1282,7 +1370,8 @@ export class WeixinChannelManager implements ChannelAdapter {
         const label = tr('channel.upload.label_weixin')
         const participantId = message.participant_id
         const conversationId = message.conversation_id ?? null
-        this.uploads.schedule(async (trackerSignal) => {
+        const uploads = this.uploads ?? (this.uploads = this.ctx().uploads.createTracker())
+        uploads.schedule(async (trackerSignal) => {
           for (const item of prepared) {
             if (trackerSignal.aborted) return
             let notice: string
@@ -1295,7 +1384,7 @@ export class WeixinChannelManager implements ChannelAdapter {
                 timeoutMs,
                 trackerSignal,
               )
-              this.activity.recordSent(participantId)
+              this.ctx().activity.recordSent(participantId)
               notice = tr('channel.upload.succeeded_notice', { filename: item.filename })
             } catch (err) {
               if (trackerSignal.aborted) return
@@ -1311,14 +1400,14 @@ export class WeixinChannelManager implements ChannelAdapter {
                   contextToken,
                   trackerSignal,
                 )
-                this.activity.recordSent(participantId)
+                this.ctx().activity.recordSent(participantId)
               } catch (deliveryErr) {
                 const errorType =
                   deliveryErr instanceof Error ? deliveryErr.name || 'Error' : typeof deliveryErr
                 log.warn(tr('channel.upload.status_delivery_failed', { error_type: errorType }))
               }
             }
-            await pushUploadStatus(this.onInbound, {
+            await this.ctx().uploads.pushStatus({
               channel: this.name,
               participantId,
               conversationId,
@@ -1329,7 +1418,7 @@ export class WeixinChannelManager implements ChannelAdapter {
         })
       }
 
-      const outcome = formatUploadToolResult({
+      const outcome = this.formatToolResult({
         participant: message.participant_id,
         textSent,
         started: prepared.map((p) => p.filename),

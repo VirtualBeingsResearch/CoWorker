@@ -9,6 +9,7 @@ import {
   channelActivityPath,
   channelStateDir,
   formatLocalTimestamp,
+  createInMemoryChannelContext,
 } from '@coworker/channels'
 import {
   TelegramChannel,
@@ -146,13 +147,20 @@ describe('channel activity (Python channel_activity.json)', () => {
       last_received_at: null,
     })
     // A write that cannot happen is logged, not thrown, and loses nothing.
-    mkdirSync(path.join(dir, 'memory', '.channel_activity.json.tmp'), { recursive: true })
+    // (The store's temp file carries a random suffix, so the failure is
+    // simulated by turning the target path itself into a directory and
+    // restoring the JSON afterwards.)
+    const originalJson = readFileSync(file, 'utf8')
+    rmSync(file)
+    mkdirSync(file)
     const store = new ChannelActivityStore(file)
     expect(() => store.recordSent('tg:default:1')).not.toThrow()
     // The warning names the store and carries the reason on the line.
     expect(lines.at(-1)).toMatch(
       /WARNING {2}\| \[channels\.activity\] Failed to persist channel activity: \S/,
     )
+    rmSync(file, { recursive: true })
+    writeFileSync(file, originalJson)
     expect(new ChannelActivityStore(file).activityFor('ok').last_sent_at).toBe(
       '2026-11-28T09:00:00+08:00',
     )
@@ -296,14 +304,21 @@ describe('channel state directory (Python memory.db_path)', () => {
 
     // Telegram writes its offset and the activity times there.
     const polling = createPollingBot([[update(10, { id: 42, first_name: 'Ada' }, 'hello')]])
+    const telegramRegistry = new ChannelRegistry(
+      undefined,
+      undefined,
+      new ChannelActivityStore(channelActivityPath(dir, stateDir)),
+    )
     const telegram = new TelegramChannel({
+      context: telegramRegistry.createContext('telegram', {
+        dataDir: dir,
+        stateDir,
+        workspaceRoot: '',
+      }),
       botToken: 'tok',
-      dataDir: dir,
-      stateDir,
       retrySeconds: 0.02,
       createBot: () => polling.bot,
     })
-    const telegramRegistry = new ChannelRegistry()
     telegramRegistry.register(telegram)
     await telegramRegistry.startAll(async () => {})
     await waitFor(() => polling.offsets.length >= 2)
@@ -350,13 +365,20 @@ describe('channel state directory (Python memory.db_path)', () => {
       close() {},
     }
     const wecom = new WeComChannelManager({
-      dataDir: dir,
-      stateDir,
       bots: { corp: { enabled: true, bot_id: 'bot', secret: 'sec' } },
       createWebSocket: () => ws,
     })
     const wecomRegistry = new ChannelRegistry()
-    wecomRegistry.register(wecom)
+    wecomRegistry.registerDescriptor(
+      { id: 'wecom', displayName: 'WeCom', prefixes: ['wecom:'], requiresKnownParticipant: true },
+      wecom,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    wecomRegistry.setContextFactory((id) =>
+      wecomRegistry.createContext(id, { dataDir: dir, stateDir, workspaceRoot: '' }),
+    )
     await wecomRegistry.startAll(async () => {})
     expect(wecom.knownParticipantIds()).toContain('wecom:corp:single:alice')
     await wecomRegistry.stopAll()
@@ -371,13 +393,17 @@ describe('channel state across restarts', () => {
     const dir = tmpDir('coworker-telegram-resume-')
     const run = async (script: Array<Array<TelegramUpdateLike>>) => {
       const polling = createPollingBot(script)
+      const registry = new ChannelRegistry(
+        undefined,
+        undefined,
+        new ChannelActivityStore(channelActivityPath(dir)),
+      )
       const channel = new TelegramChannel({
+        context: registry.createContext('telegram', { dataDir: dir, workspaceRoot: '' }),
         botToken: 'tok',
-        dataDir: dir,
         retrySeconds: 0.02,
         createBot: () => polling.bot,
       })
-      const registry = new ChannelRegistry()
       registry.register(channel)
       const received: string[] = []
       await registry.startAll(async (msg) => {
@@ -436,8 +462,8 @@ describe('channel state across restarts', () => {
     // A different Bot behind the same instance starts over: old offset and chats do not carry over.
     const otherBot = createPollingBot([], { id: 999 })
     const thirdChannel = new TelegramChannel({
+      context: createInMemoryChannelContext({ channelId: 'telegram', dataDir: dir }),
       botToken: 'other',
-      dataDir: dir,
       retrySeconds: 0.02,
       createBot: () => otherBot.bot,
     })
@@ -459,7 +485,6 @@ describe('channel state across restarts', () => {
     const dir = tmpDir('coworker-telegram-manager-')
     let handler: ((ctx: unknown) => Promise<void> | void) | null = null
     const manager = new TelegramChannelManager({
-      dataDir: dir,
       bots: { main: { enabled: true, bot_token: 'tok' } },
       createBot: () =>
         ({
@@ -475,8 +500,26 @@ describe('channel state across restarts', () => {
           stop() {},
         }) as unknown as TelegramBotLike,
     })
-    const registry = new ChannelRegistry()
-    registry.register(manager)
+    const registry = new ChannelRegistry(
+      undefined,
+      undefined,
+      new ChannelActivityStore(channelActivityPath(dir, dir)),
+    )
+    registry.registerDescriptor(
+      {
+        id: 'telegram',
+        displayName: 'Telegram',
+        prefixes: ['tg:'],
+        requiresKnownParticipant: true,
+      },
+      manager,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    registry.setContextFactory((id) =>
+      registry.createContext(id, { dataDir: dir, stateDir: dir, workspaceRoot: '' }),
+    )
     await registry.startAll(async () => {})
     await handler!({ chat: { id: 5, type: 'private' }, from: { id: 5 }, message: { text: 'hi' } })
     await manager.send({ participant_id: 'tg:main:5', content: 'ho' })
@@ -488,7 +531,6 @@ describe('channel state across restarts', () => {
     // Known chats survive through the per-instance state file as well.
     await registry.stopAll()
     const fresh = new TelegramChannelManager({
-      dataDir: dir,
       bots: { main: { enabled: true, bot_token: 'tok' } },
       createBot: () =>
         ({
@@ -502,8 +544,26 @@ describe('channel state across restarts', () => {
           stop() {},
         }) as unknown as TelegramBotLike,
     })
-    const freshRegistry = new ChannelRegistry()
-    freshRegistry.register(fresh)
+    const freshRegistry = new ChannelRegistry(
+      undefined,
+      undefined,
+      new ChannelActivityStore(channelActivityPath(dir, dir)),
+    )
+    freshRegistry.registerDescriptor(
+      {
+        id: 'telegram',
+        displayName: 'Telegram',
+        prefixes: ['tg:'],
+        requiresKnownParticipant: true,
+      },
+      fresh,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    freshRegistry.setContextFactory((id) =>
+      freshRegistry.createContext(id, { dataDir: dir, stateDir: dir, workspaceRoot: '' }),
+    )
     await freshRegistry.startAll(async () => {})
     expect(fresh.listConnections()[0]).toMatchObject({
       participant_id: 'tg:main:5',
@@ -552,9 +612,12 @@ describe('channel state across restarts', () => {
       },
       close() {},
     }
-    const registry = new ChannelRegistry()
+    const registry = new ChannelRegistry(
+      undefined,
+      undefined,
+      new ChannelActivityStore(channelActivityPath(dir)),
+    )
     const wecom = new WeComChannelManager({
-      dataDir: dir,
       bots: { corp: { enabled: true, bot_id: 'bot', secret: 'sec' } },
       createWebSocket: () => ws,
     })
@@ -591,8 +654,28 @@ describe('channel state across restarts', () => {
         return new Response(JSON.stringify({ ret: 0 }))
       }) as typeof fetch,
     })
-    registry.register(wecom)
-    registry.register(weixin)
+    registry.registerDescriptor(
+      { id: 'wecom', displayName: 'WeCom', prefixes: ['wecom:'], requiresKnownParticipant: true },
+      wecom,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    registry.registerDescriptor(
+      {
+        id: 'weixin',
+        displayName: 'Weixin Claw',
+        prefixes: ['weixin:'],
+        requiresKnownParticipant: true,
+      },
+      weixin,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    registry.setContextFactory((id) =>
+      registry.createContext(id, { dataDir: dir, workspaceRoot: '' }),
+    )
     await registry.startAll(async () => {})
     emit('message', {
       data: JSON.stringify({
@@ -636,10 +719,13 @@ describe('channel state across restarts', () => {
     )
     expect(participants.sort()).toEqual(['wecom:corp:single:alice', 'weixin:wx-bot-1'])
     // A fresh process reads it back.
-    const freshRegistry = new ChannelRegistry()
+    const freshRegistry = new ChannelRegistry(
+      undefined,
+      undefined,
+      new ChannelActivityStore(channelActivityPath(dir)),
+    )
     const freshWecom = new WeComChannelManager({
       bots: { corp: { enabled: true, bot_id: 'bot', secret: 'sec' } },
-      dataDir: dir,
       createWebSocket: () => ws,
     })
     const freshWeixin = new WeixinChannelManager({
@@ -647,8 +733,28 @@ describe('channel state across restarts', () => {
       enabled: false,
       fetchImpl: (async () => new Response('{}')) as typeof fetch,
     })
-    freshRegistry.register(freshWecom)
-    freshRegistry.register(freshWeixin)
+    freshRegistry.registerDescriptor(
+      { id: 'wecom', displayName: 'WeCom', prefixes: ['wecom:'], requiresKnownParticipant: true },
+      freshWecom,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    freshRegistry.registerDescriptor(
+      {
+        id: 'weixin',
+        displayName: 'Weixin Claw',
+        prefixes: ['weixin:'],
+        requiresKnownParticipant: true,
+      },
+      freshWeixin,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    freshRegistry.setContextFactory((id) =>
+      freshRegistry.createContext(id, { dataDir: dir, workspaceRoot: '' }),
+    )
     await freshRegistry.startAll(async () => {})
     await waitFor(() => freshWecom.listConnections().length > 0)
     expect(

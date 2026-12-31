@@ -56,8 +56,15 @@ export default tseslint.config(
     },
   },
   {
-    // The web application bundles to the browser; React hooks rules catch stale closures.
-    files: ['apps/web/src/**/*.{ts,tsx}'],
+    // The web application and browser plugin modules bundle to the browser;
+    // React hooks rules catch stale closures across all web surfaces.
+    files: [
+      'apps/web/src/**/*.{ts,tsx}',
+      'packages/web-contracts/src/**/*.{ts,tsx}',
+      'packages/web-testing/src/**/*.{ts,tsx}',
+      'plugins/*/src/web/**/*.{ts,tsx}',
+      'examples/fullstack-plugin/src/web/**/*.{ts,tsx}',
+    ],
     languageOptions: {
       globals: { ...globals.browser },
     },
@@ -67,6 +74,13 @@ export default tseslint.config(
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
+    },
+  },
+  {
+    // Standalone browser scripts in the external plugin example.
+    files: ['examples/fullstack-plugin/standalone/**/*.js'],
+    languageOptions: {
+      globals: { ...globals.browser },
     },
   },
   {

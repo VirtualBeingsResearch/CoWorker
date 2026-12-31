@@ -1,7 +1,8 @@
+import { ac } from './adminStyles'
 import { useState } from 'react'
 
 import type { AdminLanguage } from '../i18n/admin'
-import { t } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 import { costEntries, formatCostSummary, formatCurrencyAmount } from '../lib/usageStats'
 
 export function CurrencyCostSummary({
@@ -13,9 +14,10 @@ export function CurrencyCostSummary({
   language: AdminLanguage
   limit?: number
 }) {
+  const { t } = useAdminI18n()
   const [expanded, setExpanded] = useState(false)
   const entries = costEntries(costs)
-  if (!entries.length) return <span className="currency-cost-summary is-empty">—</span>
+  if (!entries.length) return <span className={ac('currency-cost-summary is-empty')}>—</span>
 
   const collapsedLimit = Math.max(1, limit)
   const visibleEntries = expanded ? entries : entries.slice(0, collapsedLimit)
@@ -23,7 +25,7 @@ export function CurrencyCostSummary({
   const fullSummary = formatCostSummary(costs, language)
 
   return (
-    <span className="currency-cost-summary" title={fullSummary} aria-label={fullSummary}>
+    <span className={ac('currency-cost-summary')} title={fullSummary} aria-label={fullSummary}>
       {visibleEntries.map(([currency, amount]) => (
         <span key={currency}>{formatCurrencyAmount(currency, amount, language)}</span>
       ))}
@@ -32,11 +34,13 @@ export function CurrencyCostSummary({
           type="button"
           aria-expanded={expanded}
           aria-label={
-            expanded ? t('收起') : t('显示全部 {{count}} 种币种', { count: entries.length })
+            expanded
+              ? t('common.collapse')
+              : t('overview.show_all_count_currencies', { count: entries.length })
           }
           onClick={() => setExpanded((current) => !current)}
         >
-          {expanded ? t('收起') : `+${hiddenCount}`}
+          {expanded ? t('common.collapse') : `+${hiddenCount}`}
         </button>
       )}
     </span>

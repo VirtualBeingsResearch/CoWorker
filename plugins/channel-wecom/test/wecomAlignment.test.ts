@@ -7,6 +7,7 @@ import {
   CHANNEL_UPLOAD_SOURCE,
   ChannelProgressCoordinator,
   ChannelRegistry,
+  createInMemoryChannelContext,
 } from '@coworker/channels'
 import {
   WeComChannelManager,
@@ -264,18 +265,25 @@ function createHarness(
     },
   }
   const manager = new WeComChannelManager({
-    dataDir: dir,
-    workspaceRoot: dir,
     bots: options.bots ?? { corp: { enabled: true, bot_id: 'bot-me', secret: 'sec' } },
     createWebSocket: () => ws,
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
   })
   const inbound: Array<{ content: string; source?: string; attachments?: unknown[] }> = []
   const ac = new AbortController()
-  const start = () =>
-    manager.start((msg) => {
-      inbound.push({ content: msg.content, source: msg.source, attachments: msg.attachments })
-    }, ac.signal)
+  const start = () => {
+    manager.start(
+      createInMemoryChannelContext({
+        channelId: 'wecom',
+        dataDir: dir,
+        workspaceRoot: dir,
+        onInbound: (msg) => {
+          inbound.push({ content: msg.content, source: msg.source, attachments: msg.attachments })
+        },
+      }),
+    )
+    ac.signal.addEventListener('abort', () => void manager.stop(), { once: true })
+  }
   /** Deliver one inbound frame to the Bot. */
   const receive = (reqId: string, body: Record<string, unknown>) =>
     emit('message', {
@@ -719,7 +727,16 @@ describe('WeCom channel alignment', () => {
     })
     registry.setProgressCoordinator(coordinator)
     const { manager, receive, settle, frames, controls, stop } = createHarness()
-    registry.register(manager)
+    registry.registerDescriptor(
+      { id: 'wecom', displayName: 'WeCom', prefixes: ['wecom:'], requiresKnownParticipant: true },
+      manager,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    registry.setContextFactory((id) =>
+      registry.createContext(id, { dataDir: dir, workspaceRoot: dir }),
+    )
     await registry.startAll(async () => {})
     await settle()
 

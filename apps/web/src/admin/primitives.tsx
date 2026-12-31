@@ -1,3 +1,4 @@
+import { ac } from './adminStyles'
 /**
  * Building blocks shared by the console pages: the API client, the panel
  * frame, the small state pieces, and a tab bar whose choice lives in the URL.
@@ -9,7 +10,7 @@ import { EmptyState, LoadingState, Tabs } from '@coworker/ui/primitives'
 import { Wrench } from 'lucide-react'
 import { adminApi, AdminApiError } from '../api/client'
 import type { Json } from './settings/types'
-import { t } from '../i18n/admin'
+import { useAdminI18n } from '../i18n/admin'
 import { replaceAdminHistory } from './adminHistory'
 
 export { AdminApiError as ApiError }
@@ -20,6 +21,7 @@ export function api<T = Json>(path: string, init: RequestInit = {}): Promise<T> 
 }
 
 export function useLoad<T>(loader: () => Promise<T>, deps: unknown[] = []) {
+  const { t } = useAdminI18n()
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -34,7 +36,7 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[] = []) {
       if (requestId.current === currentRequest) setData(result)
     } catch (e) {
       if (requestId.current === currentRequest)
-        setError(e instanceof Error ? e.message : t('加载失败'))
+        setError(e instanceof Error ? e.message : t('common.failed_to_load'))
     } finally {
       if (requestId.current === currentRequest) setLoading(false)
     }
@@ -62,9 +64,10 @@ export function Panel({
   children: ReactNode
   className?: string
 }) {
+  const { t } = useAdminI18n()
   return (
     <SectionCard
-      className={`admin-panel ${className}`}
+      className={ac(`admin-panel ${className}`)}
       title={t(title)}
       description={typeof note === 'string' ? t(note) : note}
       action={action}
@@ -75,24 +78,25 @@ export function Panel({
 }
 
 export function Loading({ error }: { error?: string }) {
+  const { t } = useAdminI18n()
   // Delegates to the shared states; the admin frame classes keep the visuals.
   if (error)
     return (
-      <NoticeBanner tone="danger" role="alert" className="state-box error">
+      <NoticeBanner tone="danger" role="alert" className={ac('state-box error')}>
         <span>{t(error)}</span>
       </NoticeBanner>
     )
   return (
     <LoadingState
-      className="state-box"
+      className={ac('state-box')}
       message={
         <>
-          <span className="state-pulse" aria-hidden="true">
+          <span className={ac('state-pulse')} aria-hidden="true">
             <i />
             <i />
             <i />
           </span>
-          <span>{t('正在读取生命迹象…')}</span>
+          <span>{t('common.reading_vitals')}</span>
         </>
       }
     />
@@ -100,9 +104,10 @@ export function Loading({ error }: { error?: string }) {
 }
 
 export function Empty({ text }: { text: string }) {
+  const { t } = useAdminI18n()
   return (
     <EmptyState
-      className="empty"
+      className={ac('empty')}
       message={
         <>
           <Wrench size={23} aria-hidden="true" />
@@ -128,14 +133,15 @@ export function Field({
   hot?: boolean
   className?: string
 }) {
+  const { t } = useAdminI18n()
   return (
     <SettingsRow
       id={id}
-      className={`field${className ? ` ${className}` : ''}`}
+      className={ac(`field${className ? ` ${className}` : ''}`)}
       label={
         <>
           {t(label)}
-          {hot && <em className="effect-badge hot">{t('立即生效')}</em>}
+          {hot && <em className={ac('effect-badge hot')}>{t('common.applies_now')}</em>}
         </>
       }
       hint={hint ? t(hint) : undefined}
@@ -160,11 +166,12 @@ export function TabBar<T extends string>({
   className?: string
   label?: string
 }) {
+  const { t } = useAdminI18n()
   return (
     <Tabs
       variant="compact"
-      className={`tabbar${className ? ` ${className}` : ''}`}
-      label={label ? t(label) : t('视图切换')}
+      className={ac(`tabbar${className ? ` ${className}` : ''}`)}
+      label={label ? t(label) : t('common.view_tabs')}
       value={value}
       onChange={onChange}
       options={items.map((item) => {

@@ -1,6 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { SupportedLocale, WireMessage } from '@coworker/contracts'
+import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import { tr } from '@coworker/i18n'
 import {
   SHARED_MEMORY_OWNER,
@@ -74,7 +75,7 @@ import { createPersonaTools, type PersonStore } from '../context/persona.js'
 import { createAlarmTools, AlarmStore } from '../tools/alarmTools.js'
 import { createBubbleTools } from '../tools/bubbleTools.js'
 import { createFileTools } from '../tools/builtin.js'
-import type { CompositeCommunicateRouter } from '../tools/communicateTools.js'
+import type { ExternalCommunicateDispatch } from '../sprite/spriteMessaging.js'
 import { createCommunicateTools } from '../tools/communicateTools.js'
 import type { CommunicateDispatchRequest } from '../tools/communicateTools.js'
 import { createMemoryTools } from '../tools/memoryTools.js'
@@ -174,7 +175,7 @@ export interface SpriteManagerOptions {
   messaging?: SpriteMessagingHost | null
   /** Each sprite's own attention controller, resolved when it communicates. */
   getAttentionControl?: () => AttentionControl | null
-  getDestinationRouter?: () => CompositeCommunicateRouter | null
+  getExternalDispatch?: () => ExternalCommunicateDispatch | null
   /** Registers a newly loaded/created sprite runtime with attention delivery. */
   onRuntimeRegistered?: (handle: SpriteHandle) => void
   /** Releases attention delivery when a sprite is archived or the host stops. */
@@ -186,6 +187,8 @@ export interface SpriteManagerOptions {
   bubbleStore?: BubbleStore | null
   /** Decides which participants are told when a conversation changes hands. */
   handoffMatcher?: BubbleHandoffMatcher
+  /** Live channel metadata, threaded into sprite persona tools and matchers. */
+  channelMeta?: ChannelMetadataQuery
   /** The channels' stable instructions, the same the main line's prompt carries. */
   channelInstructions?: () => string[]
   /** Start the passive event loop immediately; tests may turn this off. */
@@ -1249,7 +1252,9 @@ export class SpriteManager {
         if (await host.setProgressHandler(participant, thinking)) return
       }
       if (phase === 'end') await host.setProgressHandler?.(participant, null)
-      const matcher = this.options.handoffMatcher ?? new BubbleHandoffMatcher()
+      const matcher =
+        this.options.handoffMatcher ??
+        new BubbleHandoffMatcher({ channelMeta: this.options.channelMeta })
       if (!matcher.matches(participant)) return
       const request: CommunicateDispatchRequest = {
         participant_id: participant,
@@ -1391,7 +1396,7 @@ export class SpriteManager {
         workspaceRoot: context.workspaceRoot,
         getManifest: () => this.getManifest(manifest.id),
         getAttentionControl: this.options.getAttentionControl,
-        getDestinationRouter: this.options.getDestinationRouter,
+        getExternalDispatch: this.options.getExternalDispatch,
         // A bubble may open a conversation across runtimes, so a reply reaches
         // it wherever it lives: this sprite's own bubbles get their message
         // pinned as an owner instruction, everyone else's arrive as a peer
@@ -1456,7 +1461,9 @@ export class SpriteManager {
         onSleepExit: (sleepState, outcome) =>
           runtime.notifySleepExit(sleepState, outcome, 'sleep_tool'),
       }),
-      ...(this.options.persons ? createPersonaTools(this.options.persons) : []),
+      ...(this.options.persons
+        ? createPersonaTools(this.options.persons, this.options.channelMeta)
+        : []),
       ...createMemoryTools(context.memory, {
         shortTerm: runtime.shortTerm,
         brain: context.brain,
@@ -1488,6 +1495,7 @@ export class SpriteManager {
         palaces: context.palaces,
         skills: context.skills,
         memory: context.memory,
+        channelMeta: this.options.channelMeta,
         workspaceRoot: context.workspaceRoot,
         defaultThinking: () => manifest.thinking_effort !== null,
         usageStats: runtime.usageStats,
@@ -1553,6 +1561,7 @@ export class SpriteManager {
       tools: registry,
       systemPromptBuilder: promptBuilder,
       identityName: manifest.name,
+      channelMeta: this.options.channelMeta,
       shortTermDbPath: spriteShortTermSnapshotPath(this.dataDir, id),
       shortTermMaxTokens: this.options.shortTermMaxTokens,
       compressRatio: this.options.compressRatio,

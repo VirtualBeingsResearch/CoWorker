@@ -46,13 +46,19 @@ export function ThemeProvider({
   )
 }
 
-export function ThemeSwitch({ labels }: { labels: ThemeLabels }) {
+export function ThemeSwitch({
+  labels,
+  className = '',
+}: {
+  labels: ThemeLabels
+  className?: string
+}) {
   const theme = useContext(ThemeContext)
   if (!theme) throw new Error('ThemeSwitch requires ThemeProvider')
 
   return (
     <Select
-      className="web-theme-switch"
+      className={className}
       aria-label={labels.appearance}
       options={MODES.map((mode) => ({ value: mode, label: labels[mode] }))}
       value={theme.preference}
@@ -71,7 +77,13 @@ const MODE_ICONS = { system: Monitor, light: Sun, dark: Moon } as const
  * system → light → dark, so the denser topbar keeps the preference reachable
  * without a second select box next to the language picker.
  */
-export function ThemeCycleButton({ labels }: { labels: ThemeLabels }) {
+export function ThemeCycleButton({
+  labels,
+  className = '',
+}: {
+  labels: ThemeLabels
+  className?: string
+}) {
   const theme = useContext(ThemeContext)
   if (!theme) throw new Error('ThemeCycleButton requires ThemeProvider')
   const current = theme.preference
@@ -80,7 +92,7 @@ export function ThemeCycleButton({ labels }: { labels: ThemeLabels }) {
   return (
     <IconButton
       size="sm"
-      className="hub-theme-cycle"
+      className={className}
       aria-label={`${labels.appearance}：${labels[current]}`}
       title={`${labels.appearance}：${labels[current]}`}
       onClick={() => theme.setPreference(next)}

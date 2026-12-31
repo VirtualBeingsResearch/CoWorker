@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { readAdminStyles } from './helpers/readAdminStyles.mjs'
 import { installWebTheme, THEME_STORAGE_KEY } from '../../../packages/ui/src/theme.ts'
-import { ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
+import { hasCoreKey, lookupCoreValue } from './helpers/i18nTestCatalog.mjs'
 
 function mockBrowser({ dark = false, stored, storageDenied } = {}) {
   const media = new EventTarget()
@@ -91,8 +91,8 @@ const admin = await readAdminStyles()
 const [palette, status, statusCard, main, bootstrap, preferences] = await Promise.all(
   [
     '../../../packages/ui/src/styles/web.css',
-    '../src/web-foundation.css',
-    '../src/status/identity-card.css',
+    '../../../packages/ui/src/styles/web-foundation.css',
+    '../src/status/StatusApp.module.css',
     '../src/main.tsx',
     '../index.html',
     '../src/i18n/admin.tsx',
@@ -165,16 +165,17 @@ test('status analytics read the shared palette through aliases', () => {
 test('Web mounts and localizes the appearance control using the first-paint theme key', () => {
   assert.ok(bootstrap.includes(`localStorage.getItem('${THEME_STORAGE_KEY}')`))
   assert.match(main, /<ThemeProvider runtime=\{webTheme\}>\s*<Root\s*\/>/)
-  assert.match(preferences, /<ThemeSwitch\s+labels=/)
-  assert.match(preferences, /<AppearanceSwitch\s*\/>/)
-  for (const [phrase, translation] of [
-    ['界面外观', 'Appearance'],
-    ['跟随系统', 'System'],
-    ['浅色', 'Light'],
-    ['深色', 'Dark'],
+  assert.match(preferences, /<ThemeSwitch\s+className=\{className\}\s+labels=/)
+  assert.match(preferences, /<AppearanceSwitch\s+className=\{switchClassName\}\s*\/>/)
+  for (const [key, translation] of [
+    ['common.appearance', 'Appearance'],
+    ['shell.system', 'System'],
+    ['common.light', 'Light'],
+    ['common.dark', 'Dark'],
   ]) {
-    assert.ok(preferences.includes(`t('${phrase}')`))
-    assert.equal(ENGLISH_PHRASES[phrase], translation)
+    assert.ok(preferences.includes(`t('${key}')`), `missing t('${key}')`)
+    assert.ok(hasCoreKey(key), `missing core locale key: ${key}`)
+    assert.equal(lookupCoreValue('en', key), translation)
   }
   for (const [property, alias] of [
     ['bg', 'bg'],

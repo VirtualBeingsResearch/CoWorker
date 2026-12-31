@@ -1,4 +1,5 @@
 import { tr } from '@coworker/i18n'
+import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import type { Bubble } from './bubble.js'
 import { getLogger } from '../logger.js'
 import {
@@ -13,10 +14,13 @@ import type { Tool } from '../tools/registry.js'
 const log = getLogger('core.bubbleHandoff')
 
 export const BUBBLE_MESSAGE_METADATA_KEY = 'bubble'
+/**
+ * The stream channel's own local-actor rule: a sub-address shape a descriptor
+ * boolean cannot express, so it stays here even with live channel metadata.
+ * Which channels are transparent by default is declared on their descriptors
+ * (`defaultHandoffTransparency`) and resolved through `ChannelMetadataQuery`.
+ */
 export const DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES = [
-  'wecom:*',
-  'weixin:*',
-  'tg:*',
   'coworker-desktop:*:local:*',
 ] as const
 export const DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS = ['websocket', 'sse'] as const
@@ -91,12 +95,31 @@ export interface HandoffCommunicateAdapter {
 
 /**
  * Decides whether a participant should see paired Bubble handoff notices and provenance.
+ *
+ * With live channel metadata the descriptors drive the default: a channel
+ * advertising `defaultHandoffTransparency` matches its participants without any
+ * glob table (external channels opt in by declaring it). User-configured glob
+ * lists and the stream transports keep working on top.
  */
 export class BubbleHandoffMatcher {
   private readonly participantPatterns: string[]
   private readonly streamTransports: Set<string>
+  private readonly channelMeta: ChannelMetadataQuery | undefined
+  private readonly useChannelDefaults: boolean
 
-  constructor(options: { participantMatches?: string[]; streamTransports?: string[] } = {}) {
+  constructor(
+    options: {
+      participantMatches?: string[]
+      streamTransports?: string[]
+      channelMeta?: ChannelMetadataQuery
+      /**
+       * Whether channel descriptor defaults (`defaultHandoffTransparency`)
+       * apply. Defaults to `true`; pass `false` when the operator explicitly
+       * overrode `bubble_handoff_transparency_participant_matches`.
+       */
+      useChannelDefaults?: boolean
+    } = {},
+  ) {
     const rawPatterns = options.participantMatches ?? [
       ...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES,
     ]
@@ -107,6 +130,8 @@ export class BubbleHandoffMatcher {
       if (pat && !normalized.includes(pat)) normalized.push(pat)
     }
     this.participantPatterns = normalized
+    this.channelMeta = options.channelMeta
+    this.useChannelDefaults = options.useChannelDefaults ?? true
 
     const rawTransports = options.streamTransports ?? [
       ...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS,
@@ -117,6 +142,11 @@ export class BubbleHandoffMatcher {
   matches(participantId: string, options: { streamTransport?: string | null } = {}): boolean {
     if (!participantId) return false
     if (this.participantPatterns.some((pat) => fnmatchRegex(pat).test(participantId))) {
+      return true
+    }
+    // Descriptor-driven transparency for live channel participants unless
+    // explicitly overridden by the operator's participant-match configuration.
+    if (this.useChannelDefaults && this.channelMeta?.hasDefaultHandoffTransparency(participantId)) {
       return true
     }
     if (isDesktopParticipant(participantId)) return false

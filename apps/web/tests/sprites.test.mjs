@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { lookupCoreValue } from './helpers/i18nTestCatalog.mjs'
 import {
   SPRITE_BUBBLE_STATUS_LABEL,
   SPRITE_ERROR_TEXT,
@@ -75,9 +76,9 @@ test('maps manifest and runtime state to one status', () => {
     }),
     'archived',
   )
-  assert.equal(spriteStatusLabel('active'), '活跃')
-  assert.equal(spriteStatusLabel('sleeping'), '休眠')
-  assert.equal(spriteStatusLabel('archived'), '已归档')
+  assert.equal(spriteStatusLabel('active'), 'common.active')
+  assert.equal(spriteStatusLabel('sleeping'), 'common.sleeping')
+  assert.equal(spriteStatusLabel('archived'), 'common.archived')
 })
 
 test('shows the effective model and inherited fallback', () => {
@@ -277,7 +278,16 @@ test('words every refusal the server names by code', () => {
     assert.ok(SPRITE_ERROR_TEXT[code], `code ${code}`)
   }
   // The parameters the server sends are the ones the wording interpolates.
-  assert.match(SPRITE_ERROR_TEXT['sprite.name_taken'], /\{\{name\}\}/)
-  assert.match(SPRITE_ERROR_TEXT['sprite.name_taken'], /\{\{names\}\}/)
-  assert.match(SPRITE_ERROR_TEXT['sprite.transfer_bubble_owns'], /\{\{bubble\}\}/)
+  assert.match(
+    lookupCoreValue('zh-CN', SPRITE_ERROR_TEXT['sprite.name_taken']) ?? '',
+    /\{\{name\}\}/,
+  )
+  assert.match(
+    lookupCoreValue('zh-CN', SPRITE_ERROR_TEXT['sprite.name_taken']) ?? '',
+    /\{\{names\}\}/,
+  )
+  assert.match(
+    lookupCoreValue('zh-CN', SPRITE_ERROR_TEXT['sprite.transfer_bubble_owns']) ?? '',
+    /\{\{bubble\}\}/,
+  )
 })

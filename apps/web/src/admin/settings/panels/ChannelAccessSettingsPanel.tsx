@@ -1,10 +1,13 @@
+import { ac } from '../../adminStyles'
 import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, Plus } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { Button, DisclosureRow, Input } from '@coworker/ui/primitives'
 import { TagInput } from '@coworker/ui/patterns'
 import { useEffect, useMemo, useState } from 'react'
 
-import { t } from '../../../i18n/admin'
+import { useAdminI18n } from '../../../i18n/admin'
+import { useChannelDisplayName } from '../../../runtime/channelMeta'
+import { useChannelStatuses } from '../../../runtime/channelStatus'
 import { LineNumberTextarea } from '../../LineNumberTextarea'
 import type { Json, SettingsPanelProps } from '../types'
 
@@ -27,32 +30,33 @@ const RULE_FIELDS: RuleField[] = [
 
 const RULE_FIELD_META: Record<RuleField, RuleFieldMeta> = {
   inbound_allow: {
-    label: '入站允许列表',
-    hint: '非空时，仅接受匹配项；空列表表示不启用允许限制。',
-    tag: '入站放行',
+    label: 'settings.inbound_allow_list',
+    hint: 'settings.when_non_empty_only_matching_entries_are',
+    tag: 'settings.inbound_allowed',
     tone: 'success',
   },
   inbound_deny: {
-    label: '入站拒绝列表',
-    hint: '匹配项始终拒绝，即使同时命中允许列表。',
-    tag: '入站拦截',
+    label: 'settings.inbound_deny_list',
+    hint: 'settings.matching_entries_are_always_denied_even_if_they',
+    tag: 'settings.inbound_blocked',
     tone: 'danger',
   },
   outbound_allow: {
-    label: '出站允许列表',
-    hint: '非空时，仅可向匹配项发送；空列表表示不启用允许限制。',
-    tag: '出站放行',
+    label: 'settings.outbound_allow_list',
+    hint: 'settings.when_non_empty_messages_may_be_sent_only_to',
+    tag: 'settings.outbound_allowed',
     tone: 'accent',
   },
   outbound_deny: {
-    label: '出站拒绝列表',
-    hint: '匹配项不会出现在模型连接列表中，也不能直接发送。',
-    tag: '出站拦截',
+    label: 'settings.outbound_deny_list',
+    hint: 'settings.matching_entries_are_hidden_from_the_model',
+    tag: 'settings.outbound_blocked',
     tone: 'neutral',
   },
 }
 
-const BUILTIN_CHANNELS = ['stream', 'desktop', 'wecom', 'weixin', 'telegram']
+/** Fallback list for the moment before the first live snapshot lands. */
+const FALLBACK_CHANNELS = ['stream', 'desktop']
 const EMPTY_RULES: Record<RuleField, string[]> = {
   inbound_allow: [],
   inbound_deny: [],
@@ -108,6 +112,7 @@ function RuleCard({
   value: string[]
   onChange: (next: string[]) => void
 }) {
+  const { t } = useAdminI18n()
   const meta = RULE_FIELD_META[field]
   const { guards: guardComposition } = useCompositionGuard()
   const [bulkCandidate, setBulkCandidate] = useState('')
@@ -117,39 +122,39 @@ function RuleCard({
     setBulkCandidate('')
   }
   return (
-    <article className="channel-rule-card" data-field={field}>
+    <article className={ac('channel-rule-card')} data-field={field}>
       <header>
-        <div className="channel-rule-title">
+        <div className={ac('channel-rule-title')}>
           <b>{t(meta.label)}</b>
           <code>{field}</code>
         </div>
-        <span className="channel-rule-tag" data-tone={meta.tone}>
+        <span className={ac('channel-rule-tag')} data-tone={meta.tone}>
           <i />
           {t(meta.tag)}
         </span>
       </header>
       <TagInput
-        className="channel-rule-add"
+        className={ac('channel-rule-add')}
         values={value}
         onChange={onChange}
         addLabel={t(meta.label)}
-        removeLabel={(pattern) => t('删除匹配规则 {{item}}', { item: pattern })}
-        emptyLabel={t('未配置规则')}
-        placeholder={t('输入匹配模式，例如 wecom:t42n:*')}
+        removeLabel={(pattern) => t('common.remove_match_rule_item', { item: pattern })}
+        emptyLabel={t('settings.no_rules_configured')}
+        placeholder={t('settings.enter_a_match_pattern_e_g_wecom_t42n')}
       />
-      <small className="channel-rule-hint">{t(meta.hint)}</small>
+      <small className={ac('channel-rule-hint')}>{t(meta.hint)}</small>
       <DisclosureRow
-        className="channel-rule-bulk"
+        className={ac('channel-rule-bulk')}
         summary={
           <>
             <ChevronDown size={13} />
-            <span>{t('批量添加')}</span>
+            <span>{t('settings.add_in_bulk')}</span>
           </>
         }
       >
         <div>
           <LineNumberTextarea
-            aria-label={t('批量添加规则')}
+            aria-label={t('settings.add_rules_in_bulk')}
             value={bulkCandidate}
             onChange={(event) => setBulkCandidate(event.target.value)}
             onKeyDown={(event) => {
@@ -162,7 +167,7 @@ function RuleCard({
                 addBulk()
               }
             }}
-            placeholder={t('每行一条规则，重复项会自动忽略。')}
+            placeholder={t('settings.one_rule_per_line_duplicates_are_ignored')}
             rows={3}
           />
           <Button
@@ -173,7 +178,7 @@ function RuleCard({
             onClick={addBulk}
           >
             <Plus size={14} />
-            {t('批量添加')}
+            {t('settings.add_in_bulk')}
           </Button>
         </div>
       </DisclosureRow>
@@ -181,11 +186,33 @@ function RuleCard({
   )
 }
 
+/** One directory row's localized name plus an "unregistered" hint. */
+function ChannelRowName({ channel }: { readonly channel: string }) {
+  const { t } = useAdminI18n()
+  const displayName = useChannelDisplayName(channel)
+  const statuses = useChannelStatuses()
+  // `desktop` is a policy namespace owned by the `stream` fallback channel.
+  const live = statuses.some(
+    (status) => status.id === channel || (channel === 'desktop' && status.id === 'stream'),
+  )
+  return (
+    <>
+      <b>{displayName ?? channel}</b>
+      {!live && <small>{t('plugins.disabled_2')}</small>}
+    </>
+  )
+}
+
 export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps) {
+  const { t } = useAdminI18n()
   const { guards: guardComposition } = useCompositionGuard()
+  const statuses = useChannelStatuses()
   const channelNames = useMemo(
-    () => [...new Set([...BUILTIN_CHANNELS, ...Object.keys(value)])],
-    [value],
+    () =>
+      [...statuses.map((status) => status.id), ...Object.keys(value), ...FALLBACK_CHANNELS].filter(
+        (channel, index, all) => all.indexOf(channel) === index,
+      ),
+    [statuses, value],
   )
   const [selected, setSelected] = useState(channelNames[0] || 'stream')
   const [newChannel, setNewChannel] = useState('')
@@ -208,28 +235,30 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
   }
 
   return (
-    <div className="channel-console">
-      <aside className="channel-directory">
-        <p className="channel-directory-title">{t('选择信道')}</p>
-        <div className="channel-directory-list">
+    <div className={ac('channel-console')}>
+      <aside className={ac('channel-directory')}>
+        <p className={ac('channel-directory-title')}>{t('settings.select_channel')}</p>
+        <div className={ac('channel-directory-list')}>
           {channelNames.map((channel) => {
             const count = ruleTotal(rulesFor(value, channel))
             return (
               <button
                 type="button"
-                className={channel === selected ? 'active' : ''}
+                className={ac(channel === selected ? 'active' : '')}
                 onClick={() => setSelected(channel)}
                 key={channel}
               >
-                <b>{channel}</b>
-                <small>{count ? t('{{count}} 条规则', { count }) : t('未限制')}</small>
+                <ChannelRowName channel={channel} />
+                <small>
+                  {count ? t('settings.count_rules', { count }) : t('settings.unrestricted')}
+                </small>
               </button>
             )
           })}
         </div>
-        <div className="channel-directory-add">
+        <div className={ac('channel-directory-add')}>
           <Input
-            aria-label={t('扩展信道名称')}
+            aria-label={t('settings.extension_channel_name')}
             value={newChannel}
             onChange={(event) => setNewChannel(event.target.value)}
             onKeyDown={(event) => {
@@ -238,7 +267,7 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
                 addChannel()
               }
             }}
-            placeholder={t('扩展信道名称')}
+            placeholder={t('settings.extension_channel_name')}
           />
           <Button
             type="button"
@@ -248,19 +277,19 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
             onClick={addChannel}
           >
             <Plus size={13} />
-            {t('添加信道')}
+            {t('settings.add_channel')}
           </Button>
         </div>
-        <p className="channel-directory-note">
+        <p className={ac('channel-directory-note')}>
           <span>
             <ArrowDownToLine size={12} />
-            <b>{t('入站')}</b>
-            {t('控制哪些 participant 消息可以进入 Coworker。')}
+            <b>{t('common.inbound')}</b>
+            {t('settings.control_which_participant_messages_may_enter')}
           </span>
           <span>
             <ArrowUpFromLine size={12} />
-            <b>{t('出站')}</b>
-            {t('控制 Agent 可以发现并发送到哪些 participant。')}
+            <b>{t('common.outbound')}</b>
+            {t('settings.control_which_participants_the_agent_can')}
           </span>
         </p>
         {ruleCount > 0 && (
@@ -268,14 +297,14 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
             type="button"
             variant="ghost"
             size="sm"
-            className="channel-directory-clear"
+            className={ac('channel-directory-clear')}
             onClick={() => change(selected, structuredClone(EMPTY_RULES))}
           >
-            {t('清空本信道规则')}
+            {t('settings.clear_rules_for_this_channel')}
           </Button>
         )}
       </aside>
-      <div className="channel-rule-grid">
+      <div className={ac('channel-rule-grid')}>
         {RULE_FIELDS.map((field) => (
           <RuleCard
             key={field}

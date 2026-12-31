@@ -122,7 +122,21 @@ function boot(
     fetchImpl,
   })
   const registry = new ChannelRegistry()
-  registry.register(manager)
+  registry.registerDescriptor(
+    {
+      id: 'weixin',
+      displayName: 'Weixin Claw',
+      prefixes: ['weixin:'],
+      requiresKnownParticipant: true,
+    },
+    manager,
+    {
+      trustTier: 'builtin',
+    },
+  )
+  registry.setContextFactory((id) =>
+    registry.createContext(id, { dataDir: dir, workspaceRoot: '' }),
+  )
   const received: Array<{
     participant_id: string
     conversation_id: string | null

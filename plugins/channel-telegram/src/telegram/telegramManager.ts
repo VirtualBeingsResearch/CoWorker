@@ -1,16 +1,14 @@
-import { getLogger, tr, type ConnectionSummary } from '@coworker/core'
-import { ChannelActivityStore, channelActivityPath } from '@coworker/channels'
+import { getLogger } from '@coworker/logging'
+import { tr } from '@coworker/i18n'
+import {
+  type ChannelAdapter,
+  type ChannelRuntimeContext,
+  type ConnectionSummary,
+  type InboundChannelMessage,
+  type OpaqueProgressHandle,
+  type OutboundChannelMessage,
+} from '@coworker/channel-contracts'
 import { TelegramChannel, parseTelegramParticipant, type TelegramBotLike } from './telegram.js'
-import type {
-  ChannelAccessController,
-  ChannelAdapter,
-  ChannelCapabilities,
-  ChannelStatusSnapshot,
-  InboundChannelMessage,
-  InboundHandler,
-  OutboundChannelMessage,
-  ProgressTransport,
-} from '@coworker/channels'
 
 const log = getLogger('channels.telegramManager')
 
@@ -27,10 +25,6 @@ export interface TelegramBotEntry {
 }
 
 export interface TelegramChannelManagerOptions {
-  dataDir?: string
-  /** Directory for channel state files; `<dataDir>/memory` unless set. */
-  stateDir?: string
-  workspaceRoot?: string
   bots?: Record<string, TelegramBotEntry>
   createBot?: (token: string, instanceId: string) => TelegramBotLike
   fetchImpl?: typeof fetch
@@ -54,24 +48,16 @@ interface ManagedBotInstance {
 /**
  * Multi-bot Telegram manager matching Python's `TelegramRunner`:
  * supports simultaneous bot instances (`tg:{instance_id}:{chat_id}`)
- * and live hot-reload via `reconfigure(bots)`.
+ * and live hot-reload via `reconfigure(bots)`. The runtime context (inbound
+ * pipeline, access policy, activity, attachments) comes from the host through
+ * `start(ctx)`; the manager owns only its Bot instances.
  */
 export class TelegramChannelManager implements ChannelAdapter {
-  readonly name = 'telegram'
-  readonly participantPrefix = 'tg:'
-  /**
-   * Only a chat one of the configured Bots has already heard from may be
-   * written to (Python `TelegramChannel.requires_known_participant`): a mistyped
-   * or never-seen address is refused with a hint instead of being delivered
-   * somewhere unintended.
-   */
-  readonly requiresKnownParticipant = true
+  readonly id = 'telegram'
 
   private configuredBots: Record<string, TelegramBotEntry> = {}
   private readonly activeInstances = new Map<string, ManagedBotInstance>()
-  private inboundHandler: InboundHandler | null = null
-  private access: ChannelAccessController | null = null
-  private readonly activity: ChannelActivityStore
+  private context: ChannelRuntimeContext | null = null
   private rootSignal: AbortSignal | null = null
   private started = false
   private readonly createBot?: (token: string, instanceId: string) => TelegramBotLike
@@ -84,18 +70,14 @@ export class TelegramChannelManager implements ChannelAdapter {
       (entry) => entry.enabled !== false && Boolean(entry.bot_token?.trim()),
     ).length
     if (enabled > 0) log.info(tr('channel.telegram.prepared', { count: enabled }))
-    // One time-keeping store for every Bot instance of this manager.
-    const dataDir = options.dataDir?.trim()
-    this.activity = new ChannelActivityStore(
-      dataDir ? channelActivityPath(dataDir, options.stateDir) : null,
-    )
   }
 
-  setAccessController(access: ChannelAccessController): void {
-    this.access = access
-  }
-
-  capabilitiesFor(participantId?: string): ChannelCapabilities {
+  capabilitiesFor(participantId?: string): {
+    conversation_id: boolean
+    attachments: boolean
+    extra: boolean
+    progress?: boolean
+  } {
     if (participantId) {
       const inst = this.resolveTargetInstance(participantId)
       if (inst) return inst.channel.capabilitiesFor(participantId)
@@ -106,10 +88,6 @@ export class TelegramChannelManager implements ChannelAdapter {
       extra: false,
       progress: true,
     }
-  }
-
-  agentInstructions(): string {
-    return tr('prompt.channel.telegram')
   }
 
   knownParticipantIds(): string[] {
@@ -123,7 +101,7 @@ export class TelegramChannelManager implements ChannelAdapter {
   private stopPromise: Promise<void> | null = null
 
   private async startInstance(instanceId: string, entry: TelegramBotEntry): Promise<void> {
-    if (!this.started || !this.inboundHandler || this.rootSignal?.aborted) return
+    if (!this.started || !this.context || this.rootSignal?.aborted) return
     const botToken = String(entry.bot_token ?? '').trim()
     if (entry.enabled === false || !botToken) return
     const apiBaseUrl = String(entry.api_base_url ?? 'https://api.telegram.org').trim()
@@ -142,10 +120,8 @@ export class TelegramChannelManager implements ChannelAdapter {
     rootSig?.addEventListener('abort', onRootAbort, { once: true })
     const removeRootAbort = () => rootSig?.removeEventListener('abort', onRootAbort)
     const channel = new TelegramChannel({
+      context: this.context,
       botToken,
-      dataDir: this.options.dataDir,
-      stateDir: this.options.stateDir,
-      workspaceRoot: this.options.workspaceRoot,
       instanceId,
       displayName,
       apiBaseUrl,
@@ -156,16 +132,14 @@ export class TelegramChannelManager implements ChannelAdapter {
       pollTimeoutSeconds,
       fetchImpl: this.options.fetchImpl,
       createBot: this.createBot ? (token) => this.createBot!(token, instanceId) : undefined,
-      accessController: this.access ?? undefined,
-      activity: this.activity,
     })
     try {
-      await channel.start(this.inboundHandler, controller.signal)
+      await channel.start((msg) => this.context!.publishInbound(msg), controller.signal)
     } catch (error) {
       removeRootAbort()
       throw error
     }
-    if (!this.started || !this.inboundHandler || rootSig?.aborted) {
+    if (!this.started || !this.context || rootSig?.aborted) {
       removeRootAbort()
       controller.abort()
       await channel.stop().catch(() => {})
@@ -196,12 +170,27 @@ export class TelegramChannelManager implements ChannelAdapter {
     await inst.channel.stop().catch(() => {})
   }
 
-  async start(onInbound: InboundHandler, signal: AbortSignal): Promise<void> {
+  private publishHealth(): void {
+    if (!this.context) return
+    const accounts = Object.keys(this.configuredBots).length
+    const configuredActive = Object.values(this.configuredBots).filter(
+      (entry) => entry.enabled !== false && Boolean(entry.bot_token?.trim()),
+    ).length
+    const active = this.activeInstances.size
+    const state =
+      !this.started || active === 0 ? 'stopped' : active < configuredActive ? 'degraded' : 'healthy'
+    this.context.reportHealth({
+      state,
+      metrics: { accounts, active },
+    })
+  }
+
+  async start(context: ChannelRuntimeContext): Promise<void> {
     this.stopPromise = null
-    this.inboundHandler = onInbound
-    this.rootSignal = signal
+    this.context = context
+    this.rootSignal = context.signal
     this.started = true
-    signal.addEventListener(
+    context.signal.addEventListener(
       'abort',
       () => {
         void this.stop()
@@ -211,17 +200,23 @@ export class TelegramChannelManager implements ChannelAdapter {
     for (const [instanceId, entry] of Object.entries(this.configuredBots)) {
       await this.startInstance(instanceId, entry)
     }
+    this.publishHealth()
   }
 
   async stop(): Promise<void> {
     if (this.stopPromise) return this.stopPromise
     const run = (async () => {
+      const ctx = this.context
       this.started = false
-      this.inboundHandler = null
+      this.context = null
       this.rootSignal = null
       for (const instanceId of [...this.activeInstances.keys()]) {
         await this.stopInstance(instanceId)
       }
+      ctx?.reportHealth({
+        state: 'stopped',
+        metrics: { accounts: Object.keys(this.configuredBots).length, active: 0 },
+      })
     })()
     const tracked = run.finally(() => {
       if (this.stopPromise === tracked) {
@@ -239,7 +234,7 @@ export class TelegramChannelManager implements ChannelAdapter {
   async reconfigure(bots: Record<string, TelegramBotEntry>): Promise<void> {
     const prevBots = this.configuredBots
     this.configuredBots = normalizeBotMap(bots)
-    if (!this.started || !this.inboundHandler) return
+    if (!this.started || !this.context) return
 
     const desiredIds = new Set(
       Object.entries(this.configuredBots)
@@ -255,7 +250,7 @@ export class TelegramChannelManager implements ChannelAdapter {
       }
 
       for (const instanceId of desiredIds) {
-        if (!this.started || !this.inboundHandler || this.rootSignal?.aborted) return
+        if (!this.started || !this.context || this.rootSignal?.aborted) return
         const desired = this.configuredBots[instanceId]!
         const running = this.activeInstances.get(instanceId)
         const desiredToken = String(desired.bot_token ?? '').trim()
@@ -287,8 +282,10 @@ export class TelegramChannelManager implements ChannelAdapter {
         }
         await this.startInstance(instanceId, desired)
       }
+      this.publishHealth()
     } catch (error) {
       this.configuredBots = prevBots
+      this.publishHealth()
       throw error
     }
   }
@@ -317,11 +314,6 @@ export class TelegramChannelManager implements ChannelAdapter {
     return matches.length === 1 ? (matches[0] ?? null) : null
   }
 
-  recordReceived(participantId: string): void {
-    const inst = this.resolveTargetInstance(participantId)
-    inst?.channel.recordReceived(participantId)
-  }
-
   listConnections(): ConnectionSummary[] {
     const out: ConnectionSummary[] = []
     for (const inst of this.activeInstances.values()) {
@@ -339,46 +331,52 @@ export class TelegramChannelManager implements ChannelAdapter {
     return inst.channel.send(message)
   }
 
-  async openProgress(
-    event: InboundChannelMessage,
-    text: string,
-  ): Promise<ProgressTransport | null> {
-    const inst = this.resolveTargetInstance(event.participant_id)
-    if (!inst) return null
-    return inst.channel.openProgress(event, text)
+  /** The per-instance channel behind a participant, for the progress handlers. */
+  private progressChannel(participantId: string): TelegramChannel | null {
+    return this.resolveTargetInstance(participantId)?.channel ?? null
   }
 
-  async overwriteProgress(
-    transport: ProgressTransport,
-    message: OutboundChannelMessage,
-  ): Promise<{ ok: boolean; result?: string }> {
-    const inst = this.resolveTargetInstance(transport.participant_id)
-    if (!inst) return { ok: false }
-    return inst.channel.overwriteProgress(transport, message)
-  }
-
-  async closeProgress(transport: ProgressTransport, text: string): Promise<void> {
-    const inst = this.resolveTargetInstance(transport.participant_id)
-    if (!inst) return
-    await inst.channel.closeProgress(transport, text)
-  }
-
-  async updateProgress(transport: ProgressTransport, text: string): Promise<void> {
-    const inst = this.resolveTargetInstance(transport.participant_id)
-    if (!inst) throw new Error('telegram instance is gone')
-    await inst.channel.updateProgress(transport, text)
+  readonly progress = {
+    open: async (
+      event: InboundChannelMessage,
+      text: string,
+    ): Promise<OpaqueProgressHandle | null> => {
+      return (await this.progressChannel(event.participant_id)?.openProgress(event, text)) ?? null
+    },
+    overwrite: async (
+      handle: OpaqueProgressHandle,
+      message: OutboundChannelMessage,
+    ): Promise<{ ok: boolean; result?: string }> => {
+      const channel = this.progressChannel(handle.participant_id)
+      if (!channel) return { ok: false }
+      return channel.overwriteProgress(handle, message)
+    },
+    update: async (handle: OpaqueProgressHandle, text: string): Promise<void> => {
+      const channel = this.progressChannel(handle.participant_id)
+      if (!channel) throw new Error('telegram instance is gone')
+      await channel.updateProgress(handle, text)
+    },
+    close: async (handle: OpaqueProgressHandle, text: string): Promise<void> => {
+      await this.progressChannel(handle.participant_id)?.closeProgress(handle, text)
+    },
   }
 
   getInstanceConfig(instanceId: string) {
     return this.activeInstances.get(instanceId)?.channel.configSnapshot ?? null
   }
 
-  status(): ChannelStatusSnapshot {
+  status(): {
+    name: string
+    running: boolean
+    health: 'healthy' | 'stopped'
+    details?: Record<string, unknown>
+  } {
     const accounts = Object.keys(this.configuredBots).length
     const active = this.activeInstances.size
     return {
-      name: this.name,
+      name: this.id,
       running: this.started && active > 0,
+      health: this.started && active > 0 ? 'healthy' : 'stopped',
       details: {
         accounts,
         active,

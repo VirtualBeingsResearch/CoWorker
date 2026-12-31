@@ -34,8 +34,12 @@ describe('documented environment variables reach the inherited configuration', (
   })
 
   it('reads the bubble handoff transparency matchers as JSON lists', () => {
+    // The env default only carries the stream channel's local-actor rule;
+    // per-channel transparency lives on the channel descriptors.
     const defaults = agentSection({})
-    expect(defaults['bubble_handoff_transparency_participant_matches']).toContain('tg:*')
+    expect(defaults['bubble_handoff_transparency_participant_matches']).toEqual([
+      'coworker-desktop:*:local:*',
+    ])
     expect(defaults['bubble_handoff_transparency_stream_transports']).toEqual(['websocket', 'sse'])
 
     const custom = agentSection({
@@ -45,10 +49,13 @@ describe('documented environment variables reach the inherited configuration', (
     expect(custom['bubble_handoff_transparency_participant_matches']).toEqual(['tg:*'])
     expect(custom['bubble_handoff_transparency_stream_transports']).toEqual([])
 
+    // A malformed value falls back to the desktop-local default.
     const malformed = agentSection({
       AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES: 'tg:*',
     })
-    expect(malformed['bubble_handoff_transparency_participant_matches']).toContain('tg:*')
+    expect(malformed['bubble_handoff_transparency_participant_matches']).toEqual([
+      'coworker-desktop:*:local:*',
+    ])
   })
 
   it('keeps the legacy desktop update admin token as an inherited fallback', () => {

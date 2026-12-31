@@ -44,9 +44,18 @@ importers:
 
   apps/web:
     dependencies:
+      '@coworker/plugin-host':
+        specifier: workspace:*
+        version: link:../../packages/plugin-host
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
       '@coworker/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../../packages/web-contracts
       '@microsoft/fetch-event-source':
         specifier: ^2.0.1
         version: 2.0.1
@@ -85,8 +94,20 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  packages/channel-contracts:
+    dependencies:
+      '@coworker/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+
   packages/channels:
     dependencies:
+      '@coworker/channel-contracts':
+        specifier: workspace:*
+        version: link:../channel-contracts
       '@coworker/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -99,6 +120,9 @@ importers:
 
   packages/conformance:
     dependencies:
+      '@coworker/channel-contracts':
+        specifier: workspace:*
+        version: link:../channel-contracts
       '@coworker/channels':
         specifier: workspace:*
         version: link:../channels
@@ -120,6 +144,9 @@ importers:
       '@coworker/plugin-channel-weixin':
         specifier: workspace:*
         version: link:../../plugins/channel-weixin
+      '@coworker/plugin-im':
+        specifier: workspace:*
+        version: link:../../plugins/im
       '@coworker/plugin-net-relay':
         specifier: workspace:*
         version: link:../../plugins/net-relay
@@ -132,6 +159,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@coworker/channel-contracts':
+        specifier: workspace:*
+        version: link:../channel-contracts
       '@coworker/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -251,6 +281,18 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/plugin-build:
+    dependencies:
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../web-contracts
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+      postcss:
+        specifier: ^8.5.35
+        version: 8.5.35
+
   packages/plugin-host:
     dependencies:
       '@coworker/logging':
@@ -271,6 +313,9 @@ importers:
 
   packages/server:
     dependencies:
+      '@coworker/channel-contracts':
+        specifier: workspace:*
+        version: link:../channel-contracts
       '@coworker/channels':
         specifier: workspace:*
         version: link:../channels
@@ -394,8 +439,43 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
 
+  packages/web-contracts:
+    dependencies:
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+    devDependencies:
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+
+  packages/web-testing:
+    dependencies:
+      '@coworker/plugin-host':
+        specifier: workspace:*
+        version: link:../plugin-host
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../web-contracts
+    devDependencies:
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+
   plugins/channel-openai-compat:
     dependencies:
+      '@coworker/channel-contracts':
+        specifier: workspace:*
+        version: link:../../packages/channel-contracts
       '@coworker/channels':
         specifier: workspace:*
         version: link:../../packages/channels
@@ -423,52 +503,144 @@ importers:
 
   plugins/channel-telegram:
     dependencies:
-      '@coworker/channels':
+      '@coworker/channel-contracts':
         specifier: workspace:*
-        version: link:../../packages/channels
-      '@coworker/core':
+        version: link:../../packages/channel-contracts
+      '@coworker/i18n':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/i18n
+      '@coworker/logging':
+        specifier: workspace:*
+        version: link:../../packages/logging
       '@coworker/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@coworker/server-contracts':
+        specifier: workspace:*
+        version: link:../../packages/server-contracts
       grammy:
         specifier: ^1.48.0
         version: 1.48.0
+    devDependencies:
+      '@coworker/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
+      '@coworker/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../../packages/web-contracts
+      '@coworker/web-testing':
+        specifier: workspace:*
+        version: link:../../packages/web-testing
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+      lucide-react:
+        specifier: ^1.92.0
+        version: 1.95.0(@types/react@19.3.4)(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
 
   plugins/channel-wecom:
     dependencies:
-      '@coworker/channels':
+      '@coworker/channel-contracts':
         specifier: workspace:*
-        version: link:../../packages/channels
-      '@coworker/core':
+        version: link:../../packages/channel-contracts
+      '@coworker/i18n':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/i18n
+      '@coworker/logging':
+        specifier: workspace:*
+        version: link:../../packages/logging
       '@coworker/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@coworker/server-contracts':
+        specifier: workspace:*
+        version: link:../../packages/server-contracts
       ws:
         specifier: ^8.23.2
         version: 8.23.4
     devDependencies:
+      '@coworker/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
+      '@coworker/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../../packages/web-contracts
+      '@coworker/web-testing':
+        specifier: workspace:*
+        version: link:../../packages/web-testing
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
+      lucide-react:
+        specifier: ^1.92.0
+        version: 1.95.0(@types/react@19.3.4)(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
 
   plugins/channel-weixin:
     dependencies:
-      '@coworker/channels':
+      '@coworker/channel-contracts':
         specifier: workspace:*
-        version: link:../../packages/channels
-      '@coworker/core':
+        version: link:../../packages/channel-contracts
+      '@coworker/i18n':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/i18n
+      '@coworker/logging':
+        specifier: workspace:*
+        version: link:../../packages/logging
       '@coworker/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@coworker/server-contracts':
+        specifier: workspace:*
+        version: link:../../packages/server-contracts
+      qrcode:
+        specifier: ^1.5.4
+        version: 1.5.4
+    devDependencies:
+      '@coworker/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
+      '@coworker/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../../packages/web-contracts
+      '@coworker/web-testing':
+        specifier: workspace:*
+        version: link:../../packages/web-testing
+      '@types/qrcode':
+        specifier: ^1.5.6
+        version: 1.5.6
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+      lucide-react:
+        specifier: ^1.92.0
+        version: 1.95.0(@types/react@19.3.4)(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
 
   plugins/im:
     dependencies:
+      '@coworker/channel-contracts':
+        specifier: workspace:*
+        version: link:../../packages/channel-contracts
       '@coworker/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -487,6 +659,28 @@ importers:
       '@virtualbeings/im-proto':
         specifier: workspace:*
         version: link:../../packages/im-proto
+    devDependencies:
+      '@coworker/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
+      '@coworker/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../../packages/web-contracts
+      '@coworker/web-testing':
+        specifier: workspace:*
+        version: link:../../packages/web-testing
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+      lucide-react:
+        specifier: ^1.92.0
+        version: 1.95.0(@types/react@19.3.4)(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
 
   plugins/net-relay:
     dependencies:
@@ -509,9 +703,30 @@ importers:
         specifier: ^8.23.2
         version: 8.23.4
     devDependencies:
+      '@coworker/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
+      '@coworker/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../../packages/web-contracts
+      '@coworker/web-testing':
+        specifier: workspace:*
+        version: link:../../packages/web-testing
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
+      lucide-react:
+        specifier: ^1.92.0
+        version: 1.95.0(@types/react@19.3.4)(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
 
   plugins/net-tailscale:
     dependencies:
@@ -539,6 +754,28 @@ importers:
       '@coworker/server-contracts':
         specifier: workspace:*
         version: link:../../packages/server-contracts
+    devDependencies:
+      '@coworker/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
+      '@coworker/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../../packages/web-contracts
+      '@coworker/web-testing':
+        specifier: workspace:*
+        version: link:../../packages/web-testing
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+      lucide-react:
+        specifier: ^1.92.0
+        version: 1.95.0(@types/react@19.3.4)(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
 
   plugins/tool-browser:
     dependencies:
@@ -579,6 +816,9 @@ importers:
       '@coworker/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@coworker/server-contracts':
+        specifier: workspace:*
+        version: link:../../packages/server-contracts
 
   plugins/tool-web-search:
     dependencies:
@@ -604,9 +844,30 @@ importers:
         specifier: ^7.2.5
         version: 7.2.5
     devDependencies:
+      '@coworker/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
+      '@coworker/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      '@coworker/web-contracts':
+        specifier: workspace:*
+        version: link:../../packages/web-contracts
+      '@coworker/web-testing':
+        specifier: workspace:*
+        version: link:../../packages/web-testing
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
       '@types/turndown':
         specifier: ^5.0.6
         version: 5.0.6
+      lucide-react:
+        specifier: ^1.92.0
+        version: 1.95.0(@types/react@19.3.4)(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
 
 packages:
 

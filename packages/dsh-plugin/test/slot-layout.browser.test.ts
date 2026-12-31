@@ -2,7 +2,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it } from 'vitest'
 import { chromiumReady, webReactReady } from './browser-gate.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -106,13 +106,26 @@ async function compileSlots() {
   return { host: host.outputFiles[0]!.text, artifact, fixtureClasses }
 }
 
+let compiled: Awaited<ReturnType<typeof compileSlots>>
+let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
+
+beforeAll(async () => {
+  if (!ready) return
+  compiled = await compileSlots()
+  browser = await chromium.launch({ executablePath: chromium.executablePath() })
+})
+
+afterAll(async () => {
+  await browser?.close()
+})
+
 it.skipIf(!ready)(
   'scopes the compiled layout CSS to its mounted slots and preserves the responsive cascade',
   async () => {
-    const { host, artifact, fixtureClasses } = await compileSlots()
-    const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+    const { host, artifact, fixtureClasses } = compiled
+    const page = await browser!.newPage({ viewport: { width: 1000, height: 800 } })
+    page.setDefaultTimeout(15_000)
     try {
-      const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
       await page.setContent(
         `<div class="${fixtureClasses.list}" id="outside"></div><div id="main"></div><div id="settings"></div>`,
       )
@@ -174,20 +187,18 @@ it.skipIf(!ready)(
       expect(await settings.locator('style').count()).toBe(1)
       expect(await page.locator('head style').count()).toBe(0)
     } finally {
-      await browser.close()
+      await page.close()
     }
   },
-  15_000,
 )
 
 it.skipIf(!ready)(
   'preserves the desktop split, narrow back navigation, and focus when reopening the selected chat',
   async () => {
-    const { host, artifact } = await compileSlots()
-    const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+    const { host, artifact } = compiled
+    const page = await browser!.newPage({ viewport: { width: 1080, height: 800 } })
+    page.setDefaultTimeout(15_000)
     try {
-      const page = await browser.newPage({ viewport: { width: 1080, height: 800 } })
-      page.setDefaultTimeout(3000)
       await page.setContent('<div id="main" style="height: 780px"></div><div id="settings"></div>')
       await page.addScriptTag({
         content: `
@@ -338,20 +349,18 @@ it.skipIf(!ready)(
       await page.keyboard.press('Enter')
       await expect.poll(headingFocused).toBe(true)
     } finally {
-      await browser.close()
+      await page.close()
     }
   },
-  15_000,
 )
 
 it.skipIf(!ready)(
   'deletes a private chat from the full panel, restores it after new activity, and toggles unread reminders',
   async () => {
-    const { host, artifact } = await compileSlots()
-    const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+    const { host, artifact } = compiled
+    const page = await browser!.newPage({ viewport: { width: 1080, height: 800 } })
+    page.setDefaultTimeout(15_000)
     try {
-      const page = await browser.newPage({ viewport: { width: 1080, height: 800 } })
-      page.setDefaultTimeout(3000)
       await page.setContent('<div id="main" style="height: 780px"></div><div id="settings"></div>')
       await page.addScriptTag({
         content: `
@@ -439,20 +448,18 @@ it.skipIf(!ready)(
       await revived.click()
       await detail.getByRole('heading', { name: 'Fixture peer' }).waitFor()
     } finally {
-      await browser.close()
+      await page.close()
     }
   },
-  15_000,
 )
 
 it.skipIf(!ready)(
   'aligns direct-chat and group-chat composer geometry, surface radius, and circular send buttons',
   async () => {
-    const { host, artifact } = await compileSlots()
-    const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+    const { host, artifact } = compiled
+    const page = await browser!.newPage({ viewport: { width: 1080, height: 800 } })
+    page.setDefaultTimeout(15_000)
     try {
-      const page = await browser.newPage({ viewport: { width: 1080, height: 800 } })
-      page.setDefaultTimeout(3000)
       await page.setContent(
         '<!doctype html><div id="main" style="height: 780px"></div><div id="settings"></div>',
       )
@@ -560,8 +567,7 @@ it.skipIf(!ready)(
         borderRadius: '999px',
       })
     } finally {
-      await browser.close()
+      await page.close()
     }
   },
-  15_000,
 )

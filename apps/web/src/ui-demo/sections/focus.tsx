@@ -1,3 +1,4 @@
+import { dc } from '../demoStyles'
 import { useEffect, useRef, useState } from 'react'
 import { focusWithoutRing, usePortalContainer } from '@coworker/ui'
 import { Input, Tag } from '@coworker/ui/primitives'
@@ -37,7 +38,7 @@ export function FocusSection() {
         ]}
       >
         <Row>
-          <span className="demo-modality">
+          <span className={dc('demo-modality')}>
             {text('当前模态：', 'Current modality:')}
             {modality ? (
               <Tag tone="accent">{modality}</Tag>
@@ -45,7 +46,7 @@ export function FocusSection() {
               <Tag tone="muted">{text('未设置', 'unset')}</Tag>
             )}
           </span>
-          <label className="demo-check" htmlFor="demo-focus-input">
+          <label className={dc('demo-check')} htmlFor="demo-focus-input">
             {text('试着用鼠标和 Tab 分别聚焦：', 'Focus with the mouse and with Tab:')}
             <Input
               id="demo-focus-input"
@@ -64,7 +65,7 @@ export function FocusSection() {
         <Row>
           <button
             type="button"
-            className="demo-master-row"
+            className={dc('demo-master-row')}
             onClick={() => field.current && focusWithoutRing(field.current)}
           >
             {text('静默聚焦输入框', 'Focus the field silently')}
@@ -79,7 +80,7 @@ export function FocusSection() {
           'usePortalContainer returns where floating surfaces mount: here document.body from PortalProvider; inside a dialog it resolves to the dialog itself.',
         ]}
       >
-        <span className="demo-modality">
+        <span className={dc('demo-modality')}>
           {text('当前挂载点：', 'Current container:')}
           <Tag tone="neutral">{portalTag || '—'}</Tag>
         </span>

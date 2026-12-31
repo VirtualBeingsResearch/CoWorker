@@ -1,12 +1,12 @@
-import { tr, type ConnectionSummary } from '@coworker/core'
-import { sendFailedError } from '@coworker/channels'
-import type {
-  ChannelAdapter,
-  ChannelCapabilities,
-  ChannelStatusSnapshot,
-  InboundHandler,
-  OutboundChannelMessage,
-} from '@coworker/channels'
+import { tr } from '@coworker/i18n'
+import {
+  ChannelDeliveryError,
+  describeSendError,
+  type ChannelCapabilities,
+  type ConnectionSummary,
+  type InboundHandler,
+  type OutboundChannelMessage,
+} from '@coworker/channel-contracts'
 
 export interface WeixinPollUpdate {
   from_user_id: string
@@ -27,7 +27,7 @@ export interface WeixinChannelOptions {
  * Weixin ClawBot HTTP long-polling channel runner driven by AbortSignal,
  * aligned with Python's `weixin:{instance_id}` participant ID and `context_token` tracking.
  */
-export class WeixinChannel implements ChannelAdapter {
+export class WeixinChannel {
   readonly name = 'weixin'
   readonly participantPrefix = 'weixin:'
   /** Only this Bot instance's own address may be written to. */
@@ -56,10 +56,6 @@ export class WeixinChannel implements ChannelAdapter {
       attachments: true,
       extra: false,
     }
-  }
-
-  agentInstructions(): string {
-    return tr('prompt.channel.weixin')
   }
 
   listConnections(): ConnectionSummary[] {
@@ -154,13 +150,17 @@ export class WeixinChannel implements ChannelAdapter {
       body: JSON.stringify(body),
     })
     if (!res.ok) {
-      throw sendFailedError('weixin', new Error(`Weixin sendmessage HTTP ${res.status}`))
+      throw new ChannelDeliveryError(
+        tr('tool_result.communicate.weixin_failed', {
+          error: describeSendError(new Error(`Weixin sendmessage HTTP ${res.status}`)),
+        }),
+      )
     }
     this.lastSentAt = new Date().toISOString()
     return tr('tool_result.communicate.weixin_sent', { participant: message.participant_id })
   }
 
-  status(): ChannelStatusSnapshot {
+  status(): { name: string; running: boolean; details?: Record<string, unknown> } {
     return {
       name: this.name,
       running: this.running,

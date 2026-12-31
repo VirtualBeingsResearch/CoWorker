@@ -1,18 +1,18 @@
 import { type SelectOption, type SelectEntry } from '@coworker/ui/primitives'
 import type { Json } from './settings/types'
-import { t } from '../i18n/admin'
+import type { TranslateFn } from '../i18n/admin'
 
 const PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   deepseek: 'DeepSeek',
-  qwen: '通义千问',
-  zhipu: '智谱 GLM',
+  qwen: 'common.qwen',
+  zhipu: 'common.zhipu_glm',
   minimax: 'MiniMax',
-  'opencode-go': 'OpenCode Go',
-  openai_compatible: '通用 OpenAI 兼容',
-  anthropic_compatible: '通用 Anthropic 兼容',
-  openai_responses_compatible: '通用 OpenAI Responses 兼容',
+  'opencode-go': 'common.opencode_go',
+  openai_compatible: 'common.generic_openai_compatible',
+  anthropic_compatible: 'common.generic_anthropic_compatible',
+  openai_responses_compatible: 'common.generic_openai_responses_compatible',
   google: 'Google Gemini',
   openrouter: 'OpenRouter',
   xai: 'xAI',
@@ -24,9 +24,9 @@ const PROVIDER_LABELS: Record<string, string> = {
 }
 
 const PROVIDER_CATEGORY_LABELS: Record<string, string> = {
-  featured: '常用供应商',
-  builtin: '更多内置供应商',
-  generic: '通用兼容协议',
+  featured: 'common.common_providers',
+  builtin: 'common.more_built_in_providers',
+  generic: 'common.generic_compatible_protocols',
 }
 
 // Older backends do not send provider_types; keep the original flat list for them.
@@ -45,14 +45,14 @@ const THINKING_EFFORT_OPTIONS = ['', 'none', 'minimal', 'low', 'medium', 'high',
 
 // The API keeps the provider-native enum values; the menu speaks the UI language.
 const THINKING_EFFORT_LABELS: Record<string, string> = {
-  '': 'Provider 默认',
-  none: '关闭思考',
-  minimal: '极低',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '极高',
-  max: '最高',
+  '': 'common.provider_default',
+  none: 'common.thinking_off',
+  minimal: 'common.very_low',
+  low: 'common.low',
+  medium: 'common.medium',
+  high: 'common.high',
+  xhigh: 'common.very_high',
+  max: 'common.maximum',
 }
 
 const PROVIDER_DEFAULT_MODELS: Record<string, string> = {
@@ -71,7 +71,7 @@ export const LOCALE_OPTIONS: SelectOption[] = [
   { value: 'en', label: 'English (en)' },
 ]
 
-export const thinkingEffortOptions = (): SelectOption[] =>
+export const thinkingEffortOptions = (t: TranslateFn): SelectOption[] =>
   THINKING_EFFORT_OPTIONS.map((level) => ({
     value: level,
     label: t(THINKING_EFFORT_LABELS[level] || level),
@@ -80,7 +80,7 @@ export const thinkingEffortOptions = (): SelectOption[] =>
 export const providerOptions = (names: string[]): SelectOption[] =>
   names.map((name) => ({ value: name, label: name }))
 
-function providerTypeLabel(item: Json) {
+function providerTypeLabel(item: Json, t: TranslateFn) {
   const type = String(item.type)
   return t(PROVIDER_LABELS[type] || item.label || type)
 }
@@ -88,11 +88,12 @@ function providerTypeLabel(item: Json) {
 export function providerTypeSelectEntries(
   descriptors: Json[],
   currentValue: string,
+  t: TranslateFn,
 ): SelectEntry[] {
   const known = new Set(descriptors.map((item: Json) => String(item.type)))
   const option = (item: Json): SelectOption => ({
     value: String(item.type),
-    label: providerTypeLabel(item),
+    label: providerTypeLabel(item, t),
   })
   const extra: SelectOption[] =
     currentValue && !known.has(currentValue)

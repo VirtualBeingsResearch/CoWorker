@@ -2,15 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { deliveryCutPoint, type ProgressTailDelivery } from '@coworker/channel-contracts'
 import { tr } from '@coworker/core'
+import type { ChannelAdapter as ContractChannelAdapter } from '@coworker/channel-contracts'
 import {
   ChannelDeliveryError,
   ChannelProgressCoordinator,
   ChannelRegistry,
-  cutPointNote,
-  partialDeliveryNote,
-  sendFailedError,
-  type ChannelAdapter,
   type InboundChannelMessage,
   type OutboundChannelMessage,
 } from '@coworker/channels'
@@ -37,14 +35,31 @@ const failed = (channel: 'telegram' | 'wecom' | 'weixin', error: unknown) =>
     error: error instanceof Error ? error.message : String(error),
   })
 
+/** The shared contract helper behind every channel's partial-delivery note. */
+const channelCutNote = (
+  chunks: readonly string[],
+  attachments: readonly Record<string, unknown>[],
+  delivery: ProgressTailDelivery,
+) => {
+  const cut = deliveryCutPoint(chunks, attachments, delivery)
+  return cut.kind === 'text'
+    ? tr('tool_result.communicate.cut_at_text', { preview: cut.preview })
+    : tr('tool_result.communicate.cut_at_attachment', { filename: cut.filename })
+}
+
 describe('a failed send is reported in words', () => {
   it('wraps the reason with the channel’s text, once', () => {
-    const wrapped = sendFailedError('wecom', new Error('socket closed'))
+    const error = new Error('socket closed')
+    const wrapped = new ChannelDeliveryError(
+      tr('tool_result.communicate.wecom_failed', { error: error.message }),
+    )
     expect(wrapped).toBeInstanceOf(ChannelDeliveryError)
-    expect(wrapped.message).toBe(failed('wecom', new Error('socket closed')))
+    expect(wrapped.message).toBe(failed('wecom', error))
     // Something the channel already described is passed on as is.
-    expect(sendFailedError('wecom', wrapped)).toBe(wrapped)
-    expect(sendFailedError('weixin', 'ret=-14').message).toBe(failed('weixin', 'ret=-14'))
+    expect(new ChannelDeliveryError(wrapped.message)).toBeInstanceOf(ChannelDeliveryError)
+    expect(tr('tool_result.communicate.weixin_failed', { error: 'ret=-14' })).toBe(
+      failed('weixin', 'ret=-14'),
+    )
   })
 
   it('names the first piece of a reply that did not reach the recipient', () => {
@@ -52,16 +67,16 @@ describe('a failed send is reported in words', () => {
     const attachments = [{ path: '/tmp/report.pdf' }]
     const nothingSent = { chunksSent: 0, chunksTotal: 2, attachmentsSent: 0, attachmentsTotal: 0 }
     // Stopped before the first tail chunk.
-    expect(cutPointNote(chunks, attachments, nothingSent)).toBe(
+    expect(channelCutNote(chunks, attachments, nothingSent)).toBe(
       tr('tool_result.communicate.cut_at_text', { preview: 'two words here' }),
     )
     // One tail chunk went out, the second did not.
-    expect(cutPointNote(chunks, attachments, { ...nothingSent, chunksSent: 1 })).toBe(
+    expect(channelCutNote(chunks, attachments, { ...nothingSent, chunksSent: 1 })).toBe(
       tr('tool_result.communicate.cut_at_text', { preview: 'three' }),
     )
     // The text went out, the first attachment did not.
     expect(
-      cutPointNote(chunks, attachments, {
+      channelCutNote(chunks, attachments, {
         chunksSent: 2,
         chunksTotal: 2,
         attachmentsSent: 0,
@@ -70,18 +85,26 @@ describe('a failed send is reported in words', () => {
     ).toBe(tr('tool_result.communicate.cut_at_attachment', { filename: 'report.pdf' }))
     // A long, whitespace-heavy chunk is collapsed and cut after 60 characters.
     const long = `  ${'word '.repeat(30)}\n\n${'tail'.repeat(40)}  `
-    expect(cutPointNote(['x', long], [], { ...nothingSent, chunksTotal: 1 })).toBe(
+    expect(channelCutNote(['x', long], [], { ...nothingSent, chunksTotal: 1 })).toBe(
       tr('tool_result.communicate.cut_at_text', { preview: `${'word '.repeat(12)}…` }),
     )
     // The count includes the chunk that went into the placeholder.
     expect(
-      partialDeliveryNote(
-        'tool_result.communicate.telegram_sent_partial',
-        'tg:a:1',
-        chunks,
-        attachments,
-        { chunksSent: 1, chunksTotal: 2, attachmentsSent: 0, attachmentsTotal: 3, error: 'Boom' },
-      ),
+      tr('tool_result.communicate.telegram_sent_partial', {
+        participant: 'tg:a:1',
+        chunks_sent: 2,
+        chunks_total: 3,
+        attachments_sent: 0,
+        attachments_total: 3,
+        cut: channelCutNote(chunks, attachments, {
+          chunksSent: 1,
+          chunksTotal: 2,
+          attachmentsSent: 0,
+          attachmentsTotal: 3,
+          error: 'Boom',
+        }),
+        error: 'Boom',
+      }),
     ).toBe(
       tr('tool_result.communicate.telegram_sent_partial', {
         participant: 'tg:a:1',
@@ -143,19 +166,38 @@ describe('Telegram', () => {
     return { bot, sent, edited, deleted, uploaded, handler: () => handler }
   }
 
+  const managerDataDir = () => tmpDir('coworker-tg-send-')
+
   function managerFor(bot: TelegramBotLike) {
     return new TelegramChannelManager({
-      dataDir: tmpDir('coworker-tg-send-'),
       bots: { default: { enabled: true, bot_token: 'tok' } },
       createBot: () => bot,
     })
+  }
+
+  function registerTelegram(registry: ChannelRegistry, manager: TelegramChannelManager) {
+    registry.registerDescriptor(
+      {
+        id: 'telegram',
+        displayName: 'telegram',
+        prefixes: ['tg:'],
+        requiresKnownParticipant: true,
+      },
+      manager,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    registry.setContextFactory((id) =>
+      registry.createContext(id, { dataDir: managerDataDir(), workspaceRoot: '' }),
+    )
   }
 
   it('reports a failed send with telegram_failed and keeps the pre-checks as they are', async () => {
     const { bot } = createBot({ failSend: () => true })
     const manager = managerFor(bot)
     const registry = new ChannelRegistry()
-    registry.register(manager)
+    registerTelegram(registry, manager)
     await registry.startAll(async () => {})
     await expect(manager.send({ participant_id: 'tg:default:5', content: '' })).rejects.toThrow(
       tr('tool_result.communicate.message_empty'),
@@ -182,7 +224,7 @@ describe('Telegram', () => {
       config: { enabled: true, replyReminderSeconds: 60, timeoutSeconds: 600 },
     })
     registry.setProgressCoordinator(coordinator)
-    registry.register(managerFor(fake.bot))
+    registerTelegram(registry, managerFor(fake.bot))
     /** A private chat writes in, which opens a placeholder. */
     const openPlaceholder = async () => {
       await registry.startAll(async () => {})
@@ -344,12 +386,20 @@ describe('WeCom', () => {
   it('reports a failed send with wecom_failed and keeps the pre-checks as they are', async () => {
     const { ws } = createSocket({ refuse: () => 'denied' })
     const manager = new WeComChannelManager({
-      dataDir: tmpDir('coworker-wecom-failed-'),
       bots: { corp: { enabled: true, bot_id: 'b', secret: 's' } },
       createWebSocket: () => ws,
     })
     const registry = new ChannelRegistry()
-    registry.register(manager)
+    registry.registerDescriptor(
+      { id: 'wecom', displayName: 'WeCom', prefixes: ['wecom:'], requiresKnownParticipant: true },
+      manager,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    registry.setContextFactory((id) =>
+      registry.createContext(id, { dataDir: tmpDir('coworker-wecom-failed-'), workspaceRoot: '' }),
+    )
     await registry.startAll(async () => {})
     await expect(
       manager.send({ participant_id: 'wecom:corp:single:bob', content: '' }),
@@ -384,12 +434,16 @@ describe('WeCom', () => {
       config: { enabled: true, replyReminderSeconds: 60, timeoutSeconds: 600 },
     })
     registry.setProgressCoordinator(coordinator)
-    registry.register(
+    registry.registerDescriptor(
+      { id: 'wecom', displayName: 'WeCom', prefixes: ['wecom:'], requiresKnownParticipant: true },
       new WeComChannelManager({
-        dataDir: tmpDir('coworker-wecom-partial-'),
         bots: { corp: { enabled: true, bot_id: 'b', secret: 's' } },
         createWebSocket: () => ws,
       }),
+      { trustTier: 'builtin' },
+    )
+    registry.setContextFactory((id) =>
+      registry.createContext(id, { dataDir: tmpDir('coworker-wecom-partial-'), workspaceRoot: '' }),
     )
     await registry.startAll(async () => {})
     const tick = () => new Promise((r) => setTimeout(r, 20))
@@ -508,9 +562,7 @@ describe('the placeholder coordinator', () => {
       conversation_id: null,
       content: 'hi',
     }
-    const adapter: ChannelAdapter = {
-      name: 'probe',
-      participantPrefix: 'probe:',
+    const adapter: ContractChannelAdapter = {
       async start() {},
       async stop() {},
       async send(_message: OutboundChannelMessage) {
@@ -519,7 +571,7 @@ describe('the placeholder coordinator', () => {
         return 'sent'
       },
       status() {
-        return { name: 'probe', running: true }
+        return { name: 'probe', running: true, health: 'healthy' }
       },
       capabilitiesFor: () => ({
         conversation_id: false,
@@ -527,10 +579,13 @@ describe('the placeholder coordinator', () => {
         extra: false,
         progress: true,
       }),
-      openProgress: async () => ({ channel: 'probe', participant_id: 'probe:1' }),
-      overwriteProgress: async () => {
-        calls.push('overwrite')
-        return { ok: false }
+      progress: {
+        open: async () => ({ channel: 'probe', participant_id: 'probe:1', state: {} }),
+        overwrite: async () => {
+          calls.push('overwrite')
+          return { ok: false }
+        },
+        close: async () => {},
       },
     }
     const registry = new ChannelRegistry()
@@ -539,7 +594,19 @@ describe('the placeholder coordinator', () => {
       config: { enabled: true, replyReminderSeconds: 60, timeoutSeconds: 600 },
     })
     registry.setProgressCoordinator(coordinator)
-    registry.register(adapter)
+    registry.registerDescriptor(
+      { id: 'probe', displayName: 'probe', prefixes: ['probe:'] },
+      adapter,
+      {
+        trustTier: 'builtin',
+      },
+    )
+    registry.setContextFactory((id) =>
+      registry.createContext(id, {
+        dataDir: mkdtempSync(path.join(os.tmpdir(), 'coworker-ctx-')),
+        workspaceRoot: '',
+      }),
+    )
     await registry.startAll(async () => {})
 
     // The channel could not use the placeholder: the reply is sent normally.

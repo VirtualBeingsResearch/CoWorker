@@ -113,6 +113,8 @@ export function mountStaticSpa(app: Hono, webDistDir?: string): void {
   app.get('/index.html', serveIndex)
   app.get('/admin', serveIndex)
   app.get('/admin/*', serveIndex)
+  app.get('/p/:slug', serveIndex)
+  app.get('/p/:slug/*', serveIndex)
 
   app.get('/favicon.png', () =>
     sendStaticFile(path.join(root, 'favicon.png'), 'public, max-age=86400'),

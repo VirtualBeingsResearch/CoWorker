@@ -20,8 +20,8 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
   memory: [
     {
       id: 'context',
-      title: '上下文窗口与自动压缩',
-      description: '控制主线与精灵短期对话的 Token 上限、压缩水位与摘要预算。',
+      title: 'settings.context_window_and_automatic_compression',
+      description: 'settings.controls_the_token_ceiling_compression_level',
       fields: [
         'short_term_max_tokens',
         'compress_ratio',
@@ -32,8 +32,8 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
     },
     {
       id: 'spine',
-      title: '记忆脊柱与回溯',
-      description: '把历史消息逐级折叠为可回溯原文的树状摘要节点，控制回溯与合并的预算。',
+      title: 'settings.memory_spine_and_backfill',
+      description: 'settings.folds_history_into_tree_shaped_summary_nodes_2',
       fields: [
         'tree_enabled',
         'tree_spine_cap_fraction',
@@ -44,8 +44,8 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
     },
     {
       id: 'long-term',
-      title: '长期记忆与语义检索（mem0）',
-      description: '自动从对话中沉淀长期事实与偏好，并在新轮次思考前召回相关片段。',
+      title: 'settings.long_term_memory_and_semantic_recall_mem0',
+      description: 'settings.distills_durable_facts_and_preferences_from',
       fields: [
         'backend',
         'db_path',
@@ -60,29 +60,28 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
     },
     {
       id: 'people',
-      title: '人物记忆',
-      description: '跨信道整理人物、称呼与关系，并写入本机的人物记忆文件。',
+      title: 'settings.people_memory',
+      description: 'settings.organizes_people_names_and_relationships_across',
       fields: ['persona_enabled', 'persona_store_path'],
     },
   ],
   agent: [
     {
       id: 'loop',
-      title: '生命循环与唤醒',
-      description: '决定她空闲时的唤醒节奏、消息时间标记与代码执行的硬性上限。',
+      title: 'settings.life_cycle_and_wake_up',
+      description: 'settings.loop_wake_cadence_description',
       fields: [
         'tick',
         'passive_mode',
         'idle_sleep_seconds',
         'message_time_prefix',
         'image_max_dimension',
-        'code_hard_timeout',
       ],
     },
     {
       id: 'bubbles',
-      title: '并行泡泡',
-      description: '控制后台并行执行分支的并发度、思考方式与超时续跑。',
+      title: 'settings.parallel_bubbles',
+      description: 'settings.controls_the_concurrency_thinking_mode_and',
       fields: [
         'bubble_thinking',
         'bubble_max_concurrent',
@@ -93,8 +92,8 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
     },
     {
       id: 'concurrency',
-      title: '并发提示',
-      description: '同一时间有多个会话在等待时，用一条轻提示把并发状态告诉她。',
+      title: 'settings.concurrency_hints',
+      description: 'settings.when_several_conversations_are_waiting_at_once',
       fields: [
         'concurrency_hint_window_seconds',
         'concurrency_hint_threshold',
@@ -103,8 +102,8 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
     },
     {
       id: 'channel-progress',
-      title: '信道处理提示',
-      description: '企业微信与 Telegram 私聊收到消息后先回执，正式回复再覆盖同一条。',
+      title: 'settings.channel_processing_placeholder',
+      description: 'settings.wecom_and_telegram_direct_chats_acknowledge_a',
       fields: [
         'channel_progress_enabled',
         'channel_progress_reply_reminder_seconds',
@@ -113,8 +112,8 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
     },
     {
       id: 'subconscious',
-      title: '潜意识',
-      description: '空闲时整理近期经历、在压缩前补充摘要，并限制单次潜意识的循环次数。',
+      title: 'common.subconscious',
+      description: 'settings.tidies_recent_experience_while_idle_summarizes',
       fields: [
         'subconscious_thinking',
         'subconscious_summarize_before_compress',
@@ -123,8 +122,8 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
     },
     {
       id: 'directories',
-      title: '目录与日志',
-      description: '工作目录、Skill 与 Palace 的存放位置，以及收件箱轮询和日志轮换。',
+      title: 'settings.directories_and_logs',
+      description: 'settings.locations_for_working_directories_skills_and',
       fields: [
         'inbox_dir',
         'outbox_dir',
@@ -142,28 +141,22 @@ export const SETTINGS_CARDS: Record<string, SettingsCardMeta[]> = {
   i18n: [
     {
       id: 'language',
-      title: '实例级运行语言',
-      description: '语言控制系统 Prompt、工具说明和系统通知；修改后需要安全重启。',
+      title: 'settings.instance_runtime_language',
+      description: 'settings.language_controls_system_prompts_tool',
       fields: ['locale'],
     },
   ],
   api: [
     {
       id: 'listen',
-      title: '监听与访问',
-      description: '本机监听地址、公开访问地址与允许访问管理员 API 的浏览器来源。',
+      title: 'settings.listener_and_access',
+      description: 'settings.local_bind_address_public_url_and_the_browser',
       fields: ['host', 'port', 'public_url', 'cors_origins'],
     },
     {
-      id: 'compat',
-      title: 'OpenAI 兼容接口',
-      description: '兼容接口的请求超时与工具结果折叠阈值。',
-      fields: ['compat_timeout_seconds', 'compat_tool_result_fold_chars'],
-    },
-    {
       id: 'tokens',
-      title: '通信令牌',
-      description: 'REST 消息、状态与 Desktop 通信凭据；令牌只写入本机配置，不回显。',
+      title: 'common.communication_token',
+      description: 'settings.credentials_for_rest_messages_status_and',
       fields: ['communication_token'],
     },
   ],

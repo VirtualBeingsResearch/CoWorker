@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import {
   ChannelAccessPolicy,
+  ChannelActivityStore,
+  channelActivityPath,
   ChannelProgressCoordinator,
   ChannelRegistry,
   ChannelTrafficStore,
@@ -16,6 +18,7 @@ import {
   type ChannelAccessRule,
   type ClosePlaceholdersReason,
 } from '@coworker/channels'
+import type { CommunicateDispatchRequest } from '@coworker/contracts'
 import {
   AgentRuntime,
   AlarmStore,
@@ -29,7 +32,6 @@ import {
   bubbleParticipantId,
   CodeJobEventHub,
   CommunicationTokenRegistry,
-  CompositeCommunicateRouter,
   createAlarmTools,
   configureLogging,
   flushLogging,
@@ -107,10 +109,11 @@ import {
 } from '@coworker/plugin-channel-weixin'
 import {
   ServerPluginDispatchers,
+  buildReleaseInfoFromEntry,
   createServerProvider,
   resolvePromptInstructions,
 } from './plugins/index.js'
-import { createImPlugin, IM_PLUGIN_ID, type ImTrafficRecorder } from '@coworker/plugin-im'
+import { createImPlugin, IM_PLUGIN_ID } from '@coworker/plugin-im'
 import { NET_RELAY_PLUGIN_ID, createNetRelayPlugin } from '@coworker/plugin-net-relay'
 import { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin } from '@coworker/plugin-net-tunnel'
 import { createNetTailscalePlugin } from '@coworker/plugin-net-tailscale'
@@ -148,7 +151,11 @@ import {
   resolveDesktopRegistryDir,
   webSearchConfigFromSection,
 } from './adminConfigSnapshot.js'
-import { createPluginSectionBridges } from './plugins/channelConfigBridges.js'
+import {
+  createLegacyConfigBridgeSet,
+  weixinEnvRuntimeConfig,
+} from './plugins/channelConfigBridges.js'
+import { createStreamChannelPlugin } from './plugins/streamChannelPlugin.js'
 import { AdminAuditStore } from './auditLog.js'
 import { createApp } from './app.js'
 import {
@@ -400,7 +407,9 @@ export function runConfigCheck(config: RuntimeConfig): {
   embedderName: string
   providers: string[]
 } {
-  const layers = buildEffectiveConfig(config, '')
+  const layers = buildEffectiveConfig(config, '', process.env, {
+    pluginSectionBridges: createLegacyConfigBridgeSet().bridges,
+  })
   // Read-only: the model-ID migration is applied in memory only.
   const modelMigration = migrateLegacyModelIds(config, layers.effective, {
     overrides: layers.overrides,
@@ -547,7 +556,9 @@ export async function createRuntimeFromConfig(
   pinLegacyMemoryBackend(config, process.env, (message) => {
     pinnedBackendNotice = message
   })
-  const layers = buildEffectiveConfig(config, '')
+  const layers = buildEffectiveConfig(config, '', process.env, {
+    pluginSectionBridges: createLegacyConfigBridgeSet().bridges,
+  })
   const modelMigration = migrateLegacyModelIds(config, layers.effective, {
     overrides: layers.overrides,
   })
@@ -728,13 +739,28 @@ export async function createRuntimeFromConfig(
     logsDirs: [logsDir],
   })
   const tasks = new TaskStore(path.join(config.dataDir, 'tasks.json'))
+  const trafficStore = new ChannelTrafficStore(path.join(logsDir, 'channel_traffic.jsonl'))
+  const accessPolicy = new ChannelAccessPolicy(
+    effChannelAccess as Record<string, ChannelAccessRule>,
+  )
+  // One process-wide activity store, file-backed like Python's
+  // `channel_activity.json`; every channel reads and writes through it.
+  const channels = new ChannelRegistry(
+    accessPolicy,
+    trafficStore,
+    new ChannelActivityStore(channelActivityPath(config.dataDir, memoryDbPath)),
+  )
+  // The descriptor-driven channel metadata surface: localized source labels,
+  // participant channel inference, control addresses, and handoff defaults —
+  // injected into every runtime that used to hard-code channel names.
+  const channelMeta = channels.metadataQuery()
   const personaEnabled =
     typeof effMemory['persona_enabled'] === 'boolean'
       ? effMemory['persona_enabled']
       : config.memory.personaEnabled
   const personaStorePath =
     String(effMemory['persona_store_path'] || '').trim() || config.memory.personaStorePath
-  const persons = personaEnabled ? new PersonStore(personaStorePath) : undefined
+  const persons = personaEnabled ? new PersonStore(personaStorePath, channelMeta) : undefined
   const modelPrices = parseModelPrices(effLlm['model_prices'])
   const usageStats = new UsageStatsStore(path.join(logsDir, 'usage_stats.json'), {
     modelPrices: modelPrices.length > 0 ? modelPrices : config.llm.modelPrices,
@@ -784,15 +810,11 @@ export async function createRuntimeFromConfig(
   const eventCollector = new RuntimeEventCollector(interactionLogStore)
   interactionLog.addListener(eventCollector.onEntry)
   const auditStore = new AdminAuditStore(path.join(logsDir, 'admin_audit.jsonl'))
-  const trafficStore = new ChannelTrafficStore(path.join(logsDir, 'channel_traffic.jsonl'))
 
-  const accessPolicy = new ChannelAccessPolicy(
-    effChannelAccess as Record<string, ChannelAccessRule>,
-  )
-  const channels = new ChannelRegistry(accessPolicy, trafficStore)
-
-  const streamAdapter = new StreamChannelAdapter(streamHub, workspaceRoot)
-  channels.register(streamAdapter)
+  // The stream/desktop/REST transports register through the
+  // `builtin:channel-stream` plugin (descriptor + unified gate); the adapter
+  // instance stays here because the desktop registry attaches after startup.
+  const streamAdapter = new StreamChannelAdapter(streamHub, workspaceRoot, undefined, channels)
 
   const skillsDirRaw = String(effAgent['skills_dir'] || '.coworker/skills').trim()
   const palacesDirRaw = String(effAgent['palaces_dir'] || '.coworker/palaces').trim()
@@ -850,10 +872,9 @@ export async function createRuntimeFromConfig(
     log.child('env').info(`Environment changed since last run: ${envSnapshot.envDiff}`)
   }
   let pluginHostRef: CoworkerPluginHost | null = null
-  const channelInstructions = () => [
-    ...channels.agentInstructions(),
-    ...(pluginHostRef ? resolvePromptInstructions(pluginHostRef) : []),
-  ]
+  // Every channel contributes its [CHANNELS] instructions through the single
+  // `core:prompt.instructions` rail; there is no per-adapter second track.
+  const channelInstructions = () => (pluginHostRef ? resolvePromptInstructions(pluginHostRef) : [])
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
     skills: skillsLoader,
@@ -913,6 +934,8 @@ export async function createRuntimeFromConfig(
     tools: new ToolRegistry(),
     systemPromptBuilder,
     identityName: identity.name,
+    // Descriptor-driven channel metadata for `[from …]` source labels.
+    channelMeta,
     shortTermDbPath: path.join(memoryDbPath, 'short_term_snapshot.json'),
     shortTermMaxTokens,
     compressRatio: shortTermCompressRatio,
@@ -1084,7 +1107,23 @@ export async function createRuntimeFromConfig(
     })
   }
 
-  const destinationRouter = new CompositeCommunicateRouter()
+  // The unified external dispatch: every external address that is not an
+  // internal sprite/bubble/control address goes through `channels.dispatch`,
+  // which enforces routing, `channel_access`, traffic, and activity itself.
+  const externalDispatch = {
+    send: async (request: CommunicateDispatchRequest) => {
+      const result = await channels.dispatch(request)
+      const { canonical } = channels.resolveParticipant(request.participant_id)
+      runtime.markParticipantReplied(request.participant_id)
+      if (canonical !== request.participant_id) {
+        runtime.markParticipantReplied(canonical)
+      }
+      return result
+    },
+    spriteAuthorizationFor: (participantId: string) =>
+      channels.spriteAuthorizationFor(participantId),
+    listConnections: (actor: string) => channels.listConnections(actor),
+  }
 
   // Folded Desktop prompts and actor snapshots live in the configured registry
   // directory (`AGENT__DESKTOP_REGISTRY_DIR` / `agent.desktop_registry_dir`).
@@ -1136,9 +1175,19 @@ export async function createRuntimeFromConfig(
   const handoffTransports = Array.isArray(effAgent['bubble_handoff_transparency_stream_transports'])
     ? effAgent['bubble_handoff_transparency_stream_transports'].map((x) => String(x))
     : [...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS]
+  const explicitHandoffMatches =
+    Boolean(process.env['AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES']?.trim()) ||
+    Object.prototype.hasOwnProperty.call(
+      asRec(overrides['agent']),
+      'bubble_handoff_transparency_participant_matches',
+    )
   const handoffMatcher = new BubbleHandoffMatcher({
     participantMatches: handoffMatches,
     streamTransports: handoffTransports,
+    // Descriptors decide the transparency defaults unless the user explicitly
+    // overrode `bubble_handoff_transparency_participant_matches`.
+    channelMeta,
+    useChannelDefaults: !explicitHandoffMatches,
   })
   // The sprite host is created after the runtime; the adapter resolves it on
   // every send, so `sprite:<id>` routing becomes live as soon as it exists.
@@ -1180,7 +1229,11 @@ export async function createRuntimeFromConfig(
     // adapter only needs it once a message names a `bubble:<id>` address.
     getBubbles: () => bubbles.store,
     getAttentionControl: () => attentionControl,
-    getDestinationRouter: () => destinationRouter,
+    getExternalDispatch: () => externalDispatch,
+    // Routed replies used to leave the pending-reply tracking behind, so any
+    // later cycle failure notified a conversation that had already been
+    // answered. Clear it here, mirroring the fallback's bookkeeping above.
+    onDelivered: (participantId) => runtime.markParticipantReplied(participantId),
     getMainDisplayName: () => identity.name,
     recordTraffic: (entry) =>
       trafficStore.record({
@@ -1241,7 +1294,7 @@ export async function createRuntimeFromConfig(
       workspaceRoot,
     }),
     ...createTaskTools(tasks),
-    ...(persons ? createPersonaTools(persons) : []),
+    ...(persons ? createPersonaTools(persons, channelMeta) : []),
     ...createSystemTools({
       brain,
       shortTerm: runtime.shortTerm,
@@ -1296,6 +1349,7 @@ export async function createRuntimeFromConfig(
           skills: skillsLoader,
           memory,
           communicateAdapter,
+          channelMeta,
           resolveParticipantId: (rawId) => channels.resolveParticipant(rawId).canonical,
           // A conversation handed to a sprite belongs to it; a bubble cannot
           // be bound to it. The sprite host is created further down.
@@ -1380,8 +1434,9 @@ export async function createRuntimeFromConfig(
     // A conversation an active bubble owns cannot be handed to a sprite.
     bubbleStore: bubbles.store,
     handoffMatcher,
+    channelMeta,
     getAttentionControl: () => attentionControl,
-    getDestinationRouter: () => destinationRouter,
+    getExternalDispatch: () => externalDispatch,
     onRuntimeRegistered: registerSpriteAttention,
     onRuntimeUnregistered: (spriteId) => {
       attentionRouter.unregisterOwner(spriteParticipantId(spriteId))
@@ -1566,12 +1621,6 @@ export async function createRuntimeFromConfig(
     writeAdminOverrides(config.admin.configFile, { ...overrides, im: nextIm })
   }
 
-  // IM is audited like any other channel: metadata-only rows under channel `im`,
-  // with inbound actor attribution left to the store's resolver.
-  const recordImTraffic: ImTrafficRecorder = (event) => {
-    trafficStore.record({ ...event, channel: 'im', source: 'im' })
-  }
-
   const effPlugins = asRec(effective['plugins'])
   const disabledPlugins = Array.isArray(effPlugins['disabled'])
     ? effPlugins['disabled'].map((item) => String(item).trim()).filter(Boolean)
@@ -1610,7 +1659,7 @@ export async function createRuntimeFromConfig(
   // `hooks.onPluginConfigChange` -> `pluginHost.updateConfig` instead of a
   // bespoke manager hook.
   pluginConfigs[WEIXIN_PLUGIN_ID] = {
-    ...weixinConfigFromSection(effWeixin, config.weixin),
+    ...weixinConfigFromSection(effWeixin, weixinEnvRuntimeConfig()),
     ...(pluginConfigs[WEIXIN_PLUGIN_ID] ?? {}),
   }
   pluginConfigs[OPENAI_COMPAT_PLUGIN_ID] = {
@@ -1640,6 +1689,8 @@ export async function createRuntimeFromConfig(
       { prefix: '/relay', ownerPluginId: NET_RELAY_PLUGIN_ID },
       { prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID },
       { prefix: '/im', ownerPluginId: IM_PLUGIN_ID },
+      // The Weixin pairing management surface keeps its historic URLs.
+      { prefix: '/channels/weixin', ownerPluginId: WEIXIN_PLUGIN_ID },
     ],
   })
   const pluginHost = new CoworkerPluginHost({
@@ -1673,7 +1724,6 @@ export async function createRuntimeFromConfig(
     createCoreProvider({
       toolRegistry: runtime.tools,
       toolScopes,
-      communicate: destinationRouter,
       attention: {
         router: attentionRouter,
         mailbox,
@@ -1686,7 +1736,15 @@ export async function createRuntimeFromConfig(
       },
     }),
   )
-  pluginHost.register(createChannelProvider({ registry: channels }))
+  pluginHost.register(
+    createChannelProvider({
+      registry: channels,
+      // Storage locations every channel runtime context is built from.
+      storage: { dataDir: config.dataDir, stateDir: memoryDbPath, workspaceRoot },
+    }),
+  )
+  // The protected system channel for the WebSocket/SSE/Desktop/REST transports.
+  pluginHost.register(createStreamChannelPlugin({ adapter: streamAdapter }))
   pluginHost.register(createI18nProvider())
   pluginHost.register(
     createServerProvider({
@@ -1696,6 +1754,7 @@ export async function createRuntimeFromConfig(
       serverInfo: {
         identityName: () => identity.name,
         listActiveSpriteIds: () => spriteManager?.listActive().map(({ id }) => id) ?? [],
+        isSetupMode: () => runtime.state.setup_mode,
         publicEndpoints: () => {
           const host =
             effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
@@ -1714,25 +1773,12 @@ export async function createRuntimeFromConfig(
   pluginHost.register(
     createImPlugin({
       imDataDir: config.dataDir,
-      traffic: recordImTraffic,
       getImPublicEndpoint,
       setImPublicEndpoint,
     }),
   )
-  pluginHost.register(
-    createTelegramChannelPlugin({
-      dataDir: config.dataDir,
-      stateDir: memoryDbPath,
-      workspaceRoot,
-    }),
-  )
-  pluginHost.register(
-    createWeComChannelPlugin({
-      dataDir: config.dataDir,
-      stateDir: memoryDbPath,
-      workspaceRoot,
-    }),
-  )
+  pluginHost.register(createTelegramChannelPlugin())
+  pluginHost.register(createWeComChannelPlugin())
   pluginHost.register(
     createOpenAiCompatChannelPlugin({
       runtime,
@@ -2355,10 +2401,13 @@ async function main(): Promise<void> {
   })
 
   // Legacy top-level admin-config sections stay the persisted surface; the
-  // assembly-injected bridges map them onto the channel/compat plugins' SDK v2
-  // configs so hot patches flow through the generic plugin-config update path
-  // and report their per-plugin result in the PATCH response.
-  const pluginSectionBridges = createPluginSectionBridges(config)
+  // assembly-injected LegacyConfigBridge set maps them onto the channel/compat
+  // plugins' SDK v2 configs so hot patches flow through the generic
+  // plugin-config update path and report their per-plugin result in the PATCH
+  // response. The same set feeds atomic map paths, legacy secret paths, and
+  // the managed config groups the bootstrap reports.
+  const legacyConfigBridges = createLegacyConfigBridgeSet()
+  const pluginSectionBridges = legacyConfigBridges.bridges
 
   const app = createApp({
     config,
@@ -2379,6 +2428,7 @@ async function main(): Promise<void> {
     attentionControl,
     pluginHost,
     pluginDispatchers,
+    releaseInfo: buildReleaseInfoFromEntry(CLI_ENTRY_PATH),
     auditStore,
     trafficStore,
     interactionLogStore,
@@ -2392,6 +2442,9 @@ async function main(): Promise<void> {
     onWebSearchChange: updateWebSearchConfig,
     webSearchPluginId: TOOL_WEB_SEARCH_PLUGIN_ID,
     pluginSectionBridges,
+    legacyManagedConfigGroups: legacyConfigBridges.managedGroups,
+    // `node_id` keeps its public semantics exclusively for the IM owner.
+    statusFieldReservedKeyOwners: { node_id: IM_PLUGIN_ID },
     onBubbleThinkingChange,
     // Served once by GET /api/bootstrap/reconnect so the console that finished
     // setup can prove itself across the restart that follows.
@@ -2402,6 +2455,9 @@ async function main(): Promise<void> {
   // Relay/tunnel plugins start themselves on activation; the relay only needs
   // its dispatch target, which exists as soon as the app is built.
   appFetchHandle.fetch = (request) => Promise.resolve(app.fetch(request))
+  // Channels start before the port opens: every WS/REST frame that arrives is
+  // gated through the unified registry from the first connection on.
+  await startChannels()
   const server = serve(
     {
       fetch: app.fetch,
@@ -2433,23 +2489,13 @@ async function main(): Promise<void> {
     },
   )
 
-  // StreamHub enforces channel access policy, parses generic frames, and records
-  // traffic before publishing an inbound message here.
+  // WS/SSE frames go through the unified `ChannelRegistry` gate the stream
+  // channel adapter wires at start (access control, empty-frame filtering,
+  // traffic accounting, activity bookkeeping) before reaching the inbox.
   streamHub.attach(server as unknown as Server, {
     tokens,
-    access: channels.access,
-    traffic: trafficStore,
     dataDir: config.dataDir,
     shouldDeferUpgrade: (pathname) => pluginDispatchers.upgrades.hasHandler(pathname),
-    onInbound(message) {
-      runtime.enqueue({
-        sender_id: message.participant_id,
-        content: message.content,
-        conversation_id: message.conversation_id,
-        source: message.source,
-        ...(message.attachments.length > 0 ? { attachments: message.attachments } : {}),
-      })
-    },
   })
   ;(server as unknown as Server).on('upgrade', (req, socket, head) => {
     if (!pluginDispatchers.upgrades.hasHandler(req.url)) return
@@ -2466,7 +2512,6 @@ async function main(): Promise<void> {
       })
   })
 
-  await startChannels()
   runtime.startLoop()
   // Beside the running instance, never on the path that brings it up.
   memoryIndexRepair.start()

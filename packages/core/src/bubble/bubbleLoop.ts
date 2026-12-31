@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import type { ContentBlock, WireMessage } from '@coworker/contracts'
+import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import type { MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { Brain } from '../brain.js'
@@ -430,6 +431,11 @@ export interface BubbleMiniLoopOptions {
    */
   nestedTools?: BubbleNestedToolsFactory | null
   /**
+   * Live channel metadata (registry-implemented) used to localize external
+   * channel source labels in bubble inbox turns.
+   */
+  channelMeta?: ChannelMetadataQuery
+  /**
    * Wall-clock source of the budget logic. Tests advance it instead of
    * waiting; production uses `Date.now`.
    */
@@ -512,6 +518,8 @@ export class BubbleMiniLoop {
   private timeReminderInjectedThisCycle = false
   /** Internal address the bubble reports to when it is not nested. */
   private readonly ownerAddress: string
+  /** Live channel metadata for external channel source labels. */
+  private readonly channelMeta: ChannelMetadataQuery | undefined
 
   constructor(options: BubbleMiniLoopOptions) {
     this.bubble = options.bubble
@@ -554,6 +562,7 @@ export class BubbleMiniLoop {
     this.shortTermOptions = options.shortTermOptions ?? {}
     this.toolResultFoldChars = normalizeToolResultFoldChars(options.toolResultFoldChars)
     this.nestedToolsFactory = options.nestedTools ?? null
+    this.channelMeta = options.channelMeta
     this.clock = options.clock ?? (() => Date.now())
   }
 
@@ -1377,7 +1386,7 @@ export class BubbleMiniLoop {
         const evt = item.event
         stm.append({
           role: 'user',
-          content: buildContentBlocks([evt]),
+          content: buildContentBlocks([evt], this.channelMeta),
           source: evt.source,
         })
         ilog.logMessageIn({

@@ -1,51 +1,34 @@
 import { createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import {
-  getLogger,
-  hasInboundContent,
-  tr,
-  type ConnectionSummary,
-  type IncomingAttachment,
-} from '@coworker/core'
-import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from '@coworker/channels'
-import {
-  resolveAttachmentMeta,
-  safeAttachmentFilename,
-  saveInboundAttachment,
-} from '@coworker/channels'
-import { ChannelActivityStore, channelActivityPath, channelStateDir } from '@coworker/channels'
-import { ChannelDeliveryError, describeSendError, sendFailedError } from '@coworker/channels'
-import {
-  partialDeliveryNote,
-  tailDeliveryComplete,
-  type ProgressTailDelivery,
-} from '@coworker/channels'
+import { getLogger } from '@coworker/logging'
+import { tr } from '@coworker/i18n'
 import {
   AttachmentValidationError,
-  UploadTracker,
+  ChannelAccessDeniedError,
+  ChannelDeliveryError,
   attachmentDisplayName,
-  formatUploadToolResult,
-  pushUploadStatus,
-  resolveOutboundAttachmentPath,
-  safeUploadError,
-} from '@coworker/channels'
+  channelStateDir,
+  describeSendError,
+  deliveryCutPoint,
+  hasInboundContent,
+  tailDeliveryComplete,
+  type ChannelCapabilities,
+  type ChannelRuntimeContext,
+  type ConnectionSummary,
+  type IncomingAttachment,
+  type InboundChannelMessage,
+  type InboundHandler,
+  type OpaqueProgressHandle,
+  type OutboundChannelMessage,
+  type ProgressTailDelivery,
+} from '@coworker/channel-contracts'
 import {
   downloadFailureNotice,
   frameContent,
   quotedPayload,
   withAttachmentNotices,
 } from './wecomAdapter.js'
-import type {
-  ChannelAccessController,
-  ChannelAdapter,
-  ChannelCapabilities,
-  ChannelStatusSnapshot,
-  InboundChannelMessage,
-  InboundHandler,
-  OutboundChannelMessage,
-  ProgressTransport,
-} from '@coworker/channels'
 
 const log = getLogger('channels.wecomManager')
 
@@ -869,14 +852,10 @@ interface ManagedWeComInstance {
   contacts: Map<string, WeComContactEntry>
   frameCache: Map<string, CachedFrame>
   mediaCache: Map<string, CachedMediaUpload>
-  uploads: UploadTracker
+  uploads: ReturnType<ChannelRuntimeContext['uploads']['createTracker']>
 }
 
 export interface WeComChannelManagerOptions {
-  dataDir: string
-  /** Directory for channel state files; `<dataDir>/memory` unless set. */
-  stateDir?: string
-  workspaceRoot?: string
   bots?: Record<string, WeComBotEntry>
   heartbeatIntervalMs?: number
   reconnectBaseDelayMs?: number
@@ -892,41 +871,24 @@ export interface WeComChannelManagerOptions {
  * caches inbound frames for passive stream replies (`aibot_respond_msg`), falls back
  * to proactive `aibot_send_msg` markdown, and supports live `reconfigure()`.
  */
-export class WeComChannelManager implements ChannelAdapter {
+export class WeComChannelManager {
   readonly name = 'wecom'
-  readonly participantPrefix = 'wecom:'
-  /**
-   * Only a chat or group the Bot has already heard from may be written to
-   * (Python `WeComChannel.requires_known_participant`): a mistyped address is
-   * refused with a hint instead of going to someone unintended.
-   */
-  readonly requiresKnownParticipant = true
 
   private configuredBots: Record<string, WeComBotEntry> = {}
   private readonly instances = new Map<string, ManagedWeComInstance>()
   private inboundHandler: InboundHandler | null = null
-  private access: ChannelAccessController | null = null
+  private context: ChannelRuntimeContext | null = null
   private started = false
   private readonly fetchImpl: typeof fetch
-  /** Last-send / last-receive times per participant, kept across restarts. */
-  private readonly activity: ChannelActivityStore
 
   constructor(private readonly options: WeComChannelManagerOptions) {
     this.configuredBots = normalizeBotMap(options.bots ?? {})
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
-    const dataDir = options.dataDir.trim()
-    this.activity = new ChannelActivityStore(
-      dataDir ? channelActivityPath(dataDir, options.stateDir) : null,
-    )
     // Said once when the runtime is created (Python `create_wecom_module`).
     const ready = Object.values(this.configuredBots).filter((entry) =>
       isBotConfigured(entry),
     ).length
     if (ready > 0) log.info(tr('channel.wecom.prepared', { count: ready }))
-  }
-
-  setAccessController(access: ChannelAccessController): void {
-    this.access = access
   }
 
   capabilitiesFor(participantId?: string): ChannelCapabilities {
@@ -946,17 +908,36 @@ export class WeComChannelManager implements ChannelAdapter {
     }
   }
 
-  agentInstructions(): string {
-    return tr('prompt.channel.wecom')
-  }
-
   private stopPromise: Promise<void> | null = null
 
-  async start(onInbound: InboundHandler, signal: AbortSignal): Promise<void> {
+  private publishHealth(lastError?: string): void {
+    if (!this.context) return
+    const accounts = Object.keys(this.configuredBots).length
+    const active = this.instances.size
+    const authenticated = [...this.instances.values()].filter((i) => i.conn.isAuthenticated).length
+    let state: 'healthy' | 'degraded' | 'error' | 'stopped'
+    if (!this.started || active === 0) {
+      state = 'stopped'
+    } else if (authenticated === active) {
+      state = 'healthy'
+    } else if (authenticated > 0) {
+      state = 'degraded'
+    } else {
+      state = lastError ? 'error' : 'degraded'
+    }
+    this.context.reportHealth({
+      state,
+      ...(lastError && state !== 'healthy' ? { error: lastError } : {}),
+      metrics: { accounts, active, authenticated },
+    })
+  }
+
+  async start(context: ChannelRuntimeContext): Promise<void> {
     this.stopPromise = null
-    this.inboundHandler = onInbound
+    this.context = context
+    this.inboundHandler = (msg) => context.publishInbound(msg)
     this.started = true
-    signal.addEventListener(
+    context.signal.addEventListener(
       'abort',
       () => {
         void this.stop()
@@ -966,15 +947,26 @@ export class WeComChannelManager implements ChannelAdapter {
     for (const [instanceId, entry] of Object.entries(this.configuredBots)) {
       this.startInstance(instanceId, entry)
     }
+    this.publishHealth()
   }
 
   async stop(): Promise<void> {
     if (this.stopPromise) return this.stopPromise
     const run = (async () => {
+      const ctx = this.context
       this.started = false
       this.inboundHandler = null
+      this.context = null
       const ids = [...this.instances.keys()]
       await Promise.all(ids.map((instanceId) => this.stopInstance(instanceId)))
+      ctx?.reportHealth({
+        state: 'stopped',
+        metrics: {
+          accounts: Object.keys(this.configuredBots).length,
+          active: 0,
+          authenticated: 0,
+        },
+      })
     })()
     const tracked = run.finally(() => {
       if (this.stopPromise === tracked) {
@@ -1031,21 +1023,22 @@ export class WeComChannelManager implements ChannelAdapter {
       if (!this.started || !this.inboundHandler) return
       this.startInstance(instanceId, cfg)
     }
+    this.publishHealth()
+  }
+
+  /** The channel state directory (Python `memory.db_path`), from the host context. */
+  private stateDir(): string {
+    const storage = this.context?.storage
+    return channelStateDir(storage?.pluginDataDir ?? '', storage?.legacyStateDir || undefined)
   }
 
   private contactsFileFor(instanceId: string): string {
-    return path.join(
-      channelStateDir(this.options.dataDir, this.options.stateDir),
-      `wecom_contacts_${instanceId}.json`,
-    )
+    return path.join(this.stateDir(), `wecom_contacts_${instanceId}.json`)
   }
 
   private loadContacts(instanceId: string): Map<string, WeComContactEntry> {
     const filePath = this.contactsFileFor(instanceId)
-    const legacyPath = path.join(
-      channelStateDir(this.options.dataDir, this.options.stateDir),
-      LEGACY_CONTACTS_FILE,
-    )
+    const legacyPath = path.join(this.stateDir(), LEGACY_CONTACTS_FILE)
     const target = existsSync(filePath)
       ? filePath
       : instanceId === 'default' && existsSync(legacyPath)
@@ -1098,7 +1091,7 @@ export class WeComChannelManager implements ChannelAdapter {
     const contacts = this.loadContacts(instanceId)
     const frameCache = new Map<string, CachedFrame>()
     const mediaCache = new Map<string, CachedMediaUpload>()
-    const uploads = new UploadTracker()
+    const uploads = this.context!.uploads.createTracker()
 
     // Assigned after the connection object whose handlers close over it.
     // eslint-disable-next-line prefer-const
@@ -1116,12 +1109,15 @@ export class WeComChannelManager implements ChannelAdapter {
         : undefined,
       onAuthenticated: () => {
         log.info(`authenticated instance=${instanceId} bot=${botId}`)
+        this.publishHealth()
       },
       onDisconnected: (reason) => {
         log.warn(`disconnected instance=${instanceId}: ${reason}`)
+        this.publishHealth()
       },
       onError: (err) => {
         log.error(`error instance=${instanceId}:`, err)
+        this.publishHealth(err.message)
       },
       onMessageFrame: async (frame) => {
         await this.handleInboundFrame(inst, frame)
@@ -1190,7 +1186,7 @@ export class WeComChannelManager implements ChannelAdapter {
 
     // The inbound policy runs before any protocol state (contact, reply frame)
     // is recorded, so a denied sender never becomes a known participant.
-    if (this.access && !this.access.allows(this.name, participantId, 'inbound')) {
+    if (!this.context!.access.allows('inbound', participantId, this.name)) {
       await this.rejectInbound(inst, frame, participantId)
       return
     }
@@ -1202,7 +1198,7 @@ export class WeComChannelManager implements ChannelAdapter {
       inst.contacts.set(chatId, { chatType: chattype })
       this.saveContacts(inst)
     }
-    this.activity.recordReceived(participantId)
+    this.context!.activity.recordReceived(participantId)
 
     // Cache inbound frame for passive stream reply
     this.sweepFrames(inst.frameCache)
@@ -1258,11 +1254,10 @@ export class WeComChannelManager implements ChannelAdapter {
     participantId: string,
     options: { recordInbound?: boolean } = {},
   ): Promise<void> {
-    const traffic = this.access?.traffic
+    const traffic = this.context!.traffic
     if (options.recordInbound !== false) {
-      traffic?.record({
+      traffic.record({
         direction: 'inbound',
-        channel: this.name,
         participant_id: participantId,
         status: 'denied',
         source: this.name,
@@ -1276,21 +1271,19 @@ export class WeComChannelManager implements ChannelAdapter {
       await inst.conn.replyStreamWithId(
         frame,
         generateWeComReqId('stream'),
-        inboundAccessDeniedMessage(),
+        tr('channel.access.inbound_denied_reply'),
         true,
       )
-      traffic?.record({
+      traffic.record({
         direction: 'outbound',
-        channel: this.name,
         participant_id: participantId,
         status: 'sent',
         source: 'access_policy',
         reason: 'rejection_notice',
       })
     } catch (error) {
-      traffic?.record({
+      traffic.record({
         direction: 'outbound',
-        channel: this.name,
         participant_id: participantId,
         status: 'failed',
         source: 'access_policy',
@@ -1417,7 +1410,7 @@ export class WeComChannelManager implements ChannelAdapter {
       if (typeof aeskey === 'string' && aeskey) {
         buf = decryptWeComFile(buf, aeskey)
       }
-      const { filename, mediaType } = resolveAttachmentMeta({
+      const { filename, mediaType } = this.context!.attachments.resolveMeta({
         buffer: buf,
         preferredFilename,
         contentDisposition: res.headers.get('content-disposition'),
@@ -1426,8 +1419,7 @@ export class WeComChannelManager implements ChannelAdapter {
         fallbackExt,
         fallbackMime,
       })
-      return saveInboundAttachment({
-        dataDir: this.options.dataDir,
+      return this.context!.attachments.saveInbound({
         buffer: buf,
         filename,
         mediaType,
@@ -1497,7 +1489,7 @@ export class WeComChannelManager implements ChannelAdapter {
   }
 
   recordReceived(participantId: string): void {
-    this.activity.recordReceived(participantId)
+    this.context!.activity.recordReceived(participantId)
   }
 
   knownParticipantIds(): string[] {
@@ -1523,7 +1515,7 @@ export class WeComChannelManager implements ChannelAdapter {
       }
       for (const [chatId, entry] of inst.contacts.entries()) {
         const participantId = `wecom:${inst.instanceId}:${entry.chatType}:${chatId}`
-        const activity = this.activity.activityFor(participantId)
+        const activity = this.context!.activity.get(participantId)
         out.push({
           participant_id: participantId,
           channel: this.name,
@@ -1556,7 +1548,10 @@ export class WeComChannelManager implements ChannelAdapter {
     try {
       return await this.deliver(message)
     } catch (err) {
-      throw sendFailedError('wecom', err)
+      if (err instanceof ChannelDeliveryError) throw err
+      throw new ChannelDeliveryError(
+        tr('tool_result.communicate.wecom_failed', { error: describeSendError(err) }),
+      )
     }
   }
 
@@ -1629,7 +1624,7 @@ export class WeComChannelManager implements ChannelAdapter {
         })
         heldFrame = null
       } catch (err) {
-        rejected.push([attachmentDisplayName(att), safeUploadError(err)])
+        rejected.push([attachmentDisplayName(att), this.context!.uploads.safeError(err)])
       }
     }
 
@@ -1648,12 +1643,12 @@ export class WeComChannelManager implements ChannelAdapter {
             if (signal.aborted) return
             notice = tr('channel.upload.failed_notice', {
               filename: item.filename,
-              error: safeUploadError(err),
+              error: this.context!.uploads.safeError(err),
             })
             await this.sendUploadNotice(inst, item.chatId, notice)
           }
           if (delivered) this.recordSent(inst, item.chatId)
-          await pushUploadStatus(this.inboundHandler, {
+          await this.context!.uploads.pushStatus({
             channel: this.name,
             participantId: item.participantId,
             conversationId,
@@ -1682,14 +1677,14 @@ export class WeComChannelManager implements ChannelAdapter {
     const rawBase64 = String(att['data_base64'] ?? '').trim()
     const title =
       typeof att['filename'] === 'string' && att['filename'].trim()
-        ? safeAttachmentFilename(att['filename'].trim(), 'attachment.bin')
+        ? this.context!.attachments.safeFilename(att['filename'].trim(), 'attachment.bin')
         : rawPath
           ? path.basename(rawPath)
           : 'attachment.bin'
     let absPath: string | null = null
     let size: number
     if (rawPath) {
-      absPath = resolveOutboundAttachmentPath(rawPath, this.options.workspaceRoot)
+      absPath = this.context!.attachments.resolveOutboundPath(rawPath)
       if (!absPath || !existsSync(absPath)) {
         throw new AttachmentValidationError(`Attachment not found: ${rawPath}`)
       }
@@ -1750,7 +1745,7 @@ export class WeComChannelManager implements ChannelAdapter {
     textSent: boolean,
     scheduled: ScheduledWeComUploads,
   ): string {
-    const outcome = formatUploadToolResult({
+    const outcome = this.context!.uploads.formatToolResult({
       participant: participantId,
       textSent,
       started: scheduled.started,
@@ -1766,7 +1761,7 @@ export class WeComChannelManager implements ChannelAdapter {
   private recordSent(inst: ManagedWeComInstance, chatId: string): void {
     const contact = inst.contacts.get(chatId)
     if (contact) {
-      this.activity.recordSent(`wecom:${inst.instanceId}:${contact.chatType}:${chatId}`)
+      this.context!.activity.recordSent(`wecom:${inst.instanceId}:${contact.chatType}:${chatId}`)
     }
   }
 
@@ -1780,13 +1775,13 @@ export class WeComChannelManager implements ChannelAdapter {
     const explicitMime = attachment['media_type']
     const title =
       typeof attachment['filename'] === 'string' && attachment['filename'].trim()
-        ? safeAttachmentFilename(attachment['filename'].trim(), 'attachment.bin')
+        ? this.context!.attachments.safeFilename(attachment['filename'].trim(), 'attachment.bin')
         : rawPath
           ? path.basename(rawPath)
           : 'attachment.bin'
 
     if (rawPath) {
-      const absPath = resolveOutboundAttachmentPath(rawPath, this.options.workspaceRoot)
+      const absPath = this.context!.attachments.resolveOutboundPath(rawPath)
       if (!absPath || !existsSync(absPath)) {
         throw new Error(`Attachment not found: ${rawPath}`)
       }
@@ -1837,10 +1832,24 @@ export class WeComChannelManager implements ChannelAdapter {
     throw new Error('Attachment missing path and data_base64')
   }
 
+  /** The opaque-handle progress surface the coordinator drives. */
+  readonly progress = {
+    open: (event: InboundChannelMessage, text: string): Promise<OpaqueProgressHandle | null> =>
+      this.openProgress(event, text),
+    overwrite: (
+      handle: OpaqueProgressHandle,
+      message: OutboundChannelMessage,
+    ): Promise<{ ok: boolean; result?: string }> => this.overwriteProgress(handle, message),
+    update: (handle: OpaqueProgressHandle, text: string): Promise<void> =>
+      this.updateProgress(handle, text),
+    close: (handle: OpaqueProgressHandle, text: string): Promise<void> =>
+      this.closeProgress(handle, text),
+  }
+
   async openProgress(
     event: InboundChannelMessage,
     text: string,
-  ): Promise<ProgressTransport | null> {
+  ): Promise<OpaqueProgressHandle | null> {
     if (!this.capabilitiesFor(event.participant_id).progress) return null
     let parsed: { instanceId: string; chatType: 'single' | 'group'; chatId: string }
     try {
@@ -1854,19 +1863,22 @@ export class WeComChannelManager implements ChannelAdapter {
     if (!frame) return null
     const streamId = generateWeComReqId('stream')
     await inst.conn.replyStreamWithId(frame, streamId, text, false)
+    // A WeCom stream is bound to the cached frame of this process: the
+    // placeholder itself is never restorable across a restart.
     return {
       channel: this.name,
       participant_id: event.participant_id,
-      frame: frame as Record<string, unknown>,
-      stream_id: streamId,
+      state: { frame: frame as Record<string, unknown>, stream_id: streamId },
+      restorable: false,
     }
   }
 
   async overwriteProgress(
-    transport: ProgressTransport,
+    handle: OpaqueProgressHandle,
     message: OutboundChannelMessage,
   ): Promise<{ ok: boolean; result?: string }> {
-    if (!transport.frame || !transport.stream_id) {
+    const frame = wecomHandleFrame(handle)
+    if (!frame) {
       return { ok: false }
     }
     const { instanceId, chatId } = parseWeComParticipant(message.participant_id)
@@ -1879,7 +1891,7 @@ export class WeComChannelManager implements ChannelAdapter {
     if (chunks.length === 0) {
       // 没有正文就没什么可覆盖的：结束占位流，再按普通发送的语义回报。
       // 占位流以空内容收尾，只有连这一次也失败时才退回「已回复」文案。
-      await this.closeProgress(transport, '')
+      await this.closeProgress(handle, '')
       if (attachments.length === 0) return { ok: false }
       const scheduled = this.scheduleAttachmentUploads(
         inst,
@@ -1893,8 +1905,8 @@ export class WeComChannelManager implements ChannelAdapter {
     }
     try {
       await inst.conn.replyStreamWithId(
-        transport.frame as WeComWsFrame,
-        transport.stream_id,
+        frame,
+        handle.state['stream_id'] as string,
         chunks[0]!,
         true,
       )
@@ -1909,13 +1921,10 @@ export class WeComChannelManager implements ChannelAdapter {
       // 从哪一段起没送到，让模型只补发缺的部分。附件还没开始上传。
       return {
         ok: true,
-        result: partialDeliveryNote(
-          'tool_result.communicate.wecom_sent_partial',
-          message.participant_id,
-          chunks,
-          attachments,
-          { ...delivery, attachmentsTotal: attachments.length },
-        ),
+        result: wecomPartialDeliveryNote(message.participant_id, chunks, attachments, {
+          ...delivery,
+          attachmentsTotal: attachments.length,
+        }),
       }
     }
     if (attachments.length > 0) {
@@ -1966,56 +1975,56 @@ export class WeComChannelManager implements ChannelAdapter {
   }
 
   /** Rewords the open stream in place; it stays unfinished for the reply. */
-  async updateProgress(transport: ProgressTransport, text: string): Promise<void> {
-    if (!transport.frame || !transport.stream_id) {
+  async updateProgress(handle: OpaqueProgressHandle, text: string): Promise<void> {
+    const frame = wecomHandleFrame(handle)
+    if (!frame) {
       throw new Error('wecom placeholder has no stream to update')
     }
-    const { instanceId } = parseWeComParticipant(transport.participant_id)
+    const { instanceId } = parseWeComParticipant(handle.participant_id)
     const inst = this.instances.get(instanceId)
     if (!inst) throw new Error(`wecom instance is gone: ${instanceId}`)
     await inst.conn.replyStreamWithId(
-      transport.frame as WeComWsFrame,
-      transport.stream_id,
+      frame,
+      handle.state['stream_id'] as string,
       splitWeComMarkdown(text)[0] ?? text,
       false,
     )
   }
 
-  async closeProgress(transport: ProgressTransport, text: string): Promise<void> {
-    if (!transport.frame || !transport.stream_id) return
+  async closeProgress(handle: OpaqueProgressHandle, text: string): Promise<void> {
+    const frame = wecomHandleFrame(handle)
+    if (!frame) return
     let instanceId: string
     try {
-      instanceId = parseWeComParticipant(transport.participant_id).instanceId
+      instanceId = parseWeComParticipant(handle.participant_id).instanceId
     } catch {
       return
     }
     const inst = this.instances.get(instanceId)
     if (!inst) return
+    const streamId = handle.state['stream_id'] as string
     try {
-      await inst.conn.replyStreamWithId(
-        transport.frame as WeComWsFrame,
-        transport.stream_id,
-        text,
-        true,
-      )
+      await inst.conn.replyStreamWithId(frame, streamId, text, true)
     } catch (err) {
       if (text) throw err
-      await inst.conn.replyStreamWithId(
-        transport.frame as WeComWsFrame,
-        transport.stream_id,
-        tr('channel.progress.superseded'),
-        true,
-      )
+      await inst.conn.replyStreamWithId(frame, streamId, tr('channel.progress.superseded'), true)
     }
   }
 
-  status(): ChannelStatusSnapshot {
+  status(): {
+    name: string
+    running: boolean
+    health: 'healthy' | 'stopped'
+    details?: Record<string, unknown>
+  } {
     const accounts = Object.keys(this.configuredBots).length
     const active = this.instances.size
     const authenticated = [...this.instances.values()].filter((i) => i.conn.isAuthenticated).length
+    const running = this.started && active > 0
     return {
       name: this.name,
-      running: this.started && active > 0,
+      running,
+      health: running ? 'healthy' : 'stopped',
       details: {
         accounts,
         active,
@@ -2028,6 +2037,39 @@ export class WeComChannelManager implements ChannelAdapter {
 
 function frameCacheKey(chatId: string, conversationId: string | null): string {
   return `${chatId}:${conversationId ?? ''}`
+}
+
+/** Reads the cached WeCom frame out of a handle's opaque state. */
+function wecomHandleFrame(handle: OpaqueProgressHandle): WeComWsFrame | null {
+  const frame = handle.state['frame']
+  return frame && typeof frame === 'object' ? (frame as WeComWsFrame) : null
+}
+
+/**
+ * Describes a reply that stopped part-way so the model resends only what is
+ * missing (Python `partial_delivery_note`). The wording is WeCom's own
+ * localized notice; the cut point comes from the shared contract helper.
+ */
+function wecomPartialDeliveryNote(
+  participantId: string,
+  chunks: readonly string[],
+  attachments: readonly Record<string, unknown>[],
+  delivery: ProgressTailDelivery,
+): string {
+  const cut = deliveryCutPoint(chunks, attachments, delivery)
+  const cutText =
+    cut.kind === 'text'
+      ? tr('tool_result.communicate.cut_at_text', { preview: cut.preview })
+      : tr('tool_result.communicate.cut_at_attachment', { filename: cut.filename })
+  return tr('tool_result.communicate.wecom_sent_partial', {
+    participant: participantId,
+    chunks_sent: delivery.chunksSent + 1,
+    chunks_total: delivery.chunksTotal + 1,
+    attachments_sent: delivery.attachmentsSent,
+    attachments_total: delivery.attachmentsTotal,
+    cut: cutText,
+    error: delivery.error ?? '',
+  })
 }
 
 function recordOf(value: unknown): Record<string, unknown> | null {

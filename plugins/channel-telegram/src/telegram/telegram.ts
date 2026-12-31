@@ -2,8 +2,26 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Bot, InputFile } from 'grammy'
-import { getLogger, tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
-import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from '@coworker/channels'
+import { getLogger } from '@coworker/logging'
+import { tr } from '@coworker/i18n'
+import {
+  ChannelAccessDeniedError,
+  ChannelDeliveryError,
+  attachmentDisplayName,
+  channelStateDir,
+  describeSendError,
+  deliveryCutPoint,
+  tailDeliveryComplete,
+  type ChannelCapabilities,
+  type ChannelRuntimeContext,
+  type ConnectionSummary,
+  type IncomingAttachment,
+  type InboundChannelMessage,
+  type InboundHandler,
+  type OpaqueProgressHandle,
+  type OutboundChannelMessage,
+  type ProgressTailDelivery,
+} from '@coworker/channel-contracts'
 import {
   TelegramUpdateFormatError,
   contactFor,
@@ -14,34 +32,8 @@ import {
   type TelegramContactInfo,
   type TelegramMedia,
 } from './telegramAdapter.js'
-import { resolveAttachmentMeta, saveInboundAttachment } from '@coworker/channels'
-import { ChannelActivityStore, channelActivityPath, channelStateDir } from '@coworker/channels'
-import { ChannelDeliveryError, describeSendError, sendFailedError } from '@coworker/channels'
-import {
-  partialDeliveryNote,
-  tailDeliveryComplete,
-  type ProgressTailDelivery,
-} from '@coworker/channels'
-import {
-  AttachmentValidationError,
-  UploadTracker,
-  attachmentDisplayName,
-  formatUploadToolResult,
-  pushUploadStatus,
-  resolveOutboundAttachmentPath,
-  safeUploadError,
-} from '@coworker/channels'
+import { AttachmentValidationError } from '@coworker/channel-contracts'
 import { TelegramStateStore, type TelegramState } from './telegramState.js'
-import type {
-  ChannelAccessController,
-  ChannelAdapter,
-  ChannelCapabilities,
-  ChannelStatusSnapshot,
-  InboundChannelMessage,
-  InboundHandler,
-  OutboundChannelMessage,
-  ProgressTransport,
-} from '@coworker/channels'
 
 const log = getLogger('channels.telegram')
 
@@ -49,6 +41,33 @@ const TELEGRAM_TEXT_LIMIT = 4096
 /** Pause before a failed update or poll is tried again (Python `_RETRY_SECONDS`). */
 export const TELEGRAM_RETRY_SECONDS = 5
 const TELEGRAM_ALLOWED_UPDATES = ['message', 'channel_post']
+
+/**
+ * Describes a reply that stopped part-way so the model resends only what is
+ * missing (Python `partial_delivery_note`). The wording is Telegram's own
+ * localized notice; the cut point comes from the shared contract helper.
+ */
+function telegramPartialDeliveryNote(
+  participantId: string,
+  chunks: readonly string[],
+  attachments: readonly Record<string, unknown>[],
+  delivery: ProgressTailDelivery,
+): string {
+  const cut = deliveryCutPoint(chunks, attachments, delivery)
+  const cutText =
+    cut.kind === 'text'
+      ? tr('tool_result.communicate.cut_at_text', { preview: cut.preview })
+      : tr('tool_result.communicate.cut_at_attachment', { filename: cut.filename })
+  return tr('tool_result.communicate.telegram_sent_partial', {
+    participant: participantId,
+    chunks_sent: delivery.chunksSent + 1,
+    chunks_total: delivery.chunksTotal + 1,
+    attachments_sent: delivery.attachmentsSent,
+    attachments_total: delivery.attachmentsTotal,
+    cut: cutText,
+    error: delivery.error ?? '',
+  })
+}
 
 export function splitTelegramText(text: string, maxLen = TELEGRAM_TEXT_LIMIT): string[] {
   let remaining = text
@@ -73,13 +92,8 @@ export function splitTelegramText(text: string, maxLen = TELEGRAM_TEXT_LIMIT): s
 
 export interface TelegramChannelOptions {
   botToken: string
-  dataDir?: string
-  /**
-   * Where the offset and contact state is kept; `<dataDir>/memory` unless set
-   * (Python's `memory.db_path`). Only used when `dataDir` is set.
-   */
-  stateDir?: string
-  workspaceRoot?: string
+  /** Runtime context the host injected into the manager's adapter start. */
+  context: ChannelRuntimeContext
   instanceId?: string
   displayName?: string
   apiBaseUrl?: string
@@ -91,12 +105,8 @@ export interface TelegramChannelOptions {
   fetchImpl?: typeof fetch
   /** Optional custom bot factory for tests / custom API root. */
   createBot?: (token: string) => TelegramBotLike
-  /** Inbound access policy; normally installed by the registry or the managing runner. */
-  accessController?: ChannelAccessController
   /** Pause between polling retries in seconds; defaults to 5 like Python. */
   retrySeconds?: number
-  /** Shared last-send / last-receive times; defaults to `memory/channel_activity.json` under `dataDir`. */
-  activity?: ChannelActivityStore
 }
 
 /** `telegram/<instance>.json` under the channel state directory, like Python's `state_dir`. */
@@ -326,7 +336,7 @@ export function parseTelegramParticipant(participantId: string): {
  * rejection, a sender denied by the inbound policy gets the localized notice
  * and is not remembered as a contact, and polling errors back off and retry.
  */
-export class TelegramChannel implements ChannelAdapter {
+export class TelegramChannel {
   readonly name = 'telegram'
   readonly participantPrefix = 'tg:'
   /**
@@ -339,7 +349,6 @@ export class TelegramChannel implements ChannelAdapter {
   readonly instanceId: string
   private bot: TelegramBotLike | null = null
   private inboundHandler: InboundHandler | null = null
-  private access: ChannelAccessController | null = null
   private running = false
   /** True while the Bot API answered the last identity/poll request. */
   private ready = false
@@ -350,25 +359,17 @@ export class TelegramChannel implements ChannelAdapter {
   /** Update offset and known chats; persisted per Bot instance when a data directory is set. */
   private readonly state: TelegramState
   private readonly stateStore: TelegramStateStore | null
-  private readonly activity: ChannelActivityStore
-  private readonly uploads = new UploadTracker()
+  private readonly uploads: ReturnType<ChannelRuntimeContext['uploads']['createTracker']>
 
   constructor(private readonly options: TelegramChannelOptions) {
     this.instanceId = options.instanceId?.trim() || 'default'
-    this.access = options.accessController ?? null
-    const dataDir = options.dataDir?.trim()
-    const stateDir = options.stateDir
+    const dataDir = options.context.storage.pluginDataDir?.trim()
+    const stateDir = options.context.storage.legacyStateDir
     this.stateStore = new TelegramStateStore(
-      dataDir ? telegramStatePath(dataDir, this.instanceId, stateDir) : null,
+      dataDir ? telegramStatePath(dataDir, this.instanceId, stateDir || undefined) : null,
     )
     this.state = this.stateStore.load()
-    this.activity =
-      options.activity ??
-      new ChannelActivityStore(dataDir ? channelActivityPath(dataDir, stateDir) : null)
-  }
-
-  setAccessController(access: ChannelAccessController): void {
-    this.access = access
+    this.uploads = options.context.uploads.createTracker()
   }
 
   /**
@@ -397,10 +398,6 @@ export class TelegramChannel implements ChannelAdapter {
     } catch {
       return false
     }
-  }
-
-  agentInstructions(): string {
-    return tr('prompt.channel.telegram')
   }
 
   knownParticipantIds(): string[] {
@@ -432,13 +429,13 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   recordReceived(participantId: string): void {
-    this.activity.recordReceived(participantId)
+    this.options.context.activity.recordReceived(participantId)
   }
 
   listConnections(): ConnectionSummary[] {
     return [...this.state.contacts.values()].map((c) => {
       const participantId = telegramParticipantId(this.instanceId, c.chatId)
-      const activity = this.activity.activityFor(participantId)
+      const activity = this.options.context.activity.get(participantId)
       return {
         participant_id: participantId,
         channel: this.name,
@@ -698,7 +695,7 @@ export class TelegramChannel implements ChannelAdapter {
     const participantId = telegramParticipantId(this.instanceId, contact.chatId)
     const conversationId = conversationIdFor(message)
     const other = this.parseThreadOptions(conversationId)
-    if (this.access && !this.access.allows(this.name, participantId, 'inbound')) {
+    if (!this.options.context.access.allows('inbound', participantId, this.name)) {
       await this.rejectInbound(bot, participantId, String(contact.chatId), other)
       return
     }
@@ -765,9 +762,8 @@ export class TelegramChannel implements ChannelAdapter {
     options: { recordInbound?: boolean } = {},
   ): Promise<void> {
     if (options.recordInbound !== false) {
-      this.access?.traffic.record({
+      this.options.context.traffic.record({
         direction: 'inbound',
-        channel: this.name,
         participant_id: participantId,
         status: 'denied',
         source: this.name,
@@ -780,21 +776,19 @@ export class TelegramChannel implements ChannelAdapter {
         }),
       )
     }
-    const notice = inboundAccessDeniedMessage()
+    const notice = tr('channel.access.inbound_denied_reply')
     try {
       await this.sendText(bot, chatId, notice, other)
-      this.access?.traffic.record({
+      this.options.context.traffic.record({
         direction: 'outbound',
-        channel: this.name,
         participant_id: participantId,
         status: 'sent',
         source: 'access_policy',
         reason: 'rejection_notice',
       })
     } catch (error) {
-      this.access?.traffic.record({
+      this.options.context.traffic.record({
         direction: 'outbound',
-        channel: this.name,
         participant_id: participantId,
         status: 'failed',
         source: 'access_policy',
@@ -828,7 +822,9 @@ export class TelegramChannel implements ChannelAdapter {
   private rememberContact(contact: TelegramContactInfo): void {
     this.state.contacts.set(contact.chatId, contact)
     this.stateStore?.save(this.state)
-    this.activity.recordReceived(telegramParticipantId(this.instanceId, contact.chatId))
+    this.options.context.activity.recordReceived(
+      telegramParticipantId(this.instanceId, contact.chatId),
+    )
   }
 
   private findContact(participantId: string): TelegramContact | null {
@@ -936,7 +932,7 @@ export class TelegramChannel implements ChannelAdapter {
       media.kind !== 'photo' && remoteBasename && remoteExt && remoteExt !== '.bin'
     const preferredFilename =
       media.declaredName || (keepRemoteName ? remoteBasename : media.filename)
-    const { filename, mediaType } = resolveAttachmentMeta({
+    const { filename, mediaType } = this.options.context.attachments.resolveMeta({
       buffer: buf,
       preferredFilename,
       contentDisposition,
@@ -946,8 +942,7 @@ export class TelegramChannel implements ChannelAdapter {
       fallbackMime: media.mediaType,
     })
 
-    const dataDir = this.options.dataDir ?? path.resolve('data')
-    return saveInboundAttachment({ dataDir, buffer: buf, filename, mediaType })
+    return this.options.context.attachments.saveInbound({ buffer: buf, filename, mediaType })
   }
 
   private parseChatId(participantId: string): string {
@@ -969,7 +964,7 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   private recordSentActivity(participantId: string): void {
-    this.activity.recordSent(participantId)
+    this.options.context.activity.recordSent(participantId)
   }
 
   private prepareAttachment(attachment: Record<string, unknown>): PreparedTelegramAttachment {
@@ -980,7 +975,7 @@ export class TelegramChannel implements ChannelAdapter {
       )
     }
     const rawPath = String(attachment['path'] ?? '').trim()
-    const absPath = resolveOutboundAttachmentPath(rawPath, this.options.workspaceRoot)
+    const absPath = this.options.context.attachments.resolveOutboundPath(rawPath)
     if (!absPath || !existsSync(absPath) || !statSync(absPath).isFile()) {
       throw new AttachmentValidationError(
         tr('channel.telegram.attachment_missing', { path: rawPath || absPath }),
@@ -1061,7 +1056,10 @@ export class TelegramChannel implements ChannelAdapter {
       try {
         prepared.push(this.prepareAttachment(attachment))
       } catch (err) {
-        rejected.push([attachmentDisplayName(attachment), safeUploadError(err)])
+        rejected.push([
+          attachmentDisplayName(attachment),
+          this.options.context.uploads.safeError(err),
+        ])
       }
     }
 
@@ -1079,7 +1077,7 @@ export class TelegramChannel implements ChannelAdapter {
             if (trackerSignal.aborted) return
             notice = tr('channel.upload.failed_notice', {
               filename: item.filename,
-              error: safeUploadError(err),
+              error: this.options.context.uploads.safeError(err),
             })
             try {
               if (Object.keys(other).length > 0) {
@@ -1093,7 +1091,7 @@ export class TelegramChannel implements ChannelAdapter {
               log.warn(tr('channel.upload.status_delivery_failed', { error_type: errorType }))
             }
           }
-          await pushUploadStatus(this.inboundHandler, {
+          await this.options.context.uploads.pushStatus({
             channel: this.name,
             participantId,
             conversationId,
@@ -1122,7 +1120,10 @@ export class TelegramChannel implements ChannelAdapter {
     try {
       return await this.deliver(message)
     } catch (err) {
-      throw sendFailedError('telegram', err)
+      if (err instanceof ChannelDeliveryError) throw err
+      throw new ChannelDeliveryError(
+        tr('tool_result.communicate.telegram_failed', { error: describeSendError(err) }),
+      )
     }
   }
 
@@ -1168,7 +1169,7 @@ export class TelegramChannel implements ChannelAdapter {
     textSent: boolean,
     scheduled: { started: string[]; rejected: Array<[string, string]> },
   ): string {
-    const outcome = formatUploadToolResult({
+    const outcome = this.options.context.uploads.formatToolResult({
       participant: participantId,
       textSent,
       started: scheduled.started,
@@ -1183,7 +1184,7 @@ export class TelegramChannel implements ChannelAdapter {
   async openProgress(
     event: InboundChannelMessage,
     text: string,
-  ): Promise<ProgressTransport | null> {
+  ): Promise<OpaqueProgressHandle | null> {
     if (!this.bot || !this.ready) return null
     const chatId = this.parseChatId(event.participant_id)
     const other = this.parseThreadOptions(event.conversation_id)
@@ -1201,26 +1202,35 @@ export class TelegramChannel implements ChannelAdapter {
     return {
       channel: this.name,
       participant_id: event.participant_id,
-      telegram_chat_id: chatId,
-      telegram_message_id: msgId,
+      state: { chat_id: chatId, message_id: msgId },
+      restorable: true,
     }
   }
 
+  /** Reads the chat/message pair out of a handle's opaque state. */
+  private handleIds(handle: OpaqueProgressHandle): { chatId: string; messageId: number } | null {
+    const chatId = handle.state['chat_id']
+    const messageId = handle.state['message_id']
+    if (chatId == null || typeof messageId !== 'number') return null
+    return { chatId: String(chatId), messageId }
+  }
+
   async overwriteProgress(
-    transport: ProgressTransport,
+    handle: OpaqueProgressHandle,
     message: OutboundChannelMessage,
   ): Promise<{ ok: boolean; result?: string }> {
-    if (!this.bot || transport.telegram_chat_id == null || transport.telegram_message_id == null) {
+    const ids = this.handleIds(handle)
+    if (!this.bot || !ids) {
       return { ok: false }
     }
     const chunks = message.content.trim() ? splitTelegramText(message.content) : []
     const attachments = message.attachments ?? []
-    const chatId = String(transport.telegram_chat_id)
+    const chatId = ids.chatId
     const other = this.parseThreadOptions(message.conversation_id)
 
     if (chunks.length === 0) {
       // 没有正文就没什么可覆盖的：撤掉占位，再按普通发送的语义回报。
-      await this.discardPlaceholder(transport)
+      await this.discardPlaceholder(handle)
       if (attachments.length === 0) {
         return { ok: false }
       }
@@ -1241,18 +1251,14 @@ export class TelegramChannel implements ChannelAdapter {
       }
     }
     if (!this.bot.api.editMessageText) {
-      await this.discardPlaceholder(transport)
+      await this.discardPlaceholder(handle)
       return { ok: false }
     }
     try {
-      await this.bot.api.editMessageText(
-        transport.telegram_chat_id,
-        transport.telegram_message_id,
-        chunks[0]!,
-      )
+      await this.bot.api.editMessageText(chatId, ids.messageId, chunks[0]!)
     } catch {
       // 正文没能写进占位，用户什么也没收到：撤掉占位后交给协调器降级为普通发送。
-      await this.discardPlaceholder(transport)
+      await this.discardPlaceholder(handle)
       return { ok: false }
     }
 
@@ -1265,13 +1271,11 @@ export class TelegramChannel implements ChannelAdapter {
       // 正文中断时附件还没开始上传。
       return {
         ok: true,
-        result: partialDeliveryNote(
-          'tool_result.communicate.telegram_sent_partial',
-          message.participant_id,
-          chunks,
-          attachments,
-          { ...delivery, attachmentsSent: 0, attachmentsTotal: attachments.length },
-        ),
+        result: telegramPartialDeliveryNote(message.participant_id, chunks, attachments, {
+          ...delivery,
+          attachmentsSent: 0,
+          attachmentsTotal: attachments.length,
+        }),
       }
     }
 
@@ -1328,49 +1332,45 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   /** Remove a placeholder whose reply goes out another way (Python `_discard_placeholder`). */
-  private async discardPlaceholder(transport: ProgressTransport): Promise<void> {
+  private async discardPlaceholder(handle: OpaqueProgressHandle): Promise<void> {
     try {
-      await this.closeProgress(transport, '')
+      await this.closeProgress(handle, '')
     } catch (err) {
-      log.warn(`placeholder cleanup failed participant=${transport.participant_id}:`, err)
+      log.warn(`placeholder cleanup failed participant=${handle.participant_id}:`, err)
     }
   }
 
   /** Rewords the placeholder in place; it stays open for the reply. */
-  async updateProgress(transport: ProgressTransport, text: string): Promise<void> {
+  async updateProgress(handle: OpaqueProgressHandle, text: string): Promise<void> {
     if (!this.bot?.api.editMessageText) {
       throw new Error('telegram placeholder cannot be edited')
     }
-    if (transport.telegram_chat_id == null || transport.telegram_message_id == null) {
+    const ids = this.handleIds(handle)
+    if (!ids) {
       throw new Error('telegram placeholder has no message to edit')
     }
     await this.bot.api.editMessageText(
-      transport.telegram_chat_id,
-      transport.telegram_message_id,
+      ids.chatId,
+      ids.messageId,
       splitTelegramText(text)[0] ?? text,
     )
   }
 
-  async closeProgress(transport: ProgressTransport, text: string): Promise<void> {
-    if (!this.bot || transport.telegram_chat_id == null || transport.telegram_message_id == null) {
+  async closeProgress(handle: OpaqueProgressHandle, text: string): Promise<void> {
+    const ids = this.handleIds(handle)
+    if (!this.bot || !ids) {
       return
     }
     if (text && this.bot.api.editMessageText) {
       try {
-        await this.bot.api.editMessageText(
-          transport.telegram_chat_id,
-          transport.telegram_message_id,
-          text,
-        )
+        await this.bot.api.editMessageText(ids.chatId, ids.messageId, text)
         return
       } catch {
         // fall through to delete
       }
     }
     if (this.bot.api.deleteMessage) {
-      await this.bot.api
-        .deleteMessage(transport.telegram_chat_id, transport.telegram_message_id)
-        .catch(() => {})
+      await this.bot.api.deleteMessage(ids.chatId, ids.messageId).catch(() => {})
     }
   }
 
@@ -1387,7 +1387,7 @@ export class TelegramChannel implements ChannelAdapter {
     }
   }
 
-  status(): ChannelStatusSnapshot {
+  status(): { name: string; running: boolean; details?: Record<string, unknown> } {
     return {
       name: this.name,
       running: this.running,

@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { serve } from '@hono/node-server'
 import { afterEach, describe, expect, it } from 'vitest'
+import { tr } from '@coworker/i18n'
 import { ChannelRegistry } from '@coworker/channels'
 import {
   OPENAI_COMPAT_PLUGIN_ID,
@@ -45,7 +46,16 @@ async function bootOpenAIE2E(options: { setupMode?: boolean; primaryToken?: stri
   const tools = new ToolRegistry()
   const openaiChannel = new OpenAIChannel({ timeoutMs: 10_000 })
   const channels = new ChannelRegistry()
-  channels.register(openaiChannel)
+  channels.registerDescriptor(
+    {
+      id: 'openai',
+      displayName: 'OpenAI-Compatible API',
+      prefixes: ['openai:'],
+      requiresKnownParticipant: true,
+    },
+    openaiChannel,
+    { trustTier: 'builtin' },
+  )
 
   const runtime = new AgentRuntime({
     brain,
@@ -90,7 +100,23 @@ async function bootOpenAIE2E(options: { setupMode?: boolean; primaryToken?: stri
   dispatchers.publicHttp.register(OPENAI_COMPAT_PLUGIN_ID, {
     method: 'ALL',
     path: '/v1/*',
-    handler: ({ request }) => compatService.fetch(request),
+    allowBeforeSetup: true,
+    handler: ({ request }) => {
+      // The plugin owns setup gating; mirror it for the e2e server.
+      if (request.method !== 'OPTIONS' && runtime.state.setup_mode) {
+        return Response.json(
+          {
+            error: {
+              message: tr('api.openai.setup_required'),
+              type: 'invalid_request_error',
+              code: 'setup_required',
+            },
+          },
+          { status: 503 },
+        )
+      }
+      return compatService.fetch(request)
+    },
   })
   const app = createApp({ config: cfg, runtime, tokens, channels, pluginDispatchers: dispatchers })
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
