@@ -31,7 +31,7 @@ CoWorker 前后端统一采用 **「四层业务自治同构架构」**，以原
 | :--- | :--- | :--- | :--- |
 | `builtin:tool-browser` | `plugins/tool-browser` | **Tier 1** 声明式 | 托管共享 `BrowserSessionStore` 与全部 `browser_*` 工具；Playwright（可选依赖）随本插件安装，停用即撤下工具并关闭全部会话 |
 | `builtin:tool-code-exec` | `plugins/tool-code-exec` | **Tier 1** 声明式 | 托管 `CodeJobRunner` 与 `execute_code` / `get_code_result` / `kill_code_job`；按 `main` / `sprite` / `bubble` 三域各建独立作业运行器 |
-| `builtin:tool-script` | `plugins/tool-script` | 仅服务端 | 托管 `tool_script`、JS/Python 桥接、配额、输出落盘和按作用域取消 |
+| `builtin:tool-script` | `plugins/tool-script` | **Tier 1** 声明式设置 | 托管 `tool_script`、JS/Python 桥接、配额、输出落盘和按作用域取消 |
 | `builtin:net-tailscale` | `plugins/net-tailscale` | **Tier 1** 声明式 | 周期探测 Tailscale HTTPS 端点并经 `server:network.endpoint_candidates` 扩展点发布候选 |
 | `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | **Tier 1** 声明式 + `channelMeta` | 拥有 `/v1/*` 保留前缀与 `call_client_tool` 三域作用域工具；`api.compat_*` 配置段经插件配置桥接 |
 | `builtin:tool-web-search` | `plugins/tool-web-search` | **Tier 2** 动态 ESM | 托管 `search_web` / `fetch_url`（Readability + linkedom + Turndown 随本插件安装），独立前端设置页与双语字典位于 `src/web/` 与 `locales/` |
@@ -111,13 +111,33 @@ pnpm run test
 
 ### 嵌套工具编排
 
-`builtin:tool-script` 默认启用，为主线、精灵和气泡各提供一个 `tool_script` 实例。它没有浏览器包或独立设置页，通过共享插件管理界面启停。停用代码执行插件仍可使用脚本编排，停用脚本编排插件也保留代码执行能力。
+`builtin:tool-script` 默认启用，为主线、精灵和气泡各提供一个 `tool_script` 实例。它没有独立浏览器包，通过共享插件管理界面启停，通过声明式设置页面管理预算。停用代码执行插件仍可使用脚本编排，停用脚本编排插件也保留代码执行能力。
 
 `ToolScopeRegistry` 向每个工厂注入只读的 `scope.tools` 调用入口。`names()` 和 `isAvailable()` 动态读取当前注册表，反映继承的插件工具和拦截规则。`invoke()` 通过同一注册表分派调用，并组合调用、工厂和作用域的取消信号，保留调用者 owner、inline 模式、派生调用 ID、错误及召回记忆 ID。主线、精灵和气泡在装配时通过 `createToolInvocationObserver` 提供 `toolObserver`，将嵌套调用和显式技能加载记录到所属运行时的交互日志与用量统计。通用 SDK 和宿主无需增加脚本专用契约。
 
 工厂卸载先移除工具，再取消其运行域。作用域关闭也会取消该运行域。脚本资源包取消正在运行的脚本，终止脚本子进程树，取消排队调用，向正在执行的子工具传递取消信号，并等待脚本执行 Promise 结束后完成回收。已经分派的子工具需要配合取消信号停止自身工作。保存的调用入口在取消后无法继续调用，重新启用会创建全新资源包。脚本子进程仍具有安全模型中说明的操作系统权限。
 
-插件拆分保持工具 schema 及中英文描述不变。注册改为跟随作用域插件挂载，因此首次工具 schema 顺序和提示缓存前缀可能发生一次变化。停用插件会从所有活动作用域移除其 schema，重新启用后恢复。配额、超时、禁止调用列表和默认失败处理保持原有行为。
+工具注册跟随作用域插件挂载。停用插件会从所有活动作用域移除其 schema，重新启用后恢复。双语描述已同步当前限制和预算，描述变更会影响提示缓存前缀。
+
+### 脚本预算与子调用结果
+
+工具脚本通过统一声明式设置页面管理插件配置，无需独立浏览器构建。保存后对已有主线、精灵和气泡作用域的下一次调用生效，正在执行的脚本沿用启动时预算。
+
+| 配置 | 默认值 | 可用值 |
+| --- | --- | --- |
+| `maxCalls` | 200 | 非负安全整数，0 表示不限次数 |
+| `maxConcurrency` | 6 | 1 到 256 的整数 |
+| `defaultTimeoutSeconds` | 60 | 1 到 86400 的整数，不能超过 `maxTimeoutSeconds` |
+| `maxTimeoutSeconds` | 300 | 1 到 86400 的整数 |
+| `maxRefusedCalls` | 100 | 正安全整数 |
+
+读写调用共用总预算，已移除独立写工具名单及写配额。`maxCalls=0` 时并发、超时、拒绝保护、取消、落盘清理、作用域拦截和统计仍然有效。原 `maxWriteCalls` 嵌入选项及 `TOOL_SCRIPT_WRITE_TOOLS` 导出已移除。
+
+仅保留 `tool_script`、`restart_self`、`sleep`、`breathe`、`switch_model`、`clear_short_term_memory`、`bubble_done` 和 `bubble_wait_input` 的禁用。其他工具仍需在当前作用域内可见且允许调用。代码任务沿用所属 runner 的归属和后台生命周期，脚本结束、超时或取消不会隐式终止已经派发的后台任务，可通过 `kill_code_job` 或关闭代码作用域终止。
+
+`call_client_tool` 返回派发确认和调用 ID，不等待客户端执行结果。除非原生调用方预先准备批次，原生派发会结束当前 HTTP 轮次。脚本 `Promise.all` 和 Python `tools.parallel` 不会准备客户端批次，同一会话后续派发需要新的活跃 HTTP 轮次。通道继续校验参与者、会话、原生工具名称限制以及气泡会话绑定。
+
+子调用回复保留原工具的 `content_blocks`，并转交所属模型。最前面追加包含脚本输出和摘要的文本块，后续脚本失败时也保留已返回的内容块。这可能增加模型上下文和图片费用，文本输出限制不截断原生结构化块。脚本仍具有宿主操作系统权限，资源预算不构成操作系统沙箱。双语工具描述已更新，提示缓存前缀会随之变化。
 
 ## 依赖声明与 API v2 约定
 

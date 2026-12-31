@@ -522,6 +522,10 @@ Use get_code_result('{{id}}') to poll for the result'''
 missing_cwd = "Working directory does not exist: {{path}}"
 
 [tool_result.tool_script]
+config_object = "Tool script configuration must be an object."
+config_unknown = "Unknown tool script configuration field {{field}}."
+config_integer = "Tool script configuration field {{field}} must be an integer between {{min}} and {{max}}."
+config_timeout = "The default script timeout must not exceed the maximum timeout."
 code_required = "code must not be empty."
 unsupported_language = "Unsupported script language {{language}}; only js or python is supported."
 invalid_name = "The tool name must be a non-empty string."

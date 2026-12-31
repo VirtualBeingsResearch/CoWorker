@@ -36,7 +36,6 @@ import {
   createToolScriptTool,
   createToolScriptScopeFactory,
   TOOL_SCRIPT_FORBIDDEN_TOOLS,
-  TOOL_SCRIPT_WRITE_TOOLS,
 } from '../src/index.js'
 import {
   BrowserSessionStore,
@@ -323,8 +322,8 @@ describe('tool_script governance', () => {
     expect(body).toContain('blocked=call_limit:3')
   })
 
-  it('enforces maxWriteCalls while exempting persona card reads', async () => {
-    const harness = makeHarness({ script: { maxWriteCalls: 1 } })
+  it('uses the same total budget for writes and read-only calls', async () => {
+    const harness = makeHarness({ script: { maxCalls: 2 } })
     registerBaseTools(harness.registry)
     const out = await harness.script.execute({
       on_error: 'return',
@@ -344,9 +343,9 @@ describe('tool_script governance', () => {
     expect(parsed.first).toMatchObject({ ok: true, content: 'written:a.txt' })
     expect(parsed.card).toMatchObject({ ok: true, content: 'persona:card' })
     expect(parsed.second.ok).toBe(false)
-    expect(parsed.second.content).toBe(tr('tool_result.tool_script.write_limit', { max: 1 }))
+    expect(parsed.second.content).toBe(tr('tool_result.tool_script.call_limit', { max: 2 }))
     expect(body).toContain('calls=2')
-    expect(body).toContain('blocked=write_limit:1')
+    expect(body).toContain('blocked=call_limit:1')
   })
 
   it('keeps concurrent child calls within maxConcurrency', async () => {
@@ -699,7 +698,7 @@ describe('tool_script call surface', () => {
   })
 
   it('keeps quota-refused calls visible when the script ignores the reply', async () => {
-    const harness = makeHarness({ script: { maxWriteCalls: 1 } })
+    const harness = makeHarness({ script: { maxCalls: 1 } })
     registerBaseTools(harness.registry)
     const out = await harness.script.execute({
       on_error: 'return',
@@ -713,10 +712,10 @@ describe('tool_script call surface', () => {
     const body = text(out)
     expect(isError(out)).toBe(false)
     expect(body).toContain('finished')
-    expect(body).toContain('blocked=write_limit:2')
-    expect(body).toContain(tr('tool_result.tool_script.write_limit', { max: 1 }))
+    expect(body).toContain('blocked=call_limit:2')
+    expect(body).toContain(tr('tool_result.tool_script.call_limit', { max: 1 }))
     expect(body).toContain(tr('tool_result.tool_script.errors_header'))
-    expect(body).toContain('- write_file: write_limit')
+    expect(body).toContain('- write_file: call_limit')
   })
 })
 
@@ -890,7 +889,7 @@ print("-last")
   })
 
   it('reports quota-refused writes in the summary', async () => {
-    const harness = makeHarness({ script: { maxWriteCalls: 1 } })
+    const harness = makeHarness({ script: { maxCalls: 1 } })
     registerBaseTools(harness.registry)
     const out = await harness.script.execute({
       language: 'python',
@@ -904,8 +903,8 @@ result = "finished"
     const body = text(out)
     expect(isError(out)).toBe(false)
     expect(body).toContain('finished')
-    expect(body).toContain('blocked=write_limit:1')
-    expect(body).toContain(tr('tool_result.tool_script.write_limit', { max: 1 }))
+    expect(body).toContain('blocked=call_limit:1')
+    expect(body).toContain(tr('tool_result.tool_script.call_limit', { max: 1 }))
   })
 })
 
@@ -1320,10 +1319,79 @@ describe('ToolRegistry support for tool_script', () => {
 })
 
 describe('tool_script exports', () => {
-  it('keeps the forbidden and write sets stable and disjoint', () => {
+  it('restricts lifecycle controls while allowing scoped orchestration', () => {
     expect(TOOL_SCRIPT_FORBIDDEN_TOOLS.has('tool_script')).toBe(true)
-    expect(TOOL_SCRIPT_FORBIDDEN_TOOLS.has('view_image')).toBe(true)
-    expect(TOOL_SCRIPT_WRITE_TOOLS.has('write_file')).toBe(true)
-    expect(TOOL_SCRIPT_WRITE_TOOLS.has('tool_script')).toBe(false)
+    expect(TOOL_SCRIPT_FORBIDDEN_TOOLS.has('view_image')).toBe(false)
+    for (const name of [
+      'get_code_result',
+      'execute_code',
+      'kill_code_job',
+      'call_client_tool',
+      'communicate',
+      'sprite',
+      'bubble_spawn',
+      'bubble_cancel',
+      'bubble_control',
+      'manage_pinned_context',
+    ])
+      expect(TOOL_SCRIPT_FORBIDDEN_TOOLS.has(name)).toBe(false)
+  })
+})
+
+describe('tool script expanded scope capabilities', () => {
+  it('allows more than twenty writes under the shared default budget', async () => {
+    const harness = makeHarness()
+    registerBaseTools(harness.registry)
+    const out = await harness.script.execute({
+      code: 'for (let i = 0; i < 60; i++) await tools.write_file({path: `${i}.txt`})',
+    })
+    expect(isError(out)).toBe(false)
+    expect(text(out)).toContain('calls=60')
+  })
+
+  it.each(['js', ...(HAS_PYTHON ? ['python'] : [])])(
+    'preserves structured blocks in %s and forwards them to the owning model',
+    async (language) => {
+      const harness = makeHarness()
+      const blocks = [
+        {
+          type: 'image' as const,
+          source: { type: 'base64' as const, media_type: 'image/png', data: 'aGVsbG8=' },
+        },
+      ]
+      harness.registry.register({
+        definition: { name: 'view_image', description: 'image', parameters: {} },
+        async execute() {
+          return { content: 'image ready', content_blocks: blocks }
+        },
+      })
+      const out = await harness.script.execute({
+        language,
+        code:
+          language === 'js'
+            ? 'const r = await tools.view_image({}); return r.content_blocks[0].type'
+            : 'result = tools.view_image({})["content_blocks"][0]["type"]',
+      })
+      expect(isError(out)).toBe(false)
+      expect(text(out)).toContain('image')
+      expect(out).toMatchObject({ content_blocks: [{ type: 'text', text: text(out) }, ...blocks] })
+    },
+  )
+
+  it('does not discard blocks from a successful call when a later call fails', async () => {
+    const harness = makeHarness()
+    registerBaseTools(harness.registry)
+    const blocks = [{ type: 'text' as const, text: 'structured result' }]
+    harness.registry.register({
+      definition: { name: 'browser_view', description: 'view', parameters: {} },
+      async execute() {
+        return { content: 'ready', content_blocks: blocks }
+      },
+    })
+    const out = await harness.script.execute({
+      code: 'await tools.browser_view({}); await tools.fail({})',
+    })
+    expect(isError(out)).toBe(true)
+    expect(out).toMatchObject({ content_blocks: [{ type: 'text', text: text(out) }, ...blocks] })
   })
 })

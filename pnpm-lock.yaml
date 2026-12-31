@@ -837,6 +837,9 @@ importers:
       '@coworker/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@coworker/server-contracts':
+        specifier: workspace:*
+        version: link:../../packages/server-contracts
 
   plugins/tool-web-search:
     dependencies:

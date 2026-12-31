@@ -17,6 +17,7 @@
     "@coworker/core": "workspace:*",
     "@coworker/i18n": "workspace:*",
     "@coworker/memory": "workspace:*",
-    "@coworker/plugin-sdk": "workspace:*"
+    "@coworker/plugin-sdk": "workspace:*",
+    "@coworker/server-contracts": "workspace:*"
   }
 }

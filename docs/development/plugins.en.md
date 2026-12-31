@@ -31,7 +31,7 @@ CoWorker manages outer capabilities across both server and browser through a **f
 | :--- | :--- | :--- | :--- |
 | `builtin:tool-browser` | `plugins/tool-browser` | **Tier 1** declarative | Owns the shared `BrowserSessionStore` and every `browser_*` tool; Playwright (optional dependency) ships with this plugin, closing all sessions on disable |
 | `builtin:tool-code-exec` | `plugins/tool-code-exec` | **Tier 1** declarative | Owns `CodeJobRunner` plus `execute_code` / `get_code_result` / `kill_code_job` with one runner per `main` / `sprite` / `bubble` scope |
-| `builtin:tool-script` | `plugins/tool-script` | Server only | Owns `tool_script`, its JS/Python bridge, quotas, output spill files, and per-scope cancellation |
+| `builtin:tool-script` | `plugins/tool-script` | **Tier 1** declarative settings | Owns `tool_script`, its JS/Python bridge, quotas, output spill files, and per-scope cancellation |
 | `builtin:net-tailscale` | `plugins/net-tailscale` | **Tier 1** declarative | Periodically probes Tailscale HTTPS endpoints and publishes candidates on `server:network.endpoint_candidates` |
 | `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | **Tier 1** declarative + `channelMeta` | Owns the reserved `/v1/*` prefix and the `call_client_tool` scoped tool; `api.compat_*` keys flow through the plugin config bridge |
 | `builtin:tool-web-search` | `plugins/tool-web-search` | **Tier 2** dynamic ESM | Owns `search_web` / `fetch_url` (Readability + linkedom + Turndown ship with this plugin) plus its standalone settings UI in `src/web/` and `locales/` |
@@ -111,13 +111,33 @@ pnpm run test
 
 ### Nested tool orchestration
 
-`builtin:tool-script` is default-enabled and contributes one `tool_script` instance to each main, sprite, and bubble scope. It has no browser bundle or separate settings page. The shared Plugins console controls enablement. Disabling code execution leaves script orchestration available, and disabling script orchestration leaves code execution available.
+`builtin:tool-script` is default-enabled and contributes one `tool_script` instance to each main, sprite, and bubble scope. It has no separate browser bundle. The shared Plugins console controls enablement and declarative settings control budgets. Disabling code execution leaves script orchestration available, and disabling script orchestration leaves code execution available.
 
 `ToolScopeRegistry` injects a read-only `scope.tools` invoker into each factory. `names()` and `isAvailable()` inspect the current registry dynamically, including inherited plugin tools and interception rules. `invoke()` dispatches through that same registry and combines the call signal with the factory and scope cancellation signals. It preserves the caller owner, inline mode, derived tool-call IDs, errors, and recalled memory IDs. Main, sprite, and bubble assembly supply `toolObserver` through `createToolInvocationObserver` so nested calls and explicit skill loads reach the owning runtime's interaction log and usage statistics. The generic SDK and host have no script-specific contracts.
 
 Unloading a factory first removes its tools and then aborts its cancellation domain. Scope closure also aborts that domain. The script bundle cancels active runs, kills script subprocess trees, aborts queued calls, signals active child tools, and waits for script execution promises before disposal completes. Child tools must cooperate with their abort signal to stop work already dispatched. Captured invokers cannot dispatch further calls after cancellation, and re-enabling creates fresh bundles. Script subprocesses retain the operating-system permissions documented in the security model.
 
-The tool schema and bilingual descriptions are unchanged by plugin extraction. Registration now follows scoped plugin attachment, so the initial tool-schema order and prompt-cache prefix can change once. Disabling the plugin removes its schema from every active scope, and re-enabling restores it. Quotas, timeouts, forbidden calls, and default failure handling keep their previous behavior.
+The tool schema order follows scoped plugin attachment. Disabling removes `tool_script` from every active scope and re-enabling restores it. The bilingual descriptions list the current restrictions and budget defaults. Changes to these descriptions alter prompt-cache prefixes.
+
+### Script budgets and nested results
+
+The declarative Tool Script settings page uses plugin configuration and requires no separate browser bundle. Save configuration through the shared plugin API or the settings page. Changes apply to the next invocation in existing main, sprite, and bubble scopes. Active scripts keep their initial budgets.
+
+| Configuration | Default | Accepted values |
+| --- | --- | --- |
+| `maxCalls` | 200 | Nonnegative safe integer, 0 disables the count limit |
+| `maxConcurrency` | 6 | Integer from 1 to 256 |
+| `defaultTimeoutSeconds` | 60 | Integer from 1 to 86400, at most `maxTimeoutSeconds` |
+| `maxTimeoutSeconds` | 300 | Integer from 1 to 86400 |
+| `maxRefusedCalls` | 100 | Positive safe integer |
+
+Reads and writes share the same call budget. There is no separate write-tool name list or write quota. Concurrency, deadlines, refused-call protection, cancellation, spill retention, scope interception, and nested-call accounting remain active when `maxCalls=0`. The removed `maxWriteCalls` embedder option and `TOOL_SCRIPT_WRITE_TOOLS` export are no longer supported.
+
+Only `tool_script`, `restart_self`, `sleep`, `breathe`, `switch_model`, `clear_short_term_memory`, `bubble_done`, and `bubble_wait_input` remain blocked. Other tools still require visibility and permission in the current scope. Code tasks retain their native runner ownership and background lifetime. Script completion, timeout, or cancellation does not implicitly terminate jobs already handed to the code runner. Use `kill_code_job` or dispose the owning code scope to terminate them.
+
+`call_client_tool` returns a dispatch acknowledgment and call ID. It does not await client execution. The native dispatch completes the current HTTP turn unless a batch was prepared by the native caller. Script `Promise.all` and Python `tools.parallel` do not prepare a client batch. Subsequent dispatches to the same conversation require another active HTTP turn. The channel continues validating participant and conversation, native-name restrictions, and bubble pinning.
+
+Child replies include `content_blocks` when supplied by the native tool. Blocks are also returned to the owning model with a leading text block containing the script output and summary, including on later script failure. This can increase model context and image costs. The output text limit does not truncate native structured blocks. Scripts retain host OS permissions and resource budgets do not provide an OS sandbox.
 
 ## Dependency Declarations & API v2 Rules
 

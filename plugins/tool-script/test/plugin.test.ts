@@ -5,7 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToolRegistry, ToolScopeRegistry, type ToolScopeKind } from '@coworker/core'
-import { createToolScriptScopeFactory } from '../src/index.js'
+import {
+  createToolScriptScopeFactory,
+  TOOL_SCRIPT_DEFAULT_CONFIG,
+  type ToolScriptConfig,
+} from '../src/index.js'
 
 const cleanups: Array<() => void | Promise<void>> = []
 afterEach(async () => {
@@ -126,4 +130,78 @@ it('cancels a Python script on scope close', async (context) => {
   await handle.dispose()
   expect((await running).is_error).toBe(true)
   await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow())
+})
+
+it('snapshots live budgets per invocation across all existing scopes', async () => {
+  let config: ToolScriptConfig = { ...TOOL_SCRIPT_DEFAULT_CONFIG, maxCalls: 1 }
+  const cwd = mkdtempSync(path.join(os.tmpdir(), 'coworker-script-config-'))
+  cleanups.push(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
+  const scopes = new ToolScopeRegistry()
+  cleanups.push(scopes.registerFactory(createToolScriptScopeFactory(() => config)))
+  const registries = (['main', 'sprite', 'bubble'] as const).map((kind) => {
+    const registry = new ToolRegistry()
+    registry.register({
+      definition: { name: 'echo', description: 'echo', parameters: {} },
+      async execute() {
+        return 'ok'
+      },
+    })
+    const handle = scopes.openScope({ kind, scopeId: kind, workspaceRoot: cwd }, registry)
+    cleanups.push(() => handle.dispose())
+    return registry
+  })
+  for (const registry of registries) {
+    expect(
+      (
+        await registry.invoke('limited', 'tool_script', {
+          code: 'await tools.echo({}); await tools.echo({})',
+        })
+      ).is_error,
+    ).toBe(true)
+  }
+  config = { ...config, maxCalls: 0 }
+  for (const registry of registries) {
+    expect(
+      (
+        await registry.invoke('unlimited', 'tool_script', {
+          code: 'for (let i = 0; i < 205; i++) await tools.echo({})',
+        })
+      ).is_error,
+    ).toBe(false)
+  }
+})
+
+it('keeps the initial budget when configuration changes during a script', async () => {
+  let config: ToolScriptConfig = { ...TOOL_SCRIPT_DEFAULT_CONFIG, maxCalls: 2 }
+  const cwd = mkdtempSync(path.join(os.tmpdir(), 'coworker-script-snapshot-'))
+  cleanups.push(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
+  const scopes = new ToolScopeRegistry()
+  cleanups.push(scopes.registerFactory(createToolScriptScopeFactory(() => config)))
+  const registry = new ToolRegistry()
+  registry.register({
+    definition: { name: 'change_config', description: 'change', parameters: {} },
+    async execute() {
+      config = { ...config, maxCalls: 1 }
+      return 'ok'
+    },
+  })
+  const handle = scopes.openScope(
+    { kind: 'main', scopeId: 'snapshot', workspaceRoot: cwd },
+    registry,
+  )
+  cleanups.push(() => handle.dispose())
+  expect(
+    (
+      await registry.invoke('snapshot', 'tool_script', {
+        code: 'await tools.change_config({}); await tools.change_config({})',
+      })
+    ).is_error,
+  ).toBe(false)
+  expect(
+    (
+      await registry.invoke('next', 'tool_script', {
+        code: 'await tools.change_config({}); await tools.change_config({})',
+      })
+    ).is_error,
+  ).toBe(true)
 })

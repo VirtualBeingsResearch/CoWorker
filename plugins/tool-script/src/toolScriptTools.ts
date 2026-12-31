@@ -30,45 +30,14 @@ import {
 export const TOOL_SCRIPT_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
   // Recursion would nest one script inside another without a useful bound.
   'tool_script',
-  // Lifecycle and state controls belong to the model's own turn, not a script.
+  // These change or end the runtime which owns this script's pending calls.
   'restart_self',
   'sleep',
   'breathe',
   'switch_model',
   'clear_short_term_memory',
-  'manage_pinned_context',
   'bubble_done',
   'bubble_wait_input',
-  // External communication and wide fan-out orchestration.
-  'communicate',
-  'sprite',
-  'call_client_tool',
-  'bubble_spawn',
-  'bubble_cancel',
-  'bubble_control',
-  // Nested code jobs would duplicate the script's own process boundary.
-  'execute_code',
-  'get_code_result',
-  'kill_code_job',
-  // These return image blocks the plain stdio bridge cannot carry.
-  'view_image',
-  'browser_view',
-  'browser_screenshot',
-])
-
-/**
- * Tools with a shared write side effect. A script may still call them, but each
- * counts against `maxWriteCalls` so a bulk script cannot rewrite the workspace
- * without a bound. `persona(action='card')` only reads and is exempt.
- */
-export const TOOL_SCRIPT_WRITE_TOOLS: ReadonlySet<string> = new Set([
-  'write_file',
-  'manage_memory',
-  'task_create',
-  'task_update',
-  'set_alarm',
-  'cancel_alarm',
-  'persona',
 ])
 
 export interface ToolScriptToolOptions {
@@ -81,7 +50,6 @@ export interface ToolScriptToolOptions {
   defaultTimeoutSeconds?: number
   maxTimeoutSeconds?: number
   maxCalls?: number
-  maxWriteCalls?: number
   maxConcurrency?: number
   defaultOutputLimit?: number
   /**
@@ -102,7 +70,7 @@ export interface ToolScriptToolOptions {
 type ScriptLanguage = 'js' | 'python'
 type ScriptStatus = 'ok' | 'error' | 'timed_out' | 'aborted'
 type ScriptErrorMode = 'return' | 'throw'
-type ScriptFailureReason = 'call_limit' | 'write_limit' | 'forbidden' | 'rejected' | 'invalid'
+type ScriptFailureReason = 'call_limit' | 'forbidden' | 'rejected' | 'invalid'
 
 interface ScriptFailure {
   name: string
@@ -115,10 +83,10 @@ interface ScriptRunState {
   status: ScriptStatus
   startedAt: number
   totalCalls: number
-  writeCalls: number
   okCount: number
   errorCount: number
   toolCounts: Map<string, number>
+  contentBlocks: NonNullable<ToolOutputObject['content_blocks']>
   recalledMemoryIds: Set<string>
   blocked: Map<ScriptFailureReason, number>
   failures: ScriptFailure[]
@@ -126,7 +94,6 @@ interface ScriptRunState {
   maxRefusedCalls: number
   seq: number
   maxCalls: number
-  maxWriteCalls: number
   outputLimit: number
   parentCallId: string
   owner?: string
@@ -149,8 +116,7 @@ const STREAM_HEAD_LIMIT = 64 * 1024
 const STREAM_FALLBACK_LIMIT = 1024 * 1024
 /** Blocked calls listed in `[script_errors]`; the summary always counts all of them. */
 const MAX_REPORTED_FAILURES = 12
-const DEFAULT_MAX_CALLS = 50
-const DEFAULT_MAX_WRITE_CALLS = 20
+const DEFAULT_MAX_CALLS = 200
 const DEFAULT_MAX_CONCURRENCY = 6
 const DEFAULT_OUTPUT_LIMIT = 8_000
 const DEFAULT_SPILL_MAX_FILES = 50
@@ -382,11 +348,6 @@ function valueType(value: unknown): string {
   return typeof value
 }
 
-function isWriteCall(name: string, args: Record<string, unknown>): boolean {
-  if (!TOOL_SCRIPT_WRITE_TOOLS.has(name)) return false
-  return !(name === 'persona' && args['action'] === 'card')
-}
-
 function resultText(result: unknown): string {
   if (typeof result === 'string') return result
   try {
@@ -421,7 +382,6 @@ function recordFailure(
 export class ToolScriptBridge {
   private readonly options: ToolScriptToolOptions
   private readonly maxCalls: number
-  private readonly maxWriteCalls: number
   private readonly maxConcurrency: number
   private readonly defaultTimeoutSeconds: number
   private readonly maxTimeoutSeconds: number
@@ -434,11 +394,10 @@ export class ToolScriptBridge {
   constructor(options: ToolScriptToolOptions) {
     this.options = options
     this.maxCalls = nonNegativeInt(options.maxCalls, DEFAULT_MAX_CALLS)
-    this.maxWriteCalls = nonNegativeInt(options.maxWriteCalls, DEFAULT_MAX_WRITE_CALLS)
     this.maxConcurrency = positiveInt(options.maxConcurrency, DEFAULT_MAX_CONCURRENCY)
-    this.maxTimeoutSeconds = Math.max(1, nonNegativeInt(options.maxTimeoutSeconds, 60))
+    this.maxTimeoutSeconds = Math.max(1, nonNegativeInt(options.maxTimeoutSeconds, 300))
     this.defaultTimeoutSeconds = Math.min(
-      positiveInt(options.defaultTimeoutSeconds, 30),
+      positiveInt(options.defaultTimeoutSeconds, 60),
       this.maxTimeoutSeconds,
     )
     this.defaultOutputLimit = Math.min(
@@ -525,10 +484,10 @@ export class ToolScriptBridge {
       status: 'ok',
       startedAt: Date.now(),
       totalCalls: 0,
-      writeCalls: 0,
       okCount: 0,
       errorCount: 0,
       toolCounts: new Map(),
+      contentBlocks: [],
       recalledMemoryIds: new Set(),
       blocked: new Map(),
       failures: [],
@@ -536,7 +495,6 @@ export class ToolScriptBridge {
       maxRefusedCalls: this.maxRefusedCalls,
       seq: 0,
       maxCalls: this.maxCalls,
-      maxWriteCalls: this.maxWriteCalls,
       outputLimit: params.outputLimit,
       parentCallId: params.parentCallId,
       owner: params.ctx.owner,
@@ -817,13 +775,16 @@ export class ToolScriptBridge {
     rawArgs: unknown,
     onRefusalLimit: () => void,
   ): Promise<void> {
-    const reply = (value: { ok: boolean; is_error: boolean; content: string }): void => {
+    const reply = (value: {
+      ok: boolean
+      is_error: boolean
+      content: string
+      content_blocks?: ToolOutputObject['content_blocks']
+    }): void => {
       send({
         type: 'reply',
         id,
-        ok: value.ok,
-        is_error: value.is_error,
-        content: value.content,
+        ...value,
       })
     }
     const fail = (content: string): void => {
@@ -881,24 +842,12 @@ export class ToolScriptBridge {
       return
     }
 
-    if (state.totalCalls >= state.maxCalls) {
+    if (state.maxCalls > 0 && state.totalCalls >= state.maxCalls) {
       reject(name, 'call_limit', tr('tool_result.tool_script.call_limit', { max: state.maxCalls }))
       return
     }
-    const write = isWriteCall(name, args)
-    if (write && state.writeCalls >= state.maxWriteCalls) {
-      reject(
-        name,
-        'write_limit',
-        tr('tool_result.tool_script.write_limit', { max: state.maxWriteCalls }),
-      )
-      return
-    }
-
-    // Reserve both quotas synchronously: an await before the increments would let
-    // two concurrent calls observe the same remaining slot.
+    // Reserve the call budget before awaiting the concurrency semaphore.
     state.totalCalls += 1
-    if (write) state.writeCalls += 1
     state.seq += 1
     const subCallId = `${state.parentCallId}:script:${state.seq}`
 
@@ -921,13 +870,19 @@ export class ToolScriptBridge {
         inline: true,
         toolCallId: subCallId,
       })
+      if (result.content_blocks) state.contentBlocks.push(...result.content_blocks)
       for (const memoryId of result.recalled_memory_ids ?? []) {
         state.recalledMemoryIds.add(memoryId)
       }
       state.toolCounts.set(name, (state.toolCounts.get(name) ?? 0) + 1)
       if (result.is_error) state.errorCount += 1
       else state.okCount += 1
-      reply({ ok: !result.is_error, is_error: result.is_error, content: result.content })
+      reply({
+        ok: !result.is_error,
+        is_error: result.is_error,
+        content: result.content,
+        ...(result.content_blocks ? { content_blocks: result.content_blocks } : {}),
+      })
     } catch (error) {
       state.errorCount += 1
       state.toolCounts.set(name, (state.toolCounts.get(name) ?? 0) + 1)
@@ -1041,9 +996,13 @@ export class ToolScriptBridge {
       }
 
       const recalled = [...state.recalledMemoryIds]
+      const content = shown + footer + (failures ? `\n${failures}` : '')
       return {
-        content: shown + footer + (failures ? `\n${failures}` : ''),
+        content,
         is_error: status !== 'ok',
+        ...(state.contentBlocks.length > 0
+          ? { content_blocks: [{ type: 'text', text: content }, ...state.contentBlocks] }
+          : {}),
         ...(recalled.length > 0 ? { recalled_memory_ids: recalled } : {}),
       }
     } finally {
@@ -1289,6 +1248,7 @@ function normalizeCall(reply) {
     ok: reply.ok === true,
     is_error: reply.is_error === true,
     content: reply.content === undefined ? '' : String(reply.content),
+    ...(Array.isArray(reply.content_blocks) ? { content_blocks: reply.content_blocks } : {}),
   };
 }
 function normalizeList(reply) {
@@ -1581,6 +1541,7 @@ def _call_reply(reply):
         "ok": bool(reply.get("ok")),
         "is_error": bool(reply.get("is_error")),
         "content": str(reply.get("content", "")),
+        **({"content_blocks": reply["content_blocks"]} if isinstance(reply.get("content_blocks"), list) else {}),
     }
 
 class _Tools:

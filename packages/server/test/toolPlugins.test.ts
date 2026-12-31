@@ -8,7 +8,8 @@ import {
   type BrowserDriver,
   type BrowserPage,
 } from '@coworker/plugin-tool-browser'
-import { TOOL_SCRIPT_PLUGIN_ID } from '@coworker/plugin-tool-script'
+import { TOOL_SCRIPT_PLUGIN_ID, TOOL_SCRIPT_DEFAULT_CONFIG } from '@coworker/plugin-tool-script'
+import { WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { TOOL_CODE_EXEC_PLUGIN_ID } from '@coworker/plugin-tool-code-exec'
 import { TOOL_WEB_SEARCH_PLUGIN_ID } from '@coworker/plugin-tool-web-search'
 import {
@@ -68,6 +69,24 @@ describe('builtin tool plugins (browser / code-exec / script / web-search)', () 
       expect(status?.critical, id).toBe(false)
     }
 
+    const scriptSettings = booted.pluginHost.extensionPoints
+      .listEntries(WEB_UI_EXTENSION_POINT)
+      .find((entry) => entry.pluginId === TOOL_SCRIPT_PLUGIN_ID)?.contribution
+    expect(scriptSettings?.surface).toBe('admin')
+    expect(scriptSettings?.declarativeConfig?.binding).toEqual({
+      mode: 'plugin_config',
+      pluginId: TOOL_SCRIPT_PLUGIN_ID,
+    })
+    const budgetFields = scriptSettings?.declarativeConfig?.cards[0]?.fields
+    expect(budgetFields?.map((field) => field.key)).toEqual(Object.keys(TOOL_SCRIPT_DEFAULT_CONFIG))
+    for (const field of budgetFields ?? []) {
+      expect(field.type).toBe('integer')
+      expect(field.hotReload).toBe(true)
+      for (const locale of ['en', 'zh-CN'] as const) {
+        expect(scriptSettings?.locales?.[locale]?.[field.labelKey]).toBeTruthy()
+        expect(scriptSettings?.locales?.[locale]?.[field.hintKey!]).toBeTruthy()
+      }
+    }
     // Create a live sprite so we can verify multi-domain (main + sprite) sync.
     mkdirSync(path.join(tmp, 'sprite-ws'), { recursive: true })
     const sprite = booted.spriteManager.create({
@@ -87,6 +106,19 @@ describe('builtin tool plugins (browser / code-exec / script / web-search)', () 
       code: 'return await tools.task_list({})',
     })
     expect(scriptResult.is_error, scriptResult.content).toBe(false)
+    await booted.pluginHost.updateConfig(TOOL_SCRIPT_PLUGIN_ID, { maxCalls: 1 })
+    const limitedScript = await sprite.runtime.tools.invoke('script-limited', 'tool_script', {
+      code: 'await tools.task_list({}); await tools.task_list({})',
+    })
+    expect(limitedScript.is_error).toBe(true)
+    await booted.pluginHost.updateConfig(TOOL_SCRIPT_PLUGIN_ID, { maxCalls: 0 })
+    expect(
+      (
+        await sprite.runtime.tools.invoke('script-unlimited', 'tool_script', {
+          code: 'await tools.task_list({}); await tools.task_list({})',
+        })
+      ).is_error,
+    ).toBe(false)
     await booted.pluginHost.disable(TOOL_SCRIPT_PLUGIN_ID)
     expect(mainToolNames()).not.toContain('tool_script')
     expect(spriteToolNames()).not.toContain('tool_script')

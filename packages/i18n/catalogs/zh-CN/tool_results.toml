@@ -522,6 +522,10 @@ running_no_notify = '''[运行中] job_id={{id}} timeout={{timeout}}s  cwd={{cwd
 missing_cwd = "执行目录不存在: {{path}}"
 
 [tool_result.tool_script]
+config_object = "工具脚本配置必须是对象。"
+config_unknown = "未知的工具脚本配置字段 {{field}}。"
+config_integer = "工具脚本配置字段 {{field}} 必须是 {{min}} 到 {{max}} 之间的整数。"
+config_timeout = "脚本默认超时不能超过最大超时。"
 code_required = "code 不能为空。"
 unsupported_language = "不支持的脚本语言 {{language}}，仅支持 js 或 python。"
 invalid_name = "工具名必须是非空字符串。"
