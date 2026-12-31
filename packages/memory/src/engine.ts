@@ -1,22 +1,31 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import path from 'node:path'
 import {
   AGENT_USER_ID,
   MemoryQuerySchema,
   type MemoryQuery,
   type MemoryRecord,
 } from '@coworker/contracts'
-import type {
-  Embedder,
-  MemoryAccess,
-  MemoryDeleteOptions,
-  MemoryFactExtractor,
-  MemoryIndexRepairReport,
-  MemoryListFilter,
-  MemoryLogger,
-  MemoryStore,
-  MemoryUpdateOptions,
-  MemoryWriteOptions,
-  MemoryWriteResult,
+import {
+  idleMemoryMigrationProgress,
+  type Embedder,
+  type EmbedderDescriptor,
+  type MemoryAccess,
+  type MemoryBackupCleanupResult,
+  type MemoryDeleteOptions,
+  type MemoryFactExtractor,
+  type MemoryIndexRepairReport,
+  type MemoryListFilter,
+  type MemoryLogger,
+  type MemoryMigrationBackup,
+  type MemoryMigrationMode,
+  type MemoryMigrationProgress,
+  type MemoryMigrationStagingSession,
+  type MemoryMigrationStatusSnapshot,
+  type MemoryStore,
+  type MemoryUpdateOptions,
+  type MemoryWriteOptions,
+  type MemoryWriteResult,
 } from './interfaces.js'
 import {
   ScopedMemoryView,
@@ -25,11 +34,19 @@ import {
 } from './scoped.js'
 import {
   normalizeRelations,
+  type GraphEdge,
   type GraphQueryOptions,
   type GraphQueryResult,
   type MemoryRelationInput,
   type ResolvedMemoryRelation,
 } from './graph.js'
+import { describeEmbedder } from './embedders.js'
+import {
+  cleanupChromaDirectoryBackups,
+  cleanupFileMemoryBackups,
+  listChromaDirectoryBackups,
+  listFileMemoryBackups,
+} from './stores/file.js'
 import { SHARED_MEMORY_OWNER } from './namespaces.js'
 import { canonicalUserId, isSameMemoryUser } from './users.js'
 import { normalizeVector } from './vectors.js'
@@ -42,7 +59,80 @@ export interface MemoryEngineOptions {
   defaultInfer?: boolean
   /** Receives one debug line per memory that already exists, is written, updated, tagged or deleted. */
   logger?: MemoryLogger
+  /** Waits before another embed attempt during an online migration. Defaults to `[1000, 3000]`. */
+  migrationRetryDelaysMs?: number[]
+  /** Alias kept for callers written before migration retries had a name. */
+  reembedRetryDelaysMs?: number[]
 }
+
+export interface MemoryEngineMigrateOptions {
+  /**
+   * Target store and embedder.
+   * - For same-backend re-embed (`mem0 -> mem0`), `targetStore` may be omitted (reuses current store) and `targetEmbedder` defaults to current embedder.
+   * - For cross-backend switch (`file <-> mem0`), pass the initialized `targetStore` and `targetEmbedder`.
+   */
+  targetBackend?: string
+  targetStore?: MemoryStore
+  targetEmbedder?: Embedder
+  /** Optional hook invoked right after hot-swap completes (e.g., archive old file/chroma dirs, persist config). */
+  onBeforeHotSwapCommit?: (ctx: {
+    runId: string
+    oldStore: MemoryStore
+    newStore: MemoryStore
+  }) => Promise<MemoryMigrationBackup[] | void>
+  /** Overrides the engine's retry waits for one run. */
+  retryDelaysMs?: number[]
+  signal?: AbortSignal
+  onProgress?: (progress: MemoryMigrationProgress) => void
+}
+
+/** Unwinds a migration whose caller aborted; it is reported as cancelled. */
+const MIGRATION_ABORTED = new Error('Memory migration stopped')
+
+function throwIfMigrationAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw MIGRATION_ABORTED
+}
+
+function pauseMigration(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const finish = (): void => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    timer.unref?.()
+    if (signal?.aborted) finish()
+    else signal?.addEventListener('abort', finish)
+  })
+}
+
+/** A compact UTC timestamp such as `20260102T030405000Z`. */
+function compactTimestamp(date = new Date()): string {
+  return date.toISOString().replace(/[-:.]/g, '')
+}
+
+function randomHex6(): string {
+  return randomBytes(3).toString('hex')
+}
+
+function chunked<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = []
+  for (let offset = 0; offset < items.length; offset += size) {
+    out.push(items.slice(offset, offset + size))
+  }
+  return out
+}
+
+/** Strips the kind prefix of a backup id so both ids and names can be cleaned. */
+function backupTokenBase(token: string): string {
+  return token.replace(/^(?:file_directory|chroma_directory|chroma_collection):/, '')
+}
+
+const isFileBackupName = (token: string): boolean =>
+  /^(long_term|entities)__(?:backup|migrate)_/.test(backupTokenBase(token))
+const isChromaDirectoryBackupName = (token: string): boolean =>
+  backupTokenBase(token).startsWith('chroma__backup_')
 
 /** The first 60 characters of a memory, the preview the Python mem0 backend logged. */
 function preview(text: string): string {
@@ -86,20 +176,47 @@ function mergeUsage(
  * - Embedding & vector storage are cleanly pluggable for both Desktop (file store) and Server (Chroma/TEI).
  */
 export class MemoryEngine implements MemoryAccess {
-  private readonly store: MemoryStore
-  private readonly embedder: Embedder
+  private store: MemoryStore
+  private embedder: Embedder
   private readonly extractor: MemoryFactExtractor | null
   private readonly defaultUserId: string
   private readonly defaultInfer: boolean
   private readonly logger: MemoryLogger | undefined
+  private readonly migrationRetryDelaysMs: number[]
+  private activeRetryDelaysMs: number[]
+  /** Vector size discovered by a probe or a migration, for embedders that keep it private. */
+  private embedderDimension: number | null
+
+  /** Set while an online migration copies and reconciles records. */
+  private migrationActive = false
+  private migrationPromise: Promise<MemoryMigrationProgress> | null = null
+  private progress: MemoryMigrationProgress = idleMemoryMigrationProgress()
+  private progressHook: ((progress: MemoryMigrationProgress) => void) | undefined
+  private readonly dirtyMemoryIds = new Set<string>()
+  private readonly deletedMemoryIds = new Set<string>()
+  private dirtyGraphTouched = false
+  /** Set while the swap runs: new mutations wait, in-flight ones finish first. */
+  private writeBarrier: Promise<void> | null = null
+  private inflightMutations = 0
+  private mutationIdleWaiters: Array<() => void> = []
+  /** Directories that may hold backups of stores this engine used. */
+  private readonly backupRoots = new Set<string>()
 
   constructor(options: MemoryEngineOptions) {
     this.store = options.store
     this.embedder = options.embedder
+    this.embedderDimension = options.embedder.dimension
     this.extractor = options.extractor ?? null
     this.defaultUserId = options.defaultUserId ?? AGENT_USER_ID
     this.defaultInfer = options.defaultInfer ?? false
     this.logger = options.logger
+    this.migrationRetryDelaysMs = options.migrationRetryDelaysMs ??
+      options.reembedRetryDelaysMs ?? [1_000, 3_000]
+    this.activeRetryDelaysMs = this.migrationRetryDelaysMs
+    // The store stamps this identity into the collections it creates, so a
+    // later process can tell which embedder produced their vectors.
+    this.store.setEmbedderDescriptor?.(describeEmbedder(this.embedder))
+    this.rememberBackupRoots(this.store)
   }
 
   get storeName(): string {
@@ -125,10 +242,733 @@ export class MemoryEngine implements MemoryAccess {
   async repairIndex(signal?: AbortSignal): Promise<MemoryIndexRepairReport[] | null> {
     if (!this.store.repairIndex) return null
     return this.store.repairIndex({
-      dimension: this.embedder.dimension,
+      dimension: this.getEmbedderDescriptor().dimension,
       embed: (texts, embedSignal) => this.embedder.embedBatch(texts, embedSignal),
       signal,
     })
+  }
+
+  /** The identity of the embedder this engine writes and searches with. */
+  getEmbedderDescriptor(): EmbedderDescriptor {
+    const descriptor = describeEmbedder(this.embedder)
+    return {
+      ...descriptor,
+      dimension: this.embedderDimension ?? descriptor.dimension,
+    }
+  }
+
+  /**
+   * Reports how the current backend relates to the configured embedder. With
+   * `probe`, an embedder that has not discovered its vector size yet embeds one
+   * probe text first. Backups recorded by earlier migrations, including
+   * directory backups of a backend this engine left, are merged in.
+   */
+  async inspectMigrationStatus(
+    options: { probe?: boolean; extraBackups?: MemoryMigrationBackup[]; signal?: AbortSignal } = {},
+  ): Promise<MemoryMigrationStatusSnapshot> {
+    const descriptor = this.getEmbedderDescriptor()
+    let probeDimension: (() => Promise<number | null>) | undefined
+    if (
+      options.probe === true &&
+      this.embedder.name !== 'noop' &&
+      this.getEmbedderDescriptor().dimension === null
+    ) {
+      probeDimension = async (): Promise<number | null> => {
+        try {
+          const vector = await this.embed('coworker embedder probe', options.signal)
+          return vector && vector.length > 0 ? vector.length : null
+        } catch {
+          return null
+        }
+      }
+    }
+
+    let status: Omit<MemoryMigrationStatusSnapshot, 'job'>
+    if (this.store.inspectMigrationStatus) {
+      status = await this.store.inspectMigrationStatus({
+        embedder: descriptor,
+        ...(probeDimension ? { probeDimension } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+      })
+    } else {
+      status = {
+        storeName: this.store.name,
+        currentEmbedder: descriptor,
+        needsReembed: false,
+        canReembed: false,
+        collections: [],
+        backups: [],
+        stagingLeftovers: [],
+      }
+    }
+
+    if (this.embedderDimension === null && status.currentEmbedder.dimension !== null) {
+      this.embedderDimension = status.currentEmbedder.dimension
+    }
+    const known = await this.knownDirectoryBackups(options.signal)
+    const backups = new Map<string, MemoryMigrationBackup>()
+    for (const backup of [...status.backups, ...(options.extraBackups ?? []), ...known.backups]) {
+      if (!backups.has(backup.id)) backups.set(backup.id, backup)
+    }
+    const stagingLeftovers = [...new Set([...status.stagingLeftovers, ...known.stagingLeftovers])]
+    return {
+      ...status,
+      backups: [...backups.values()],
+      stagingLeftovers,
+      job: this.getMigrationProgress(),
+    }
+  }
+
+  /**
+   * Runs one online migration: copy everything into a staging area with the
+   * target embedder, reconcile the writes that arrived meanwhile, then swap
+   * the live store behind a short write barrier. On any failure or abort the
+   * original store and embedder stay live and the staging artifacts are
+   * removed.
+   */
+  async migrateOnline(options: MemoryEngineMigrateOptions = {}): Promise<MemoryMigrationProgress> {
+    if (this.migrationPromise) {
+      throw new Error('A memory migration is already running')
+    }
+    // Start after the in-flight promise is visible, so re-entrant calls from a
+    // progress callback are rejected rather than starting a second run.
+    const run = Promise.resolve().then(() => this.runMigration(options))
+    this.migrationPromise = run
+    try {
+      return await run
+    } finally {
+      this.migrationPromise = null
+    }
+  }
+
+  private async runMigration(
+    options: MemoryEngineMigrateOptions,
+  ): Promise<MemoryMigrationProgress> {
+    const signal = options.signal
+    const sameStore = !options.targetStore || options.targetStore === this.store
+    const targetStore = options.targetStore ?? this.store
+    const targetEmbedder = options.targetEmbedder ?? this.embedder
+    const mode: MemoryMigrationMode = sameStore ? 'reembed' : 'backend_switch'
+    const targetBackend = options.targetBackend ?? targetStore.name
+    this.progressHook = options.onProgress
+    this.activeRetryDelaysMs = options.retryDelaysMs ?? this.migrationRetryDelaysMs
+    this.progress = {
+      ...idleMemoryMigrationProgress(),
+      state: 'running',
+      mode,
+      sourceBackend: this.store.name,
+      targetBackend,
+      targetEmbedder: describeEmbedder(targetEmbedder),
+      phase: 'probing',
+      startedAt: new Date().toISOString(),
+    }
+    this.emitProgress()
+
+    let staging: MemoryMigrationStagingSession | undefined
+    try {
+      throwIfMigrationAborted(signal)
+      if (
+        !this.store.exportMemories ||
+        !this.store.exportGraphEdges ||
+        !targetStore.beginMigrationStaging
+      ) {
+        throw new Error('This memory store does not support online migration')
+      }
+
+      // Probe the target embedder before touching anything, so a broken
+      // endpoint fails without creating staging collections or directories.
+      let targetDimension: number | null = targetEmbedder.dimension
+      let targetDescriptor = describeEmbedder(targetEmbedder)
+      if (targetStore.usesVectors && targetEmbedder.name !== 'noop') {
+        const [probe] = await this.embedMigrationTexts(
+          targetEmbedder,
+          ['coworker embedder probe'],
+          signal,
+        )
+        if (!probe || probe.length === 0) {
+          throw new Error('The target embedder returned no vector for the probe text')
+        }
+        targetDimension = probe.length
+        targetDescriptor = { ...targetDescriptor, dimension: targetDimension }
+      }
+      const runId = `${compactTimestamp()}_${randomHex6()}`
+      this.updateProgress({ runId, targetEmbedder: targetDescriptor })
+
+      const counts = (await this.store.countAllRecords?.(signal)) ?? {
+        memories: 0,
+        graphEdges: 0,
+        stagedMemories: 0,
+        stagedGraphEdges: 0,
+      }
+      const memoriesTotal = counts.memories + counts.stagedMemories
+      const graphTotal = counts.graphEdges + counts.stagedGraphEdges
+      this.updateProgress({
+        memoriesTotal,
+        graphTotal,
+        totalRecords: memoriesTotal + graphTotal,
+        processedRecords: 0,
+        memoriesProcessed: 0,
+        graphProcessed: 0,
+      })
+
+      this.rememberBackupRoots(targetStore)
+      this.migrationActive = true
+      this.dirtyMemoryIds.clear()
+      this.deletedMemoryIds.clear()
+      this.dirtyGraphTouched = false
+      if (sameStore) this.store.setMigrationStagingActive?.(true)
+      staging = await targetStore.beginMigrationStaging({
+        runId,
+        embedder: targetDescriptor,
+        ...(signal ? { signal } : {}),
+      })
+
+      const migratedMemoryIds = new Set<string>()
+      const migratedGraphIds = new Set<string>()
+
+      // ---- memories ---------------------------------------------------------
+      this.setPhase('migrating_memories')
+      const seenMemoryIds = new Set<string>()
+      for await (const batch of this.store.exportMemories({
+        ...(signal ? { signal } : {}),
+      })) {
+        throwIfMigrationAborted(signal)
+        const live: MemoryRecord[] = []
+        const seenHere = new Set<string>()
+        for (const record of batch) {
+          if (this.deletedMemoryIds.has(record.id)) continue
+          if (seenMemoryIds.has(record.id) || seenHere.has(record.id)) continue
+          seenMemoryIds.add(record.id)
+          seenHere.add(record.id)
+          live.push(record)
+        }
+        if (live.length > 0) {
+          const items = await this.migrationMemoryItems(
+            targetStore,
+            targetEmbedder,
+            targetDimension,
+            live,
+            signal,
+          )
+          await staging.writeMemories(items, signal)
+          for (const item of items) migratedMemoryIds.add(item.record.id)
+        }
+        this.updateProgress({
+          memoriesProcessed: this.progress.memoriesProcessed + live.length,
+          processedRecords: this.progress.processedRecords + live.length,
+        })
+      }
+
+      // ---- graph ------------------------------------------------------------
+      this.setPhase('migrating_graph')
+      const seenGraphIds = new Set<string>()
+      for await (const batch of this.store.exportGraphEdges({
+        ...(signal ? { signal } : {}),
+      })) {
+        throwIfMigrationAborted(signal)
+        const live = batch.filter((edge) => {
+          if (seenGraphIds.has(edge.id)) return false
+          seenGraphIds.add(edge.id)
+          return true
+        })
+        if (live.length > 0) {
+          const items = await this.migrationGraphItems(
+            targetStore,
+            targetEmbedder,
+            targetDimension,
+            live,
+            signal,
+          )
+          await staging.writeGraphEdges(items, signal)
+          for (const item of items) migratedGraphIds.add(item.edge.id)
+        }
+        this.updateProgress({
+          graphProcessed: this.progress.graphProcessed + live.length,
+          processedRecords: this.progress.processedRecords + live.length,
+        })
+      }
+
+      // ---- delta reconciliation --------------------------------------------
+      this.setPhase('reconciling_delta')
+      const reconcileDelta = async (): Promise<void> => {
+        const dirty = [...this.dirtyMemoryIds]
+        const deleted = [...this.deletedMemoryIds]
+        this.dirtyMemoryIds.clear()
+        this.deletedMemoryIds.clear()
+        let reconciled = deleted.length
+
+        const records: MemoryRecord[] = []
+        for (const id of dirty) {
+          const record = await this.store.get(id)
+          if (record) records.push(record)
+          else deleted.push(id)
+        }
+        for (const chunk of chunked(records, 32)) {
+          throwIfMigrationAborted(signal)
+          const items = await this.migrationMemoryItems(
+            targetStore,
+            targetEmbedder,
+            targetDimension,
+            chunk,
+            signal,
+          )
+          await staging!.writeMemories(items, signal)
+          for (const item of items) migratedMemoryIds.add(item.record.id)
+          reconciled += items.length
+        }
+
+        const allDeleted = [...new Set(deleted)]
+        if (allDeleted.length > 0) {
+          await staging!.deleteMemories(allDeleted, signal)
+          // The lexical siblings may still hold a newer copy; the store's
+          // commit removes every id in this set from them.
+          for (const id of allDeleted) migratedMemoryIds.add(id)
+        }
+
+        if (this.dirtyGraphTouched) {
+          this.dirtyGraphTouched = false
+          const edges = []
+          for await (const batch of this.store.exportGraphEdges!({
+            ...(signal ? { signal } : {}),
+          })) {
+            throwIfMigrationAborted(signal)
+            edges.push(...batch)
+          }
+          for (const chunk of chunked(edges, 32)) {
+            throwIfMigrationAborted(signal)
+            const items = await this.migrationGraphItems(
+              targetStore,
+              targetEmbedder,
+              targetDimension,
+              chunk,
+              signal,
+            )
+            await staging!.writeGraphEdges(items, signal)
+            for (const item of items) migratedGraphIds.add(item.edge.id)
+            reconciled += items.length
+          }
+        }
+
+        if (reconciled > 0) {
+          this.updateProgress({
+            deltaReconciled: this.progress.deltaReconciled + reconciled,
+          })
+        }
+      }
+      await reconcileDelta()
+
+      // ---- swap -------------------------------------------------------------
+      this.setPhase('swapping')
+      let backupsCreated: MemoryMigrationBackup[] = []
+      const oldStore = this.store
+      const oldEmbedder = this.embedder
+      await this.withWriteBarrier(async () => {
+        // Mutations are at the gate; one final pass drains everything left.
+        await reconcileDelta()
+        const committed = await staging!.commit({
+          migratedMemoryIds: [...migratedMemoryIds],
+          migratedGraphIds: [...migratedGraphIds],
+          ...(signal ? { signal } : {}),
+        })
+        backupsCreated = [...committed.backupsCreated]
+
+        if (!sameStore) {
+          this.rememberBackupRoots(this.store)
+          const archive = (
+            this.store as MemoryStore & {
+              archiveCurrentToBackup?: (runId: string) => Promise<MemoryMigrationBackup[]>
+            }
+          ).archiveCurrentToBackup
+          if (typeof archive === 'function') {
+            const archived = await archive.call(this.store, runId)
+            backupsCreated.push(...archived)
+          }
+          if (options.onBeforeHotSwapCommit) {
+            const extra = await options.onBeforeHotSwapCommit({
+              runId,
+              oldStore: this.store,
+              newStore: targetStore,
+            })
+            if (Array.isArray(extra)) backupsCreated.push(...extra)
+          }
+        }
+
+        this.store = targetStore
+        this.embedder = targetEmbedder
+        this.embedderDimension = targetDimension ?? targetEmbedder.dimension
+        this.store.setEmbedderDescriptor?.(targetDescriptor)
+        if (sameStore) this.store.setMigrationStagingActive?.(false)
+        this.migrationActive = false
+      })
+
+      if (!sameStore) {
+        try {
+          await oldStore.close()
+        } catch {
+          // The old store is no longer live; a close failure is diagnostic only.
+        }
+      }
+      if (oldEmbedder !== targetEmbedder) {
+        try {
+          await oldEmbedder.close?.()
+        } catch {
+          // Same for an embedder the engine no longer uses.
+        }
+      }
+      this.rememberBackupRoots(this.store)
+      this.updateProgress({
+        state: 'completed',
+        phase: 'completed',
+        finishedAt: new Date().toISOString(),
+        totalRecords: Math.max(
+          this.progress.totalRecords,
+          this.progress.memoriesProcessed + this.progress.graphProcessed,
+        ),
+        processedRecords: this.progress.memoriesProcessed + this.progress.graphProcessed,
+        backupsCreated,
+        hotSwapped: true,
+        error: null,
+      })
+      return this.getMigrationProgress()
+    } catch (err) {
+      const cancelled = signal?.aborted === true || err === MIGRATION_ABORTED
+      this.migrationActive = false
+      try {
+        this.store.setMigrationStagingActive?.(false)
+      } catch {
+        // Resetting a flag must never mask the migration failure.
+      }
+      if (staging) {
+        try {
+          await staging.abort()
+        } catch {
+          // Best effort; leftovers are reported by the status check.
+        }
+      }
+      if (!sameStore) {
+        try {
+          await targetStore.close()
+        } catch {
+          // The original store remains live either way.
+        }
+      }
+      this.updateProgress({
+        state: cancelled ? 'cancelled' : 'failed',
+        phase: cancelled ? 'cancelled' : 'failed',
+        finishedAt: new Date().toISOString(),
+        hotSwapped: false,
+        error: cancelled
+          ? 'Memory migration cancelled'
+          : err instanceof Error
+            ? err.message
+            : String(err),
+      })
+      return this.getMigrationProgress()
+    } finally {
+      this.progressHook = undefined
+      this.activeRetryDelaysMs = this.migrationRetryDelaysMs
+      this.migrationActive = false
+      this.dirtyMemoryIds.clear()
+      this.deletedMemoryIds.clear()
+      this.dirtyGraphTouched = false
+    }
+  }
+
+  /** The progress of the latest or running online migration. */
+  getMigrationProgress(): MemoryMigrationProgress {
+    return {
+      ...this.progress,
+      backupsCreated: [...this.progress.backupsCreated],
+      targetEmbedder: this.progress.targetEmbedder ? { ...this.progress.targetEmbedder } : null,
+    }
+  }
+
+  /**
+   * Deletes backups the user confirmed, including directory backups of a
+   * backend this engine used before a hot swap. Staging leftovers are only
+   * removed when explicitly asked for.
+   */
+  async cleanupBackups(
+    options: { names?: string[]; includeStagingLeftovers?: boolean; signal?: AbortSignal } = {},
+  ): Promise<MemoryBackupCleanupResult> {
+    const deleted: string[] = []
+    const failed: Array<{ name: string; error: string }> = []
+    const absorb = (result: MemoryBackupCleanupResult): void => {
+      for (const name of result.deleted) {
+        if (!deleted.includes(name)) deleted.push(name)
+        const index = failed.findIndex((entry) => entry.name === name)
+        if (index >= 0) failed.splice(index, 1)
+      }
+      for (const failure of result.failed) {
+        if (deleted.includes(failure.name)) continue
+        if (failed.some((entry) => entry.name === failure.name)) continue
+        failed.push(failure)
+      }
+    }
+
+    const requested = options.names
+    if (this.store.cleanupBackups) {
+      const storeNames = requested?.filter(
+        (name) => !isFileBackupName(name) && !isChromaDirectoryBackupName(name),
+      )
+      if (!requested || (storeNames && storeNames.length > 0)) {
+        absorb(
+          await this.store.cleanupBackups({
+            ...options,
+            ...(requested ? { names: storeNames } : {}),
+          }),
+        )
+      }
+    }
+
+    for (const root of this.backupRoots) {
+      if (options.signal?.aborted) break
+      const remaining = requested ? requested.filter((name) => !deleted.includes(name)) : undefined
+      const fileNames = remaining ? remaining.filter(isFileBackupName) : undefined
+      if (remaining === undefined || (fileNames && fileNames.length > 0)) {
+        absorb(
+          cleanupFileMemoryBackups(root, {
+            ...(fileNames ? { names: fileNames } : {}),
+            ...(options.includeStagingLeftovers === true ? { includeStagingLeftovers: true } : {}),
+            ...(options.signal ? { signal: options.signal } : {}),
+          }),
+        )
+      }
+      const remainingForChroma = requested
+        ? requested.filter((name) => !deleted.includes(name))
+        : undefined
+      const chromaNames = remainingForChroma
+        ? remainingForChroma.filter(isChromaDirectoryBackupName)
+        : undefined
+      if (remainingForChroma === undefined || (chromaNames && chromaNames.length > 0)) {
+        absorb(cleanupChromaDirectoryBackups(root, chromaNames))
+      }
+    }
+    return { deleted, failed }
+  }
+
+  /** Backups stored beside directories of a store this engine used. */
+  private async knownDirectoryBackups(signal?: AbortSignal): Promise<{
+    backups: MemoryMigrationBackup[]
+    stagingLeftovers: string[]
+  }> {
+    const backups = new Map<string, MemoryMigrationBackup>()
+    const stagingLeftovers = new Set<string>()
+    for (const root of this.backupRoots) {
+      if (signal?.aborted) break
+      const file = listFileMemoryBackups(root)
+      for (const backup of file.backups) {
+        if (!backups.has(backup.id)) backups.set(backup.id, backup)
+      }
+      for (const leftover of file.stagingLeftovers) stagingLeftovers.add(leftover)
+      for (const backup of listChromaDirectoryBackups(root)) {
+        if (!backups.has(backup.id)) backups.set(backup.id, backup)
+      }
+    }
+    return { backups: [...backups.values()], stagingLeftovers: [...stagingLeftovers] }
+  }
+
+  /** Remembers the sibling directories a file-backed store may back up into. */
+  private rememberBackupRoots(store: MemoryStore): void {
+    if (store.name !== 'file') return
+    const owners = [this.defaultUserId, SHARED_MEMORY_OWNER]
+    const directories = [
+      ...(store.readableStorageDirs?.(owners) ?? []),
+      ...(store.readableEntityDirs?.(owners) ?? []),
+    ]
+    for (const directory of directories) {
+      const resolved = path.resolve(directory)
+      this.backupRoots.add(path.dirname(resolved))
+      this.backupRoots.add(path.dirname(path.dirname(resolved)))
+    }
+  }
+
+  private snapshotProgress(): MemoryMigrationProgress {
+    return this.getMigrationProgress()
+  }
+
+  private emitProgress(): void {
+    const hook = this.progressHook
+    if (!hook) return
+    try {
+      hook(this.snapshotProgress())
+    } catch {
+      // A progress hook must never break a migration.
+    }
+  }
+
+  private setPhase(phase: MemoryMigrationProgress['phase']): void {
+    this.progress = { ...this.progress, phase }
+    this.emitProgress()
+  }
+
+  private updateProgress(patch: Partial<MemoryMigrationProgress>): void {
+    this.progress = { ...this.progress, ...patch }
+    this.emitProgress()
+  }
+
+  private async waitWriteBarrier(): Promise<void> {
+    while (this.writeBarrier) await this.writeBarrier
+  }
+
+  private leaveMutation(): void {
+    this.inflightMutations -= 1
+    if (this.inflightMutations > 0) return
+    const waiters = this.mutationIdleWaiters
+    this.mutationIdleWaiters = []
+    for (const waiter of waiters) waiter()
+  }
+
+  private async drainMutations(): Promise<void> {
+    if (this.inflightMutations === 0) return
+    await new Promise<void>((resolve) => this.mutationIdleWaiters.push(resolve))
+  }
+
+  /**
+   * Runs the hot swap between two states of the store. New store mutations
+   * wait at the gate; those already running finish first and the caller
+   * reconciles their delta before the swap. Reads are never blocked.
+   */
+  private async withWriteBarrier<T>(work: () => Promise<T>): Promise<T> {
+    let release!: () => void
+    this.writeBarrier = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    try {
+      await this.drainMutations()
+      return await work()
+    } finally {
+      this.writeBarrier = null
+      release()
+    }
+  }
+
+  /** Runs one store mutation behind the current barrier. */
+  private async guardMutation<T>(work: () => Promise<T>): Promise<T> {
+    for (;;) {
+      await this.waitWriteBarrier()
+      this.inflightMutations += 1
+      // The barrier may have been raised between the wait and the increment;
+      // release the slot and wait again so the swap never overlaps a write.
+      if (!this.writeBarrier) break
+      this.leaveMutation()
+    }
+    try {
+      return await work()
+    } finally {
+      this.leaveMutation()
+    }
+  }
+
+  private markMemoryUpserted(id: string): void {
+    if (!this.migrationActive) return
+    this.dirtyMemoryIds.add(id)
+    this.deletedMemoryIds.delete(id)
+  }
+
+  private markMemoryDeleted(id: string, hard: boolean): void {
+    if (!this.migrationActive) return
+    if (hard) {
+      this.deletedMemoryIds.add(id)
+      this.dirtyMemoryIds.delete(id)
+      return
+    }
+    this.dirtyMemoryIds.add(id)
+    this.deletedMemoryIds.delete(id)
+  }
+
+  private markGraphTouched(): void {
+    if (this.migrationActive) this.dirtyGraphTouched = true
+  }
+
+  /** Embeds one migration batch with the configured retry delays. */
+  private async embedMigrationTexts(
+    embedder: Embedder,
+    texts: string[],
+    signal?: AbortSignal,
+  ): Promise<Array<number[] | null>> {
+    if (texts.length === 0) return []
+    for (let attempt = 0; ; attempt += 1) {
+      throwIfMigrationAborted(signal)
+      try {
+        const vectors = await embedder.embedBatch(texts, signal)
+        if (!Array.isArray(vectors) || vectors.length !== texts.length) {
+          throw new Error('The embedder did not return one vector per text')
+        }
+        return vectors
+      } catch (err) {
+        if (signal?.aborted) throw MIGRATION_ABORTED
+        if (attempt >= this.activeRetryDelaysMs.length) throw err
+        await pauseMigration(this.activeRetryDelaysMs[attempt]!, signal)
+        if (signal?.aborted) throw MIGRATION_ABORTED
+      }
+    }
+  }
+
+  private async migrationMemoryItems(
+    targetStore: MemoryStore,
+    targetEmbedder: Embedder,
+    targetDimension: number | null,
+    records: MemoryRecord[],
+    signal?: AbortSignal,
+  ): Promise<Array<{ record: MemoryRecord; vector?: number[] | null }>> {
+    if (!targetStore.usesVectors || targetEmbedder.name === 'noop') {
+      return records.map((record) => ({ record, vector: null }))
+    }
+    const out: Array<{ record: MemoryRecord; vector?: number[] | null }> = []
+    for (const chunk of chunked(records, 32)) {
+      throwIfMigrationAborted(signal)
+      const vectors = await this.embedMigrationTexts(
+        targetEmbedder,
+        chunk.map((record) => record.content),
+        signal,
+      )
+      vectors.forEach((vector, index) => {
+        if (!vector || vector.length === 0) {
+          throw new Error(`The embedder returned no vector for text ${index + 1}`)
+        }
+        if (targetDimension !== null && vector.length !== targetDimension) {
+          throw new Error(
+            `The embedder returned a vector of dimension ${vector.length} while it reported ${targetDimension}`,
+          )
+        }
+        out.push({ record: chunk[index]!, vector: normalizeVector(vector) })
+      })
+    }
+    return out
+  }
+
+  private async migrationGraphItems(
+    targetStore: MemoryStore,
+    targetEmbedder: Embedder,
+    targetDimension: number | null,
+    edges: GraphEdge[],
+    signal?: AbortSignal,
+  ): Promise<Array<{ edge: GraphEdge; vector?: number[] | null }>> {
+    if (!targetStore.usesVectors || targetEmbedder.name === 'noop') {
+      return edges.map((edge) => ({ edge, vector: null }))
+    }
+    const out: Array<{ edge: GraphEdge; vector?: number[] | null }> = []
+    for (const chunk of chunked(edges, 32)) {
+      throwIfMigrationAborted(signal)
+      const vectors = await this.embedMigrationTexts(
+        targetEmbedder,
+        chunk.map((edge) => `${edge.subject_name} ${edge.predicate} ${edge.object_name}`),
+        signal,
+      )
+      vectors.forEach((vector, index) => {
+        if (!vector || vector.length === 0) {
+          throw new Error(`The embedder returned no vector for an entity relation`)
+        }
+        if (targetDimension !== null && vector.length !== targetDimension) {
+          throw new Error(
+            `The embedder returned a vector of dimension ${vector.length} while it reported ${targetDimension}`,
+          )
+        }
+        out.push({ edge: chunk[index]!, vector: normalizeVector(vector) })
+      })
+    }
+    return out
   }
 
   async write(content: string, options: MemoryWriteOptions = {}): Promise<MemoryWriteResult> {
@@ -209,7 +1049,10 @@ export class MemoryEngine implements MemoryAccess {
                 updated_at: now,
                 metadata: options.metadata ?? {},
               }
-              await this.store.upsert(record, vector)
+              await this.guardMutation(async () => {
+                await this.store.upsert(record, vector)
+                this.markMemoryUpserted(record.id)
+              })
               ids.push(record.id)
               this.logger?.debug(
                 `Memory written [${record.category}]: ${preview(record.content)}`,
@@ -302,7 +1145,10 @@ export class MemoryEngine implements MemoryAccess {
         updated_at: now,
         metadata: options.metadata ?? {},
       }
-      await this.store.upsert(record, vector)
+      await this.guardMutation(async () => {
+        await this.store.upsert(record, vector)
+        this.markMemoryUpserted(record.id)
+      })
       ids.push(record.id)
       this.logger?.debug(
         `Memory written [${record.category}]: ${preview(record.content)}`,
@@ -339,9 +1185,13 @@ export class MemoryEngine implements MemoryAccess {
       if (!raw || newIds.includes(raw)) continue
       const existing = await this.store.get(raw)
       if (!existing || !isSameMemoryUser(existing.user_id, owner)) continue
-      const deleted = await this.store.delete(raw, {
-        status: 'superseded',
-        supersededBy: replacement,
+      const deleted = await this.guardMutation(async () => {
+        const ok = await this.store.delete(raw, {
+          status: 'superseded',
+          supersededBy: replacement,
+        })
+        if (ok) this.markMemoryDeleted(raw, false)
+        return ok
       })
       if (!deleted) continue
       applied.push(raw)
@@ -370,10 +1220,14 @@ export class MemoryEngine implements MemoryAccess {
     if (parsed.length === 0) return { added: 0, invalidated: 0 }
     const requested = options.userId?.trim()
     const owner = options.shared === true ? SHARED_MEMORY_OWNER : requested || this.defaultUserId
-    return this.store.applyRelations(owner, parsed, {
-      ...(options.sourceMemoryId ? { sourceMemoryId: options.sourceMemoryId } : {}),
-      embed: (texts, embedSignal) => this.embedBatchNormalized(texts, embedSignal),
-      ...(options.signal ? { signal: options.signal } : {}),
+    return await this.guardMutation(async () => {
+      const result = await this.store.applyRelations!(owner, parsed, {
+        ...(options.sourceMemoryId ? { sourceMemoryId: options.sourceMemoryId } : {}),
+        embed: (texts, embedSignal) => this.embedBatchNormalized(texts, embedSignal),
+        ...(options.signal ? { signal: options.signal } : {}),
+      })
+      this.markGraphTouched()
+      return result
     })
   }
 
@@ -412,7 +1266,7 @@ export class MemoryEngine implements MemoryAccess {
     // Lexical ranking has no calibrated similarity: without a real embedder every
     // ranked hit is kept and only `top_k` bounds the result, as Python's file
     // backend does. Documents that share nothing with the query never match.
-    const lexicalOnly = this.embedder.dimension === null
+    const lexicalOnly = this.getEmbedderDescriptor().dimension === null
     const defaultThreshold = input.threshold === undefined
     if (lexicalOnly && defaultThreshold) parsed.threshold = 0
     const queryVector = this.store.usesVectors
@@ -500,7 +1354,10 @@ export class MemoryEngine implements MemoryAccess {
       category: options.category !== undefined ? options.category : existing.category,
       updated_at: new Date().toISOString(),
     }
-    await this.store.upsert(updated, vector)
+    await this.guardMutation(async () => {
+      await this.store.upsert(updated, vector)
+      this.markMemoryUpserted(updated.id)
+    })
     await this.applyRelationsForWrite(
       existing.user_id,
       options.relations,
@@ -521,7 +1378,10 @@ export class MemoryEngine implements MemoryAccess {
       tags: merged,
       updated_at: new Date().toISOString(),
     }
-    await this.store.upsert(updated, vector)
+    await this.guardMutation(async () => {
+      await this.store.upsert(updated, vector)
+      this.markMemoryUpserted(updated.id)
+    })
     // Reported only when the call added a tag, as the Python mem0 backend did.
     const added = merged.filter((tag) => !existing.tags.includes(tag))
     if (added.length > 0) {
@@ -598,11 +1458,26 @@ export class MemoryEngine implements MemoryAccess {
       named.length > 0
         ? named
         : [...new Set([this.defaultUserId, SHARED_MEMORY_OWNER].map(canonicalUserId))]
-    return this.store.queryGraph({ ...options, owners }, signal)
+    // Callers such as automatic recall do not embed the query themselves; the
+    // engine must, or the store would send a 128-dim lexical vector to a
+    // real-embedding collection and Chroma would reject the request.
+    let queryVector = options.queryVector
+    if (queryVector === undefined && this.store.usesVectors) {
+      try {
+        queryVector = await this.embed(options.query, signal)
+      } catch {
+        queryVector = null
+      }
+    }
+    return this.store.queryGraph({ ...options, owners, queryVector }, signal)
   }
 
   async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {
-    const deleted = await this.store.delete(id, options)
+    const deleted = await this.guardMutation(async () => {
+      const ok = await this.store.delete(id, options)
+      if (ok) this.markMemoryDeleted(id, options.hard === true)
+      return ok
+    })
     if (deleted) {
       this.logger?.debug(
         options.hard === true ? `Memory deleted [${id}]` : `Memory archived [${id}]`,
@@ -612,7 +1487,11 @@ export class MemoryEngine implements MemoryAccess {
   }
 
   async restore(id: string): Promise<MemoryRecord | null> {
-    const restored = await this.store.restore(id)
+    const restored = await this.guardMutation(async () => {
+      const record = await this.store.restore(id)
+      if (record) this.markMemoryUpserted(record.id)
+      return record
+    })
     if (restored) this.logger?.debug(`Memory restored [${id}]`)
     return restored
   }

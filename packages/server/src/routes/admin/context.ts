@@ -83,9 +83,12 @@ import {
   formatShortTermMessages,
 } from './helpers.js'
 
+import type { MemoryMigrationCoordinator } from '../../memorySetup.js'
+
 const log = getLogger('server.adminRoutes')
 
 export interface AdminRouterOptions {
+  memoryMigration?: MemoryMigrationCoordinator
   config: RuntimeConfig
   inheritedConfig?: RuntimeConfig
   runtime: AgentRuntime
