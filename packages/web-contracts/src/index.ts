@@ -1,4 +1,5 @@
 export { SHARED_IMPORT_MAP_SPECIFIERS, type SharedImportMapSpecifier } from './sharedModules.js'
+export { createLocaleRegistry, type LocaleRegistry } from './localeRegistry.js'
 export {
   WEB_CONTRACTS_API_VERSION,
   type AdminSseEvent,

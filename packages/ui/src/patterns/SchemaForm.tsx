@@ -21,6 +21,8 @@ export interface SchemaFormField {
   readonly hintKey?: string
   readonly placeholderKey?: string
   readonly hotReload?: boolean
+  /** Repeats the card-level apply-mode badge on every field; defaults to false. */
+  readonly showHotReloadTag?: boolean
   readonly options?: readonly SchemaFormOption[]
   readonly min?: number
   readonly max?: number
@@ -58,6 +60,7 @@ export interface SchemaFormLabels {
   readonly enabled: string
   readonly disabled: string
   readonly noFieldsHint?: string
+  readonly addItemLabel?: string
 }
 
 export interface SchemaFormProps {
@@ -234,7 +237,7 @@ export function SchemaForm({
                               </span>
                             )}
                           </span>
-                          {field.hotReload && (
+                          {field.showHotReloadTag && field.hotReload && (
                             <Tag shape="pill" tone="success">
                               {labels.hotReload}
                             </Tag>
@@ -338,7 +341,7 @@ export function SchemaForm({
                             values={Array.isArray(rawValue) ? rawValue.map(String) : []}
                             placeholder={placeholder}
                             disabled={disabled}
-                            addLabel={labels.addListItem}
+                            addLabel={labels.addItemLabel ?? labels.addListItem}
                             removeLabel={labels.removeListItem}
                             emptyLabel={labels.emptyList}
                             onChange={(next) => onChange(field.key, next)}

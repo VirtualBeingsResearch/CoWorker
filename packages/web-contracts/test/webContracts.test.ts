@@ -4,6 +4,7 @@ import {
   ALL_WEB_SERVICE_IDS,
   SHARED_IMPORT_MAP_SPECIFIERS,
   WEB_CONTRACTS_API_VERSION,
+  createLocaleRegistry,
 } from '../src/index.js'
 
 describe('@coworker/web-contracts', () => {
@@ -29,5 +30,39 @@ describe('@coworker/web-contracts', () => {
     ]) {
       expect(SHARED_IMPORT_MAP_SPECIFIERS).not.toContain(forbidden)
     }
+  })
+})
+
+describe('createLocaleRegistry', () => {
+  it('keeps independent bundles in one namespace and restores prior values on dispose', () => {
+    const registry = createLocaleRegistry({
+      core: { 'zh-CN': { hello: '核心' }, en: { hello: 'Core' } },
+    })
+    const disposeSettings = registry.add('plugin:demo', {
+      'zh-CN': { title: '参数配置', shared: '配置侧' },
+      en: { title: 'Plugin settings', shared: 'Settings' },
+    })
+    const disposePage = registry.add('plugin:demo', {
+      'zh-CN': { nav: '服务管理', shared: '页面侧' },
+      en: { nav: 'Service management', shared: 'Page' },
+    })
+    registry.add('core', { 'zh-CN': { extra: '扩展' }, en: { extra: 'Extra' } })
+
+    expect(registry.get('plugin:demo')?.['zh-CN']).toEqual({
+      title: '参数配置',
+      nav: '服务管理',
+      shared: '页面侧',
+    })
+    expect(registry.get('core')?.['zh-CN']).toEqual({ hello: '核心', extra: '扩展' })
+
+    disposeSettings()
+    expect(registry.get('plugin:demo')?.['zh-CN']).toEqual({
+      nav: '服务管理',
+      shared: '页面侧',
+    })
+
+    disposePage()
+    expect(registry.get('plugin:demo')).toBeUndefined()
+    expect(registry.get('core')?.['zh-CN']).toEqual({ hello: '核心', extra: '扩展' })
   })
 })

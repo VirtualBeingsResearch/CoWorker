@@ -162,6 +162,7 @@ export function settingsContribution() {
             {
               key: 'appsDomain',
               type: 'string',
+              defaultValue: '',
               labelKey: 'service_host.settings.apps_domain',
               hintKey: 'service_host.settings.apps_domain_hint',
               placeholderKey: 'service_host.settings.apps_domain_placeholder',
@@ -170,6 +171,7 @@ export function settingsContribution() {
             {
               key: 'subdomainPrefix',
               type: 'string',
+              defaultValue: '',
               labelKey: 'service_host.settings.subdomain_prefix',
               hintKey: 'service_host.settings.subdomain_prefix_hint',
               hotReload: true,
@@ -177,6 +179,7 @@ export function settingsContribution() {
             {
               key: 'enableLocalhostSubdomains',
               type: 'boolean',
+              defaultValue: true,
               labelKey: 'service_host.settings.localhost',
               hintKey: 'service_host.settings.localhost_hint',
               hotReload: true,
@@ -184,6 +187,7 @@ export function settingsContribution() {
             {
               key: 'allowSubpathFallback',
               type: 'boolean',
+              defaultValue: true,
               labelKey: 'service_host.settings.subpath',
               hintKey: 'service_host.settings.subpath_hint',
               hotReload: true,
@@ -198,6 +202,7 @@ export function settingsContribution() {
             {
               key: 'allowPublicExposure',
               type: 'boolean',
+              defaultValue: false,
               labelKey: 'service_host.settings.public',
               hintKey: 'service_host.settings.public_hint',
               hotReload: true,
@@ -205,6 +210,7 @@ export function settingsContribution() {
             {
               key: 'defaultAccess',
               type: 'select',
+              defaultValue: 'authenticated',
               labelKey: 'service_host.settings.default_access',
               hintKey: 'service_host.settings.default_access_hint',
               options: ['authenticated', 'admin', 'local_only', 'public'].map((value) => ({
@@ -216,6 +222,7 @@ export function settingsContribution() {
             {
               key: 'allowedUpstreamHosts',
               type: 'string_list',
+              defaultValue: [],
               labelKey: 'service_host.settings.upstream_hosts',
               hintKey: 'service_host.settings.upstream_hosts_hint',
               placeholderKey: 'service_host.settings.upstream_hosts_placeholder',
@@ -224,6 +231,7 @@ export function settingsContribution() {
             {
               key: 'subpathOriginPolicy',
               type: 'select',
+              defaultValue: 'sandbox',
               labelKey: 'service_host.settings.origin_policy',
               hintKey: 'service_host.settings.origin_warning',
               options: ['sandbox', 'trusted'].map((value) => ({
@@ -242,6 +250,7 @@ export function settingsContribution() {
             {
               key: 'maxServices',
               type: 'integer',
+              defaultValue: 20,
               labelKey: 'service_host.settings.max_services',
               hintKey: 'service_host.settings.max_services_hint',
               min: 1,
@@ -251,6 +260,7 @@ export function settingsContribution() {
             {
               key: 'maxRunningProcesses',
               type: 'integer',
+              defaultValue: 5,
               labelKey: 'service_host.settings.max_processes',
               hintKey: 'service_host.settings.max_processes_hint',
               min: 0,
@@ -260,6 +270,7 @@ export function settingsContribution() {
             {
               key: 'portRangeStart',
               type: 'integer',
+              defaultValue: 19100,
               labelKey: 'service_host.settings.port_start',
               hintKey: 'service_host.settings.port_range_hint',
               min: 1024,
@@ -269,6 +280,7 @@ export function settingsContribution() {
             {
               key: 'portRangeEnd',
               type: 'integer',
+              defaultValue: 19999,
               labelKey: 'service_host.settings.port_end',
               hintKey: 'service_host.settings.port_range_hint',
               min: 1024,

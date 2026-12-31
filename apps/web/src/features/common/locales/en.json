@@ -1,5 +1,6 @@
 {
   "active": "Active",
+  "add_item": "Add",
   "add_rule": "Add rule",
   "admin_overrides_count_fields_no_longer_inherit": "Admin overrides ({{count}} fields no longer inherit from the environment; restore them at any time)",
   "all": "All",
@@ -170,6 +171,7 @@
   "save_failed": "Save failed",
   "save_override": "Save override",
   "save_profile": "Save profile",
+  "saved_and_synced": "All changes saved",
   "saved_count_changes_apply_after_a_safe_restart": "Saved. {{count}} changes apply after a safe restart.",
   "saved_count_changes_apply_now": "Saved. {{count}} changes apply now.",
   "saved_hot_changes_apply_now_restart_are_waiting": "Saved: {{hot}} changes apply now; {{restart}} are waiting for restart.",

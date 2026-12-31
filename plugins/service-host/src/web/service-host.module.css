@@ -250,8 +250,10 @@
   color: var(--cw-alias-accent);
 }
 
-.urlLink:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .urlLink:hover {
+    text-decoration: underline;
+  }
 }
 
 .urlOpen {
@@ -263,8 +265,10 @@
   white-space: nowrap;
 }
 
-.urlOpen:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .urlOpen:hover {
+    text-decoration: underline;
+  }
 }
 
 .urlUnavailable {

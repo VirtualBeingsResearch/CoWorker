@@ -22,6 +22,7 @@ import { type TranslateFn, useAdminI18n } from '../i18n/admin'
 import { isPathHotReloadable } from '../provider/configMirror'
 import { useNavigationGuard } from '../admin/useAdminNavigation'
 import { toWebLanguage, useWebPluginHost } from '../runtime/WebPluginHostContext'
+import { bindingSection, changedDraftFields, pickInitialDraft } from './declarativeFormDraft'
 import css from './DeclarativeSettingsRenderer.module.css'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -32,70 +33,10 @@ function allFields(configUi: DeclarativeConfigUi): DeclarativeFieldSchema[] {
   return configUi.cards.flatMap((card) => card.fields)
 }
 
-function bindingSection(
-  config: Readonly<Record<string, unknown>>,
-  binding: DeclarativeConfigUi['binding'],
-): Record<string, unknown> {
-  if (binding.mode === 'legacy_group') {
-    const section = config[binding.group]
-    return isRecord(section) ? section : {}
-  }
-  const plugins = isRecord(config.plugins) ? config.plugins : {}
-  const pluginConfigs = isRecord(plugins.config) ? plugins.config : {}
-  const section = pluginConfigs[binding.pluginId]
-  return isRecord(section) ? section : {}
-}
-
 function fieldDotPath(binding: DeclarativeConfigUi['binding'], key: string): string {
   return binding.mode === 'legacy_group'
     ? `${binding.group}.${key}`
     : `plugins.config.${binding.pluginId}.${key}`
-}
-
-function defaultValueForField(field: DeclarativeFieldSchema): unknown {
-  switch (field.type) {
-    case 'boolean':
-      return false
-    case 'string_list':
-      return []
-    case 'json':
-      return {}
-    default:
-      return ''
-  }
-}
-
-function pickInitialDraft(
-  section: Record<string, unknown>,
-  fields: readonly DeclarativeFieldSchema[],
-): Record<string, unknown> {
-  const draft: Record<string, unknown> = {}
-  for (const field of fields) {
-    if (field.type === 'secret') continue
-    draft[field.key] = Object.prototype.hasOwnProperty.call(section, field.key)
-      ? structuredClone(section[field.key])
-      : defaultValueForField(field)
-  }
-  return draft
-}
-
-function changedDraftFields(
-  serverSection: Record<string, unknown>,
-  draft: Record<string, unknown>,
-  fields: readonly DeclarativeFieldSchema[],
-): Record<string, unknown> {
-  const diff: Record<string, unknown> = {}
-  for (const field of fields) {
-    if (field.type === 'secret') continue
-    const nextVal = draft[field.key]
-    const prevVal = Object.prototype.hasOwnProperty.call(serverSection, field.key)
-      ? serverSection[field.key]
-      : defaultValueForField(field)
-    if (JSON.stringify(nextVal) !== JSON.stringify(prevVal)) {
-      diff[field.key] = nextVal
-    }
-  }
-  return diff
 }
 
 function patchSummaryMessage(result: unknown, t: TranslateFn): string {
@@ -380,9 +321,10 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
     secretConfigured: (last4) => t('common.configured_ending_last4', { last4 }),
     secretUnset: t('common.not_configured'),
     secretKeepPlaceholder: (last4) => t('common.last4_leave_blank_to_keep', { last4 }),
-    addListItem: t('common.add_rule'),
+    addListItem: t('common.add_item'),
+    addItemLabel: t('common.add_item'),
     removeListItem: (value) => t('common.remove_match_rule_item', { item: value }),
-    emptyList: t('common.no_items_yet'),
+    emptyList: '',
     invalidJson: t('common.invalid_json_fix_this_field_before_saving'),
     enabled: t('common.enabled'),
     disabled: t('common.off_2'),
@@ -448,10 +390,11 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
           }
         }
         if (field.type === 'number' || field.type === 'integer') {
-          const hadNumericDefault = typeof serverSection[field.key] === 'number'
+          const hasNumericDefault =
+            typeof serverSection[field.key] === 'number' || typeof field.defaultValue === 'number'
           if (
             (val === '' || val === null || val === undefined) &&
-            !hadNumericDefault &&
+            !hasNumericDefault &&
             !field.required
           ) {
             continue
@@ -606,7 +549,11 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
           sticky
           status={
             <span className={`${css.saveState}${isDirty ? ` ${css.saveStateDirty}` : ''}`}>
-              {t(isDirty ? 'common.unsaved_changes' : 'common.current_section_is_in_sync')}
+              <span
+                className={`${css.saveDot}${isDirty ? ` ${css.saveDotDirty}` : ''}`}
+                aria-hidden="true"
+              />
+              {t(isDirty ? 'common.unsaved_changes' : 'common.saved_and_synced')}
             </span>
           }
           save={{
@@ -615,14 +562,14 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
             children: (
               <>
                 <Save size={15} />
-                {t(saving ? 'common.saving' : 'common.save_override')}
+                {t(saving ? 'common.saving' : 'common.save')}
               </>
             ),
           }}
           cancel={{
             disabled: saving || !isDirty,
             onClick: handleDiscard,
-            children: t('common.discard_section_changes'),
+            children: t('common.discard_changes'),
           }}
         />
       )}

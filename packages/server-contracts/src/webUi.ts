@@ -33,6 +33,8 @@ export interface DeclarativeFieldSchema {
   readonly max?: number
   readonly step?: number
   readonly required?: boolean
+  /** Shown in the form when the config section does not set this key. */
+  readonly defaultValue?: string | number | boolean | readonly string[]
   /** Shown only when another boolean/enum field matches `equals`. */
   readonly visibleWhen?: { readonly key: string; readonly equals: string | number | boolean }
 }

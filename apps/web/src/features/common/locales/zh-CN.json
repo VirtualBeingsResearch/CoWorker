@@ -1,5 +1,6 @@
 {
   "active": "活跃",
+  "add_item": "添加",
   "add_rule": "添加规则",
   "admin_overrides_count_fields_no_longer_inherit": "管理端覆盖（{{count}} 项已脱离环境变量继承，可随时恢复）",
   "all": "全部",
@@ -170,6 +171,7 @@
   "save_failed": "保存失败",
   "save_override": "保存覆盖",
   "save_profile": "保存档案",
+  "saved_and_synced": "配置已同步",
   "saved_count_changes_apply_after_a_safe_restart": "已保存，{{count}} 项修改将在安全重启后生效。",
   "saved_count_changes_apply_now": "已保存，{{count}} 项修改已立即生效。",
   "saved_hot_changes_apply_now_restart_are_waiting": "已保存：{{hot}} 项立即生效，{{restart}} 项等待重启。",

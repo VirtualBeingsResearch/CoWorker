@@ -35,7 +35,7 @@ import {
   type WebChromePayload,
   type WebConfigSnapshot,
   type WebLanguage,
-  type WebLocaleBundle,
+  createLocaleRegistry,
   type WebLocationSnapshot,
   type WebPrincipalKind,
   type WebReleaseInfo,
@@ -158,7 +158,7 @@ export function createMockWebHost(options: MockWebHostOptions = {}): MockWebHost
     i18nRevision += 1
     for (const listener of [...langListeners]) listener()
   }
-  const dicts = new Map<string, WebLocaleBundle>()
+  const localeRegistry = createLocaleRegistry()
   let dirtyGuardSeq = 0
   const dirtyGuards = new Map<string, () => boolean>()
   let chromeSeq = 0
@@ -369,15 +369,15 @@ export function createMockWebHost(options: MockWebHostOptions = {}): MockWebHost
           },
           register: (namespace, bundle) =>
             callerCtx.effect(() => {
-              dicts.set(namespace, bundle)
+              const dispose = localeRegistry.add(namespace, bundle)
               notifyI18n()
               return () => {
-                if (dicts.get(namespace) === bundle) dicts.delete(namespace)
+                dispose()
                 notifyI18n()
               }
             }, `i18n:${namespace}`),
           t: (namespace, key, values) => {
-            const dict = dicts.get(namespace)?.[language]
+            const dict = localeRegistry.get(namespace)?.[language]
             const template =
               dict && Object.prototype.hasOwnProperty.call(dict, key) ? dict[key]! : key
             return interpolate(template, values)

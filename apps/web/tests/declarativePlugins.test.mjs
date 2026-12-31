@@ -62,6 +62,7 @@ test(
         MEMORY__BACKEND: 'file',
         ADMIN__TOKEN: adminToken,
         WEIXIN__ENABLED: 'false',
+        PLUGINS__ENABLED: 'builtin:service-host',
       })
       booted = await createRuntimeFromConfig(config)
       webUiRegistry = new WebUiRegistry({ pluginHost: booted.pluginHost })
@@ -167,7 +168,7 @@ test(
       await timeoutRow.waitFor()
       const timeoutInput = timeoutRow.locator('input[type="number"]')
       await timeoutInput.fill('95')
-      await page.getByRole('button', { name: '保存覆盖' }).click()
+      await page.getByRole('button', { name: '保存', exact: true }).click()
       await page.getByText(/已保存，.*项修改已立即生效/).waitFor()
       await page.locator('[data-cw-settings-overrides]').waitFor()
       await page
@@ -183,7 +184,7 @@ test(
       }
       await page.route('**/api/admin/config', countInvalidPatch)
       await timeoutInput.fill('-5')
-      await page.getByRole('button', { name: '保存覆盖' }).click()
+      await page.getByRole('button', { name: '保存', exact: true }).click()
       await page.getByText(/不能小于 1/).waitFor()
       assert.equal(await timeoutInput.inputValue(), '-5')
       assert.equal(patchCountDuringInvalid, 0)
@@ -203,13 +204,13 @@ test(
       }
       await page.route('**/api/admin/config', reject422)
       await timeoutInput.fill('120')
-      await page.getByRole('button', { name: '保存覆盖' }).click()
+      await page.getByRole('button', { name: '保存', exact: true }).click()
       await page.getByText('Server rejected timeout 120').waitFor()
       assert.equal(await timeoutInput.inputValue(), '120')
       await page.unroute('**/api/admin/config', reject422)
 
       // Discard invalid draft so we can navigate without dirty-guard prompt.
-      await page.getByRole('button', { name: '放弃本组修改' }).click()
+      await page.getByRole('button', { name: '放弃修改' }).click()
       assert.equal(await timeoutInput.inputValue(), '95')
 
       // 4c. Saving a restart-required field syncs pending_restart back into AdminSettingsPage in-app.
@@ -218,7 +219,7 @@ test(
         '[data-cw-schema-field="code_hard_timeout"] input[type="number"]',
       )
       await codeTimeoutInput.fill('120')
-      await page.getByRole('button', { name: '保存覆盖' }).click()
+      await page.getByRole('button', { name: '保存', exact: true }).click()
       await page.getByText(/将在安全重启后生效/).waitFor()
       await page.locator('[class*="_admin-sidebar_"] a[href*="group=agent"]').click()
       await page.getByText('存在等待重启的修改').waitFor()
@@ -232,6 +233,69 @@ test(
         .filter({ hasText: 'OpenAI 兼容 API' })
         .first()
         .waitFor()
+
+      // 5b. A plugin with BOTH declarativeConfig and a Tier 2 client bundle (service-host)
+      // must keep both locale bundles registered under the same namespace, render
+      // declared defaults, and save only changed fields through the real server.
+      assert.ok(
+        byId.get('builtin:service-host')?.entryUrl,
+        'service-host should ship a client bundle',
+      )
+      assert.ok(byId.get('builtin:service-host')?.declarativeConfig)
+      await page.goto(`${baseUrl}/admin?section=settings&group=service-host-config`)
+      await page.locator('[data-cw-declarative-settings="builtin:service-host"]').waitFor()
+      assert.equal(await page.getByText('service_host.settings.title').count(), 0)
+      await page.getByRole('link', { name: '服务管理', exact: true }).first().waitFor()
+      await page.getByRole('link', { name: '托管参数配置', exact: true }).first().waitFor()
+
+      const fieldRow = (key) => page.locator(`[data-cw-schema-field="${key}"]`)
+      assert.equal(
+        await fieldRow('enableLocalhostSubdomains').locator('input[role="switch"]').isChecked(),
+        true,
+      )
+      assert.equal(
+        await fieldRow('allowSubpathFallback').locator('input[role="switch"]').isChecked(),
+        true,
+      )
+      assert.equal(
+        await fieldRow('allowPublicExposure').locator('input[role="switch"]').isChecked(),
+        false,
+      )
+      assert.equal(
+        await fieldRow('defaultAccess').locator('input[role="combobox"]').inputValue(),
+        '通信令牌',
+      )
+      assert.equal(
+        await fieldRow('portRangeStart').locator('input[type="number"]').inputValue(),
+        '19100',
+      )
+      assert.equal(
+        await fieldRow('portRangeEnd').locator('input[type="number"]').inputValue(),
+        '19999',
+      )
+      assert.equal(await page.getByText('暂无条目').count(), 0)
+      // Only the three card headers carry the hot-reload badge, not each field row.
+      assert.equal(await page.locator('[data-cw-schema-form] [data-cw-tone="success"]').count(), 3)
+
+      const saveButton = page.getByRole('button', { name: '保存', exact: true })
+      assert.equal(await saveButton.isDisabled(), true)
+      await fieldRow('maxServices').locator('input[type="number"]').fill('25')
+      assert.equal(await saveButton.isEnabled(), true)
+      await saveButton.click()
+      await page.getByText(/已保存，.*项修改已立即生效/).waitFor()
+
+      const configAfterSave = await fetch(`${baseUrl}/api/admin/config`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }).then((r) => r.json())
+      assert.deepEqual(configAfterSave.config.plugins.config['builtin:service-host'], {
+        maxServices: 25,
+      })
+
+      await page.goto(`${baseUrl}/admin?section=settings&group=service-host`)
+      await page.locator('[data-cw-plugin-panel="builtin:service-host"]').waitFor()
+      await page.getByRole('button', { name: '托管配置' }).click()
+      await page.locator('[data-cw-declarative-settings="builtin:service-host"]').waitFor()
+      assert.equal(await fieldRow('maxServices').locator('input[type="number"]').inputValue(), '25')
 
       // 6. Disable builtin:tool-code-exec and builtin:channel-openai-compat -> sidebar & search vanish live.
       await page.goto(`${baseUrl}/admin?section=plugins`)
