@@ -97,7 +97,7 @@
 .login-card h1 { margin: 0; color: var(--cw-alias-text); font: 500 24px/1.35 var(--admin-display); letter-spacing: -.02em; text-align: center; }
 .login-copy { margin: 8px 0 24px; color: var(--cw-alias-muted); font-size: 13px; line-height: 1.6; text-align: center; }
 .login-card form { display: grid; gap: 14px; }
-.login-card form label > span { display: block; margin-bottom: 6px; color: var(--cw-alias-text); font-size: 13px; font-weight: 500; }
+.login-card form label > span:not([data-cw-secret]) { display: block; margin-bottom: 6px; color: var(--cw-alias-text); font-size: 13px; font-weight: 500; }
 .token-input {
   display: flex;
   align-items: center;
@@ -199,7 +199,7 @@
 .bootstrap-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .bootstrap-grid label { min-width: 0; }
 .bootstrap-grid > .wide { grid-column: 1 / -1; }
-.bootstrap-grid label > span:not(:where([data-cw-select])) { display: block; margin-bottom: 8px; font-size: 12px; font-weight: 500; }
+.bootstrap-grid label > span:not(:where([data-cw-select], [data-cw-secret])) { display: block; margin-bottom: 8px; font-size: 12px; font-weight: 500; }
 .bootstrap-grid label > span:not(:where([data-cw-select])) em { margin-left: 5px; color: var(--admin-muted); font-size: 10px; font-style: normal; font-weight: 500; }
 .bootstrap-grid input:not(:where([data-cw-select] *)) { width: 100%; height: 46px; padding: 0 13px; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-sm); outline: 0; color: var(--admin-ink); background: var(--admin-field); }
 .bootstrap-runtime-defaults { display: grid; grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); overflow: hidden; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-md); background: color-mix(in oklch, var(--admin-paper) 50%, var(--admin-surface)); }
