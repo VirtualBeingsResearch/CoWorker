@@ -700,10 +700,7 @@ export function buildAdminConfigSnapshot(
     hot_reloadable: [
       ...new Set([
         ...HOT_RELOADABLE_PATHS,
-        ...(options?.pluginSectionBridges ?? []).flatMap((bridge) => [
-          ...(bridge.hotReloadPaths ?? []),
-          ...bridge.triggers,
-        ]),
+        ...(options?.pluginSectionBridges ?? []).flatMap((bridge) => [...bridgeHotPaths(bridge)]),
       ]),
     ].sort(),
     override_path: overridePath,
@@ -905,6 +902,11 @@ function bridgeSecretPaths(bridges?: readonly PluginSectionBridge[]): string[] {
   return out
 }
 
+/** Hot paths a bridge contributes: explicit `hotReloadPaths` (even empty) wins over triggers. */
+function bridgeHotPaths(bridge: PluginSectionBridge): readonly string[] {
+  return bridge.hotReloadPaths ?? bridge.triggers
+}
+
 /** Whether a changed path is hot-applied: static list, bridges, or generic tails. */
 function isHotPath(p: string, bridges?: readonly PluginSectionBridge[]): boolean {
   if (HOT_RELOADABLE_PATHS.includes(p)) return true
@@ -921,11 +923,8 @@ function isHotPath(p: string, bridges?: readonly PluginSectionBridge[]): boolean
     return true
   }
   for (const bridge of bridges ?? []) {
-    for (const hot of bridge.hotReloadPaths ?? []) {
+    for (const hot of bridgeHotPaths(bridge)) {
       if (p === hot || p.startsWith(`${hot}.`)) return true
-    }
-    for (const trigger of bridge.triggers) {
-      if (p === trigger || p.startsWith(`${trigger}.`)) return true
     }
   }
   return false
@@ -1746,7 +1745,7 @@ async function patchAdminConfig(
     if (result) {
       pluginResults[bridge.pluginId] = result
     }
-    if (result?.applied === true) {
+    if (result?.applied === true && isHotPath(label, hooks.pluginSectionBridges)) {
       appliedNow.push(label)
     }
   }
@@ -1771,7 +1770,18 @@ async function patchAdminConfig(
     if (hooks.onPluginConfigChange) {
       for (const pluginId of changedPluginIds) {
         const cfg = pluginConfigs[pluginId]
-        const res = await hooks.onPluginConfigChange(pluginId, isRecord(cfg) ? cfg : {})
+        // Legacy section bridges double as the fallback seed for explicit
+        // plugins.config overlays: clearing an override restores the legacy
+        // env/admin_config value instead of resetting to schema defaults.
+        const bridge = (hooks.pluginSectionBridges ?? []).find(
+          (entry) => entry.pluginId === pluginId,
+        )
+        const legacySeed = bridge ? bridge.map(desiredEffective) : {}
+        const nextCfg = {
+          ...(isRecord(legacySeed) ? legacySeed : {}),
+          ...(isRecord(cfg) ? cfg : {}),
+        }
+        const res = await hooks.onPluginConfigChange(pluginId, nextCfg)
         if (!res) {
           allAppliedNow = false
           continue

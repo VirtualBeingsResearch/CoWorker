@@ -18,6 +18,7 @@ import {
 import {
   ADMIN_HTTP_SERVICE,
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
+  NODE_HOST_ENV_SERVICE,
   RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
   TUNNEL_STATUS_SERVICE,
   WEB_UI_EXTENSION_POINT,
@@ -98,8 +99,8 @@ export interface NetTunnelPluginOptions {
   readonly config: RuntimeConfig
   /** Local server port the tunnel forwards to. */
   readonly port: number
-  /** Data directory hosting `tunnel_child.json` (child PID record). */
-  readonly dataDir: string
+  /** Optional data directory override hosting `tunnel_child.json` (tests/embedders). */
+  readonly dataDir?: string
   /** Whether an explicit communication token is configured (tunnel prerequisite). */
   readonly isCommunicationTokenExplicit: () => boolean
   /** Whether the instance has completed first-run setup (tunnel prerequisite). */
@@ -144,7 +145,7 @@ export function createNetTunnelPlugin(
       docsUrl:
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/net-tunnel/README.md',
       requires: [ADMIN_HTTP_SERVICE.id],
-      optionalRequires: [I18N_SERVICE.id],
+      optionalRequires: [NODE_HOST_ENV_SERVICE.id, I18N_SERVICE.id],
       secretConfigPaths: ['token'],
       providesServices: [TUNNEL_STATUS_SERVICE.id, TUNNEL_MANAGER_SERVICE.id],
       defaultEnabled: true,
@@ -163,16 +164,27 @@ export function createNetTunnelPlugin(
           .filter(Boolean)
       })
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
+      const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
+      const dataDir =
+        options.dataDir ?? hostEnv?.pluginDataDir ?? hostEnv?.dataDir ?? options.config.dataDir
+      const recordPath = path.join(dataDir, 'tunnel_child.json')
+      const legacyRecordPath =
+        !options.dataDir &&
+        hostEnv &&
+        path.resolve(path.join(hostEnv.dataDir, 'tunnel_child.json')) !== path.resolve(recordPath)
+          ? path.join(hostEnv.dataDir, 'tunnel_child.json')
+          : undefined
       const tunnelManager =
         options.createTunnelManager?.({
           config: options.config,
           port: options.port,
-          dataDir: options.dataDir,
+          dataDir,
         }) ??
         new TunnelManager({
           config: options.config,
           port: options.port,
-          recordPath: path.join(options.dataDir, 'tunnel_child.json'),
+          recordPath,
+          ...(legacyRecordPath ? { legacyRecordPaths: [legacyRecordPath] } : {}),
         })
       ctx.effect(() => () => tunnelManager.stop(), 'net-tunnel:manager')
 

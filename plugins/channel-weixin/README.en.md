@@ -46,7 +46,7 @@ Plugin runtime config validated by `weixinConfigSchema`:
 
 ## Security and Runtime Boundaries
 
-- **Credentials and state storage**: connection tokens and account state live in the channel state directory (`channelStateDir(dataDir, stateDir)`, defaulting to `<dataDir>/memory` when `stateDir` is unset), with pairing QR images stored alongside the state file under the `weixin-pairing-` filename prefix. Admin routes sit behind `/api/admin` Bearer auth and the reserved `/channels/weixin` owner prefix.
+- **Credentials and state storage**: resolves through `NODE_HOST_ENV_SERVICE`; blank new instances write state under `<pluginDataDir>/memory` and attachments under `<pluginDataDir>/attachments`. Upgraded instances keep the legacy `<dataDir>/memory` path when `weixin_connections.json` / `weixin_state.json` exist there, or legacy `<dataDir>/attachments` when non-empty, logging the choice. Pairing QR images are stored alongside the state file under the `weixin-pairing-` prefix; `workspaceRoot` defaults to `hostEnv.workspaceRoot`, and `options.dataDir` remains an explicit test override. Admin routes sit behind `/api/admin` Bearer auth and the reserved `/channels/weixin` owner prefix.
 - **Polling and cancellation cleanup**: long polling is bound to the channel runtime context `AbortSignal` (`context.signal`), with per-account poll, pairing, and upload tasks tracked by their own `AbortController`s. The caller-bound `ctx.effect` from `channels.register` revokes channel registration and invokes `manager.stop()` on disable or reload: cancelling pairing sessions, aborting account `AbortController`s, cancelling the upload tracker, and awaiting in-flight poller/pairing promises. Re-enabling starts with fresh connection state.
 
 ## Related Documentation

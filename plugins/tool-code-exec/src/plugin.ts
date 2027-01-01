@@ -70,11 +70,16 @@ export interface ToolCodeExecPluginOptions {
  * closing or the plugin unloading — kills the runner's jobs exactly once via
  * the scope binding's idempotent dispose.
  */
-function createScopeBundle(scope: ToolScopeContext): ScopedToolBundle {
+function createScopeBundle(
+  scope: ToolScopeContext,
+  hardTimeoutMs: number | undefined = scope.codeHardTimeoutMs,
+  runners?: Set<CodeJobRunner>,
+): ScopedToolBundle {
   const runner = new CodeJobRunner({
-    hardTimeoutMs: scope.codeHardTimeoutMs,
+    hardTimeoutMs,
     pythonCwd: scope.pythonCwd ?? scope.workspaceRoot,
   })
+  runners?.add(runner)
   const publish = scope.codeJobDone
   if (publish) {
     runner.onJobFinished((snapshot) => publish(snapshot))
@@ -83,7 +88,10 @@ function createScopeBundle(scope: ToolScopeContext): ScopedToolBundle {
     tools: createCodeTools(runner, scope.workspaceRoot, {
       ...(scope.kind === 'bubble' ? { allowBlock: true } : { inbox: scope.inbox ?? null }),
     }),
-    dispose: () => runner.dispose(),
+    dispose: () => {
+      runners?.delete(runner)
+      runner.dispose()
+    },
   }
 }
 
@@ -93,7 +101,7 @@ function createScopeBundle(scope: ToolScopeContext): ScopedToolBundle {
  * attach the very same bundle builder through their own ToolScopeRegistry.
  */
 export function createCodeExecScopeFactory(): ScopedToolFactory {
-  return createScopeBundle
+  return (scope) => createScopeBundle(scope)
 }
 
 /**
@@ -135,14 +143,24 @@ export function createToolCodeExecPlugin(
       if (!tools.registerScopedFactory) {
         throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')
       }
-      tools.registerScopedFactory(createScopeBundle)
+      let liveConfig = ctx.config.get()
+      const runners = new Set<CodeJobRunner>()
+      const timeoutMsOf = (config: ToolCodeExecPluginConfig): number =>
+        Math.max(500, Math.trunc(config.codeHardTimeout * 1000))
+      let currentTimeoutMs = timeoutMsOf(liveConfig)
+      ctx.config.onUpdate((next) => {
+        liveConfig = next
+        currentTimeoutMs = timeoutMsOf(next)
+        for (const runner of runners) runner.setHardTimeoutMs(currentTimeoutMs)
+      })
+      tools.registerScopedFactory((scope) => createScopeBundle(scope, currentTimeoutMs, runners))
       ctx.extensionPoints.contribute(
         WEB_UI_EXTENSION_POINT,
         {
           id: 'settings',
           surface: 'admin',
           declarativeConfig: {
-            binding: { mode: 'legacy_group', group: 'agent', keys: ['code_hard_timeout'] },
+            binding: { mode: 'plugin_config', pluginId: TOOL_CODE_EXEC_PLUGIN_ID },
             settingsGroup: 'tools',
             navId: 'tool-code-exec',
             titleKey: 'title',
@@ -155,12 +173,12 @@ export function createToolCodeExecPlugin(
                 descriptionKey: 'card.execution.description',
                 fields: [
                   {
-                    key: 'code_hard_timeout',
+                    key: 'codeHardTimeout',
                     type: 'integer',
                     defaultValue: 300,
                     labelKey: 'field.code_hard_timeout.label',
                     hintKey: 'field.code_hard_timeout.hint',
-                    hotReload: false,
+                    hotReload: true,
                     min: 1,
                     step: 1,
                   },

@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { type ChannelDescriptor, CHANNEL_SERVICE } from '@coworker/channel-contracts'
 import { I18N_SERVICE, tr } from '@coworker/i18n'
@@ -89,14 +90,22 @@ const openaiCompatConfigSchema: PluginConfigSchema<OpenAiCompatPluginRuntimeConf
   },
 }
 
+function hasExistingData(dir: string): boolean {
+  try {
+    return existsSync(dir) && readdirSync(dir).length > 0
+  } catch {
+    return false
+  }
+}
+
 export interface OpenAiCompatPluginOptions {
   /** The agent runtime serving `/v1` turns (pinned slices, usage, stepping). */
   readonly runtime: AgentRuntime
   /** Communication-token registry used for `/v1` bearer auth. */
   readonly tokens: CommunicationTokenRegistry
-  /** Instance data directory hosting the request attachment store. */
+  /** Optional instance data directory override (tests/embedders). */
   readonly dataDir?: string
-  /** Directory for persisted channel state; `<dataDir>/memory` unless set. */
+  /** Optional legacy state directory hint/override for persisted channel state. */
   readonly stateDir?: string
   /** The agent's short-term memory; request slices are pinned there. */
   readonly getShortTerm?: () => ShortTermMemory | null
@@ -155,19 +164,45 @@ export function createOpenAiCompatChannelPlugin(
       const publicHttp = ctx.services.require(PUBLIC_HTTP_SERVICE)
       const live = ctx.config.get()
 
-      // Persisted compatibility paths: fold details live next to the memory
-      // database (`<memoryDb>/openai_details`, as before the plugin migration)
-      // and uploaded attachments under the instance data directory.
       const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
-      const dataDir = options.dataDir ?? hostEnv?.dataDir ?? process.cwd()
+      let detailsDir: string
+      let attachmentsDir: string
+      if (options.dataDir !== undefined) {
+        const dataDir = options.dataDir
+        detailsDir = path.join(options.stateDir ?? path.join(dataDir, 'memory'), 'openai_details')
+        attachmentsDir = path.join(dataDir, 'attachments')
+      } else if (hostEnv) {
+        const legacyStateDir = options.stateDir ?? path.join(hostEnv.dataDir, 'memory')
+        const legacyDetailsDir = path.join(legacyStateDir, 'openai_details')
+        const legacyAttachmentsDir = path.join(hostEnv.dataDir, 'attachments')
+        const pluginDataDir = hostEnv.pluginDataDir || hostEnv.dataDir
+        const keepLegacyDetails = hasExistingData(legacyDetailsDir)
+        const keepLegacyAttachments = hasExistingData(legacyAttachmentsDir)
+        detailsDir = keepLegacyDetails
+          ? legacyDetailsDir
+          : path.join(pluginDataDir, 'openai_details')
+        attachmentsDir = keepLegacyAttachments
+          ? legacyAttachmentsDir
+          : path.join(pluginDataDir, 'attachments')
+        if (keepLegacyDetails || keepLegacyAttachments) {
+          ctx.logger.info(
+            `OpenAI-compatible channel keeps legacy storage: details=${detailsDir} attachments=${attachmentsDir}`,
+          )
+        }
+      } else {
+        const dataDir = process.cwd()
+        detailsDir = path.join(options.stateDir ?? path.join(dataDir, 'memory'), 'openai_details')
+        attachmentsDir = path.join(dataDir, 'attachments')
+      }
+
       const channel = new OpenAIChannel({
         timeoutMs: Math.max(1, live.timeoutSeconds) * 1000,
         toolResultFoldChars: live.toolResultFoldChars,
-        detailsDir: path.join(options.stateDir ?? path.join(dataDir, 'memory'), 'openai_details'),
+        detailsDir,
       })
       // Images sent with a request are stored under the data directory, not
       // the system temporary directory.
-      channel.setAttachmentsDir(path.join(dataDir, 'attachments'))
+      channel.setAttachmentsDir(attachmentsDir)
       const shortTerm = options.getShortTerm?.()
       if (shortTerm) channel.setShortTerm(shortTerm)
       channel.setPersonStore(options.getPersonStore?.() ?? null)
@@ -236,11 +271,7 @@ export function createOpenAiCompatChannelPlugin(
           id: 'settings',
           surface: 'admin',
           declarativeConfig: {
-            binding: {
-              mode: 'legacy_group',
-              group: 'api',
-              keys: ['compat_timeout_seconds', 'compat_tool_result_fold_chars'],
-            },
+            binding: { mode: 'plugin_config', pluginId: OPENAI_COMPAT_PLUGIN_ID },
             settingsGroup: 'channels',
             navId: 'openai-compat',
             titleKey: 'title',
@@ -253,7 +284,7 @@ export function createOpenAiCompatChannelPlugin(
                 descriptionKey: 'card.compat.description',
                 fields: [
                   {
-                    key: 'compat_timeout_seconds',
+                    key: 'timeoutSeconds',
                     type: 'integer',
                     defaultValue: 180,
                     labelKey: 'field.compat_timeout_seconds.label',
@@ -264,7 +295,7 @@ export function createOpenAiCompatChannelPlugin(
                     step: 1,
                   },
                   {
-                    key: 'compat_tool_result_fold_chars',
+                    key: 'toolResultFoldChars',
                     type: 'integer',
                     defaultValue: 2000,
                     labelKey: 'field.compat_tool_result_fold_chars.label',

@@ -29,15 +29,17 @@
 | `kill_code_job` | `job_id`（必填） | 通过 `killProcessTree` 终止运行中的作业，并静默其后续完成通知；已结束作业返回当前状态提示 |
 
 - **`code_job_done` 事件发布**：当 `scope.codeJobDone` 存在时，通过 `runner.onJobFinished` 把每个结束的作业快照（`job_id`、`language`、`status`、`exit_code`、`stdout`、`stderr`）发布给所属运行时的 `CodeJobEventHub`，供 `AgentRuntime` 与 `LifecycleTriggerSource` 消费，无需感知具体运行器类型。
-- **声明式设置**（`server:web.ui`）：`navId: 'tool-code-exec'`、`settingsGroup: 'tools'`、`order: 20`，字段 `code_hard_timeout` 的 `hotReload: false`（提示修改后需要安全重启生效）。
+- **声明式设置**（`server:web.ui`）：`navId: 'tool-code-exec'`、`settingsGroup: 'tools'`、`order: 20`，字段 `codeHardTimeout` 绑定到 `plugins.config['builtin:tool-code-exec']` 且支持热更新。
 
 ## 配置与默认值
 
-本插件声明显式 SDK `configSchema`（可选 `codeHardTimeout` 秒数，默认 `300`），当前运行期仍以 `agent.code_hard_timeout` 作为声明式表面并通过 `legacy_group` 桥接：
+本插件声明显式 SDK `configSchema`（`codeHardTimeout` 秒数，默认 `300`）并通过 `ctx.config` 动态读取；Tier 1 声明式绑定为 `{ mode: 'plugin_config', pluginId: 'builtin:tool-code-exec' }`：
 
-| 声明式字段键 | 绑定配置组与键 | 默认值 | 合法值 | 生效方式 |
+| 配置键 | 旧配置来源（兼容） | 默认值 | 合法值 | 生效方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| `code_hard_timeout` | `agent.code_hard_timeout`（环境变量 `AGENT__CODE_HARD_TIMEOUT`） | `300`（秒，对应 300,000 ms） | ≥ 1 的整数（秒） | `hotReload: false`；在装配作用域时作为 `ToolScopeContext.codeHardTimeoutMs` 传给各作用域 `CodeJobRunner`，修改后需要安全重启生效 |
+| `codeHardTimeout` | `agent.code_hard_timeout`（`admin_config.json` 覆盖 > 环境变量 `AGENT__CODE_HARD_TIMEOUT` > `300`） | `300`（秒，对应 300,000 ms） | 1–86400 的整数（秒） | 种子优先级为 `plugins.config['builtin:tool-code-exec'].codeHardTimeout` > 旧 `agent.code_hard_timeout` > 环境变量 > 默认值；`ctx.config.onUpdate` 立即更新所有已创建 `CodeJobRunner` 与后续作用域，无需重启 |
+
+- **旧接口兼容**：旧 `PATCH /api/admin/config` 写入 `agent.code_hard_timeout` 仍由插件导出的 legacy bridge 转发到 `plugins.config['builtin:tool-code-exec']`（旧键保持重启提示语义）；`plugins.config` 新路径直接热更新运行器硬超时。
 
 - `execute_code` 单次调用可通过 `timeout_seconds` 请求较短超时，但实际超时会被夹在 `runner.hardTimeoutMs` 上限以内（最小 500 ms）。
 

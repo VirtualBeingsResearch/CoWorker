@@ -1,4 +1,6 @@
 import { createRequire } from 'node:module'
+import { existsSync, readdirSync } from 'node:fs'
+import path from 'node:path'
 import {
   type ChannelAdapter,
   type ChannelDescriptor,
@@ -12,6 +14,7 @@ import {
 } from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
+  NODE_HOST_ENV_SERVICE,
   resolvePluginWebBundle,
   WEB_UI_EXTENSION_POINT,
 } from '@coworker/server-contracts'
@@ -75,10 +78,20 @@ const weixinConfigSchema: PluginConfigSchema<WeixinPluginRuntimeConfig> = {
   },
 }
 
+function hasExistingData(dir: string): boolean {
+  try {
+    return existsSync(dir) && readdirSync(dir).length > 0
+  } catch {
+    return false
+  }
+}
+
 export interface WeixinPluginOptions {
-  readonly dataDir: string
-  /** Directory for channel state files; `<dataDir>/memory` unless set. */
+  /** Optional data root override (tests/embedders); defaults to hostEnv storage resolution. */
+  readonly dataDir?: string
+  /** Optional legacy state directory hint/override for channel state files. */
   readonly stateDir?: string
+  /** Optional workspace root override; defaults to hostEnv.workspaceRoot. */
   readonly workspaceRoot?: string
   /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
@@ -112,7 +125,7 @@ async function readJsonBody(request: Request): Promise<Record<string, unknown>> 
  * admin HTTP service under the plugin-owned `/channels/weixin` prefix.
  */
 export function createWeixinPlugin(
-  options: WeixinPluginOptions,
+  options: WeixinPluginOptions = {},
 ): CoworkerPlugin<WeixinPluginRuntimeConfig> {
   return {
     manifest: {
@@ -133,6 +146,7 @@ export function createWeixinPlugin(
       docsUrl:
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/channel-weixin/README.md',
       requires: [CHANNEL_SERVICE.id, ADMIN_HTTP_SERVICE.id],
+      optionalRequires: [NODE_HOST_ENV_SERVICE.id],
       defaultEnabled: true,
     },
     configSchema: weixinConfigSchema,
@@ -140,14 +154,42 @@ export function createWeixinPlugin(
       const channels = ctx.services.require(CHANNEL_SERVICE)
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const live = ctx.config.get()
+      const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
+      let dataDir: string
+      let stateDir: string | undefined
+      let workspaceRoot: string | undefined
+      if (options.dataDir !== undefined) {
+        dataDir = options.dataDir
+        stateDir = options.stateDir
+        workspaceRoot = options.workspaceRoot
+      } else if (hostEnv) {
+        const legacyStateDir = options.stateDir ?? path.join(hostEnv.dataDir, 'memory')
+        const legacyStatePresent = ['weixin_connections.json', 'weixin_state.json'].some((file) =>
+          existsSync(path.join(legacyStateDir, file)),
+        )
+        const legacyAttachmentsPresent = hasExistingData(path.join(hostEnv.dataDir, 'attachments'))
+        workspaceRoot = options.workspaceRoot ?? hostEnv.workspaceRoot
+        if (legacyStatePresent || legacyAttachmentsPresent) {
+          dataDir = hostEnv.dataDir
+          stateDir = legacyStateDir
+          ctx.logger.info(`Weixin channel keeps legacy storage: data=${dataDir} state=${stateDir}`)
+        } else {
+          dataDir = hostEnv.pluginDataDir || hostEnv.dataDir
+          stateDir = path.join(dataDir, 'memory')
+        }
+      } else {
+        dataDir = process.cwd()
+        stateDir = options.stateDir
+        workspaceRoot = options.workspaceRoot
+      }
       const manager: ChannelAdapter & {
         reconfigure(config: WeixinPluginRuntimeConfig): void
         managementSnapshot(): unknown
         executeManagementCommand(command: string, body: Record<string, unknown>): Promise<unknown>
       } = new WeixinChannelManager({
-        dataDir: options.dataDir,
-        stateDir: options.stateDir,
-        workspaceRoot: options.workspaceRoot,
+        dataDir,
+        stateDir,
+        workspaceRoot,
         enabled: live.enabled,
         maxDownloadMb: live.maxDownloadMb,
         maxUploadMb: live.maxUploadMb,

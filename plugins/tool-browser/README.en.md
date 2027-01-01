@@ -41,7 +41,7 @@ Registers a scoped tool factory via `TOOL_SERVICE.registerScopedFactory` providi
 
 - **Explicit `configSchema`, no configurable runtime fields**: this plugin declares a `configSchema` (accepts an empty object only and rejects unknown fields) and does not read `ctx.config`; its `declarativeConfig` binding only renders the status card (no fields).
 - **Lazy initialization**: `apply` never launches Chromium. Only on the first browser tool call does `BrowserSessionStore` lazily load the driver via `import('playwright')` (falling back to `import('playwright-core')`) and launch Chromium.
-- **Screenshot directory**: defaults to `<dataDir>/browser_screenshots`, where `dataDir` comes from `options.dataDir` first, then `server:host_env.dataDir`, then `process.cwd()`.
+- **Screenshot directory**: resolved through `NODE_HOST_ENV_SERVICE`, defaulting to `<pluginDataDir>/browser_screenshots` (`pluginDataDir` is the host's per-plugin isolated directory; the legacy `<dataDir>/browser_screenshots` path remains readable for compatibility). Explicit `options.dataDir` still overrides for tests/embedders, and hosts without host_env fall back to `<cwd>/browser_screenshots`.
 
 ## Security and Runtime Boundaries
 

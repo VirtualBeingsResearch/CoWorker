@@ -1,4 +1,6 @@
 import { createRequire } from 'node:module'
+import { existsSync, readdirSync } from 'node:fs'
+import path from 'node:path'
 import { ATTENTION_SERVICE } from '@coworker/core'
 import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
 import { I18N_SERVICE, tr } from '@coworker/i18n'
@@ -56,9 +58,17 @@ function imPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
 }
+function hasExistingData(dir: string): boolean {
+  try {
+    return existsSync(dir) && readdirSync(dir).length > 0
+  } catch {
+    return false
+  }
+}
+
 export interface ImPluginOptions {
-  /** Root CoWorker data directory (keeps existing IM identity and SQLite paths unchanged). */
-  readonly imDataDir: string
+  /** Optional data root override (tests/embedders); defaults to hostEnv storage resolution. */
+  readonly imDataDir?: string
   readonly getImPublicEndpoint?: () => string | null
   readonly setImPublicEndpoint?: (endpoint: string | null) => void
 }
@@ -75,7 +85,7 @@ export const imDescriptor: ChannelDescriptor = {
   inboundMode: 'custom',
 }
 
-export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
+export function createImPlugin(options: ImPluginOptions = {}): CoworkerPlugin {
   return {
     manifest: {
       id: IM_PLUGIN_ID,
@@ -123,9 +133,24 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const channels = ctx.services.require(CHANNEL_SERVICE)
       const attention = ctx.services.optional(ATTENTION_SERVICE)
+      const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
+      let dataDir: string
+      if (options.imDataDir !== undefined) {
+        dataDir = options.imDataDir
+      } else if (hostEnv) {
+        const legacyImDir = path.join(hostEnv.dataDir, 'im')
+        if (hasExistingData(legacyImDir)) {
+          dataDir = hostEnv.dataDir
+          ctx.logger.info(`IM runtime uses legacy storage at ${legacyImDir}`)
+        } else {
+          dataDir = hostEnv.pluginDataDir || hostEnv.dataDir
+        }
+      } else {
+        dataDir = process.cwd()
+      }
 
       const im = await createImRuntime({
-        dataDir: options.imDataDir,
+        dataDir,
         name: serverInfo.identityName(),
         listSpriteIds: serverInfo.listActiveSpriteIds,
         endpoints: serverInfo.publicEndpoints,
@@ -231,10 +256,7 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
               workspace_root: message.workspace_root,
             },
             {
-              workspaceRoot:
-                message.workspace_root ||
-                ctx.services.optional(NODE_HOST_ENV_SERVICE)?.workspaceRoot ||
-                process.cwd(),
+              workspaceRoot: message.workspace_root || hostEnv?.workspaceRoot || process.cwd(),
             },
           )
         },

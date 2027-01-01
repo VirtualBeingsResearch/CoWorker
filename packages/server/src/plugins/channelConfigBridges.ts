@@ -5,6 +5,7 @@ import { createWeComLegacyBridge } from '@coworker/plugin-channel-wecom'
 import { createWeixinLegacyBridge } from '@coworker/plugin-channel-weixin'
 import { createLegacyBridge as createRelayLegacyBridge } from '@coworker/plugin-net-relay'
 import { createLegacyBridge as createTunnelLegacyBridge } from '@coworker/plugin-net-tunnel'
+import { createLegacyBridge as createCodeExecLegacyBridge } from '@coworker/plugin-tool-code-exec'
 import { createWebSearchLegacyBridge } from '@coworker/plugin-tool-web-search'
 import type { PluginSectionBridge } from '../adminConfigSnapshot.js'
 
@@ -35,6 +36,7 @@ export function createLegacyConfigBridgeSet(
     createTelegramLegacyBridge(),
     createWeComLegacyBridge(),
     createOpenAiCompatLegacyBridge(),
+    createCodeExecLegacyBridge(),
     createWebSearchLegacyBridge(),
     createRelayLegacyBridge(),
     createTunnelLegacyBridge(),

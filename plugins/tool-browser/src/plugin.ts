@@ -53,9 +53,9 @@ export interface ToolBrowserPluginOptions {
   /** Optional driver override (primarily for tests); defaults to lazy Playwright loading. */
   readonly driver?: BrowserDriver
   /**
-   * Root data directory for the shared screenshot store; defaults to
-   * `<NODE_HOST_ENV_SERVICE.dataDir>/browser_screenshots` and falls back to
-   * `<cwd>/browser_screenshots` in hosts that provide no host environment.
+   * Explicit root data directory override for the screenshot store (tests and
+   * embedders); defaults to `<NODE_HOST_ENV_SERVICE.pluginDataDir>/browser_screenshots`
+   * and falls back to `<cwd>/browser_screenshots` without a host environment.
    */
   readonly dataDir?: string
 }
@@ -158,9 +158,13 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
         throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')
       }
       const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
-      const dataDir = options.dataDir ?? hostEnv?.dataDir ?? process.cwd()
+      const screenshotsRoot = options.dataDir
+        ? options.dataDir
+        : hostEnv
+          ? hostEnv.pluginDataDir || hostEnv.dataDir
+          : process.cwd()
       const { factory, dispose } = createBrowserScopeFactory({
-        screenshotsDir: path.join(dataDir, 'browser_screenshots'),
+        screenshotsDir: path.join(screenshotsRoot, 'browser_screenshots'),
         ...(options.driver ? { driver: options.driver } : {}),
       })
       // Host cleanups run strictly LIFO: register store teardown BEFORE the

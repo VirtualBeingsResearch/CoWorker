@@ -48,15 +48,15 @@
 | `timeoutSeconds` | `180` | 1–3600（向下取整） | 单次 `/v1` 兼容请求等待完成的最长秒数 |
 | `toolResultFoldChars` | `2000` | 1–1,000,000（向下取整） | 单个工具结果超过该字符数时折叠为详情文件 |
 
-- **Tier 1 声明式绑定**：`server:web.ui` 的 `declarativeConfig` 使用 `binding: { mode: 'legacy_group', group: 'api', keys: ['compat_timeout_seconds', 'compat_tool_result_fold_chars'] }`，挂载在 `settingsGroup: 'channels'`（`navId: 'openai-compat'`），同时贡献 `channelMeta`（`channelId: 'openai'`，图标 `Plug`）。
-- **顶层配置桥接**：持久化界面键为 `api.compat_timeout_seconds` 与 `api.compat_tool_result_fold_chars`。服务端装配（`packages/server/src/cli.ts`）在启动时用 `openaiCompatConfigFromApiSection` 生成种子值，再叠加已持久化的 `plugins.config['builtin:channel-openai-compat']`（后者字段优先）；运行期对 `api.compat_timeout_seconds` / `api.compat_tool_result_fold_chars` 的 `PATCH /api/admin/config` 经插件 `src/legacyBridge.ts` 导出的 `createOpenAiCompatLegacyBridge()`（由服务端 `channelConfigBridges.ts` 纯聚合）桥接进插件配置。
+- **Tier 1 声明式绑定**：`server:web.ui` 的 `declarativeConfig` 使用 `binding: { mode: 'plugin_config', pluginId: 'builtin:channel-openai-compat' }`，字段键为 `timeoutSeconds` 与 `toolResultFoldChars`，挂载在 `settingsGroup: 'channels'`（`navId: 'openai-compat'`），同时贡献 `channelMeta`（`channelId: 'openai'`，图标 `Plug`）。
+- **旧顶层配置兼容**：旧键 `api.compat_timeout_seconds` 与 `api.compat_tool_result_fold_chars` 仍可读写。启动种子优先级为 `plugins.config['builtin:channel-openai-compat']` > 旧 `api.compat_*` > 环境变量 > 默认值（服务端装配先用 `openaiCompatConfigFromApiSection` 生成旧段种子，再叠加已持久化的 `plugins.config`）；运行期旧 `PATCH /api/admin/config` 写入 `api.compat_*` 经插件 `src/legacyBridge.ts` 导出的 `createOpenAiCompatLegacyBridge()`（由服务端 `channelConfigBridges.ts` 纯聚合）转发到插件配置。
 - **环境变量**：`API__COMPAT_TIMEOUT_SECONDS`（默认 `180`）、`API__COMPAT_TOOL_RESULT_FOLD_CHARS`（默认 `2000`）。
 - **热更新**：插件注册了 `ctx.config.onUpdate`，保存后立即调用 `channel.setTimeoutSeconds` 与 `channel.setToolResultFoldChars` 生效，不重启插件 Fiber。
 
 ## 安全与运行边界
 
 - **鉴权与参与者**：`/v1` 请求使用 `CommunicationTokenRegistry` 通信令牌鉴权；信道 `requiresKnownParticipant: true`，控制参与者为 `openai:control`。
-- **数据落盘位置**：请求上传的图片附件保存在实例数据目录 `<dataDir>/attachments`（回退为 `<cwd>/attachments`），超长工具结果折叠详情保存在 `<stateDir>/openai_details`（`stateDir` 未指定时为 `<dataDir>/memory/openai_details`）。
+- **数据落盘位置**：通过 `NODE_HOST_ENV_SERVICE` 解析存储目录，空白新实例默认写入 `<pluginDataDir>/attachments` 与 `<pluginDataDir>/openai_details`；升级老实例若旧路径 `<dataDir>/attachments` 或 `<stateDir>/openai_details`（`stateDir` 未指定时为 `<dataDir>/memory`）已有数据则继续沿用并在日志说明。测试/嵌入方可显式传 `options.dataDir`/`stateDir` 覆盖。
 - **停用回收**：信道注册、`/v1/*` 路由与作用域工具工厂均绑定在插件上下文的生命周期上；停用插件会注销 `/v1/*` 路由、停止 `openai` 信道并从所有工具作用域移除 `call_client_tool` 工厂，不会移除宿主核心通信工具。
 
 ## 相关文档

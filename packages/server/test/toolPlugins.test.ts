@@ -475,7 +475,7 @@ describe('builtin tool plugins (browser / code-exec / script / web-search)', () 
       session_id: sessionId!,
     })
     expect(shot.is_error).toBe(false)
-    const expectedDir = path.join(tmp, 'browser_screenshots')
+    const expectedDir = path.join(tmp, 'plugins', 'builtin_tool-browser', 'browser_screenshots')
     const expectedFile = path.resolve(expectedDir, `${sessionId}_1.png`)
     expect(existsSync(expectedDir)).toBe(true)
     expect(capturedScreenshotPath).toBe(expectedFile)

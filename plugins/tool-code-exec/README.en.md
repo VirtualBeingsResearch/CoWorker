@@ -29,15 +29,17 @@ Owns isolated code job runners (`CodeJobRunner`) per `main` / `sprite` / `bubble
 | `kill_code_job` | `job_id` (required) | Terminates a running job via `killProcessTree` and silences its completion notice; finished jobs return their current status |
 
 - **`code_job_done` publication**: when `scope.codeJobDone` is present, `runner.onJobFinished` forwards finished job snapshots (`job_id`, `language`, `status`, `exit_code`, `stdout`, `stderr`) into the owning runtime's `CodeJobEventHub` for `AgentRuntime` and `LifecycleTriggerSource` without coupling them to the concrete runner type.
-- **Declarative settings** (`server:web.ui`): `navId: 'tool-code-exec'`, `settingsGroup: 'tools'`, `order: 20`, with field `code_hard_timeout` marked `hotReload: false` (UI copy notes that a safe restart is required).
+- **Declarative settings** (`server:web.ui`): `navId: 'tool-code-exec'`, `settingsGroup: 'tools'`, `order: 20`, with field `codeHardTimeout` bound to `plugins.config['builtin:tool-code-exec']` and hot-reloadable.
 
 ## Configuration and Defaults
 
-This plugin declares an explicit SDK `configSchema` (optional `codeHardTimeout` seconds, default `300`); its runtime surface currently remains the legacy top-level `agent` section, bridged through `legacy_group`:
+This plugin declares an explicit SDK `configSchema` (`codeHardTimeout` seconds, default `300`) and reads it dynamically via `ctx.config`; its Tier 1 declarative binding is `{ mode: 'plugin_config', pluginId: 'builtin:tool-code-exec' }`:
 
-| Declarative field | Bound group key | Default | Accepted values | When it applies |
+| Config key | Legacy source (compatibility) | Default | Accepted values | When it applies |
 | :--- | :--- | :--- | :--- | :--- |
-| `code_hard_timeout` | `agent.code_hard_timeout` (env `AGENT__CODE_HARD_TIMEOUT`) | `300` (seconds, i.e. 300,000 ms) | Integer ≥ 1 (seconds) | `hotReload: false`; injected as `ToolScopeContext.codeHardTimeoutMs` when scopes assemble into each `CodeJobRunner`, so changes require a safe restart |
+| `codeHardTimeout` | `agent.code_hard_timeout` (`admin_config.json` override > env `AGENT__CODE_HARD_TIMEOUT` > `300`) | `300` (seconds, i.e. 300,000 ms) | Integer between 1 and 86400 (seconds) | Seed precedence: `plugins.config['builtin:tool-code-exec'].codeHardTimeout` > legacy `agent.code_hard_timeout` > env > default; `ctx.config.onUpdate` immediately updates every existing `CodeJobRunner` and future scopes without restart |
+
+- **Legacy interface**: old `PATCH /api/admin/config` writes to `agent.code_hard_timeout` are still forwarded by the plugin's exported legacy bridge into `plugins.config['builtin:tool-code-exec']` (the old key keeps its restart-required semantics); the new `plugins.config` path hot-updates runner hard timeouts.
 
 - A single `execute_code` call may request a shorter `timeout_seconds`, but the effective timeout is always clamped to `runner.hardTimeoutMs` (minimum 500 ms).
 

@@ -46,7 +46,7 @@
 
 ## 安全与运行边界
 
-- **凭据与状态存储**：连接令牌与账号状态写入信道状态目录（`channelStateDir(dataDir, stateDir)`，未指定 `stateDir` 时为 `<dataDir>/memory`），配对二维码图片以 `weixin-pairing-` 前缀保存在状态文件旁。管理路由位于 `/api/admin` Bearer 鉴权与 `/channels/weixin` 保留前缀保护之下。
+- **凭据与状态存储**：连接令牌与账号状态通过 `NODE_HOST_ENV_SERVICE` 解析，空白新实例写入 `<pluginDataDir>/memory`，附件写入 `<pluginDataDir>/attachments`；升级老实例若旧 `<dataDir>/memory` 已有 `weixin_connections.json` / `weixin_state.json` 或旧 `<dataDir>/attachments` 非空则继续沿用原路径并在日志说明。配对二维码图片以 `weixin-pairing-` 前缀保存在状态文件旁；`workspaceRoot` 默认取 `hostEnv.workspaceRoot`，测试可用 `options.dataDir` 显式覆盖。管理路由位于 `/api/admin` Bearer 鉴权与 `/channels/weixin` 保留前缀保护之下。
 - **轮询与取消清理**：长轮询循环绑定在信道运行上下文的 `AbortSignal` 上（`context.signal`），各账号轮询、配对任务与上传跟踪器受各自 `AbortController` 管理。`channels.register` 的调用方绑定 `ctx.effect` 在插件停用或重载时撤销信道注册并触发 `manager.stop()`：取消配对会话、中止所有账号轮询 `AbortController`、取消上传跟踪器并等待在途轮询与配对 Promise 收尾；重新启用时创建全新连接状态。
 
 ## 相关文档

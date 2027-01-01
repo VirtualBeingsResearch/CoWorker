@@ -21,7 +21,7 @@
 
 ## 提供的能力
 
-- **IM 运行时**：`createImRuntime` 使用实例数据目录创建/加载节点身份（`<imDataDir>/im/identity/im-identity.json`）与 SQLite 存储（`<imDataDir>/im/im.sqlite`），并登记当前激活的精灵列表与公开端点。通过 `ctx.services.provide(IM_RUNTIME_SERVICE, im)` 发布运行时实例。
+- **IM 运行时**：`createImRuntime` 创建/加载节点身份（`<dataRoot>/im/identity/im-identity.json`）与 SQLite 存储（`<dataRoot>/im/im.sqlite`），并登记当前激活的精灵列表与公开端点。`dataRoot` 通过 `NODE_HOST_ENV_SERVICE` 解析：旧 `<hostEnv.dataDir>/im` 已有数据时沿用旧根，否则空白新实例使用 `hostEnv.pluginDataDir`（测试可用 `options.imDataDir` 覆盖）。通过 `ctx.services.provide(IM_RUNTIME_SERVICE, im)` 发布运行时实例。
 - **统一信道接入**：通过 `channels.register` 注册 `imAdapter`，出站消息经 `ImToolService` 调用运行时发送（`actor` 为 `main` 或 `sprite:<id>` 时以其自身身份发送，其他来源归一到 `main`）；模型通过核心 `communicate` / `list_connections` 与 `im:control` 等 IM 地址交互，不单独注册 `im_*` 工具。向 `core:prompt.instructions` 贡献 `prompt.channel.im`（`promptPriority: 100`）。
 - **注意力桥接**：当可选服务 `core:attention` 可用时，创建 `ImAttentionBridge`（`src/attentionBridge.ts`，负责入站帧进入注意力路由/邮箱及记录入站流量），并通过 `attention.onRead` 订阅同步已读回执。出站流量审计由宿主统一 `ChannelRegistry.dispatch` 记录。
 - **公开路由**（`PUBLIC_HTTP_SERVICE`，均 `allowBeforeSetup: true`）：
@@ -45,7 +45,7 @@
 - **显式 SDK `configSchema` 与声明式表单**：本插件声明显式 `configSchema`（仅接受空对象并拒绝未知字段），不在 `plugins.config` 存储运行参数；`server:web.ui` 贡献只声明 `clientBundle`（无 `declarativeConfig`）。
 - **IM 设置**：运行期配置通过 `PATCH /api/admin/im/settings` 传给 `im.configure(...)` 持久化。允许修改的字段白名单为 `capabilities`、`exposed_sprites`、`allow_auto_join_rooms`、`allow_relay`、`relay_locked`、`max_auto_hops`、`wait_timeout_ms`（由 `validImSettingsPatch` 校验，非法字段或取值返回 `400`）。
 - **网络端点**：`PATCH /api/admin/im/network` 更新对外公布端点（与装配层传入的 `setImPublicEndpoint` / `getImPublicEndpoint` 联动）。
-- **存储位置**：身份密钥对与 SQLite 数据库默认位于全局数据目录下的 `im/`（`<dataDir>/im/identity/im-identity.json` 与 `<dataDir>/im/im.sqlite`），由装配层传入 `imDataDir` 保持不变。
+- **存储位置**：身份密钥对与 SQLite 数据库位于 `<dataRoot>/im/`（`identity/im-identity.json` 与 `im.sqlite`）。空白新实例的 `dataRoot` 为 `hostEnv.pluginDataDir`（即 `<dataDir>/plugins/builtin_im/im/...`）；升级老实例若旧 `<dataDir>/im` 已有数据则保持原路径读写并在日志说明，`options.imDataDir` 仍支持测试/嵌入方显式覆盖。
 
 ## 安全与运行边界
 

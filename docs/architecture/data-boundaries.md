@@ -16,7 +16,8 @@ Coworker 是本地运行的自主 Agent，但“本地运行”不等于“数�
 |---|---|
 | `.env`、`providers.json` | Provider 地址、模型和 API Key 等外部配置 |
 | `data/admin_config.json` | 管理员令牌及管理页面保存的配置，可能包含 API Key 和自定义 System Prompt 模板 |
-| `data/` | 身份、记忆库（`data/memory/long_term/` 与实体关系卡片 `data/memory/entities/`）、任务、收发件箱、附件、截图、运行状态、泡泡快照/隔离工作区（`data/logs/bubbles/`）、精灵独立运行目录（`data/sprites/`）和日志 |
+| `data/` | 身份、记忆库（`data/memory/long_term/` 与实体关系卡片 `data/memory/entities/`）、任务、收发件箱、附件、运行状态、泡泡快照/隔离工作区（`data/logs/bubbles/`）、精灵独立运行目录（`data/sprites/`）和日志 |
+| `data/plugins/<sanitized-plugin-id>/` | 各内置有状态插件的隔离目录：IM 身份与 SQLite、微信 Claw 状态、OpenAI 兼容详情/请求附件、浏览器截图与 Tunnel 子进程记录；旧版本已写入 `data/` 或 `data/memory/` 对应路径的数据在检测到后继续沿用 |
 | `.coworker/` | 技能、记忆宫殿、潜意识模式及其用户修改 |
 | Coworker 管理配置中的 `relay` 字段 | 自托管中继（Relay）地址、实例 ID、实例私钥和固定的 Relay 公钥 |
 | Relay 的独立数据卷 | 实例公钥、认证 epoch、配对状态、来源 IP 封禁/失败记录、审计和聚合流量统计 |

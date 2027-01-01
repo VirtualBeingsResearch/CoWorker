@@ -41,7 +41,7 @@
 
 - **显式 `configSchema`，无可配置运行参数**：本插件声明 `configSchema`（仅接受空对象并拒绝未知字段），不读取 `ctx.config`；`declarativeConfig` 绑定仅用于呈现说明卡片（字段列表为空）。
 - **惰性加载**：插件 `apply` 时不启动 Chromium。首次实际调用浏览器工具时，`BrowserSessionStore` 才通过 `import('playwright')`（失败后尝试 `import('playwright-core')`）惰性加载驱动并启动 Chromium。
-- **截图存储目录**：默认 `<dataDir>/browser_screenshots`（`dataDir` 优先取插件选项 `options.dataDir`，其次取 `server:host_env` 的 `dataDir`，最后回退 `process.cwd()`）。
+- **截图存储目录**：通过 `NODE_HOST_ENV_SERVICE` 解析，默认 `<pluginDataDir>/browser_screenshots`（`pluginDataDir` 为宿主按插件 ID 隔离的目录；旧路径 `<dataDir>/browser_screenshots` 保持可读兼容）。显式 `options.dataDir` 仍作为测试/嵌入方覆盖，无宿主环境时回退 `<cwd>/browser_screenshots`。
 
 ## 安全与运行边界
 

@@ -92,7 +92,7 @@ import {
   writeAdminOverrides,
 } from '@coworker/core'
 import { createToolBrowserPlugin } from '@coworker/plugin-tool-browser'
-import { createToolCodeExecPlugin } from '@coworker/plugin-tool-code-exec'
+import { createToolCodeExecPlugin, TOOL_CODE_EXEC_PLUGIN_ID } from '@coworker/plugin-tool-code-exec'
 import { createToolScriptPlugin } from '@coworker/plugin-tool-script'
 import {
   createToolWebSearchPlugin,
@@ -1709,6 +1709,10 @@ export async function createRuntimeFromConfig(
     }),
     ...(pluginConfigs[OPENAI_COMPAT_PLUGIN_ID] ?? {}),
   }
+  pluginConfigs[TOOL_CODE_EXEC_PLUGIN_ID] = {
+    codeHardTimeout: codeHardTimeoutSec,
+    ...(pluginConfigs[TOOL_CODE_EXEC_PLUGIN_ID] ?? {}),
+  }
   pluginConfigs[NET_RELAY_PLUGIN_ID] = {
     ...relayConfigFromSection(effRelay),
     ...(pluginConfigs[NET_RELAY_PLUGIN_ID] ?? {}),
@@ -1821,7 +1825,6 @@ export async function createRuntimeFromConfig(
 
   pluginHost.register(
     createImPlugin({
-      imDataDir: config.dataDir,
       getImPublicEndpoint,
       setImPublicEndpoint,
     }),
@@ -1832,7 +1835,6 @@ export async function createRuntimeFromConfig(
     createOpenAiCompatChannelPlugin({
       runtime,
       tokens,
-      dataDir: config.dataDir,
       stateDir: memoryDbPath,
       getShortTerm: () => runtime.shortTerm,
       getPersonStore: () => persons ?? null,
@@ -1844,9 +1846,7 @@ export async function createRuntimeFromConfig(
   )
   pluginHost.register(
     createWeixinPlugin({
-      dataDir: config.dataDir,
       stateDir: memoryDbPath,
-      workspaceRoot,
     }),
   )
   // The relay client forwards requests into the Hono app, which is built after
@@ -1870,7 +1870,6 @@ export async function createRuntimeFromConfig(
     createNetTunnelPlugin({
       config,
       port: effectivePort,
-      dataDir: config.dataDir,
       isCommunicationTokenExplicit: () => tokens.isExplicit,
       isSetupComplete: () => !runtime.state.setup_mode,
       getQrEndpoint: () => imPublicEndpoint,

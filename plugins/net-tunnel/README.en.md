@@ -61,7 +61,7 @@ This plugin declares an SDK v2 `configSchema` (snake_case fields matching top-le
 
 - **Prerequisite gate**: `connect` and `reconnect` require completed first-run setup (`setup_complete`) and an explicitly configured communication token (`isCommunicationTokenExplicit()`), returning `409` otherwise. All admin routes sit behind `/api/admin` Bearer authentication.
 - **TLS termination boundary**: Cloudflare's edge terminates HTTPS/TLS and can read plaintext traffic (see the Security Policy). A tunnel does not replace the end-to-end encrypted Relay session.
-- **Token and child cleanup**: in `named` mode the token is passed via `TUNNEL_TOKEN` and redacted as `***` in captured stderr log tails; snapshots expose only `token_configured`. Child process records go to `<dataDir>/tunnel_child.json` and are removed on stop. `ctx.effect(..., 'net-tunnel:manager')` runs `tunnelManager.stop()` on disable, clearing health/restart timers and terminating the managed `cloudflared` process tree, and withdraws all admin routes and services.
+- **Token and child cleanup**: in `named` mode the token is passed via `TUNNEL_TOKEN` and redacted as `***` in captured stderr log tails; snapshots expose only `token_configured`. Child process records resolve through `NODE_HOST_ENV_SERVICE` to `<pluginDataDir>/tunnel_child.json` (explicit `options.dataDir` overrides for tests, and stop/cleanup also clears the legacy `<dataDir>/tunnel_child.json` path when present). `ctx.effect(..., 'net-tunnel:manager')` runs `tunnelManager.stop()` on disable, clearing health/restart timers and terminating the managed `cloudflared` process tree, and withdraws all admin routes and services.
 
 ## Related Documentation
 
