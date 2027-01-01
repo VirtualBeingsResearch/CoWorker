@@ -1,0 +1,24 @@
+.page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100dvh;
+  padding-inline: clamp(16px, 3vw, 48px);
+  color: var(--cw-alias-text);
+  background: var(--cw-alias-side);
+  font-family: var(--font-body);
+}
+
+.main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  inline-size: 100%;
+  min-block-size: 0;
+}
+
+@media (max-width: 640px) {
+  .page {
+    padding-inline: 16px;
+  }
+}

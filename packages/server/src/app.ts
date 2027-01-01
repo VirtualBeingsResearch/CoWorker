@@ -84,7 +84,7 @@ import {
   mergeRuntimeDiagnosticContributions,
 } from './runtimeDiagnostics.js'
 import type { MemoryMigrationCoordinator } from './memorySetup.js'
-import { mountStaticSpa } from './staticSpa.js'
+import { createSpaIndexResponder, isSpaHtmlFallbackEligible, mountStaticSpa } from './staticSpa.js'
 import {
   formatSseData,
   RegistrationActiveError,
@@ -94,6 +94,42 @@ import {
 } from './streamHub.js'
 
 const log = getLogger('server.app')
+
+const INTERNAL_ERROR_HTML = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>500 · Internal Server Error</title>
+<style>
+:root { color-scheme: light dark; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f9fafb; color: #0f1115; font-family: system-ui, sans-serif; }
+main { width: min(440px, calc(100vw - 32px)); padding: 32px; border: 1px solid #e5e7eb; border-radius: 16px; background: #fff; box-sizing: border-box; }
+h1 { margin: 0 0 10px; font-size: 22px; font-weight: 600; }
+p { margin: 0 0 22px; color: #606774; font-size: 14px; line-height: 1.6; }
+nav { display: flex; gap: 10px; flex-wrap: wrap; }
+a { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border: 1px solid #e5e7eb; border-radius: 10px; color: #0f1115; text-decoration: none; font-size: 14px; font-weight: 500; }
+a:first-child { border-color: #0f1115; background: #0f1115; color: #fff; }
+@media (prefers-color-scheme: dark) {
+  body { background: #1a1b1e; color: #f9fafb; }
+  main { border-color: #3a3a3d; background: #232324; }
+  p { color: #a5a5ab; }
+  a { border-color: #3a3a3d; color: #f9fafb; }
+  a:first-child { border-color: #f9fafb; background: #f9fafb; color: #151517; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>服务暂时不可用</h1>
+<p>服务器遇到了一个意外错误，请稍后刷新页面重试。你的本地数据与后台运行未受影响。</p>
+<nav>
+<a href="">刷新页面</a>
+<a href="/">返回首页</a>
+</nav>
+</main>
+</body>
+</html>`
 
 const DESKTOP_DEDUP_LIMIT = 4096
 /** How long a model-authored `/profile` readme stays fresh (Python `_PROFILE_README_INTERVAL`). */
@@ -1932,6 +1968,41 @@ export function createApp(options: ServerAppOptions): Hono {
       await next()
     })
   }
+
+  const spaIndexResponder = createSpaIndexResponder(options.webDistDir)
+
+  app.notFound(async (c) => {
+    if (
+      spaIndexResponder &&
+      isSpaHtmlFallbackEligible(c.req.method, c.req.path, c.req.header('accept'))
+    ) {
+      return spaIndexResponder({
+        status: 404,
+        headOnly: c.req.method.toUpperCase() === 'HEAD',
+        varyAccept: true,
+      })
+    }
+    if (c.req.path === '/api' || c.req.path.startsWith('/api/')) {
+      return c.json({ detail: 'Not Found' }, 404)
+    }
+    return c.text('404 Not Found', 404)
+  })
+
+  app.onError((err, c) => {
+    log.error('Unhandled HTTP error', { method: c.req.method, path: c.req.path, err })
+    if (isSpaHtmlFallbackEligible(c.req.method, c.req.path, c.req.header('accept'))) {
+      const headOnly = c.req.method.toUpperCase() === 'HEAD'
+      return new Response(headOnly ? null : INTERNAL_ERROR_HTML, {
+        status: 500,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          vary: 'Accept',
+        },
+      })
+    }
+    return c.json({ detail: 'Internal Server Error' }, 500)
+  })
 
   return app
 }

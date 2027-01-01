@@ -4,7 +4,7 @@ import { ADMIN_ROUTE_EP, ADMIN_SETTINGS_PANEL_EP } from '@coworker/web-contracts
 import { readAdminToken, clearAdminToken } from '../lib/adminToken'
 import { type AdminIdentity, AdminLoading, AdminLogin } from './AdminLogin'
 import { type LifeState, AdminShell } from './AdminShell'
-import { modelPricingHref, sectionHref } from './adminNavigation'
+import { isUnknownAdminLocation, modelPricingHref, sectionHref } from './adminNavigation'
 import { useAdminNavigation, NavigationGuardContext } from './useAdminNavigation'
 import { PageChromeProvider, type HubChrome } from './pageChrome'
 import { PluginRuntimeProvider } from './pluginRuntime'
@@ -44,6 +44,8 @@ import { createWebProviderController } from '../provider/webProvider'
 import { matchPluginRoutePattern, parseAdminPluginPath } from '../shell/pluginPaths'
 import { PluginRouteView } from '../shell/PluginRouteView'
 import { ReleaseMismatchBanner } from '../shell/ReleaseMismatchBanner'
+import { ErrorStateCard } from '../shell/ErrorStateCard'
+import { formatSafePathForDisplay } from '../shell/routeMatch'
 
 function AdminPluginRouteOutlet({
   pathname,
@@ -222,6 +224,8 @@ export default function AdminApp() {
     !pluginPath && section === 'runtime' && params.get('runtime_tab') === 'maintenance'
   const legacyNetworkView = !pluginPath && params.get('section') === 'relay'
   const legacyImView = !pluginPath && params.get('section') === 'attention'
+  const adminNotFound =
+    !pluginPath && !legacyNetworkView && !legacyImView && isUnknownAdminLocation(href)
   const isScopedMaintenance = maintenanceView && (params.has('subject') || params.has('sprite'))
   const [lifeState, setLifeState] = useState<LifeState>('quiet')
   const [spriteCount, setSpriteCount] = useState(0)
@@ -413,8 +417,12 @@ export default function AdminApp() {
   const name = identity.name || ''
   useEffect(() => {
     const hub = tr('web.hub.title')
-    document.title = ready && displayName ? `${displayName} · ${hub}` : hub
-  }, [language, displayName, ready, tr])
+    document.title = adminNotFound
+      ? `404 · ${hub}`
+      : ready && displayName
+        ? `${displayName} · ${hub}`
+        : hub
+  }, [adminNotFound, language, displayName, ready, tr])
   const confirmationName = identity.confirmation_name || ''
   if (!sessionChecked)
     return <AdminLoading message={t('shell.confirming_local_supervision_status')} />
@@ -469,8 +477,64 @@ export default function AdminApp() {
         onNavigateHref={navigation.navigateHref}
         onSectionLinkClick={onSectionLinkClick}
         onLogout={logout}
+        notFound={adminNotFound}
       >
-        {pluginPath ? (
+        {adminNotFound ? (
+          <ErrorStateCard
+            variant="admin-404"
+            align="start"
+            kaomoji="(・-・?)"
+            badgeLabel={t('common.error_404_admin_badge')}
+            title={t('common.error_404_admin_title')}
+            description={t('common.error_404_admin_desc')}
+            pathLabel={`GET ${formatSafePathForDisplay(parsedUrl.pathname)}`}
+            pathStatusTag="404"
+            quickLinksTitle={t('common.error_404_quick_links')}
+            quickLinks={[
+              {
+                id: 'overview',
+                label: tr('web.hub.overview'),
+                href: sectionHref('overview'),
+                onClick: (event) => onSectionLinkClick(event, 'overview'),
+              },
+              {
+                id: 'runtime',
+                label: tr('web.hub.runtime'),
+                href: sectionHref('runtime'),
+                onClick: (event) => onSectionLinkClick(event, 'runtime'),
+              },
+              {
+                id: 'settings',
+                label: tr('web.hub.settings'),
+                href: sectionHref('settings'),
+                onClick: (event) => onSectionLinkClick(event, 'settings'),
+              },
+              {
+                id: 'plugins',
+                label: tr('web.hub.plugins'),
+                href: sectionHref('plugins'),
+                onClick: (event) => onSectionLinkClick(event, 'plugins'),
+              },
+            ]}
+            actions={
+              <>
+                <Button variant="primary" onClick={() => navigation.navigate('overview')}>
+                  {t('common.back_to_overview')}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    if (window.history.length > 1) window.history.back()
+                    else navigation.navigate('overview')
+                  }}
+                >
+                  {t('common.go_back')}
+                </Button>
+              </>
+            }
+            footerRight={t('common.error_404_cmd_k_hint')}
+          />
+        ) : pluginPath ? (
           <AdminPluginRouteOutlet
             pathname={parsedUrl.pathname}
             slug={pluginPath.slug}

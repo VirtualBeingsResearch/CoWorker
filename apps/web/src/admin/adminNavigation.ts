@@ -18,6 +18,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-react'
+import { parseAdminPluginPath } from '../shell/pluginPaths.ts'
 
 export type Section =
   | 'overview'
@@ -425,6 +426,24 @@ export function resolveLegacySectionRedirect(location = window.location.href): s
   url.pathname = sectionPath(requested as Section)
   url.searchParams.delete('section')
   return `${url.pathname}${url.search}${url.hash}`
+}
+
+export function isUnknownAdminLocation(location = window.location.href): boolean {
+  const url = new URL(location, 'http://hub.local')
+  if (parseAdminPluginPath(url.pathname)) return false
+  if (url.pathname === '/admin' || url.pathname === '/admin/') {
+    const requested = url.searchParams.get('section')
+    if (!requested) return false
+    if (requested === 'relay' || requested === 'attention') return false
+    if (NAV.some((item) => item.id === requested)) return false
+    return true
+  }
+  const sectionMatch = /^\/admin\/([^/]+)\/?$/.exec(url.pathname)
+  if (sectionMatch) {
+    if (NAV.some((item) => item.id === sectionMatch[1])) return false
+    return true
+  }
+  return url.pathname.startsWith('/admin/')
 }
 
 export function sectionFromLocation(location = window.location.href): Section {
