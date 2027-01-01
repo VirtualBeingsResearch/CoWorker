@@ -42,7 +42,7 @@ Owns the CoWorker peer-to-peer end-to-end encrypted IM runtime (`@coworker/im-ru
 
 ## Configuration and Defaults
 
-- **No SDK `configSchema` or declarative form**: this plugin has no `configSchema`, and its `server:web.ui` contribution declares only `clientBundle` (no `declarativeConfig`).
+- **Explicit SDK `configSchema`, no declarative form**: this plugin declares an explicit `configSchema` (accepts an empty object only and rejects unknown fields) and stores no runtime options under `plugins.config`. Its `server:web.ui` contribution declares only `clientBundle` (no `declarativeConfig`).
 - **IM settings**: runtime settings are persisted through `PATCH /api/admin/im/settings` → `im.configure(...)`. Allowed keys are `capabilities`, `exposed_sprites`, `allow_auto_join_rooms`, `allow_relay`, `relay_locked`, `max_auto_hops`, and `wait_timeout_ms` (validated by `validImSettingsPatch`; unknown keys or invalid values return `400`).
 - **Network endpoints**: `PATCH /api/admin/im/network` updates published endpoints (interacting with `setImPublicEndpoint` / `getImPublicEndpoint` supplied by assembly).
 - **Storage locations**: identity keys and SQLite database live under `im/` in the instance data directory (`<dataDir>/im/identity/im-identity.json` and `<dataDir>/im/im.sqlite`), passed from assembly as `imDataDir` so historical paths stay unchanged.

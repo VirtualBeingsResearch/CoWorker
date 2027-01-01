@@ -3,7 +3,12 @@ import WebSocket from 'ws'
 import { type CommunicationTokenRegistry, type RuntimeConfig } from '@coworker/core'
 import { I18N_SERVICE } from '@coworker/i18n'
 import { NET_RELAY_I18N_NAMESPACE, RELAY_RUNTIME_LOCALES, trRelay as tr } from './i18n.js'
-import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import {
+  PLUGIN_API_VERSION,
+  defineServiceToken,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
   RELAY_STATUS_SERVICE,
@@ -12,6 +17,7 @@ import {
   resolvePluginWebBundle,
   type RelayStatusService,
 } from '@coworker/server-contracts'
+import { RELAY_PLUGIN_CONFIG_DEFAULTS, type RelayPluginConfig } from './config.js'
 import { RelayClient, type RelayWebSocketLike } from './relay/client.js'
 
 export { RelayClient, type RelayClientOptions } from './relay/client.js'
@@ -30,6 +36,47 @@ function relayPluginVersion(): string {
 
 /** Direct handle on the live relay client for embedders and tests. */
 export const RELAY_CLIENT_SERVICE = defineServiceToken<RelayClient>('builtin:net-relay.client')
+
+const relayConfigSchema: PluginConfigSchema<RelayPluginConfig> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) {
+      return { ok: true, value: { ...RELAY_PLUGIN_CONFIG_DEFAULTS } }
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'relay plugin configuration must be an object' }
+    }
+    const rec = raw as Record<string, unknown>
+    const enabled = rec['enabled'] ?? RELAY_PLUGIN_CONFIG_DEFAULTS.enabled
+    if (typeof enabled !== 'boolean') {
+      return { ok: false, reason: 'enabled must be a boolean' }
+    }
+    for (const key of ['url', 'instance_id', 'instance_private_key', 'relay_public_key'] as const) {
+      if (rec[key] !== undefined && typeof rec[key] !== 'string') {
+        return { ok: false, reason: `${key} must be a string` }
+      }
+    }
+    const authEpoch = rec['auth_epoch'] ?? RELAY_PLUGIN_CONFIG_DEFAULTS.auth_epoch
+    if (typeof authEpoch !== 'number' || !Number.isInteger(authEpoch) || authEpoch < 0) {
+      return { ok: false, reason: 'auth_epoch must be a non-negative integer' }
+    }
+    return {
+      ok: true,
+      value: {
+        enabled,
+        url: (rec['url'] as string | undefined) ?? RELAY_PLUGIN_CONFIG_DEFAULTS.url,
+        instance_id:
+          (rec['instance_id'] as string | undefined) ?? RELAY_PLUGIN_CONFIG_DEFAULTS.instance_id,
+        instance_private_key:
+          (rec['instance_private_key'] as string | undefined) ??
+          RELAY_PLUGIN_CONFIG_DEFAULTS.instance_private_key,
+        relay_public_key:
+          (rec['relay_public_key'] as string | undefined) ??
+          RELAY_PLUGIN_CONFIG_DEFAULTS.relay_public_key,
+        auth_epoch: authEpoch,
+      },
+    }
+  },
+}
 
 export interface NetRelayPluginOptions {
   /** The live runtime config; the relay client reads `config.relay` and `config.api`. */
@@ -68,7 +115,9 @@ function asRelayStatus(client: RelayClient): RelayStatusService {
  * session (preserving persisted enrollment credentials) and withdraws its
  * routes and status service atomically.
  */
-export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPlugin {
+export function createNetRelayPlugin(
+  options: NetRelayPluginOptions,
+): CoworkerPlugin<RelayPluginConfig> {
   return {
     manifest: {
       id: NET_RELAY_PLUGIN_ID,
@@ -89,11 +138,21 @@ export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPl
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/net-relay/README.md',
       requires: [ADMIN_HTTP_SERVICE.id],
       optionalRequires: [I18N_SERVICE.id],
+      secretConfigPaths: ['instance_private_key'],
       providesServices: [RELAY_STATUS_SERVICE.id, RELAY_CLIENT_SERVICE.id],
       defaultEnabled: true,
     },
+    configSchema: relayConfigSchema,
     async apply(ctx) {
       ctx.i18n?.register(NET_RELAY_I18N_NAMESPACE, RELAY_RUNTIME_LOCALES)
+      ctx.config.onUpdate((next) => {
+        options.config.relay.enabled = Boolean(next.enabled)
+        options.config.relay.url = next.url.trim().replace(/\/+$/, '')
+        options.config.relay.instanceId = next.instance_id.trim()
+        options.config.relay.instancePrivateKey = next.instance_private_key.trim()
+        options.config.relay.relayPublicKey = next.relay_public_key.trim()
+        options.config.relay.authEpoch = next.auth_epoch
+      })
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const relayClient =
         options.createRelayClient?.({ config: options.config }) ??

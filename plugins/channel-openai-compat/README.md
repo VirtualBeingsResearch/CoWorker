@@ -49,7 +49,7 @@
 | `toolResultFoldChars` | `2000` | 1–1,000,000（向下取整） | 单个工具结果超过该字符数时折叠为详情文件 |
 
 - **Tier 1 声明式绑定**：`server:web.ui` 的 `declarativeConfig` 使用 `binding: { mode: 'legacy_group', group: 'api', keys: ['compat_timeout_seconds', 'compat_tool_result_fold_chars'] }`，挂载在 `settingsGroup: 'channels'`（`navId: 'openai-compat'`），同时贡献 `channelMeta`（`channelId: 'openai'`，图标 `Plug`）。
-- **顶层配置桥接**：持久化界面键为 `api.compat_timeout_seconds` 与 `api.compat_tool_result_fold_chars`。服务端装配（`packages/server/src/cli.ts`）在启动时用 `openaiCompatConfigFromApiSection` 生成种子值，再叠加已持久化的 `plugins.config['builtin:channel-openai-compat']`（后者字段优先）；运行期对 `api.compat_timeout_seconds` / `api.compat_tool_result_fold_chars` 的 `PATCH /api/admin/config` 经 `channelConfigBridges.ts` 桥接进插件配置。
+- **顶层配置桥接**：持久化界面键为 `api.compat_timeout_seconds` 与 `api.compat_tool_result_fold_chars`。服务端装配（`packages/server/src/cli.ts`）在启动时用 `openaiCompatConfigFromApiSection` 生成种子值，再叠加已持久化的 `plugins.config['builtin:channel-openai-compat']`（后者字段优先）；运行期对 `api.compat_timeout_seconds` / `api.compat_tool_result_fold_chars` 的 `PATCH /api/admin/config` 经插件 `src/legacyBridge.ts` 导出的 `createOpenAiCompatLegacyBridge()`（由服务端 `channelConfigBridges.ts` 纯聚合）桥接进插件配置。
 - **环境变量**：`API__COMPAT_TIMEOUT_SECONDS`（默认 `180`）、`API__COMPAT_TOOL_RESULT_FOLD_CHARS`（默认 `2000`）。
 - **热更新**：插件注册了 `ctx.config.onUpdate`，保存后立即调用 `channel.setTimeoutSeconds` 与 `channel.setToolResultFoldChars` 生效，不重启插件 Fiber。
 

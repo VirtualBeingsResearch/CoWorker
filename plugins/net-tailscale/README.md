@@ -21,13 +21,13 @@
 
 - **端点候选发布**：向 `server:network.endpoint_candidates`（`NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT`）贡献 `{ id: 'builtin:net-tailscale', resolve }`（选项 `key: 'builtin:net-tailscale'`、`priority: 0`）。
 - **探测逻辑**（`src/tailscale.ts` 的 `detectTailscaleHttpsCandidates`）：调用 `execFile('tailscale', ['status', '--json'], ...)`（不走 shell，超时 `1500` ms，`windowsHide: true`，`maxBuffer` 512 KiB）。仅当 `BackendState === 'Running'` 且 `Self.DNSName` 清洗后符合 `[a-z0-9.-]` 字符集并以 `.ts.net` 结尾时，产出 `{ kind: 'tailscale', label: 'Tailscale (<host>)', url: 'https://<host>/a2a' }`。命令不存在、超时、非零退出或 JSON 解析失败均返回 `[]`，绝不抛出或阻塞宿主启动。
-- **缓存与读取**：`apply` 时立即执行一次探测，此后每 30 秒（`REFRESH_INTERVAL_MS = 30_000`）刷新一次缓存。`resolve()` 在首次探测完成前会等待其结束，之后返回最新缓存副本；插件停止后始终返回 `[]`。候选的消费方（如 `builtin:im` 的网络视图）按请求自行聚合、排序与去重。
+- **缓存与读取**：`apply` 时立即执行一次探测，此后按 `refreshIntervalMs`（默认 `REFRESH_INTERVAL_MS = 30_000`）刷新缓存，配置更新时重建定时器。`resolve()` 在首次探测完成前会等待其结束，之后返回最新缓存副本；插件停止后始终返回 `[]`。候选的消费方（如 `builtin:im` 的网络视图）按请求自行聚合、排序与去重。
 - **声明式界面**（`server:web.ui`，key `settings`）：`declarativeConfig` 的 `binding` 为 `{ mode: 'plugin_config', pluginId: 'builtin:net-tailscale' }`，`settingsGroup: 'network'`、`navId: 'net-tailscale'`、`order: 30`。唯一卡片 `discovery` 的 `fields` 为空数组，仅通过内联 `locales`（`zh-CN` / `en`）展示自动探测状态说明。
 
 ## 配置与默认值
 
-- **无可配置参数**：本插件没有 `configSchema`，不读取 `ctx.config`，也不桥接任何顶层配置段。声明式卡片通过 `plugin_config` 绑定到 `plugins.config['builtin:net-tailscale']`，但卡片不含任何字段。
-- **唯一时间参数**：探测间隔固定为代码常量 `REFRESH_INTERVAL_MS = 30_000`（30 秒），单次 `tailscale status --json` 超时固定为 `TAILSCALE_TIMEOUT_MS = 1_500`（1.5 秒）。
+- **显式 `configSchema`**：本插件声明 `configSchema`，校验可选 `refreshIntervalMs`（整数，1000–3600000 ms，默认 `30000`），不桥接任何顶层配置段。声明式卡片通过 `plugin_config` 绑定到 `plugins.config['builtin:net-tailscale']`，卡片不带字段。
+- **探测间隔**：默认 `REFRESH_INTERVAL_MS = 30_000`（30 秒），可由 `plugins.config['builtin:net-tailscale'].refreshIntervalMs` 覆盖并由 `ctx.config.onUpdate` 热更新；单次 `tailscale status --json` 超时固定为 `TAILSCALE_TIMEOUT_MS = 1_500`（1.5 秒）。
 
 ## 安全与运行边界
 

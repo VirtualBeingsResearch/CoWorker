@@ -38,7 +38,7 @@
 - `timeoutSeconds` 必须是大于 0 的有限数。
 - `providerOrder` 与 `disabledProviders`（若提供）必须是字符串数组。
 
-配置键与顶层 `web_search.*` 映射（`webSearchConfigFromSection` 在 `packages/server/src/adminConfigSnapshot.ts`）：
+配置键与顶层 `web_search.*` 映射（`webSearchConfigFromSection` 与 `createWebSearchLegacyBridge()` 位于 `plugins/tool-web-search/src/`）：
 
 | 插件配置键 | 顶层配置键（`web_search.*`） | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -52,9 +52,9 @@
 
 - **持久化与桥接**：顶层 `web_search.*`（以及共享的 `llm.zhipu_api_key` / `llm.deepseek_api_key`）仍是持久化表面。
   - **启动种子**：装配层调用 `webSearchConfigFromSection(effective['web_search'], effective['llm'])` 生成 `initialWebSearchConfig` 作为种子，再叠加已持久化的 `plugins.config['builtin:tool-web-search']`（后者显式字段优先）。
-  - **热更新**：`PATCH /api/admin/config` 修改 `web_search.*` 或 `llm.zhipu_api_key` / `llm.deepseek_api_key` 时，`adminConfigSnapshot.ts` 调用 `hooks.updateWebSearchConfig` → `pluginHost.updateConfig('builtin:tool-web-search', next)`。若校验失败返回 `422` 且不写入磁盘。设置面板同时支持通过 `secrets` 与 `clear_overrides` 字段管理密钥与清除覆盖项。
+  - **热更新**：`PATCH /api/admin/config` 修改 `web_search.*` 或 `llm.zhipu_api_key` / `llm.deepseek_api_key` 时，通用 `PluginSectionBridge` 管线（由本插件导出的 `createWebSearchLegacyBridge()` 提供触发条件、映射与密钥路径）调用 `pluginHost.updateConfig('builtin:tool-web-search', next)`。若校验失败返回 `422` 且不写入磁盘。设置面板同时支持通过 `secrets` 与 `clear_overrides` 字段管理密钥与清除覆盖项。
   - **就地生效**：插件通过 `ctx.config.onUpdate` 更新闭包变量 `liveConfig`，`getSearchConfig()` 在每次工具调用时实时读取，无需重新注册工具或重启 Fiber。
-- **敏感配置脱敏（`secretConfigPaths`）**：`bochaApiKey`、`zhipuApiKey`、`zhipuPrimeApiKey`、`deepseekApiKey`、`qianfanApiKey`、`linkaiApiKey`、`anysearchApiKey`、`serplyApiKey`、`tavilyApiKey`、`keenableApiKey`、`llmZhipuApiKey`、`llmDeepseekApiKey`（对应顶层桥接路径如 `web_search.bocha_api_key` 等也在宿主 `TOP_LEVEL_SECRET_PATHS` 中脱敏）。
+- **敏感配置脱敏（`secretConfigPaths`）**：`bochaApiKey`、`zhipuApiKey`、`zhipuPrimeApiKey`、`deepseekApiKey`、`qianfanApiKey`、`linkaiApiKey`、`anysearchApiKey`、`serplyApiKey`、`tavilyApiKey`、`keenableApiKey`、`llmZhipuApiKey`、`llmDeepseekApiKey`（对应顶层桥接路径如 `web_search.bocha_api_key` 等由插件 bridge 导出的 `secretRelPaths` 脱敏）。
 
 ## 安全与运行边界
 

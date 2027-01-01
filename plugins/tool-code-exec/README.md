@@ -33,7 +33,7 @@
 
 ## 配置与默认值
 
-本插件没有 SDK `configSchema`，也不在 `plugins.config['builtin:tool-code-exec']` 存储运行参数；其声明式配置通过 `legacy_group` 桥接宿主 `agent` 顶层配置段：
+本插件声明显式 SDK `configSchema`（可选 `codeHardTimeout` 秒数，默认 `300`），当前运行期仍以 `agent.code_hard_timeout` 作为声明式表面并通过 `legacy_group` 桥接：
 
 | 声明式字段键 | 绑定配置组与键 | 默认值 | 合法值 | 生效方式 |
 | :--- | :--- | :--- | :--- | :--- |

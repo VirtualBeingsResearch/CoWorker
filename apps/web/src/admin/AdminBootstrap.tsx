@@ -44,15 +44,7 @@ import {
   thinkingEffortOptions,
 } from './providerSettings'
 
-const BOOTSTRAP_CONFIG_GROUP_ORDER = [
-  'llm',
-  'memory',
-  'agent',
-  'i18n',
-  'api',
-  'relay',
-  'channel_access',
-]
+const BOOTSTRAP_CONFIG_GROUP_ORDER = ['llm', 'memory', 'agent', 'i18n', 'api', 'channel_access']
 
 const BOOTSTRAP_CONFIG_GROUP_LABELS: Record<string, string> = {
   llm: 'common.models_providers',
@@ -60,7 +52,6 @@ const BOOTSTRAP_CONFIG_GROUP_LABELS: Record<string, string> = {
   agent: 'bootstrap.agent_loop',
   i18n: 'common.runtime_language',
   api: 'bootstrap.api_service',
-  relay: 'common.remote_access',
   channel_access: 'common.channel_access',
 }
 
@@ -70,7 +61,6 @@ const BOOTSTRAP_CONFIG_GROUP_NOTES: Record<string, string> = {
   agent: 'bootstrap.all_loop_settings_for_directories_polling',
   i18n: 'bootstrap.controls_the_language_used_by_system_prompts',
   api: 'bootstrap.public_url_internal_bind_address_port_cors',
-  relay: 'bootstrap.connection_instance_identity_and_authentication',
   channel_access: 'bootstrap.inbound_and_outbound_participant_matching_rules',
 }
 
@@ -90,14 +80,6 @@ function bootstrapFieldVisible(group: string, key: string) {
   return !(group === 'llm' && /_(api_key|base_url)$/.test(key))
 }
 
-/**
- * UI-only groups the first-run editor never renders. Everything the server
- * manages itself arrives in the bootstrap response as `managed_config_groups`
- * (assembled from the legacy config bridges + the bootstrap-managed paths);
- * this set only adds the purely presentational one.
- */
-const BOOTSTRAP_CONFIG_UI_HIDDEN_GROUPS = new Set(['web_search'])
-
 const BOOTSTRAP_MANAGED_GROUPS_FALLBACK = ['admin', 'api', 'desktop_updates', 'llm']
 
 function bootstrapConfigurationGroups(configuration: Json, managedGroups: ReadonlySet<string>) {
@@ -109,12 +91,12 @@ function bootstrapConfigurationGroups(configuration: Json, managedGroups: Readon
   return [...known, ...extensions]
 }
 
-/** The managed-group set for one bootstrap payload (server-driven, UI-only additions merged). */
+/** The managed-group set for one bootstrap payload (entirely server-driven). */
 function managedConfigGroupsOf(data: Json): ReadonlySet<string> {
   const fromServer = Array.isArray(data.managed_config_groups)
     ? (data.managed_config_groups as unknown[]).map((g) => String(g))
     : BOOTSTRAP_MANAGED_GROUPS_FALLBACK
-  return new Set([...fromServer, ...BOOTSTRAP_CONFIG_UI_HIDDEN_GROUPS])
+  return new Set(fromServer)
 }
 
 function bootstrapConfigurationChanges(

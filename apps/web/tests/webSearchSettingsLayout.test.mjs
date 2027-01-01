@@ -119,7 +119,6 @@ test(
         staticDir: publicDir,
         pluginHost: booted.pluginHost,
         webUiRegistry,
-        onWebSearchChange: booted.updateWebSearchConfig,
         pluginSectionBridges: createPluginSectionBridges(config),
       })
 

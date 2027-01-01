@@ -40,7 +40,7 @@
 | `maxUploadMb` | `max_upload_mb` | `200` | ≥ 1 的有限数；单文件上传上限（MB） |
 | `uploadTimeoutSeconds` | `upload_timeout_seconds` | `300` | ≥ 1 的有限数；上传超时（秒） |
 
-- **桥接与持久化**：`weixinConfigFromSection` 将顶层 `weixin` 段的 snake_case 键映射为 camelCase 插件配置。启动时 `packages/server/src/cli.ts` 以 `weixinEnvRuntimeConfig()` 与 `weixin` 段生成种子，再叠加 `plugins.config['builtin:channel-weixin']`（显式字段优先）；运行期 `PATCH /api/admin/config` 修改 `weixin` 段经 `channelConfigBridges.ts` 推送 `pluginHost.updateConfig`。
+- **桥接与持久化**：`weixinConfigFromSection` 将顶层 `weixin` 段的 snake_case 键映射为 camelCase 插件配置。启动时 `packages/server/src/cli.ts` 以 `weixinEnvRuntimeConfig()`（定义在插件 `src/config.ts`）与 `weixin` 段生成种子，再叠加 `plugins.config['builtin:channel-weixin']`（显式字段优先）；运行期 `PATCH /api/admin/config` 修改 `weixin` 段经插件 `src/legacyBridge.ts` 导出的 `createWeixinLegacyBridge()`（由服务端 `channelConfigBridges.ts` 纯聚合）推送 `pluginHost.updateConfig`。
 - **环境变量**：`WEIXIN__ENABLED`（默认 `true`）、`WEIXIN__MAX_DOWNLOAD_MB`（默认 `200`，1–10000）、`WEIXIN__MAX_UPLOAD_MB`（默认 `200`，1–10000）、`WEIXIN__UPLOAD_TIMEOUT_SECONDS`（默认 `300`，1–3600）。
 - **热更新**：`ctx.config.onUpdate` 调用 `manager.reconfigure(next)` 就地更新开关与传输上限，不重启插件 Fiber。配对与连接管理操作走上述 `/management/:command` 路由，不依赖配置热重载。
 

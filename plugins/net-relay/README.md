@@ -42,7 +42,7 @@
 
 ## 配置与默认值
 
-本插件没有 `configSchema`，也不使用 `ctx.config`；`RelayClient` 直接读取装配层传入的 `RuntimeConfig` 中的 `relay` 段（以及 `api.communicationToken` 与 `admin.configFile`）。
+本插件声明 SDK v2 `configSchema`（字段与顶层 `relay.*` 同名 snake_case）与 `secretConfigPaths: ['instance_private_key']`；`src/legacyBridge.ts` 导出 `createLegacyBridge()`（含 `RELAY__*` env 折叠、顶层段映射与密钥路径），由服务端 `channelConfigBridges.ts` 纯聚合接入通用 `PluginSectionBridge` 管线。`RelayClient` 仍读取装配层传入的兼容 `RuntimeConfig.relay`（以及 `api.communicationToken` 与 `admin.configFile`），插件通过 `ctx.config.onUpdate` 将新配置同步回该结构。
 
 | `RuntimeConfig.relay` 字段 | 环境变量 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |

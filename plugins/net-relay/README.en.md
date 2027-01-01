@@ -42,7 +42,7 @@ Owns the outbound end-to-end encrypted Relay client session, forwarding remote H
 
 ## Configuration and Defaults
 
-This plugin declares no `configSchema` and does not use `ctx.config`. `RelayClient` reads the `relay` section (plus `api.communicationToken` and `admin.configFile`) from the `RuntimeConfig` passed by server assembly.
+This plugin declares an SDK v2 `configSchema` (snake_case fields matching top-level `relay.*`) with `secretConfigPaths: ['instance_private_key']`. `src/legacyBridge.ts` exports `createLegacyBridge()` (including `RELAY__*` env folding, top-level section mapping, and secret paths), aggregated by server `channelConfigBridges.ts` through the generic `PluginSectionBridge` pipeline. `RelayClient` still reads the compatible `RuntimeConfig.relay` (plus `api.communicationToken` and `admin.configFile`) passed by assembly, while the plugin mirrors updates back through `ctx.config.onUpdate`.
 
 | `RuntimeConfig.relay` field | Environment variable | Default | Description |
 | :--- | :--- | :--- | :--- |

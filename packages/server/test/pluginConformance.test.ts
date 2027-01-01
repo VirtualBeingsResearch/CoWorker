@@ -119,6 +119,8 @@ const VALID_CONFIGS: Record<string, Record<string, unknown>> = {
   [SERVICE_HOST_PLUGIN_ID]: { maxServices: 12, maxRunningProcesses: 2 },
   [TOOL_SCRIPT_PLUGIN_ID]: { maxCalls: 42 },
   [TOOL_WEB_SEARCH_PLUGIN_ID]: { tavilyApiKey: SECRET_SENTINEL, timeoutSeconds: 9 },
+  [NET_RELAY_PLUGIN_ID]: { enabled: false, instance_private_key: SECRET_SENTINEL },
+  [NET_TUNNEL_PLUGIN_ID]: { mode: 'off', token: SECRET_SENTINEL },
 }
 
 const INVALID_CONFIGS: Record<string, Record<string, unknown>> = {
@@ -129,6 +131,12 @@ const INVALID_CONFIGS: Record<string, Record<string, unknown>> = {
   [SERVICE_HOST_PLUGIN_ID]: { maxServices: 0 },
   [TOOL_SCRIPT_PLUGIN_ID]: { maxCalls: -1 },
   [TOOL_WEB_SEARCH_PLUGIN_ID]: { strategy: 'not-a-strategy' },
+  [NET_RELAY_PLUGIN_ID]: { enabled: 'yes' },
+  [NET_TUNNEL_PLUGIN_ID]: { mode: 'bogus' },
+  'builtin:im': { unexpected: true },
+  'builtin:net-tailscale': { refreshIntervalMs: 10 },
+  'builtin:tool-browser': { unexpected: true },
+  'builtin:tool-code-exec': { codeHardTimeout: 0 },
 }
 
 function blockedFetch(): typeof fetch {

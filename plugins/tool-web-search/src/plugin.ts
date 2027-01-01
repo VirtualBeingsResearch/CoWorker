@@ -8,7 +8,8 @@ import {
 } from '@coworker/plugin-sdk'
 import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { TOOL_WEB_SEARCH_I18N_NAMESPACE, WEB_SEARCH_RUNTIME_LOCALES } from './i18n.js'
-import { createWebTools, type WebSearchProviderConfig } from './webTools.js'
+import type { WebSearchProviderConfig } from './config.js'
+import { createWebTools } from './webTools.js'
 
 export const TOOL_WEB_SEARCH_PLUGIN_ID = 'builtin:tool-web-search'
 

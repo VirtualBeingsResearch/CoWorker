@@ -54,7 +54,7 @@ import {
   type WebhookTriggerSource,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
-import { PluginHostError, type ConfigApplyResult } from '@coworker/plugin-sdk'
+import { PluginHostError } from '@coworker/plugin-sdk'
 import { runMigrationPreflight } from '@coworker/migrate'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
@@ -63,7 +63,6 @@ import {
   RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
   STATUS_FIELDS_EXTENSION_POINT,
   type StatusVisibility,
-  type WebSearchProviderConfig,
 } from '@coworker/server-contracts'
 import type { ServerPluginDispatchers } from './plugins/serverRuntimeDispatchers.js'
 import {
@@ -280,11 +279,6 @@ export interface ServerAppOptions {
   pluginDispatchers?: ServerPluginDispatchers
   webUiRegistry?: WebUiRegistry
   releaseInfo?: WebReleaseInfo
-  onWebSearchChange?: (
-    next: WebSearchProviderConfig,
-  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
-  /** Plugin id owning the web-search config; enables result reporting. */
-  webSearchPluginId?: string
   /** Legacy section -> plugin config bridges applied on hot patches. */
   pluginSectionBridges?: readonly PluginSectionBridge[]
   /**
@@ -1971,8 +1965,6 @@ export function createApp(options: ServerAppOptions): Hono {
       pluginDispatchers: options.pluginDispatchers,
       webUiRegistry,
       releaseInfo,
-      onWebSearchChange: options.onWebSearchChange,
-      webSearchPluginId: options.webSearchPluginId,
       pluginSectionBridges: options.pluginSectionBridges,
       legacyManagedConfigGroups: options.legacyManagedConfigGroups,
       onBubbleThinkingChange: options.onBubbleThinkingChange,

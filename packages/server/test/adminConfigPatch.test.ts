@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { configureLogging, resetLogging } from '@coworker/core'
 import { tr } from '@coworker/i18n'
+import { TOOL_WEB_SEARCH_PLUGIN_ID } from '@coworker/plugin-tool-web-search'
 import { prepareAdminConfigPatch } from '../src/adminConfigSnapshot.js'
 import type { ServerAppOptions } from '../src/app.js'
 import { createHarness, mountApp, type HarnessOptions } from './helpers/runtimeHarness.js'
@@ -168,14 +169,21 @@ describe('PATCH /api/admin/config validation', () => {
   })
 
   it('applies the new values to the runtime before writing admin_config.json', async () => {
-    const { patch, savedOverrides } = await boot(
-      {},
-      {
-        onWebSearchChange: () => {
-          throw new Error('search backend exploded')
-        },
+    const pluginHost = {
+      has: (pluginId: string) => pluginId === TOOL_WEB_SEARCH_PLUGIN_ID,
+      updateConfig: async () => {
+        throw new Error('search backend exploded')
       },
-    )
+      listSecretConfigDescriptors: () => [],
+      listAtomicConfigDescriptors: () => [],
+      listStatuses: () => [],
+      getStatus: () => undefined,
+      events: { emit: () => undefined },
+      extensionPoints: { onChange: () => () => undefined },
+      onGraphChange: () => () => undefined,
+      emitChannelStatusChanged: () => undefined,
+    } as unknown as NonNullable<ServerAppOptions['pluginHost']>
+    const { patch, savedOverrides } = await boot({}, { pluginHost })
     const res = await patch({ changes: { web_search: { provider: 'tavily' } } })
     expect(res.status).toBe(400)
     expect(((await res.json()) as { detail: string }).detail).toBe(

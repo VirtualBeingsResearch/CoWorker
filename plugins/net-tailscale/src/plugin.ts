@@ -1,5 +1,9 @@
 import { createRequire } from 'node:module'
-import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import {
+  PLUGIN_API_VERSION,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
 import {
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
   WEB_UI_EXTENSION_POINT,
@@ -25,6 +29,35 @@ function tailscalePluginVersion(): string {
 
 const REFRESH_INTERVAL_MS = 30_000
 
+interface NetTailscalePluginConfig {
+  readonly refreshIntervalMs: number
+}
+
+const netTailscaleConfigSchema: PluginConfigSchema<NetTailscalePluginConfig> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) {
+      return { ok: true, value: { refreshIntervalMs: REFRESH_INTERVAL_MS } }
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'net-tailscale plugin configuration must be an object' }
+    }
+    const rec = raw as Record<string, unknown>
+    const value = rec['refreshIntervalMs'] ?? REFRESH_INTERVAL_MS
+    if (
+      typeof value !== 'number' ||
+      !Number.isInteger(value) ||
+      value < 1_000 ||
+      value > 3_600_000
+    ) {
+      return {
+        ok: false,
+        reason: 'refreshIntervalMs must be an integer between 1000 and 3600000',
+      }
+    }
+    return { ok: true, value: { refreshIntervalMs: value } }
+  },
+}
+
 export interface NetTailscalePluginOptions {
   /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
@@ -38,7 +71,9 @@ export interface NetTailscalePluginOptions {
  * `server:network.endpoint_candidates` extension point so consumers (such as
  * the IM network view) see them without importing host internals.
  */
-export function createNetTailscalePlugin(options: NetTailscalePluginOptions = {}): CoworkerPlugin {
+export function createNetTailscalePlugin(
+  options: NetTailscalePluginOptions = {},
+): CoworkerPlugin<NetTailscalePluginConfig> {
   return {
     manifest: {
       id: NET_TAILSCALE_PLUGIN_ID,
@@ -58,6 +93,7 @@ export function createNetTailscalePlugin(options: NetTailscalePluginOptions = {}
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/net-tailscale/README.md',
       defaultEnabled: true,
     },
+    configSchema: netTailscaleConfigSchema,
     async apply(ctx) {
       let latest: NetworkEndpointCandidate[] = []
       let stopped = false
@@ -73,13 +109,23 @@ export function createNetTailscalePlugin(options: NetTailscalePluginOptions = {}
           url: candidate.url,
         }))
       }
-      const timer = setInterval(() => {
-        if (stopped) return
-        void refresh().catch(() => {})
-      }, REFRESH_INTERVAL_MS)
-      // An unref'd timer must not keep the process alive on its own; teardown
-      // still clears it explicitly.
-      timer.unref?.()
+      const scheduleTimer = (intervalMs: number) => {
+        const next = setInterval(() => {
+          if (stopped) return
+          void refresh().catch(() => {})
+        }, intervalMs)
+        // An unref'd timer must not keep the process alive on its own; teardown
+        // still clears it explicitly.
+        next.unref?.()
+        return next
+      }
+      let timer = scheduleTimer(ctx.config.get().refreshIntervalMs)
+      ctx.config.onUpdate((next) => {
+        const intervalMs = next.refreshIntervalMs
+        if (intervalMs === undefined) return
+        clearInterval(timer)
+        timer = scheduleTimer(intervalMs)
+      })
       ctx.effect(
         () => () => {
           stopped = true

@@ -97,17 +97,17 @@ import { createToolScriptPlugin } from '@coworker/plugin-tool-script'
 import {
   createToolWebSearchPlugin,
   TOOL_WEB_SEARCH_PLUGIN_ID,
-  type WebSearchProviderConfig,
+  webSearchConfigFromSection,
 } from '@coworker/plugin-tool-web-search'
 import { configureLocale, createI18nProvider, tr } from '@coworker/i18n'
 import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
 import { MemoryEngine } from '@coworker/memory'
 import { CoworkerPluginHost, loadExternalPlugins } from '@coworker/plugin-host'
-import type { ConfigApplyResult } from '@coworker/plugin-sdk'
 import {
   createWeixinPlugin,
   WEIXIN_PLUGIN_ID,
   weixinConfigFromSection,
+  weixinEnvRuntimeConfig,
 } from '@coworker/plugin-channel-weixin'
 import {
   ServerPluginDispatchers,
@@ -116,8 +116,16 @@ import {
   resolvePromptInstructions,
 } from './plugins/index.js'
 import { createImPlugin, IM_PLUGIN_ID } from '@coworker/plugin-im'
-import { NET_RELAY_PLUGIN_ID, createNetRelayPlugin } from '@coworker/plugin-net-relay'
-import { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin } from '@coworker/plugin-net-tunnel'
+import {
+  NET_RELAY_PLUGIN_ID,
+  createNetRelayPlugin,
+  relayConfigFromSection,
+} from '@coworker/plugin-net-relay'
+import {
+  NET_TUNNEL_PLUGIN_ID,
+  createNetTunnelPlugin,
+  tunnelConfigFromSection,
+} from '@coworker/plugin-net-tunnel'
 import { createNetTailscalePlugin } from '@coworker/plugin-net-tailscale'
 import { createServiceHostPlugin } from '@coworker/plugin-service-host'
 import { TUNNEL_STATUS_SERVICE, type TunnelStatusService } from '@coworker/server-contracts'
@@ -152,15 +160,8 @@ import {
   resolveMemoryBackend,
   type ManagedChromaHolder,
 } from './memorySetup.js'
-import {
-  buildEffectiveConfig,
-  resolveDesktopRegistryDir,
-  webSearchConfigFromSection,
-} from './adminConfigSnapshot.js'
-import {
-  createLegacyConfigBridgeSet,
-  weixinEnvRuntimeConfig,
-} from './plugins/channelConfigBridges.js'
+import { buildEffectiveConfig, resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
+import { createLegacyConfigBridgeSet } from './plugins/channelConfigBridges.js'
 import { createStreamChannelPlugin } from './plugins/streamChannelPlugin.js'
 import { AdminAuditStore } from './auditLog.js'
 import {
@@ -554,9 +555,6 @@ export async function createRuntimeFromConfig(
     logsDir: string
   }
   startChannels: () => Promise<void>
-  updateWebSearchConfig: (
-    next: WebSearchProviderConfig,
-  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
   onBubbleThinkingChange: (thinking: boolean) => void
   /** Dispatch target the relay plugin forwards into; set once the app exists. */
   appFetchHandle: { fetch?: (request: Request) => Promise<Response> }
@@ -1711,6 +1709,14 @@ export async function createRuntimeFromConfig(
     }),
     ...(pluginConfigs[OPENAI_COMPAT_PLUGIN_ID] ?? {}),
   }
+  pluginConfigs[NET_RELAY_PLUGIN_ID] = {
+    ...relayConfigFromSection(effRelay),
+    ...(pluginConfigs[NET_RELAY_PLUGIN_ID] ?? {}),
+  }
+  pluginConfigs[NET_TUNNEL_PLUGIN_ID] = {
+    ...tunnelConfigFromSection(effTunnel),
+    ...(pluginConfigs[NET_TUNNEL_PLUGIN_ID] ?? {}),
+  }
 
   // The `/v1/*` prefix is handed over to the OpenAI-compatible endpoint
   // plugin: only it may register routes under that reserved prefix.
@@ -1944,8 +1950,6 @@ export async function createRuntimeFromConfig(
       subconsciousDir: resolvedSubconsciousDir,
       logsDir,
     },
-    updateWebSearchConfig: async (next) =>
-      pluginHost.updateConfig(TOOL_WEB_SEARCH_PLUGIN_ID, next as Record<string, unknown>),
     onBubbleThinkingChange: (thinking) => {
       liveBubbleThinking = thinking
     },
@@ -2555,7 +2559,6 @@ async function main(): Promise<void> {
     adminToken,
     effectiveApi,
     resolvedDirs,
-    updateWebSearchConfig,
     onBubbleThinkingChange,
     startChannels,
     close,
@@ -2609,8 +2612,6 @@ async function main(): Promise<void> {
     // The webhook route uses the same guardrails as the runtime's trigger engine.
     triggerConfig: runtime.triggerEngine?.config,
     resolvedDirs,
-    onWebSearchChange: updateWebSearchConfig,
-    webSearchPluginId: TOOL_WEB_SEARCH_PLUGIN_ID,
     pluginSectionBridges,
     legacyManagedConfigGroups: legacyConfigBridges.managedGroups,
     // `node_id` keeps its public semantics exclusively for the IM owner.

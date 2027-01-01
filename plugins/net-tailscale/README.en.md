@@ -21,13 +21,13 @@ Periodically probes the local Tailscale MagicDNS hostname to derive HTTPS reacha
 
 - **Endpoint candidate publishing**: contributes `{ id: 'builtin:net-tailscale', resolve }` to `server:network.endpoint_candidates` (`NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT`) with `{ key: 'builtin:net-tailscale', priority: 0 }`.
 - **Probe logic** (`detectTailscaleHttpsCandidates` in `src/tailscale.ts`): invokes `execFile('tailscale', ['status', '--json'], ...)` (no shell, `1500` ms timeout, `windowsHide: true`, 512 KiB `maxBuffer`). Only when `BackendState === 'Running'` and `Self.DNSName` normalizes to `[a-z0-9.-]` characters ending in `.ts.net` does it emit `{ kind: 'tailscale', label: 'Tailscale (<host>)', url: 'https://<host>/a2a' }`. Missing binary, timeout, non-zero exit, or JSON parse failure all resolve to `[]` and never throw or block startup.
-- **Caching and reads**: `apply` runs one immediate probe and then refreshes every 30 seconds (`REFRESH_INTERVAL_MS = 30_000`). `resolve()` awaits the initial probe on first read, then returns a copy of the latest cache, or `[]` once stopped. Consumers (such as `builtin:im`'s network view) aggregate, rank, and deduplicate candidates per request.
+- **Caching and reads**: `apply` runs one immediate probe and then refreshes on `refreshIntervalMs` (default `REFRESH_INTERVAL_MS = 30_000`), recreating the timer on config updates. `resolve()` awaits the initial probe on first read, then returns a copy of the latest cache, or `[]` once stopped. Consumers (such as `builtin:im`'s network view) aggregate, rank, and deduplicate candidates per request.
 - **Declarative UI** (`server:web.ui`, key `settings`): `declarativeConfig` binds `{ mode: 'plugin_config', pluginId: 'builtin:net-tailscale' }` under `settingsGroup: 'network'`, `navId: 'net-tailscale'`, `order: 30`. The single `discovery` card has an empty `fields` array and only displays auto-discovery status text from inline `locales` (`zh-CN` / `en`).
 
 ## Configuration and Defaults
 
-- **No configurable parameters**: this plugin declares no `configSchema`, does not read `ctx.config`, and bridges no top-level config section. The declarative card uses `plugin_config` binding to `plugins.config['builtin:net-tailscale']`, but contains zero fields.
-- **Fixed timing constants**: refresh interval is fixed at `REFRESH_INTERVAL_MS = 30_000` (30 seconds) and each `tailscale status --json` call has a fixed `TAILSCALE_TIMEOUT_MS = 1_500` (1.5 seconds) timeout.
+- **Explicit `configSchema`**: this plugin declares a `configSchema` validating optional `refreshIntervalMs` (integer 1000–3600000 ms, default `30000`) and bridges no top-level config section. Its declarative card uses `plugin_config` binding to `plugins.config['builtin:net-tailscale']` with no fields.
+- **Probe interval**: defaults to `REFRESH_INTERVAL_MS = 30_000` (30 seconds), overridable via `plugins.config['builtin:net-tailscale'].refreshIntervalMs` and hot-updated through `ctx.config.onUpdate`; each `tailscale status --json` call keeps a fixed `TAILSCALE_TIMEOUT_MS = 1_500` (1.5 seconds) timeout.
 
 ## Security and Runtime Boundaries
 

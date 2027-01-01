@@ -60,7 +60,12 @@ export interface DeclarativeConfigUi {
   readonly descriptionKey?: string
   readonly order?: number
   readonly cards: readonly DeclarativeConfigCard[]
-  readonly bootstrap?: { readonly order: number; readonly summaryKey: string }
+  readonly bootstrap?: {
+    readonly order: number
+    readonly summaryKey: string
+    /** Hidden from the first-run advanced configuration editor. */
+    readonly hidden?: boolean
+  }
 }
 
 /** Tier 2: embedded browser ESM bundle sharing the host's W3C Import Map singletons. */

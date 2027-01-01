@@ -42,7 +42,7 @@
 
 ## 配置与默认值
 
-- **无 SDK `configSchema` 与声明式表单**：本插件没有 `configSchema`，也没有在 `server:web.ui` 提供 `declarativeConfig`（`server:web.ui` 贡献只声明 `clientBundle`）。
+- **显式 SDK `configSchema` 与声明式表单**：本插件声明显式 `configSchema`（仅接受空对象并拒绝未知字段），不在 `plugins.config` 存储运行参数；`server:web.ui` 贡献只声明 `clientBundle`（无 `declarativeConfig`）。
 - **IM 设置**：运行期配置通过 `PATCH /api/admin/im/settings` 传给 `im.configure(...)` 持久化。允许修改的字段白名单为 `capabilities`、`exposed_sprites`、`allow_auto_join_rooms`、`allow_relay`、`relay_locked`、`max_auto_hops`、`wait_timeout_ms`（由 `validImSettingsPatch` 校验，非法字段或取值返回 `400`）。
 - **网络端点**：`PATCH /api/admin/im/network` 更新对外公布端点（与装配层传入的 `setImPublicEndpoint` / `getImPublicEndpoint` 联动）。
 - **存储位置**：身份密钥对与 SQLite 数据库默认位于全局数据目录下的 `im/`（`<dataDir>/im/identity/im-identity.json` 与 `<dataDir>/im/im.sqlite`），由装配层传入 `imDataDir` 保持不变。

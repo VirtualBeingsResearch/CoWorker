@@ -9,7 +9,12 @@ import {
 } from '@coworker/core'
 import { I18N_SERVICE } from '@coworker/i18n'
 import { NET_TUNNEL_I18N_NAMESPACE, TUNNEL_RUNTIME_LOCALES, trTunnel as tr } from './i18n.js'
-import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import {
+  PLUGIN_API_VERSION,
+  defineServiceToken,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
@@ -19,6 +24,7 @@ import {
   resolvePluginWebBundle,
   type TunnelStatusService,
 } from '@coworker/server-contracts'
+import { TUNNEL_PLUGIN_CONFIG_DEFAULTS, type TunnelPluginConfig } from './config.js'
 import { TunnelError, TunnelManager, type TunnelPhase } from './tunnelManager.js'
 
 export {
@@ -45,6 +51,47 @@ function tunnelPluginVersion(): string {
 export const TUNNEL_MANAGER_SERVICE = defineServiceToken<TunnelManager>(
   'builtin:net-tunnel.manager',
 )
+
+const tunnelConfigSchema: PluginConfigSchema<TunnelPluginConfig> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) {
+      return { ok: true, value: { ...TUNNEL_PLUGIN_CONFIG_DEFAULTS } }
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'tunnel plugin configuration must be an object' }
+    }
+    const rec = raw as Record<string, unknown>
+    const mode = rec['mode'] ?? TUNNEL_PLUGIN_CONFIG_DEFAULTS.mode
+    if (mode !== 'off' && mode !== 'quick' && mode !== 'named') {
+      return { ok: false, reason: 'mode must be "off", "quick", or "named"' }
+    }
+    const protocol = rec['protocol'] ?? TUNNEL_PLUGIN_CONFIG_DEFAULTS.protocol
+    if (protocol !== 'auto' && protocol !== 'http2' && protocol !== 'quic') {
+      return { ok: false, reason: 'protocol must be "auto", "http2", or "quic"' }
+    }
+    for (const key of ['token', 'public_url', 'binary'] as const) {
+      if (rec[key] !== undefined && typeof rec[key] !== 'string') {
+        return { ok: false, reason: `${key} must be a string` }
+      }
+    }
+    const emails = rec['quick_allowed_emails'] ?? TUNNEL_PLUGIN_CONFIG_DEFAULTS.quick_allowed_emails
+    if (!Array.isArray(emails) || emails.some((item) => typeof item !== 'string')) {
+      return { ok: false, reason: 'quick_allowed_emails must be an array of strings' }
+    }
+    return {
+      ok: true,
+      value: {
+        mode,
+        token: (rec['token'] as string | undefined) ?? TUNNEL_PLUGIN_CONFIG_DEFAULTS.token,
+        public_url:
+          (rec['public_url'] as string | undefined) ?? TUNNEL_PLUGIN_CONFIG_DEFAULTS.public_url,
+        protocol,
+        binary: (rec['binary'] as string | undefined) ?? TUNNEL_PLUGIN_CONFIG_DEFAULTS.binary,
+        quick_allowed_emails: [...emails],
+      },
+    }
+  },
+}
 
 export interface NetTunnelPluginOptions {
   /** The live runtime config; the supervisor reads `config.tunnel`. */
@@ -75,7 +122,9 @@ export interface NetTunnelPluginOptions {
  * stopping the plugin stops the child process and withdraws its routes and
  * status service atomically.
  */
-export function createNetTunnelPlugin(options: NetTunnelPluginOptions): CoworkerPlugin {
+export function createNetTunnelPlugin(
+  options: NetTunnelPluginOptions,
+): CoworkerPlugin<TunnelPluginConfig> {
   return {
     manifest: {
       id: NET_TUNNEL_PLUGIN_ID,
@@ -96,11 +145,23 @@ export function createNetTunnelPlugin(options: NetTunnelPluginOptions): Coworker
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/net-tunnel/README.md',
       requires: [ADMIN_HTTP_SERVICE.id],
       optionalRequires: [I18N_SERVICE.id],
+      secretConfigPaths: ['token'],
       providesServices: [TUNNEL_STATUS_SERVICE.id, TUNNEL_MANAGER_SERVICE.id],
       defaultEnabled: true,
     },
+    configSchema: tunnelConfigSchema,
     async apply(ctx) {
       ctx.i18n?.register(NET_TUNNEL_I18N_NAMESPACE, TUNNEL_RUNTIME_LOCALES)
+      ctx.config.onUpdate((next) => {
+        options.config.tunnel.mode = next.mode
+        options.config.tunnel.token = next.token.trim()
+        options.config.tunnel.publicUrl = next.public_url.trim().replace(/\/+$/, '')
+        options.config.tunnel.protocol = next.protocol
+        options.config.tunnel.binary = next.binary.trim()
+        options.config.tunnel.quickAllowedEmails = next.quick_allowed_emails
+          .map((item) => item.trim())
+          .filter(Boolean)
+      })
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const tunnelManager =
         options.createTunnelManager?.({

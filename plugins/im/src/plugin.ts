@@ -8,7 +8,12 @@ import {
   CHANNEL_SERVICE,
   type ChannelRuntimeContext,
 } from '@coworker/channel-contracts'
-import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import {
+  PLUGIN_API_VERSION,
+  defineServiceToken,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
@@ -30,6 +35,20 @@ import { IM_I18N_NAMESPACE, IM_RUNTIME_LOCALES } from './i18n.js'
 
 export const IM_PLUGIN_ID = 'builtin:im'
 export const IM_RUNTIME_SERVICE = defineServiceToken<ImRuntime>('builtin:im.runtime')
+
+const imConfigSchema: PluginConfigSchema<Record<string, unknown>> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) return { ok: true, value: {} }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'im plugin configuration must be an object' }
+    }
+    const unknown = Object.keys(raw as Record<string, unknown>)
+    if (unknown.length > 0) {
+      return { ok: false, reason: `Unknown im plugin configuration field "${unknown[0]}"` }
+    }
+    return { ok: true, value: {} }
+  },
+}
 
 const require = createRequire(import.meta.url)
 
@@ -96,6 +115,7 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
       providesServices: [IM_RUNTIME_SERVICE.id],
       defaultEnabled: true,
     },
+    configSchema: imConfigSchema,
     async apply(ctx) {
       ctx.i18n?.register(IM_I18N_NAMESPACE, IM_RUNTIME_LOCALES)
       const serverInfo = ctx.services.require(SERVER_RUNTIME_INFO_SERVICE)

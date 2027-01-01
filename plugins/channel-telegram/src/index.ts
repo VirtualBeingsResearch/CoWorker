@@ -1,8 +1,10 @@
 export {
   TELEGRAM_PLUGIN_CONFIG_DEFAULTS,
   telegramConfigFromSection,
+  telegramInheritedSection,
   type TelegramPluginRuntimeConfig,
 } from './config.js'
+export { createTelegramLegacyBridge } from './legacyBridge.js'
 export {
   TELEGRAM_PLUGIN_ID,
   createTelegramChannelPlugin,

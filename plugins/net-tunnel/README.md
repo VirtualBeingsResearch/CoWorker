@@ -42,7 +42,7 @@
 
 ## 配置与默认值
 
-本插件没有 `configSchema`、不使用 `ctx.config`、无 `declarativeConfig`；直接读写 `RuntimeConfig.tunnel`。
+本插件声明 SDK v2 `configSchema`（字段与顶层 `tunnel.*` 同名 snake_case）与 `secretConfigPaths: ['token']`，无 `declarativeConfig`；`src/legacyBridge.ts` 导出 `createLegacyBridge()`（含 `TUNNEL__*` env 折叠与顶层段映射），由服务端 `channelConfigBridges.ts` 纯聚合。当前仍直接读写兼容的 `RuntimeConfig.tunnel`，并通过 `ctx.config.onUpdate` 将新配置同步回该结构。
 
 | `config.tunnel` 字段 | 环境变量 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |

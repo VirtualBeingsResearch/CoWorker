@@ -33,7 +33,7 @@ Owns isolated code job runners (`CodeJobRunner`) per `main` / `sprite` / `bubble
 
 ## Configuration and Defaults
 
-This plugin has no SDK `configSchema` and stores no runtime options under `plugins.config['builtin:tool-code-exec']`. Its declarative form uses `legacy_group` to bridge the top-level host `agent` section:
+This plugin declares an explicit SDK `configSchema` (optional `codeHardTimeout` seconds, default `300`); its runtime surface currently remains the legacy top-level `agent` section, bridged through `legacy_group`:
 
 | Declarative field | Bound group key | Default | Accepted values | When it applies |
 | :--- | :--- | :--- | :--- | :--- |

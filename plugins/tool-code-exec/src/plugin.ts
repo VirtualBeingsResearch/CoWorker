@@ -6,7 +6,11 @@ import {
   type ToolScopeContext,
 } from '@coworker/core'
 import { I18N_SERVICE } from '@coworker/i18n'
-import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import {
+  PLUGIN_API_VERSION,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
 import { WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { CodeJobRunner, createCodeTools } from './codeTools.js'
 import { CODE_EXEC_RUNTIME_LOCALES, TOOL_CODE_EXEC_I18N_NAMESPACE } from './i18n.js'
@@ -23,6 +27,32 @@ const UI_LOCALES = {
 function toolCodeExecPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
+
+export interface ToolCodeExecPluginConfig {
+  readonly codeHardTimeout: number
+}
+
+const codeExecConfigSchema: PluginConfigSchema<ToolCodeExecPluginConfig> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) {
+      return { ok: true, value: { codeHardTimeout: 300 } }
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'tool-code-exec plugin configuration must be an object' }
+    }
+    const rec = raw as Record<string, unknown>
+    const codeHardTimeout = rec['codeHardTimeout'] ?? 300
+    if (
+      typeof codeHardTimeout !== 'number' ||
+      !Number.isFinite(codeHardTimeout) ||
+      codeHardTimeout < 1 ||
+      codeHardTimeout > 86_400
+    ) {
+      return { ok: false, reason: 'codeHardTimeout must be a finite number between 1 and 86400' }
+    }
+    return { ok: true, value: { codeHardTimeout: Math.floor(codeHardTimeout) } }
+  },
 }
 
 export interface ToolCodeExecPluginOptions {
@@ -72,7 +102,9 @@ export function createCodeExecScopeFactory(): ScopedToolFactory {
  * to its own workspace, timeout, and lifecycle; disabling the plugin stops
  * every running job of every domain.
  */
-export function createToolCodeExecPlugin(options: ToolCodeExecPluginOptions = {}): CoworkerPlugin {
+export function createToolCodeExecPlugin(
+  options: ToolCodeExecPluginOptions = {},
+): CoworkerPlugin<ToolCodeExecPluginConfig> {
   return {
     manifest: {
       id: TOOL_CODE_EXEC_PLUGIN_ID,
@@ -96,6 +128,7 @@ export function createToolCodeExecPlugin(options: ToolCodeExecPluginOptions = {}
       optionalRequires: [I18N_SERVICE.id],
       defaultEnabled: true,
     },
+    configSchema: codeExecConfigSchema,
     apply(ctx) {
       ctx.i18n?.register(TOOL_CODE_EXEC_I18N_NAMESPACE, CODE_EXEC_RUNTIME_LOCALES)
       const tools = ctx.services.require(TOOL_SERVICE)

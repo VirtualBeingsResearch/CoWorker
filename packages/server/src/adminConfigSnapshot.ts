@@ -18,10 +18,8 @@ import {
   migrateLegacyModelIds,
   parseModelCapabilities,
   parseModelPrices,
-  parseSearchProviders,
   sparseAdminOverrides,
   validateSystemPromptTemplate,
-  WEB_SEARCH_PROVIDER_ORDER,
   writeAdminOverrides,
   type AgentRuntime,
   type BubbleManager,
@@ -33,8 +31,7 @@ import {
   type RuntimeConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
-import type { AdminConfigPatchedEvent, WebSearchProviderConfig } from '@coworker/server-contracts'
-import { legacyInheritedSections } from './plugins/channelConfigBridges.js'
+import type { AdminConfigPatchedEvent } from '@coworker/server-contracts'
 
 const log = getLogger('server.adminConfigSnapshot')
 const memory = log.child('memory')
@@ -47,19 +44,6 @@ export interface SecretStatus {
 const TOP_LEVEL_SECRET_PATHS = [
   'admin.token',
   'api.communication_token',
-  'relay.instance_private_key',
-  'tunnel.token',
-  'desktop_updates.admin_token',
-  'web_search.bocha_api_key',
-  'web_search.zhipu_api_key',
-  'web_search.zhipu_prime_api_key',
-  'web_search.deepseek_api_key',
-  'web_search.qianfan_api_key',
-  'web_search.linkai_api_key',
-  'web_search.anysearch_api_key',
-  'web_search.serply_api_key',
-  'web_search.tavily_api_key',
-  'web_search.keenable_api_key',
   'llm.anthropic_api_key',
   'llm.openai_api_key',
   'llm.deepseek_api_key',
@@ -89,8 +73,6 @@ const HOT_RELOADABLE_PATHS = [
   'agent.subconscious_thinking',
   'api.communication_token',
   'api.communication_tokens',
-  'api.compat_timeout_seconds',
-  'api.compat_tool_result_fold_chars',
   'channel_access',
   'llm.managed_providers',
   'llm.max_tokens',
@@ -102,7 +84,6 @@ const HOT_RELOADABLE_PATHS = [
   'memory.mem0_llm_model',
   'memory.mem0_llm_thinking',
   'plugins.config',
-  'web_search',
 ]
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -373,17 +354,12 @@ export function buildInheritedConfig(
   config: RuntimeConfig,
   adminToken: string,
   env: NodeJS.ProcessEnv = process.env,
+  options?: { pluginSectionBridges?: readonly PluginSectionBridge[] },
 ): JsonObject {
   const externalProviders = loadExternalProviders(env, config.llm.providersFile)
   const firstExternal = externalProviders[0]
 
-  const rawSearchOrder = env['WEB_SEARCH__PROVIDER_ORDER']
-  const providerOrder =
-    rawSearchOrder !== undefined
-      ? parseSearchProviders(rawSearchOrder, { completeOrder: true })
-      : [...WEB_SEARCH_PROVIDER_ORDER]
-
-  return {
+  const inherited: JsonObject = {
     llm: {
       default_provider: config.llm.defaultProvider || firstExternal?.name || '',
       default_model: config.llm.defaultModel || firstExternal?.defaultModel || '',
@@ -495,49 +471,6 @@ export function buildInheritedConfig(
       ),
       subconscious_max_cycles: Number(env['AGENT__SUBCONSCIOUS_MAX_CYCLES'] || '5') || 5,
     },
-    web_search: {
-      strategy: env['WEB_SEARCH__STRATEGY']?.trim() || 'auto',
-      provider: env['WEB_SEARCH__PROVIDER']?.trim() || 'ddgs',
-      provider_order: providerOrder,
-      disabled_providers: parseSearchProviders(env['WEB_SEARCH__DISABLED_PROVIDERS']),
-      timeout_seconds: Number(env['WEB_SEARCH__TIMEOUT_SECONDS'] || '30') || 30,
-      ddgs_backend: env['WEB_SEARCH__DDGS_BACKEND']?.trim() || 'auto',
-      bocha_api_key: env['WEB_SEARCH__BOCHA_API_KEY']?.trim() || '',
-      zhipu_api_key: env['WEB_SEARCH__ZHIPU_API_KEY']?.trim() || '',
-      zhipu_use_llm_key: parseBoolEnv(env['WEB_SEARCH__ZHIPU_USE_LLM_KEY'], false),
-      zhipu_api_base:
-        env['WEB_SEARCH__ZHIPU_API_BASE']?.trim() || 'https://open.bigmodel.cn/api/paas/v4',
-      zhipu_search_engine: env['WEB_SEARCH__ZHIPU_SEARCH_ENGINE']?.trim() || 'search_pro',
-      zhipu_content_size: env['WEB_SEARCH__ZHIPU_CONTENT_SIZE']?.trim() || '',
-      zhipu_prime_api_key: env['WEB_SEARCH__ZHIPU_PRIME_API_KEY']?.trim() || '',
-      zhipu_prime_use_llm_key: parseBoolEnv(env['WEB_SEARCH__ZHIPU_PRIME_USE_LLM_KEY'], false),
-      zhipu_prime_api_base:
-        env['WEB_SEARCH__ZHIPU_PRIME_API_BASE']?.trim() ||
-        'https://open.bigmodel.cn/api/mcp/web_search_prime/mcp',
-      zhipu_prime_content_size: env['WEB_SEARCH__ZHIPU_PRIME_CONTENT_SIZE']?.trim() || '',
-      zhipu_prime_location: env['WEB_SEARCH__ZHIPU_PRIME_LOCATION']?.trim() || '',
-      deepseek_api_key: env['WEB_SEARCH__DEEPSEEK_API_KEY']?.trim() || '',
-      deepseek_use_llm_key: parseBoolEnv(env['WEB_SEARCH__DEEPSEEK_USE_LLM_KEY'], false),
-      deepseek_api_base: env['WEB_SEARCH__DEEPSEEK_API_BASE']?.trim() || 'https://api.deepseek.com',
-      qianfan_api_key: env['WEB_SEARCH__QIANFAN_API_KEY']?.trim() || '',
-      qianfan_api_base:
-        env['WEB_SEARCH__QIANFAN_API_BASE']?.trim() || 'https://qianfan.baidubce.com/v2',
-      linkai_api_key: env['WEB_SEARCH__LINKAI_API_KEY']?.trim() || '',
-      linkai_api_base: env['WEB_SEARCH__LINKAI_API_BASE']?.trim() || 'https://api.link-ai.tech',
-      anysearch_api_key: env['WEB_SEARCH__ANYSEARCH_API_KEY']?.trim() || '',
-      anysearch_anonymous: parseBoolEnv(env['WEB_SEARCH__ANYSEARCH_ANONYMOUS'], false),
-      anysearch_zone: env['WEB_SEARCH__ANYSEARCH_ZONE']?.trim() || '',
-      anysearch_language: env['WEB_SEARCH__ANYSEARCH_LANGUAGE']?.trim() || '',
-      serply_api_key: env['WEB_SEARCH__SERPLY_API_KEY']?.trim() || '',
-      tavily_api_key: env['WEB_SEARCH__TAVILY_API_KEY']?.trim() || '',
-      tavily_search_depth: env['WEB_SEARCH__TAVILY_SEARCH_DEPTH']?.trim() || 'basic',
-      searxng_url:
-        env['WEB_SEARCH__SEARXNG_URL']?.trim() || env['WEB_SEARCH__SEARXNG_BASE_URL']?.trim() || '',
-      searxng_language: env['WEB_SEARCH__SEARXNG_LANGUAGE']?.trim() || '',
-      searxng_categories: env['WEB_SEARCH__SEARXNG_CATEGORIES']?.trim() || 'general',
-      keenable_api_key: env['WEB_SEARCH__KEENABLE_API_KEY']?.trim() || '',
-      keenable_anonymous: parseBoolEnv(env['WEB_SEARCH__KEENABLE_ANONYMOUS'], false),
-    },
     api: {
       host: config.api.host,
       port: config.api.port,
@@ -548,25 +481,6 @@ export function buildInheritedConfig(
       compat_tool_result_fold_chars: config.api.compatToolResultFoldChars,
       cors_origins: [...config.api.corsOrigins],
     },
-    relay: {
-      enabled: config.relay.enabled,
-      url: config.relay.url,
-      instance_id: config.relay.instanceId,
-      instance_private_key: config.relay.instancePrivateKey,
-      relay_public_key: config.relay.relayPublicKey,
-      auth_epoch: config.relay.authEpoch,
-    },
-    tunnel: {
-      mode: config.tunnel.mode,
-      token: config.tunnel.token,
-      public_url: config.tunnel.publicUrl,
-      protocol: config.tunnel.protocol,
-      binary: config.tunnel.binary,
-      quick_allowed_emails: [...config.tunnel.quickAllowedEmails],
-    },
-    // Legacy channel sections (telegram/wecom/weixin) come from the assembled
-    // legacy config bridges, keeping this module free of channel knowledge.
-    ...legacyInheritedSections(env),
     plugins: {
       allow_external: config.plugins.allowExternal,
       disabled: [...config.plugins.disabled],
@@ -585,6 +499,11 @@ export function buildInheritedConfig(
       config_file: config.admin.configFile,
     },
   }
+  for (const bridge of options?.pluginSectionBridges ?? []) {
+    const sections = bridge.buildInheritedSection?.(env)
+    if (sections) Object.assign(inherited, sections)
+  }
+  return inherited
 }
 
 export function buildEffectiveConfig(
@@ -593,7 +512,7 @@ export function buildEffectiveConfig(
   env: NodeJS.ProcessEnv = process.env,
   options?: { pluginSectionBridges?: readonly PluginSectionBridge[] },
 ): { inherited: JsonObject; overrides: JsonObject; effective: JsonObject } {
-  const inherited = buildInheritedConfig(config, adminToken, env)
+  const inherited = buildInheritedConfig(config, adminToken, env, options)
   const overrides = loadAdminOverrides(config.admin.configFile)
   if (isRecord(overrides['memory']) && overrides['memory']['backend'] === 'sqlite') {
     overrides['memory'] = { ...overrides['memory'], backend: 'mem0' }
@@ -607,74 +526,6 @@ export function buildEffectiveConfig(
     effective['admin'] = { ...effective['admin'], config_file: config.admin.configFile }
   }
   return { inherited, overrides, effective }
-}
-
-export function webSearchConfigFromSection(
-  section: unknown,
-  llmSection?: unknown,
-): WebSearchProviderConfig {
-  const s = isRecord(section) ? section : {}
-  const llm = isRecord(llmSection) ? llmSection : {}
-  const str = (key: string) => (typeof s[key] === 'string' ? s[key].trim() : '')
-  const bool = (key: string) => s[key] === true
-  // Preserve explicit invalid values so the plugin's configSchema rejects them
-  // with 422 instead of silently coercing and persisting bad config.
-  const strategy =
-    s['strategy'] === undefined ? 'auto' : (s['strategy'] as WebSearchProviderConfig['strategy'])
-  const timeoutSeconds = s['timeout_seconds'] === undefined ? 30 : (s['timeout_seconds'] as number)
-  const providerOrder =
-    s['provider_order'] === undefined
-      ? undefined
-      : Array.isArray(s['provider_order'])
-        ? s['provider_order'].map((v) => String(v))
-        : (s['provider_order'] as unknown as string[])
-  const disabledProviders =
-    s['disabled_providers'] === undefined
-      ? undefined
-      : Array.isArray(s['disabled_providers'])
-        ? s['disabled_providers'].map((v) => String(v))
-        : (s['disabled_providers'] as unknown as string[])
-  return {
-    strategy,
-    provider: str('provider'),
-    providerOrder,
-    disabledProviders,
-    timeoutSeconds,
-    ddgsBackend: str('ddgs_backend') || 'auto',
-    bochaApiKey: str('bocha_api_key'),
-    zhipuApiKey: str('zhipu_api_key'),
-    zhipuUseLlmKey: bool('zhipu_use_llm_key'),
-    zhipuApiBase: str('zhipu_api_base'),
-    zhipuSearchEngine: str('zhipu_search_engine'),
-    zhipuContentSize: str('zhipu_content_size'),
-    zhipuPrimeApiKey: str('zhipu_prime_api_key'),
-    zhipuPrimeUseLlmKey: bool('zhipu_prime_use_llm_key'),
-    zhipuPrimeApiBase: str('zhipu_prime_api_base'),
-    zhipuPrimeContentSize: str('zhipu_prime_content_size'),
-    zhipuPrimeLocation: str('zhipu_prime_location'),
-    deepseekApiKey: str('deepseek_api_key'),
-    deepseekUseLlmKey: bool('deepseek_use_llm_key'),
-    deepseekApiBase: str('deepseek_api_base'),
-    qianfanApiKey: str('qianfan_api_key'),
-    qianfanApiBase: str('qianfan_api_base'),
-    linkaiApiKey: str('linkai_api_key'),
-    linkaiApiBase: str('linkai_api_base'),
-    anysearchApiKey: str('anysearch_api_key'),
-    anysearchAnonymous: bool('anysearch_anonymous'),
-    anysearchZone: str('anysearch_zone'),
-    anysearchLanguage: str('anysearch_language'),
-    serplyApiKey: str('serply_api_key'),
-    tavilyApiKey: str('tavily_api_key'),
-    tavilySearchDepth: str('tavily_search_depth') || 'basic',
-    searxngBaseUrl: str('searxng_url'),
-    searxngLanguage: str('searxng_language'),
-    searxngCategories: str('searxng_categories') || 'general',
-    keenableApiKey: str('keenable_api_key'),
-    keenableAnonymous: bool('keenable_anonymous'),
-    llmZhipuApiKey: typeof llm['zhipu_api_key'] === 'string' ? llm['zhipu_api_key'].trim() : '',
-    llmDeepseekApiKey:
-      typeof llm['deepseek_api_key'] === 'string' ? llm['deepseek_api_key'].trim() : '',
-  }
 }
 
 function collectOverriddenFields(overrides: JsonObject): string[] {
@@ -849,7 +700,10 @@ export function buildAdminConfigSnapshot(
     hot_reloadable: [
       ...new Set([
         ...HOT_RELOADABLE_PATHS,
-        ...(options?.pluginSectionBridges ?? []).flatMap((bridge) => [...bridge.triggers]),
+        ...(options?.pluginSectionBridges ?? []).flatMap((bridge) => [
+          ...(bridge.hotReloadPaths ?? []),
+          ...bridge.triggers,
+        ]),
       ]),
     ].sort(),
     override_path: overridePath,
@@ -875,6 +729,13 @@ export interface PluginSectionBridge {
   readonly triggers: readonly string[]
   /** Label reported in `applied_now`; defaults to the first trigger. */
   readonly label?: string
+  /**
+   * Legacy config sections this bridge folds from the inherited environment.
+   * Replaces per-plugin env assembly inside `buildInheritedConfig`.
+   */
+  readonly buildInheritedSection?: (env: NodeJS.ProcessEnv) => Record<string, JsonObject>
+  /** Additional hot-reloadable config paths owned by this bridge. */
+  readonly hotReloadPaths?: readonly string[]
   /** Maps the desired effective config onto the plugin's SDK v2 config. */
   readonly map: (desiredEffective: JsonObject) => Record<string, unknown>
   /** Config-root map paths (e.g. `wecom.bots`) replaced as whole tables. */
@@ -898,11 +759,6 @@ export interface AdminConfigHotHooks {
   channels?: ChannelRegistry
   bubbles?: BubbleManager
   progressCoordinator?: ChannelProgressCoordinator
-  onWebSearchChange?: (
-    next: WebSearchProviderConfig,
-  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
-  /** Plugin id owning the web-search config; enables result reporting. */
-  webSearchPluginId?: string
   onModelPricesChange?: (prices: ModelPriceSpec[]) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
   onPluginConfigChange?: (
@@ -1053,8 +909,6 @@ function bridgeSecretPaths(bridges?: readonly PluginSectionBridge[]): string[] {
 function isHotPath(p: string, bridges?: readonly PluginSectionBridge[]): boolean {
   if (HOT_RELOADABLE_PATHS.includes(p)) return true
   if (
-    p === 'web_search' ||
-    p.startsWith('web_search.') ||
     p === 'channel_access' ||
     p.startsWith('channel_access.') ||
     p === 'api.communication_tokens' ||
@@ -1067,6 +921,9 @@ function isHotPath(p: string, bridges?: readonly PluginSectionBridge[]): boolean
     return true
   }
   for (const bridge of bridges ?? []) {
+    for (const hot of bridge.hotReloadPaths ?? []) {
+      if (p === hot || p.startsWith(`${hot}.`)) return true
+    }
     for (const trigger of bridge.triggers) {
       if (p === trigger || p.startsWith(`${trigger}.`)) return true
     }
@@ -1382,7 +1239,9 @@ export async function prepareAdminConfigPatch(
 ): Promise<PreparedAdminConfigPatch> {
   // Keep inherited.admin.token strictly from env/config (not loaded admin_config.json)
   // so sparseAdminOverrides never strips admin.token persisted in admin_config.json.
-  const inherited = buildInheritedConfig(config, '')
+  const inherited = buildInheritedConfig(config, '', process.env, {
+    pluginSectionBridges: hooks.pluginSectionBridges,
+  })
   const current = loadAdminOverrides(config.admin.configFile)
   if (isRecord(current['memory']) && current['memory']['backend'] === 'sqlite') {
     current['memory'] = { ...current['memory'], backend: 'mem0' }
@@ -1865,33 +1724,6 @@ async function patchAdminConfig(
       )
     }
     appliedNow.push('channel_access')
-  }
-
-  // 6) Web search hot-reload (also refreshes shared LLM keys when zhipu/deepseek keys change)
-  const webSearchSectionChanged = [...changedPaths].some(
-    (p) => p === 'web_search' || p.startsWith('web_search.'),
-  )
-  const sharedSearchLlmKeyChanged =
-    changedPaths.has('llm.zhipu_api_key') || changedPaths.has('llm.deepseek_api_key')
-  if (webSearchSectionChanged || sharedSearchLlmKeyChanged) {
-    const wsResult = await hooks.onWebSearchChange?.(
-      webSearchConfigFromSection(desiredEffective['web_search'], desiredEffective['llm']),
-    )
-    if (wsResult) {
-      if (!wsResult.accepted) {
-        throw new AdminConfigError(422, wsResult.reason ?? 'Invalid web_search configuration')
-      }
-      if (hooks.webSearchPluginId) {
-        pluginResults[hooks.webSearchPluginId] = wsResult
-      }
-    }
-    if (
-      webSearchSectionChanged &&
-      hooks.onWebSearchChange &&
-      (!wsResult || wsResult.applied !== false)
-    ) {
-      appliedNow.push('web_search')
-    }
   }
 
   // 7) Legacy section -> plugin config bridges. The legacy top-level sections

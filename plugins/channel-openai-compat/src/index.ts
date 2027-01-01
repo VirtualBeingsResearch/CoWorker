@@ -3,6 +3,7 @@ export {
   openaiCompatConfigFromApiSection,
   type OpenAiCompatPluginRuntimeConfig,
 } from './config.js'
+export { createOpenAiCompatLegacyBridge } from './legacyBridge.js'
 export {
   OPENAI_COMPAT_PLUGIN_ID,
   createOpenAiCompatChannelPlugin,

@@ -42,7 +42,7 @@ Owns the `cloudflared` child-process supervisor, providing Cloudflare Quick Tunn
 
 ## Configuration and Defaults
 
-This plugin has no `configSchema`, no `ctx.config` usage, and no `declarativeConfig`. It reads and mutates `RuntimeConfig.tunnel` directly.
+This plugin declares an SDK v2 `configSchema` (snake_case fields matching top-level `tunnel.*`) with `secretConfigPaths: ['token']` and no `declarativeConfig`. `src/legacyBridge.ts` exports `createLegacyBridge()` (including `TUNNEL__*` env folding and top-level section mapping), aggregated by server `channelConfigBridges.ts`. It still reads and mutates the compatible `RuntimeConfig.tunnel` directly, mirroring config updates through `ctx.config.onUpdate`.
 
 | `config.tunnel` field | Environment variable | Default | Description |
 | :--- | :--- | :--- | :--- |

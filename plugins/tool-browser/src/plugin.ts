@@ -7,7 +7,11 @@ import {
   type ToolScopeContext,
 } from '@coworker/core'
 import { I18N_SERVICE } from '@coworker/i18n'
-import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import {
+  PLUGIN_API_VERSION,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
 import { NODE_HOST_ENV_SERVICE, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { BrowserSessionStore, createBrowserTools, type BrowserDriver } from './browserTools.js'
 import { TOOL_BROWSER_I18N_NAMESPACE, TOOL_BROWSER_RUNTIME_LOCALES } from './i18n.js'
@@ -24,6 +28,23 @@ const UI_LOCALES = {
 function toolBrowserPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
+
+const toolBrowserConfigSchema: PluginConfigSchema<Record<string, unknown>> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) return { ok: true, value: {} }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'tool-browser plugin configuration must be an object' }
+    }
+    const unknown = Object.keys(raw as Record<string, unknown>)
+    if (unknown.length > 0) {
+      return {
+        ok: false,
+        reason: `Unknown tool-browser plugin configuration field "${unknown[0]}"`,
+      }
+    }
+    return { ok: true, value: {} }
+  },
 }
 
 export interface ToolBrowserPluginOptions {
@@ -129,6 +150,7 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
       optionalRequires: [NODE_HOST_ENV_SERVICE.id, I18N_SERVICE.id],
       defaultEnabled: true,
     },
+    configSchema: toolBrowserConfigSchema,
     apply(ctx) {
       ctx.i18n?.register(TOOL_BROWSER_I18N_NAMESPACE, TOOL_BROWSER_RUNTIME_LOCALES)
       const tools = ctx.services.require(TOOL_SERVICE)

@@ -196,7 +196,7 @@ describe('builtin tool plugins (browser / code-exec / script / web-search)', () 
 
     // Web search config bridges through SDK v2 host.updateConfig: live update updates
     // search_web provider choices immediately while active, and queues while disabled.
-    await booted.updateWebSearchConfig({
+    await booted.pluginHost.updateConfig(TOOL_WEB_SEARCH_PLUGIN_ID, {
       strategy: 'auto',
       tavilyApiKey: 'tvly-live-1',
     })
@@ -214,7 +214,7 @@ describe('builtin tool plugins (browser / code-exec / script / web-search)', () 
 
     // Updating web_search config while disabled persists desiredConfig (pending_enable)
     // and takes effect as soon as the plugin is re-enabled.
-    await booted.updateWebSearchConfig({
+    await booted.pluginHost.updateConfig(TOOL_WEB_SEARCH_PLUGIN_ID, {
       strategy: 'auto',
       bochaApiKey: 'bocha-live-2',
     })

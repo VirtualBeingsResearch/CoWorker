@@ -47,7 +47,7 @@
 | `upload_timeout_seconds` | number | `60` | 上传超时（秒） |
 | `poll_timeout_seconds` | number | `30` | 长轮询 `getUpdates` 超时（秒） |
 
-- **持久化与桥接**：顶层 `admin_config.json` 的 `telegram` 配置段（`telegram.bots`）为持久化表面。启动时服务端 `channelConfigBridges.ts` 与 `packages/server/src/cli.ts` 用 `telegramConfigFromSection` 映射到插件配置，已持久化的 `plugins.config['builtin:channel-telegram']` 字段优先；运行期 `PATCH /api/admin/config` 对 `telegram` 的修改经桥接触发 `pluginHost.updateConfig`。
+- **持久化与桥接**：顶层 `admin_config.json` 的 `telegram` 配置段（`telegram.bots`）为持久化表面。启动时服务端 `packages/server/src/cli.ts` 用 `telegramConfigFromSection` 生成种子并叠加 `plugins.config['builtin:channel-telegram']`（显式字段优先）；运行期 `PATCH /api/admin/config` 对 `telegram` 的修改经插件 `src/legacyBridge.ts` 导出的 `createTelegramLegacyBridge()`（含 `TELEGRAM__*` env 折叠，由服务端 `channelConfigBridges.ts` 纯聚合）触发 `pluginHost.updateConfig`。
 - **环境变量**：`TELEGRAM__BOTS`（JSON 对象，按实例 ID 索引）；若设置了 `TELEGRAM__BOT_TOKEN` 且 `TELEGRAM__BOTS` 中没有 `default` 实例，会自动折成 `bots.default`（默认 `api_base_url: 'https://api.telegram.org'`、`max_download_mb: 20`、`max_upload_mb: 50`、`upload_timeout_seconds: 60`、`poll_timeout_seconds: 30`）。
 - **热更新**：Tier 2 管理面板通过 `PATCH /api/admin/config` 保存 `telegram.bots`。插件 `ctx.config.onUpdate` 执行 `await manager.reconfigure(next.bots)`；宿主会等待 `reconfigure` 完成后再报告配置已应用，重配失败返回 `apply_failed` 而不是静默忽略。
 

@@ -8,15 +8,18 @@ export const OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS: OpenAiCompatPluginRuntimeConf
   toolResultFoldChars: 2000,
 }
 
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
 export function openaiCompatConfigFromApiSection(
   section: unknown,
   defaults: Partial<OpenAiCompatPluginRuntimeConfig> = {},
 ): OpenAiCompatPluginRuntimeConfig {
   const seeded = { ...OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS, ...defaults }
-  const rec =
-    typeof section === 'object' && section !== null && !Array.isArray(section)
-      ? (section as Record<string, unknown>)
-      : {}
+  const rec = asRecord(section)
   return {
     timeoutSeconds:
       rec['compat_timeout_seconds'] !== undefined

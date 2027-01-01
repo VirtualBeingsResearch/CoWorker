@@ -14,3 +14,10 @@ export {
 export { relayRouteAllowed, resolveRelayRequestUrl } from './relay/policy.js'
 export * from './relay/protocol.js'
 export * from './relay/crypto.js'
+export {
+  RELAY_PLUGIN_CONFIG_DEFAULTS,
+  relayConfigFromSection,
+  relayInheritedSection,
+  type RelayPluginConfig,
+} from './config.js'
+export { createLegacyBridge } from './legacyBridge.js'

@@ -12,9 +12,9 @@ import {
   type ToolDefinition,
   type ToolExecuteOutput,
 } from '@coworker/core'
-import type { WebSearchProviderConfig } from '@coworker/server-contracts'
+import type { WebSearchProviderConfig } from './config.js'
 
-export type { WebSearchProviderConfig } from '@coworker/server-contracts'
+export type { WebSearchProviderConfig } from './config.js'
 
 const log = getLogger('plugin.tool-web-search')
 

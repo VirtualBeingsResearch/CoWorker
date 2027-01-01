@@ -57,11 +57,7 @@ import {
   WebhookTriggerSource,
 } from '@coworker/core'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
-import type { ConfigApplyResult } from '@coworker/plugin-sdk'
-import {
-  ADMIN_CONFIG_PATCHED_EVENT,
-  type WebSearchProviderConfig,
-} from '@coworker/server-contracts'
+import { ADMIN_CONFIG_PATCHED_EVENT } from '@coworker/server-contracts'
 import type { ServerPluginDispatchers } from '../../plugins/serverRuntimeDispatchers.js'
 import { type WebReleaseInfo, type WebUiRegistry } from '../../plugins/webUiRegistry.js'
 import {
@@ -118,11 +114,6 @@ export interface AdminRouterOptions {
   pluginDispatchers?: ServerPluginDispatchers
   webUiRegistry?: WebUiRegistry
   releaseInfo?: WebReleaseInfo
-  onWebSearchChange?: (
-    next: WebSearchProviderConfig,
-  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
-  /** Plugin id owning the web-search config; enables result reporting. */
-  webSearchPluginId?: string
   /** Legacy section -> plugin config bridges applied on hot patches. */
   pluginSectionBridges?: readonly PluginSectionBridge[]
   /** Top-level config groups the legacy bridges manage (bootstrap payload). */
@@ -224,8 +215,6 @@ export function createAdminContext(options: AdminRouterOptions) {
     channels,
     bubbles,
     progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
-    onWebSearchChange: options.onWebSearchChange,
-    webSearchPluginId: options.webSearchPluginId,
     onBubbleThinkingChange: options.onBubbleThinkingChange,
     onPluginConfigChange: (pluginId, next) =>
       pluginHost?.has(pluginId) ? pluginHost.updateConfig(pluginId, next) : undefined,
