@@ -108,7 +108,7 @@
   "enabled": "Enabled",
   "enables_model_thinking_during_subconscious_runs": "Whether subconscious background runs use model thinking.",
   "enables_model_thinking_for_background_bubbles": "Allows background parallel bubbles to use model thinking when reasoning.",
-  "enables_the_lifecycle_heartbeat_for_background": "Enables the lifecycle heartbeat that drives background wake-ups and scheduled tasks.",
+  "enables_the_lifecycle_heartbeat_for_background": "When enabled, idle timeout wake-ups with no new messages deliver a <heartbeat> signal so the model can act or keep sleeping. Disabled wake-ups skip it; alarms and scheduled tasks are unaffected.",
   "enter_a_match_pattern_e_g_wecom_t42n": "Enter a match pattern, e.g. wecom:t42n:*",
   "enter_a_new_value_recommended": "Enter a new value (recommended)",
   "enter_api_key": "Enter API key",

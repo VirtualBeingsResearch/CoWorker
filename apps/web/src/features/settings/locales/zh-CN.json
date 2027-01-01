@@ -108,7 +108,7 @@
   "enabled": "已启用",
   "enables_model_thinking_during_subconscious_runs": "潜意识后台模式运行期间是否开启模型思考。",
   "enables_model_thinking_for_background_bubbles": "允许后台并行泡泡在推理时开启模型思考过程。",
-  "enables_the_lifecycle_heartbeat_for_background": "开启生命周期定时心跳，驱动后台唤醒与定时调度。",
+  "enables_the_lifecycle_heartbeat_for_background": "开启后，主线空闲休眠到期且没有新消息时会收到 <heartbeat> 主动唤醒信号，由模型决定做事或继续休眠；关闭则不注入该信号（不影响闹钟与定时任务）。",
   "enter_a_match_pattern_e_g_wecom_t42n": "输入匹配模式，例如 wecom:t42n:*",
   "enter_a_new_value_recommended": "输入新值（建议设置）",
   "enter_api_key": "输入 API Key",
