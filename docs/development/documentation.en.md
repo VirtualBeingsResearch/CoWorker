@@ -16,6 +16,12 @@ with a fast-moving product.
 - Runtime model and trust boundaries belong in `architecture/`.
 - Build, test, and release maintenance belongs in `development/`.
 
+Built-in plugin documentation follows a three-layer split:
+
+- Technical and configuration manuals for built-in plugins live in paired `plugins/<slug>/README.md` and `README.en.md` files (cross-linked to each other and back to `docs/development/plugins.{md,en.md}`), with one row per plugin in the minimal alphabetical index table in `docs/development/plugins.{md,en.md}` linking to the same-language README.
+- End-user setup and operations tutorials remain in `docs/{channels,operations}/`; plugin READMEs link to them in the same language without duplicating them.
+- `docs/development/plugins.{md,en.md}` holds cross-plugin platform contracts and the index table only, and its prose never hardcodes plugin totals or category counts. Plugin additions/removals, paired bilingual READMEs, 1:1 sorted index sync, count-free prose, and relative link validity are guarded automatically by `scripts/test/pluginDocs.test.ts`.
+
 Do not create a top-level directory for one page. Keep the root README to product positioning and
 the shortest successful path, linking details to an authoritative page.
 
