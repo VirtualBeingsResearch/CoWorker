@@ -35,6 +35,7 @@ import {
   type BrowserDriver,
   type BrowserPage,
 } from '../../../plugins/tool-browser/src/index.js'
+import { createToolScriptScopeFactory } from '@coworker/plugin-tool-script'
 import { createCodeExecScopeFactory } from '../../../plugins/tool-code-exec/src/index.js'
 import { createWebSearchScopeFactory } from '../../../plugins/tool-web-search/src/index.js'
 
@@ -461,6 +462,7 @@ describe('sprite runtime host', () => {
     // Web, code, and browser tools arrive through the sprite's tool scope.
     const toolScopes = new ToolScopeRegistry()
     toolScopes.registerFactory(createCodeExecScopeFactory())
+    toolScopes.registerFactory(createToolScriptScopeFactory())
     toolScopes.registerFactory(createWebSearchScopeFactory())
     toolScopes.registerFactory(createBrowserScopeFactory(browserSessions).factory)
     const manager = createManager({
@@ -518,6 +520,7 @@ describe('sprite runtime host', () => {
         'execute_code',
         'get_code_result',
         'kill_code_job',
+        'tool_script',
         'search_web',
         'fetch_url',
         'view_image',

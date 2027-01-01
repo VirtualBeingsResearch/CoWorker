@@ -9,6 +9,7 @@ import {
   ToolRegistry,
   ToolRegistrationError,
   ToolScopeRegistry,
+  type ScopedToolInvoker,
   type Tool,
 } from '../src/tools/registry.js'
 
@@ -545,5 +546,95 @@ describe('ToolRegistry error reporting is localized (T12)', () => {
     await handle.dispose()
     await expect(captured2.execute({}, {})).rejects.toThrow(/tool scope was closed/i)
     await unregister2()
+  })
+})
+
+describe('scoped nested tool invocation', () => {
+  it('discovers live inherited tools, applies interceptions, preserves context, observes results, and revokes captured invokers', async () => {
+    const parent = new ToolRegistry()
+    const registry = parent.scoped({ intercepts: { blocked: 'blocked in bubble' } })
+    parent.register(echoTool('blocked'))
+    const scopes = new ToolScopeRegistry()
+    let tools!: ScopedToolInvoker
+    const events: string[] = []
+    const remove = scopes.registerFactory((scope) => {
+      tools = scope.tools!
+      return { tools: [] }
+    })
+    const handle = scopes.openScope(
+      {
+        kind: 'bubble',
+        scopeId: 'b',
+        toolObserver: {
+          onCall: (id, name) => {
+            events.push(`call:${id}:${name}`)
+          },
+          onResult: (id, name, _args, result) => {
+            events.push(`result:${id}:${name}:${result.is_error}`)
+          },
+        },
+      },
+      registry,
+    )
+    expect(tools.names()).not.toContain('blocked')
+    expect(tools.isAvailable('blocked')).toBe(false)
+    parent.register({
+      definition: { name: 'echo', description: 'echo', parameters: {} },
+      execute: async (_args, ctx) =>
+        JSON.stringify({ owner: ctx.owner, inline: ctx.inline, id: ctx.toolCallId }),
+    })
+    expect(tools.names()).toContain('echo')
+    const result = await tools.invoke('nested', 'echo', {}, { owner: 'b', inline: true })
+    expect(JSON.parse(result.content)).toEqual({ owner: 'b', inline: true, id: 'nested' })
+    expect((await tools.invoke('denied', 'blocked', {})).content).toBe('blocked in bubble')
+    parent.unregister('echo')
+    expect(tools.isAvailable('echo')).toBe(false)
+    expect((await tools.invoke('missing', 'echo', {})).is_error).toBe(true)
+    expect(events).toEqual([
+      'call:nested:echo',
+      'result:nested:echo:false',
+      'call:denied:blocked',
+      'result:denied:blocked:true',
+      'call:missing:echo',
+      'result:missing:echo:true',
+    ])
+    await remove()
+    expect(tools.names()).toEqual([])
+    await expect(tools.invoke('late', 'blocked', {})).rejects.toThrow()
+    await handle.dispose()
+  })
+
+  it('aborts nested invocations when their owning factory is removed or the scope closes', async () => {
+    for (const closeScope of [false, true]) {
+      const scopes = new ToolScopeRegistry()
+      const registry = new ToolRegistry()
+      let tools!: ScopedToolInvoker
+      let started!: () => void
+      const ready = new Promise<void>((resolve) => {
+        started = resolve
+      })
+      registry.register({
+        definition: { name: 'wait', description: 'wait', parameters: {} },
+        execute: async (_args, ctx) => {
+          started()
+          await new Promise<void>((resolve) =>
+            ctx.signal!.addEventListener('abort', () => resolve(), { once: true }),
+          )
+          return 'cancelled'
+        },
+      })
+      const remove = scopes.registerFactory((scope) => {
+        tools = scope.tools!
+        return { tools: [] }
+      })
+      const handle = scopes.openScope({ kind: 'main', scopeId: 'main' }, registry)
+      const running = tools.invoke('nested', 'wait', {})
+      await ready
+      await (closeScope ? handle.dispose() : remove())
+      expect((await running).content).toBe('cancelled')
+      await expect(tools.invoke('late', 'wait', {})).rejects.toThrow()
+      await handle.dispose()
+      await remove()
+    }
   })
 })

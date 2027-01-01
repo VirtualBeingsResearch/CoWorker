@@ -113,42 +113,21 @@ jobs:
             VERSION \
             package.json \
             apps/web/package.json \
-            packages/channel-contracts/package.json \
-            packages/channels/package.json \
-            packages/conformance/package.json \
-            packages/contracts/package.json \
-            packages/core/package.json \
-            packages/dsh-plugin/package.json \
-            packages/i18n/package.json \
-            packages/im-proto/package.json \
-            packages/im-runtime/package.json \
-            packages/logging/package.json \
-            packages/memory/package.json \
-            packages/migrate/package.json \
-            packages/plugin-build/package.json \
-            packages/plugin-host/package.json \
-            packages/plugin-sdk/package.json \
-            packages/server-contracts/package.json \
-            packages/server/package.json \
-            packages/ui/package.json \
-            packages/web-contracts/package.json \
-            packages/web-testing/package.json \
-            plugins/channel-openai-compat/package.json \
-            plugins/channel-telegram/package.json \
-            plugins/channel-wecom/package.json \
-            plugins/channel-weixin/package.json \
-            plugins/im/package.json \
-            plugins/net-relay/package.json \
-            plugins/net-tailscale/package.json \
-            plugins/net-tunnel/package.json \
-            plugins/service-host/package.json \
-            plugins/tool-browser/package.json \
-            plugins/tool-code-exec/package.json \
-            plugins/tool-web-search/package.json \
             pyproject.toml \
             uv.lock \
             CHANGELOG.md
           do
+            allowed["$path"]=1
+          done
+
+          mapfile -d '' -t workspace_manifests < <(
+            git ls-files -z -- ':(glob)packages/*/package.json' ':(glob)plugins/*/package.json'
+          )
+          if [[ "${#workspace_manifests[@]}" -eq 0 ]]; then
+            echo "::error::No tracked workspace package manifests found for release allowlist."
+            exit 1
+          fi
+          for path in "${workspace_manifests[@]}"; do
             allowed["$path"]=1
           done
 
@@ -163,6 +142,14 @@ jobs:
               exit 1
             fi
           done
+
+          mapfile -d '' -t untracked_paths < <(git ls-files --others --exclude-standard -z)
+          if [[ "${#untracked_paths[@]}" -gt 0 ]]; then
+            for path in "${untracked_paths[@]}"; do
+              echo "::error::Refusing untracked file generated during release preparation: $path"
+            done
+            exit 1
+          fi
 
           git diff --stat
 

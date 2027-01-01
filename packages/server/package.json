@@ -39,6 +39,7 @@
     "@coworker/plugin-service-host": "workspace:*",
     "@coworker/plugin-tool-browser": "workspace:*",
     "@coworker/plugin-tool-code-exec": "workspace:*",
+    "@coworker/plugin-tool-script": "workspace:*",
     "@coworker/plugin-tool-web-search": "workspace:*",
     "@coworker/server-contracts": "workspace:*",
     "@hono/node-server": "^2.1.12",

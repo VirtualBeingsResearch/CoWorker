@@ -43,6 +43,15 @@ export interface ToolContext {
    * inline instead.
    */
   owner?: string
+  /**
+   * Whether the caller needs the real result inline instead of a background
+   * handoff. Deliberately separate from `owner`, which browser sessions use for
+   * their ownership checks: a script run on the main line keeps `owner`
+   * undefined while still waiting for web results.
+   */
+  inline?: boolean
+  /** The outer tool call this context belongs to, set by `ToolRegistry.invoke`. */
+  toolCallId?: string
 }
 
 /** Structured output of a tool; a string is the shorthand for `{ content }`. */
@@ -273,8 +282,10 @@ export class ToolRegistry {
         is_error: true,
       }
     }
+    const effectiveContext: ToolContext =
+      context.toolCallId !== undefined ? context : { ...context, toolCallId }
     try {
-      const output = await tool.execute(args, context)
+      const output = await tool.execute(args, effectiveContext)
       if (typeof output === 'string') {
         return { tool_call_id: toolCallId, content: output, is_error: false }
       }
@@ -405,7 +416,59 @@ export class ToolRegistry {
 
 export type ToolScopeKind = 'main' | 'sprite' | 'bubble'
 
+/** Read-only discovery and governed invocation of the current scope's tools. */
+export interface ScopedToolInvoker {
+  names(): string[]
+  isAvailable(name: string): boolean
+  invoke(
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+    context?: ToolContext,
+  ): Promise<ToolExecutionResult>
+}
+
+/** Observes nested calls without exposing mutable logging or accounting stores. */
+export interface ToolInvocationObserver {
+  onCall(id: string, name: string, args: Record<string, unknown>): void
+  onResult(
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+    result: ToolExecutionResult,
+  ): void
+}
+
+export function createScopedToolInvoker(
+  target: ToolRegistry,
+  observer?: ToolInvocationObserver,
+  signal?: AbortSignal,
+): ScopedToolInvoker {
+  return {
+    names: () => (signal?.aborted ? [] : [...target.toolNames()]),
+    isAvailable: (name) => !signal?.aborted && target.has(name) && !target.isIntercepted(name),
+    async invoke(id, name, args, context = {}) {
+      const signals = [signal, context.signal].filter(
+        (value): value is AbortSignal => value !== undefined,
+      )
+      const effectiveSignal = signals.length > 0 ? AbortSignal.any(signals) : undefined
+      effectiveSignal?.throwIfAborted()
+      observer?.onCall(id, name, args)
+      const result = await target.invoke(id, name, args, {
+        ...context,
+        ...(effectiveSignal ? { signal: effectiveSignal } : {}),
+      })
+      observer?.onResult(id, name, args, result)
+      return result
+    },
+  }
+}
+
 export interface ToolScopeContext {
+  /** Injected by the scope registry and revoked when the factory is unloaded. */
+  readonly tools?: ScopedToolInvoker
+  /** Supplied by the owning runtime to record nested calls in its own stores. */
+  readonly toolObserver?: ToolInvocationObserver
   readonly kind: ToolScopeKind
   readonly scopeId: string
   /**
@@ -493,6 +556,7 @@ export interface ToolScopeHandle {
 }
 
 interface ActiveFactoryBinding {
+  readonly controller: AbortController
   readonly factoryId: number
   readonly names: string[]
   readonly target: ToolRegistry
@@ -628,13 +692,29 @@ export class ToolScopeRegistry {
     factory: ScopedToolFactory,
     entry: ActiveScopeEntry,
   ): ActiveFactoryBinding | undefined {
-    const bundle = factory({
-      ...entry.scope,
-      toolNames: entry.scope.toolNames ?? defaultScopeToolNames(entry.target),
-    })
-    if (!bundle) return undefined
+    const controller = new AbortController()
+    const signal = entry.scope.signal
+      ? AbortSignal.any([entry.scope.signal, controller.signal])
+      : controller.signal
+    let bundle: ScopedToolBundle | null | undefined
+    try {
+      bundle = factory({
+        ...entry.scope,
+        signal,
+        tools: createScopedToolInvoker(entry.target, entry.scope.toolObserver, signal),
+        toolNames: entry.scope.toolNames ?? defaultScopeToolNames(entry.target),
+      })
+    } catch (error) {
+      controller.abort()
+      throw error
+    }
+    if (!bundle) {
+      controller.abort()
+      return undefined
+    }
     const names = bundle.tools.map((t) => t.definition.name)
     const binding: ActiveFactoryBinding = {
+      controller,
       factoryId,
       names,
       target: entry.target,
@@ -647,6 +727,7 @@ export class ToolScopeRegistry {
         entry.target.registerMany(guardedTools, { allowParentOverride: true })
       } catch (error) {
         binding.disposed = true
+        controller.abort()
         if (bundle.dispose) {
           void Promise.resolve(bundle.dispose()).catch((err) => {
             log.warn(`Scoped tool bundle rollback dispose failed:`, err)
@@ -665,6 +746,7 @@ export class ToolScopeRegistry {
     if (binding.names.length > 0) {
       binding.target.unregister(binding.names)
     }
+    binding.controller.abort()
     const task = (async () => {
       if (binding.disposeBundle) {
         await binding.disposeBundle()

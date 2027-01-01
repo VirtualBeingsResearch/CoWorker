@@ -87,6 +87,7 @@ import { createTaskTools, TaskStore } from '../runtime/taskStore.js'
 import { UsageStatsStore } from '../runtime/usageStats.js'
 import { CodeJobEventHub } from '../triggers/codeJobEvents.js'
 import type { WebhookTriggerSource } from '../triggers/webhookSource.js'
+import { createToolInvocationObserver } from '../tools/invocationObserver.js'
 
 const log = getLogger('core.spriteManager')
 
@@ -1603,6 +1604,7 @@ export class SpriteManager {
         {
           kind: 'sprite',
           scopeId: spriteParticipantId(manifest.id),
+          toolObserver: createToolInvocationObserver({ interactionLog, usageStats, scope: 'main' }),
           workspaceRoot: workspacePath,
           dataDir: this.dataDir,
           inbox: runtime.inboxWatcher,

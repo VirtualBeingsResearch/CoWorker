@@ -1185,8 +1185,9 @@ export interface WebToolsOptions {
  *
  * A call that does not return within the inline wait keeps running in the
  * background and its result is delivered to the inbox as a `web_async` event;
- * without an inbox, or for a caller other than the main loop (a bubble, which
- * has no inbox of its own), the call simply blocks until it finishes. Failures
+ * without an inbox, for a caller other than the main loop (a bubble, which
+ * has no inbox of its own), or when the caller asks for an inline result (a
+ * `tool_script` run), the call simply blocks until it finishes. Failures
  * that may be transient are retried with a short backoff and reported through
  * the localized `tool_result.web_search.*` texts.
  */
@@ -1253,7 +1254,7 @@ export function createWebTools(
     const signal = effectiveSignal(ctx.signal)
     // Only the main loop receives background results: a bubble has no inbox of
     // its own, so there the call waits for the result, as it does without any.
-    if (!inbox || ctx.owner !== undefined) {
+    if (!inbox || ctx.owner !== undefined || ctx.inline) {
       const result = await executeWithRetries(action, toolName, signal)
       return result.isError ? { content: result.content, is_error: true } : result.content
     }

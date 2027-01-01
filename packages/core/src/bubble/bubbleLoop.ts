@@ -41,6 +41,7 @@ import { createPinnedContextTool, createSystemTools } from '../tools/systemTools
 import { createVisionTools } from '../tools/visionTools.js'
 import type { UsageStatsStore } from '../runtime/usageStats.js'
 import type { AgentState } from '../agent.js'
+import { createToolInvocationObserver } from '../tools/invocationObserver.js'
 
 const log = getLogger('core.bubbleLoop')
 
@@ -1116,6 +1117,11 @@ export class BubbleMiniLoop {
         {
           kind: 'bubble',
           scopeId: bubble.id,
+          toolObserver: createToolInvocationObserver({
+            interactionLog: ilog,
+            usageStats: this.usageStats,
+            scope: bubble.mode ? `subconscious:${bubble.mode}` : 'bubble',
+          }),
           workspaceRoot: effectiveWorkspaceRoot,
           codeHardTimeoutMs: this.codeHardTimeoutMs,
           pythonCwd: inheritedWorkspaceRoot,
