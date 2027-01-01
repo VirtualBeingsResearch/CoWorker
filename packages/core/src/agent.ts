@@ -1686,7 +1686,12 @@ export class AgentRuntime {
         response.toolCalls.map((tc) => ({ name: tc.name, arguments: tc.arguments })),
       )
       for (const tc of response.toolCalls) {
-        this.interactionLog?.logToolCall(tc.id, tc.name, tc.arguments)
+        this.interactionLog?.logToolCall(
+          tc.id,
+          tc.name,
+          tc.arguments,
+          this.tools.activityKindFor(tc.name),
+        )
         let resultContent: string
         let resultBlocks: ContentBlock[] | undefined
         let isError: boolean

@@ -714,6 +714,7 @@ export function toolBundle(
   const hostedService: Tool = {
     definition: {
       name: HOSTED_SERVICE_TOOL_NAME,
+      activityKind: 'explore',
       description: tr('tool_schema.description.hosted_service'),
       parameters: {
         type: 'object',
@@ -784,6 +785,14 @@ export function createServiceHostPlugin(
       target: 'node',
       displayName: 'Hosted Services',
       description: 'Publishes static sites and local services behind controlled host routes',
+      category: 'tools',
+      localizedDisplayName: { 'zh-CN': '托管服务', en: 'Hosted Services' },
+      localizedDescription: {
+        'zh-CN': '通过 hosted_service 工具部署和管理静态站点、受管本机进程与获准的外部 HTTP 上游。',
+        en: 'Publishes static sites and local services behind controlled host routes with the hosted_service tool.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/service-host/README.md',
       requires: [
         TOOL_SERVICE.id,
         NODE_HOST_ENV_SERVICE.id,

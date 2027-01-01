@@ -43,6 +43,14 @@ export function createNetTailscalePlugin(options: NetTailscalePluginOptions = {}
       target: 'node',
       displayName: 'Tailscale Endpoints',
       description: 'Publishes Tailscale HTTPS endpoint candidates for remote access',
+      category: 'network',
+      localizedDisplayName: { 'zh-CN': 'Tailscale 端点发现', en: 'Tailscale Endpoints' },
+      localizedDescription: {
+        'zh-CN': '周期探测本机 Tailscale MagicDNS 主机名与 HTTPS 端点，并发布远程访问候选地址。',
+        en: 'Periodically probes local Tailscale HTTPS endpoints and publishes remote-access candidates.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/net-tailscale/README.md',
       defaultEnabled: true,
     },
     async apply(ctx) {

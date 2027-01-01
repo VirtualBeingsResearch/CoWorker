@@ -65,6 +65,14 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
       target: 'node',
       displayName: 'Coworker IM',
       description: 'Peer-to-peer E2EE IM protocol, rooms, reverse SSE stream, and Attention bridge',
+      category: 'im',
+      localizedDisplayName: { 'zh-CN': 'CoWorker IM', en: 'Coworker IM' },
+      localizedDescription: {
+        'zh-CN':
+          '托管点对点端到端加密 IM 网络运行时、A2A HTTP/SSE 路由、注意力桥接与管理端协作网络控制台。',
+        en: 'Peer-to-peer E2EE IM network runtime, A2A routes, Attention bridge, and admin console.',
+      },
+      docsUrl: 'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/im/README.md',
       requires: [
         SERVER_RUNTIME_INFO_SERVICE.id,
         PUBLIC_HTTP_SERVICE.id,

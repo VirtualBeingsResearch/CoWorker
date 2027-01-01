@@ -72,6 +72,15 @@ export function createTelegramChannelPlugin(
       target: 'node',
       displayName: 'Telegram Channel',
       description: 'Telegram bot long-poll channel adapter with multi-bot hot reload',
+      category: 'channels',
+      localizedDisplayName: { 'zh-CN': 'Telegram 频道', en: 'Telegram Channel' },
+      localizedDescription: {
+        'zh-CN':
+          '托管基于 grammy 的 Telegram 长轮询频道适配器，支持多 Bot 实例并行运行、热重载与管理面板。',
+        en: 'Telegram channel adapter with multi-bot long polling, hot reload, and a management panel.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/channel-telegram/README.md',
       requires: [CHANNEL_SERVICE.id],
       secretConfigPaths: ['bots.*.bot_token'],
       atomicConfigPaths: ['bots'],

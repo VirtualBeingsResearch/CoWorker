@@ -414,6 +414,33 @@ function createFixture(slug: string): ConformanceFixture {
 }
 
 describe('builtin plugin conformance fixtures', () => {
+  it('keeps all four Layer 3 core providers metadata-complete', () => {
+    const providers: CoworkerPlugin<unknown>[] = [
+      createCoreProvider({ toolRegistry: new ToolRegistry(), toolScopes: new ToolScopeRegistry() }),
+      createChannelProvider({ registry: new ChannelRegistry() }),
+      createI18nProvider(),
+      createServerProvider({
+        dispatchers: new ServerPluginDispatchers(),
+        dataDir: os.tmpdir(),
+        workspaceRoot: os.tmpdir(),
+        serverInfo: {
+          identityName: () => 'conformance-host',
+          listActiveSpriteIds: () => [],
+          publicEndpoints: () => [],
+          isSetupMode: () => false,
+        },
+      }),
+    ]
+    for (const provider of providers) {
+      expect(provider.manifest.category).toBe('core')
+      expect(provider.manifest.localizedDisplayName?.['zh-CN']?.trim()).toBeTruthy()
+      expect(provider.manifest.localizedDisplayName?.en?.trim()).toBeTruthy()
+      expect(provider.manifest.localizedDescription?.['zh-CN']?.trim()).toBeTruthy()
+      expect(provider.manifest.localizedDescription?.en?.trim()).toBeTruthy()
+      expect(provider.manifest.docsUrl).toBeTruthy()
+    }
+  })
+
   it('keeps the fixture factory table aligned 1:1 with plugins/*', () => {
     expect(Object.keys(PLUGIN_FACTORIES).sort()).toEqual(scannedPluginSlugs())
   })
@@ -435,6 +462,12 @@ describe.each(scannedPluginSlugs())('builtin plugin conformance: %s', (slug) => 
     expect(manifest.version).toBe(readPluginPackageVersion(slug))
     expect(manifest.displayName.trim()).not.toBe('')
     expect(manifest.description?.trim()).not.toBe('')
+    expect(manifest.category).toMatch(/^[a-z][a-z0-9_-]*$/)
+    expect(manifest.localizedDisplayName?.['zh-CN']?.trim()).toBeTruthy()
+    expect(manifest.localizedDisplayName?.en?.trim()).toBeTruthy()
+    expect(manifest.localizedDescription?.['zh-CN']?.trim()).toBeTruthy()
+    expect(manifest.localizedDescription?.en?.trim()).toBeTruthy()
+    expect(manifest.docsUrl).toBeTruthy()
     const requires = manifest.requires ?? []
     const provides = manifest.providesServices ?? []
     for (const required of requires) {

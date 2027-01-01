@@ -37,6 +37,14 @@ export interface PluginManifest {
   readonly target?: PluginTarget
   readonly displayName: string
   readonly description?: string
+  /** Optional coarse grouping identifier for host UIs (for example `channels` or `tools`). */
+  readonly category?: string
+  /** Optional localized display names keyed by locale (for example `zh-CN`, `en`). */
+  readonly localizedDisplayName?: Readonly<Record<string, string>>
+  /** Optional localized descriptions keyed by locale (for example `zh-CN`, `en`). */
+  readonly localizedDescription?: Readonly<Record<string, string>>
+  /** Optional external or repository-relative documentation URL. */
+  readonly docsUrl?: string
   /**
    * Hard runtime dependencies expressed as **service capability token IDs**
    * (for example `core:tools`, `server:http`, `builtin:im.runtime`).
@@ -84,6 +92,10 @@ export interface PluginStatusSnapshot {
   readonly trustTier: PluginTrustTier
   readonly displayName: string
   readonly description?: string
+  readonly category?: string
+  readonly localizedDisplayName?: Readonly<Record<string, string>>
+  readonly localizedDescription?: Readonly<Record<string, string>>
+  readonly docsUrl?: string
   readonly state: PluginLifecycleState
   readonly enabled: boolean
   readonly critical: boolean
@@ -112,6 +124,26 @@ export interface PluginStatusSnapshot {
 
 const PLUGIN_ID_RE =
   /^(?:builtin:[a-z0-9][a-z0-9._/-]*|@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._/-]*|[a-z0-9][a-z0-9._:/-]*)$/
+
+function isSafeDocsUrl(value: string): boolean {
+  if (!value || value.trim() !== value) return false
+  for (const char of value) {
+    const code = char.charCodeAt(0)
+    if (code <= 0x20 || code === 0x7f) return false
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) {
+    if (!/^https?:\/\//i.test(value)) return false
+    try {
+      const parsed = new URL(value)
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+    } catch {
+      return false
+    }
+  }
+  if (value.startsWith('//') || value.includes('\\')) return false
+  const pathPart = value.split(/[?#]/, 1)[0] ?? ''
+  return !pathPart.split('/').some((segment) => segment === '..')
+}
 
 export function validatePluginManifest(
   manifest: unknown,
@@ -163,6 +195,36 @@ export function validatePluginManifest(
   }
   if (typeof m.displayName !== 'string' || !m.displayName.trim()) {
     issues.push('Plugin manifest.displayName must be a non-empty string')
+  }
+  if (m.category !== undefined) {
+    if (typeof m.category !== 'string' || !/^[a-z][a-z0-9_-]*$/.test(m.category)) {
+      issues.push(
+        'Plugin manifest.category must match /^[a-z][a-z0-9_-]*$/ (lowercase short identifier)',
+      )
+    }
+  }
+  for (const field of ['localizedDisplayName', 'localizedDescription'] as const) {
+    const value = m[field]
+    if (value === undefined) continue
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      issues.push(`Plugin manifest.${field} must be an object mapping locales to non-empty strings`)
+      continue
+    }
+    for (const [locale, text] of Object.entries(value as Record<string, unknown>)) {
+      if (!locale.trim() || locale !== locale.trim()) {
+        issues.push(`Plugin manifest.${field} locale keys must be non-empty without whitespace`)
+      }
+      if (typeof text !== 'string' || !text.trim()) {
+        issues.push(`Plugin manifest.${field}.${locale} must be a non-empty string`)
+      }
+    }
+  }
+  if (m.docsUrl !== undefined) {
+    if (typeof m.docsUrl !== 'string' || !isSafeDocsUrl(m.docsUrl)) {
+      issues.push(
+        'Plugin manifest.docsUrl must be an http(s) URL or a safe relative path without control characters',
+      )
+    }
   }
   const validateStringArray = (field: string, value: unknown): string[] => {
     if (value === undefined) return []

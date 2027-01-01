@@ -118,6 +118,15 @@ export function createWeixinPlugin(
       target: 'node',
       displayName: 'Weixin Claw Channel',
       description: 'Weixin iLink long-polling channel adapter and QR pairing management',
+      category: 'channels',
+      localizedDisplayName: { 'zh-CN': '微信 Claw 频道', en: 'Weixin Claw Channel' },
+      localizedDescription: {
+        'zh-CN':
+          '托管微信 Claw（iLink）长轮询频道适配器，提供扫码登录配对、连接管理与独立的配对管理路由。',
+        en: 'Weixin Claw (iLink) long-polling channel with QR pairing, connection management, and admin routes.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/channel-weixin/README.md',
       requires: [CHANNEL_SERVICE.id, ADMIN_HTTP_SERVICE.id],
       defaultEnabled: true,
     },

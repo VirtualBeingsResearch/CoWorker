@@ -1,0 +1,1 @@
+import{n}from"./rolldown-runtime-Dl_DZoUm.js";import{t}from"./client-CajA-6AV.js";var e=n(t()),r=e.createRoot,i=e.hydrateRoot,a=e.version,o=e.default;export{r as createRoot,o as default,i as hydrateRoot,a as version};

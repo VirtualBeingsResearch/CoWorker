@@ -64,6 +64,7 @@
   "tier_2_active": "Tier 2 active",
   "tier_2_loading": "Tier 2 loading",
   "tier_3_standalone": "Tier 3 standalone",
+  "view_documentation": "View documentation",
   "waiting_for_dependencies": "Waiting for dependencies",
   "web_bundle_failed": "Web bundle failed",
   "whitelist_enabled": "Whitelist enabled"

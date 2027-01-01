@@ -9,7 +9,8 @@ export function createToolInvocationObserver(options: {
   scope: string
 }): ToolInvocationObserver {
   return {
-    onCall: (id, name, args) => options.interactionLog?.logToolCall(id, name, args),
+    onCall: (id, name, args, activityKind) =>
+      options.interactionLog?.logToolCall(id, name, args, activityKind),
     onResult(id, name, args, result) {
       options.interactionLog?.logToolResult(id, name, result.content, result.is_error)
       options.usageStats?.recordToolCall({

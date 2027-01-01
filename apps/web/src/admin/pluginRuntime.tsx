@@ -27,6 +27,10 @@ export interface PluginStatusItem {
   trustTier: 'builtin' | 'local'
   displayName: string
   description?: string
+  category?: string
+  localizedDisplayName?: Record<string, string>
+  localizedDescription?: Record<string, string>
+  docsUrl?: string
   state: PluginLifecycleState
   enabled: boolean
   critical: boolean

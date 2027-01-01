@@ -637,4 +637,38 @@ describe('scoped nested tool invocation', () => {
       await remove()
     }
   })
+
+  it('preserves activityKind metadata on definitions and forwards it to scoped observers', async () => {
+    const registry = new ToolRegistry()
+    registry.register({
+      definition: { name: 'look', description: 'look', parameters: {}, activityKind: 'explore' },
+      execute: async () => 'ok',
+    })
+    expect(registry.definitions().find((def) => def.name === 'look')?.activityKind).toBe('explore')
+    expect(registry.activityKindFor('look')).toBe('explore')
+    expect(registry.activityKindFor('missing')).toBeUndefined()
+
+    const scopes = new ToolScopeRegistry()
+    const observed: Array<string | undefined> = []
+    let tools!: ScopedToolInvoker
+    const remove = scopes.registerFactory((scope) => {
+      tools = scope.tools!
+      return { tools: [] }
+    })
+    const handle = scopes.openScope(
+      {
+        kind: 'main',
+        scopeId: 'main',
+        toolObserver: {
+          onCall: (_id, _name, _args, activityKind) => observed.push(activityKind),
+          onResult: () => undefined,
+        },
+      },
+      registry,
+    )
+    await tools.invoke('nested-look', 'look', {})
+    expect(observed).toEqual(['explore'])
+    await handle.dispose()
+    await remove()
+  })
 })

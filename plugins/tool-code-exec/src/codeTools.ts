@@ -543,6 +543,7 @@ export function createCodeTools(
   const executeCode: Tool = {
     definition: {
       name: 'execute_code',
+      activityKind: 'explore',
       description: 'Execute a short command or script (node, shell, or python).',
       parameters: {
         type: 'object',
@@ -633,6 +634,7 @@ export function createCodeTools(
   const getCodeResult: Tool = {
     definition: {
       name: 'get_code_result',
+      activityKind: 'explore',
       description: 'Inspect status and output of a background code job.',
       parameters: {
         type: 'object',

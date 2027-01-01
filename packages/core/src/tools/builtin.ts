@@ -327,6 +327,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
     concurrencySafe: true,
     definition: {
       name: 'read_file',
+      activityKind: 'explore',
       description: 'Read UTF-8 text content from a file inside the workspace.',
       parameters: {
         type: 'object',
@@ -375,6 +376,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
   const writeFileTool: Tool = {
     definition: {
       name: 'write_file',
+      activityKind: 'explore',
       description: 'Write UTF-8 text content to a file inside the workspace.',
       parameters: {
         type: 'object',
@@ -447,6 +449,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
     concurrencySafe: true,
     definition: {
       name: 'list_directory',
+      activityKind: 'explore',
       description: 'List entries in a directory inside the workspace.',
       parameters: {
         type: 'object',
@@ -509,6 +512,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
     concurrencySafe: true,
     definition: {
       name: 'find_files',
+      activityKind: 'explore',
       description: 'Find files by filename glob pattern inside the workspace.',
       parameters: {
         type: 'object',
@@ -574,6 +578,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
     concurrencySafe: true,
     definition: {
       name: 'grep_files',
+      activityKind: 'explore',
       description: 'Search text lines matching a regex pattern across files inside the workspace.',
       parameters: {
         type: 'object',

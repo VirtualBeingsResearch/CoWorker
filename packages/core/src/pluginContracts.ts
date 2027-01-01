@@ -190,6 +190,14 @@ export function createCoreProvider(options: CoreProviderOptions = {}): CoworkerP
       trustTier: 'builtin',
       displayName: 'CoWorker Core Services',
       description: 'Provides Core tool, attention, and prompt contracts',
+      category: 'core',
+      localizedDisplayName: { 'zh-CN': 'CoWorker 核心服务', en: 'CoWorker Core Services' },
+      localizedDescription: {
+        'zh-CN': '提供 Core 工具、注意力与提示词契约。',
+        en: 'Provides Core tool, attention, and prompt contracts.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/docs/development/plugins.md',
       providesServices,
       definesExtensionPoints: [PROMPT_INSTRUCTIONS_EXTENSION_POINT.id],
       defaultEnabled: true,

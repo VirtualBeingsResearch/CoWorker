@@ -381,6 +381,7 @@ export function createBrowserTools(
   const browserOpenTool: Tool = {
     definition: {
       name: 'browser_open',
+      activityKind: 'explore',
       description: '启动浏览器并导航到指定 URL，返回 session_id 供后续工具使用',
       parameters: {
         type: 'object',
@@ -462,6 +463,7 @@ export function createBrowserTools(
   const browserScreenshotTool: Tool = {
     definition: {
       name: 'browser_screenshot',
+      activityKind: 'explore',
       description: '对当前浏览器页面截图，保存为 PNG 文件并返回文件路径',
       parameters: {
         type: 'object',
@@ -498,6 +500,7 @@ export function createBrowserTools(
   const browserActionTool: Tool = {
     definition: {
       name: 'browser_action',
+      activityKind: 'explore',
       description:
         '在浏览器页面执行交互操作。action 支持 click、type、fill、select、hover、press_key、navigate、scroll、wait、evaluate。',
       parameters: {
@@ -602,6 +605,7 @@ export function createBrowserTools(
   const browserGetContentTool: Tool = {
     definition: {
       name: 'browser_get_content',
+      activityKind: 'explore',
       description: `获取当前浏览器页面的内容（文本或 HTML）。每次最多返回 ${GET_CONTENT_MAX_CHARS} 字符；若内容被截断，可通过 start 参数分页获取后续内容。`,
       parameters: {
         type: 'object',
@@ -647,6 +651,7 @@ export function createBrowserTools(
   const browserCloseTool: Tool = {
     definition: {
       name: 'browser_close',
+      activityKind: 'explore',
       description: '关闭指定浏览器 session，并返回其中所有页面的标题和链接',
       parameters: {
         type: 'object',
@@ -686,6 +691,7 @@ export function createBrowserTools(
     visionModelOnly: true,
     definition: {
       name: 'browser_view',
+      activityKind: 'explore',
       description: '对当前浏览器页面截图，直接返回图片供视觉模型查看',
       parameters: {
         type: 'object',
@@ -739,6 +745,7 @@ export function createBrowserTools(
   const browserListSessionsTool: Tool = {
     definition: {
       name: 'browser_list_sessions',
+      activityKind: 'explore',
       description: '列出当前所有活跃的浏览器 session 及其 URL',
       parameters: { type: 'object', properties: {} },
     },

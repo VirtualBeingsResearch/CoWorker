@@ -77,6 +77,15 @@ export function createToolScriptPlugin(): CoworkerPlugin<ToolScriptConfig> {
       displayName: 'Tool Script',
       description:
         'JavaScript and Python tool orchestration bound to each main, sprite, and bubble scope',
+      category: 'tools',
+      localizedDisplayName: { 'zh-CN': '工具脚本', en: 'Tool Script' },
+      localizedDescription: {
+        'zh-CN':
+          '提供 tool_script 工具，让模型在 JS/Python 脚本中编排当前作用域内可调用的工具并选择性转交原生内容块。',
+        en: 'JavaScript and Python tool orchestration bound to each main, sprite, and bubble scope.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/tool-script/README.md',
       requires: [TOOL_SERVICE.id],
       defaultEnabled: true,
     },

@@ -1601,6 +1601,7 @@ export function createToolScriptTool(options: ToolScriptToolOptions): Tool {
   return {
     definition: {
       name: 'tool_script',
+      activityKind: 'explore',
       description: tr('tool_schema.description.tool_script'),
       parameters: {
         type: 'object',

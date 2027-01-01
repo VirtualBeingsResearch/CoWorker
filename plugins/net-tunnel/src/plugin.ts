@@ -84,6 +84,15 @@ export function createNetTunnelPlugin(options: NetTunnelPluginOptions): Coworker
       target: 'node',
       displayName: 'Tunnel',
       description: 'Cloudflare tunnel supervision with admin management routes and endpoint QR',
+      category: 'network',
+      localizedDisplayName: { 'zh-CN': 'Cloudflare Tunnel 隧道', en: 'Tunnel' },
+      localizedDescription: {
+        'zh-CN':
+          '托管 cloudflared 子进程监督器，提供 Quick/Named Tunnel 连接、重连、测试与二维码端点分享。',
+        en: 'Cloudflare tunnel supervision with quick/named connections, admin routes, and endpoint QR.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/net-tunnel/README.md',
       requires: [ADMIN_HTTP_SERVICE.id],
       providesServices: [TUNNEL_STATUS_SERVICE.id, TUNNEL_MANAGER_SERVICE.id],
       defaultEnabled: true,

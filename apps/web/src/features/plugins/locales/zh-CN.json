@@ -64,6 +64,7 @@
   "tier_2_active": "Tier 2 运行中",
   "tier_2_loading": "Tier 2 加载中",
   "tier_3_standalone": "Tier 3 整页",
+  "view_documentation": "查看文档",
   "waiting_for_dependencies": "等待依赖",
   "web_bundle_failed": "前端加载失败",
   "whitelist_enabled": "已允许白名单加载"

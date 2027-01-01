@@ -41,6 +41,7 @@ test('Admin Plugins page copy and IM disabled fallback have English catalog cove
     '消息与协作',
     '领域工具',
     '其他扩展',
+    '查看文档',
     'IM 插件未启用或暂不可用',
     '前往插件管理',
   ]) {
@@ -108,6 +109,17 @@ test(
                   trustTier: 'builtin',
                   displayName: 'IM 协议与联邦协作',
                   description: '提供本地 IM 节点通信',
+                  category: 'im',
+                  localizedDisplayName: {
+                    'zh-CN': 'IM 协作网络',
+                    en: 'IM Collaboration Network',
+                  },
+                  localizedDescription: {
+                    'zh-CN': '提供本地 IM 节点通信与协作网络管理',
+                    en: 'Provides local IM node messaging and collaboration network management',
+                  },
+                  docsUrl:
+                    'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/im/README.md',
                   state: disabled ? 'disabled' : 'active',
                   enabled: !disabled,
                   critical: false,
@@ -198,21 +210,55 @@ test(
         content: bundle.outputFiles.find((file) => file.path.endsWith('.js')).text,
       })
 
-      await page.getByText('IM 协议与联邦协作').waitFor()
+      await page.getByText('IM 协作网络').waitFor()
+      await page
+        .locator('section')
+        .filter({ has: page.getByRole('heading', { name: '消息与协作', exact: true }) })
+        .getByText('IM 协作网络')
+        .waitFor()
+      await page.getByText('提供本地 IM 节点通信与协作网络管理').waitFor()
       await page.getByText('核心能力提供者').waitFor()
       await page.getByText('核心受保护').waitFor()
       await page.getByText('已拒载').waitFor()
       await page.getByText('不可启用').waitFor()
       await page.getByText('已关闭（仅内置插件）').waitFor()
+      const docsLink = page.locator(
+        'a[href="https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/im/README.md"]',
+      )
+      await docsLink.waitFor()
+      assert.equal(await docsLink.getAttribute('target'), '_blank')
+      const rel = (await docsLink.getAttribute('rel')) ?? ''
+      assert.match(rel, /\bnoopener\b/)
+      assert.match(rel, /\bnoreferrer\b/)
+      assert.equal(await docsLink.textContent(), '查看文档')
 
       // Click the first "停用" button (builtin:im) — should open cascade ConfirmDialog
       await page.getByRole('button', { name: '停用' }).first().click()
-      await page.getByText('确认停用插件 IM 协议与联邦协作？').waitFor()
+      await page.getByText('确认停用插件 IM 协作网络？').waitFor()
       await page.getByText('local:collab-sync').last().waitFor()
 
       await page.getByRole('button', { name: '确认停用' }).click()
       await page.getByText('已停用插件 builtin:im，并级联停用：local:collab-sync').waitFor()
       assert.deepEqual(calls, ['/api/admin/plugins/builtin%3Aim/disable'])
+
+      // Persisted English language renders the localized English title/description/category/docs link.
+      await page.evaluate(() => localStorage.setItem('coworker-language', 'en'))
+      await page.goto('http://plugins.test/?section=plugins')
+      await page.addScriptTag({
+        content: bundle.outputFiles.find((file) => file.path.endsWith('.js')).text,
+      })
+      await page.getByText('IM Collaboration Network').waitFor()
+      await page
+        .locator('section')
+        .filter({
+          has: page.getByRole('heading', { name: 'Messaging & collaboration', exact: true }),
+        })
+        .getByText('IM Collaboration Network')
+        .waitFor()
+      await page
+        .getByText('Provides local IM node messaging and collaboration network management')
+        .waitFor()
+      await page.getByRole('link', { name: 'View documentation' }).waitFor()
       assert.deepEqual(pageErrors, [])
     } finally {
       await browser.close()

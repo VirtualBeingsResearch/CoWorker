@@ -76,6 +76,15 @@ export function createToolCodeExecPlugin(options: ToolCodeExecPluginOptions = {}
       displayName: 'Code Execution Tools',
       description:
         'execute_code / get_code_result / kill_code_job with a job runner bound to each main, sprite, and bubble scope',
+      category: 'tools',
+      localizedDisplayName: { 'zh-CN': '代码执行工具', en: 'Code Execution Tools' },
+      localizedDescription: {
+        'zh-CN':
+          '托管按作用域隔离的代码作业运行器，提供 execute_code、get_code_result 与 kill_code_job 工具。',
+        en: 'execute_code / get_code_result / kill_code_job with a job runner bound to each main, sprite, and bubble scope.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/tool-code-exec/README.md',
       requires: [TOOL_SERVICE.id],
       defaultEnabled: true,
     },

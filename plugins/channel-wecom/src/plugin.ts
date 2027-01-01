@@ -73,6 +73,15 @@ export function createWeComChannelPlugin(
       target: 'node',
       displayName: 'WeCom Channel',
       description: 'WeCom smart-bot WebSocket channel adapter with multi-bot hot reload',
+      category: 'channels',
+      localizedDisplayName: { 'zh-CN': '企业微信频道', en: 'WeCom Channel' },
+      localizedDescription: {
+        'zh-CN':
+          '托管企业微信智能机器人 WebSocket 长连接频道适配器，支持多 Bot 管理、断线重连与热重载。',
+        en: 'WeCom smart-bot WebSocket channel adapter with multi-bot management, reconnects, and hot reload.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/channel-wecom/README.md',
       requires: [CHANNEL_SERVICE.id],
       secretConfigPaths: ['bots.*.secret'],
       atomicConfigPaths: ['bots'],

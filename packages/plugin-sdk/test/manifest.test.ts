@@ -40,4 +40,52 @@ describe('validatePluginManifest', () => {
       'Plugin manifest.secretConfigPaths must contain only non-empty strings',
     ])
   })
+
+  it('accepts optional category, localized text, and docsUrl metadata', () => {
+    expect(
+      validatePluginManifest(
+        manifest({
+          category: 'tools',
+          localizedDisplayName: { 'zh-CN': '浏览器工具', en: 'Browser Tools' },
+          localizedDescription: { 'zh-CN': '提供网页自动化能力', en: 'Web automation' },
+          docsUrl:
+            'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/x/README.md',
+        }),
+      ),
+    ).toEqual([])
+    expect(validatePluginManifest(manifest({ docsUrl: 'plugins/x/README.md' }))).toEqual([])
+    expect(validatePluginManifest(manifest({ docsUrl: '/plugins/x/README.md' }))).toEqual([])
+    expect(validatePluginManifest(manifest({ docsUrl: 'http://localhost:3000/docs' }))).toEqual([])
+  })
+
+  it('rejects malformed category, localized maps, and unsafe docsUrl values', () => {
+    expect(validatePluginManifest(manifest({ category: '' }))).toEqual([
+      'Plugin manifest.category must match /^[a-z][a-z0-9_-]*$/ (lowercase short identifier)',
+    ])
+    expect(validatePluginManifest(manifest({ category: 'Tools' }))).toEqual([
+      'Plugin manifest.category must match /^[a-z][a-z0-9_-]*$/ (lowercase short identifier)',
+    ])
+    expect(validatePluginManifest(manifest({ localizedDisplayName: 'Tools' as never }))).toEqual([
+      'Plugin manifest.localizedDisplayName must be an object mapping locales to non-empty strings',
+    ])
+    expect(
+      validatePluginManifest(manifest({ localizedDescription: { 'zh-CN': 42 as never, en: ' ' } })),
+    ).toEqual([
+      'Plugin manifest.localizedDescription.zh-CN must be a non-empty string',
+      'Plugin manifest.localizedDescription.en must be a non-empty string',
+    ])
+    for (const unsafe of [
+      'javascript:alert(1)',
+      'data:text/html,hello',
+      '//evil.example/docs',
+      'https://example.com/docs\nnext',
+      ' docs/readme.md',
+      '../secret.md',
+      'https://exa mple.com',
+    ]) {
+      expect(validatePluginManifest(manifest({ docsUrl: unsafe })), unsafe).toEqual([
+        'Plugin manifest.docsUrl must be an http(s) URL or a safe relative path without control characters',
+      ])
+    }
+  })
 })

@@ -632,6 +632,8 @@ export type RuntimeLogEvent = {
   // tool_call / tool_result：id = 真实 tool-call id，用于 call↔result 同行配对
   id?: string
   name?: string
+  /** Coarse activity kind persisted by the runtime for host projections. */
+  activity_kind?: 'explore' | 'communicate' | 'sleep' | string
   // tool_call 透传的脱敏参数（communicate→participant_id/message，get_skill→skill_name）
   arguments?: Record<string, unknown>
   // tool_result

@@ -120,6 +120,15 @@ export function createOpenAiCompatChannelPlugin(
       target: 'node',
       displayName: 'OpenAI-Compatible API',
       description: 'OpenAI-compatible /v1 chat completions endpoint with client tool bridge',
+      category: 'channels',
+      localizedDisplayName: { 'zh-CN': 'OpenAI 兼容 API', en: 'OpenAI-Compatible API' },
+      localizedDescription: {
+        'zh-CN':
+          '提供兼容 OpenAI Chat Completions 协议的 /v1 端点，并向工具作用域提供 call_client_tool 桥接。',
+        en: 'Serves /v1 OpenAI-compatible Chat Completions endpoints and the call_client_tool bridge.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/channel-openai-compat/README.md',
       requires: [CHANNEL_SERVICE.id, TOOL_SERVICE.id, PUBLIC_HTTP_SERVICE.id],
       optionalRequires: [
         // Host data directories; explicit plugin options take precedence and

@@ -197,6 +197,14 @@ export function createChannelProvider(options: ChannelProviderOptions): Coworker
       trustTier: 'builtin',
       displayName: 'CoWorker Channel Services',
       description: 'Provides caller-bound channel registration and lifecycle management',
+      category: 'core',
+      localizedDisplayName: { 'zh-CN': 'CoWorker 频道服务', en: 'CoWorker Channel Services' },
+      localizedDescription: {
+        'zh-CN': '提供按调用方绑定的频道注册与生命周期管理。',
+        en: 'Provides caller-bound channel registration and lifecycle management.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/docs/development/plugins.md',
       providesServices: [CHANNEL_SERVICE.id],
       defaultEnabled: true,
       critical: true,

@@ -19,10 +19,14 @@ export class RestartRequestedError extends Error {
   }
 }
 
+export type ToolActivityKind = 'explore' | 'communicate' | 'sleep'
+
 export interface ToolDefinition {
   name: string
   description: string
   parameters: Record<string, unknown>
+  /** Optional coarse activity kind consumed by host activity/feed projections. */
+  activityKind?: ToolActivityKind
 }
 
 export interface ToolExecutionResult {
@@ -230,6 +234,18 @@ export class ToolRegistry {
   }
 
   /**
+   * Returns the raw declared tool with the given name (local or inherited).
+   */
+  toolDefinition(name: string): ToolDefinition | undefined {
+    return this.resolveTool(name)?.definition
+  }
+
+  /** Returns the activity metadata declared by a tool, when present. */
+  activityKindFor(name: string): ToolActivityKind | undefined {
+    return this.resolveTool(name)?.definition.activityKind
+  }
+
+  /**
    * Returns a live scoped view that inherits this registry's tools dynamically
    * so parent `register()` / `unregister()` calls take effect immediately
    * without retaining child views in the parent. Same-named `replacements`
@@ -430,7 +446,12 @@ export interface ScopedToolInvoker {
 
 /** Observes nested calls without exposing mutable logging or accounting stores. */
 export interface ToolInvocationObserver {
-  onCall(id: string, name: string, args: Record<string, unknown>): void
+  onCall(
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+    activityKind?: ToolActivityKind,
+  ): void
   onResult(
     id: string,
     name: string,
@@ -453,7 +474,7 @@ export function createScopedToolInvoker(
       )
       const effectiveSignal = signals.length > 0 ? AbortSignal.any(signals) : undefined
       effectiveSignal?.throwIfAborted()
-      observer?.onCall(id, name, args)
+      observer?.onCall(id, name, args, target.activityKindFor(name))
       const result = await target.invoke(id, name, args, {
         ...context,
         ...(effectiveSignal ? { signal: effectiveSignal } : {}),

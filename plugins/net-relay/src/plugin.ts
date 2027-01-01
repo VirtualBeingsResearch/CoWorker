@@ -76,6 +76,15 @@ export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPl
       target: 'node',
       displayName: 'Relay Client',
       description: 'Outbound end-to-end encrypted relay session with admin management routes',
+      category: 'network',
+      localizedDisplayName: { 'zh-CN': 'Relay 客户端', en: 'Relay Client' },
+      localizedDescription: {
+        'zh-CN':
+          '托管出站端到端加密 Relay 会话，将远程 HTTP 请求转发到本机白名单路由并提供管理接口与面板。',
+        en: 'Outbound E2EE relay session with admin management routes and an admin panel.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/net-relay/README.md',
       requires: [ADMIN_HTTP_SERVICE.id],
       providesServices: [RELAY_STATUS_SERVICE.id, RELAY_CLIENT_SERVICE.id],
       defaultEnabled: true,

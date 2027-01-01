@@ -375,8 +375,15 @@ export class InteractionLogger {
     this.write(entry)
   }
 
-  logToolCall(id: string, name: string, args: Record<string, unknown>): void {
-    this.write({ type: 'tool_call', id, name, arguments: args })
+  logToolCall(
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+    activityKind?: 'explore' | 'communicate' | 'sleep',
+  ): void {
+    const entry: Record<string, unknown> = { type: 'tool_call', id, name, arguments: args }
+    if (activityKind) entry['activity_kind'] = activityKind
+    this.write(entry)
   }
 
   logToolResult(id: string, name: string, content: string, isError: boolean): void {
@@ -1364,6 +1371,14 @@ export class RuntimeEventCollector {
       base['id'] = entry['id'] ?? ''
       const name = String(entry['name'] ?? '')
       base['name'] = name
+      const activityKind = entry['activity_kind']
+      if (
+        activityKind === 'explore' ||
+        activityKind === 'communicate' ||
+        activityKind === 'sleep'
+      ) {
+        base['activity_kind'] = activityKind
+      }
       const spec = ARG_SPECS[name]
       const args = entry['arguments']
       if (spec && args && typeof args === 'object' && !Array.isArray(args)) {

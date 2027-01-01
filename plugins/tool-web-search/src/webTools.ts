@@ -1308,6 +1308,7 @@ export function createWebTools(
     concurrencySafe: true,
     definition: {
       name: 'fetch_url',
+      activityKind: 'explore',
       description: 'Fetch a web page and extract its main content as clean Markdown.',
       parameters: {
         type: 'object',
@@ -1407,6 +1408,7 @@ export function createWebTools(
       const choices = providerChoices(resolveConfig())
       return {
         name: 'search_web',
+        activityKind: 'explore',
         description:
           'Search the web via configured search backend (Tavily, SearXNG, Bocha, Zhipu).',
         parameters: {

@@ -110,6 +110,14 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
       target: 'node',
       displayName: 'Browser Automation Tools',
       description: 'browser_* tools sharing one Chromium session store owned by this plugin',
+      category: 'tools',
+      localizedDisplayName: { 'zh-CN': '浏览器自动化工具', en: 'Browser Automation Tools' },
+      localizedDescription: {
+        'zh-CN': '托管跨作用域共享的 Chromium 会话存储，为各作用域提供 browser_* 网页自动化工具。',
+        en: 'browser_* tools sharing one Chromium session store owned by this plugin.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/tool-browser/README.md',
       requires: [TOOL_SERVICE.id],
       optionalRequires: [NODE_HOST_ENV_SERVICE.id],
       defaultEnabled: true,
