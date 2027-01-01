@@ -71,7 +71,7 @@
 {"action":"deploy","slug":"demo","name":"Demo","mode":"static","root_dir":"public/demo","access":"authenticated","ttl_seconds":3600}
 ```
 
-受管模式使用 `mode: "managed"`、`command` 和 `cwd`，可选 `env`、`preferred_port`、`health_path`、`startup_timeout_ms`、`restart_policy` 和 `auto_start`。命令从 `PORT`、`HOST`、`COWORKER_BASE_PATH`、`COWORKER_PUBLIC_URL` 与 `COWORKER_SERVICE_SLUG` 读取运行信息。显式传入的 `env` 会交给子进程，应避免在此放入生产凭据。`auto_start` 控制插件重新启用时的自动启动，首次部署仍会启动并探测服务。外部模式使用 `mode: "external"` 和 `target_url`，仅支持无凭据、无子路径的 HTTP origin。
+受管模式使用 `mode: "managed"`、`command` 和 `cwd`，可选 `env`、`preferred_port`、`health_path`、`startup_timeout_ms`（默认 `15000` ms，范围 `1000–120000`）、`restart_policy`（默认 `'on-failure'`，可选 `'always'` / `'on-failure'` / `'never'`）和 `auto_start`（默认 `true`）。`health_path` 若提供须以单个 `/` 开头（不能以 `//` 开头且不含换行）。命令从 `PORT`、`HOST`、`COWORKER_BASE_PATH`、`COWORKER_PUBLIC_URL` 与 `COWORKER_SERVICE_SLUG` 读取运行信息。显式传入的 `env` 会交给子进程，应避免在此放入生产凭据。`auto_start` 控制插件重新启用时的自动启动，首次部署仍会启动并探测服务。外部模式使用 `mode: "external"` 和 `target_url`，仅支持无凭据、无子路径的 HTTP origin。
 
 `hosted_service` 按 `action` 路由：`start`、`stop`、`restart`、`delete`、`set_access` 控制已有服务，其中 `set_access` 需提供 `access`。停止会持久化禁用状态，删除只移除服务记录。`action="list"` 支持 `mode` 和 `status` 筛选，`action="logs"` 支持 `tail` 与 `stream`，且服务不存在时返回错误。可选的 `ttl_seconds` 到期后会阻止 HTTP 和 WebSocket 新连接，并在后台停止进程、断开连接和持久化禁用状态。
 

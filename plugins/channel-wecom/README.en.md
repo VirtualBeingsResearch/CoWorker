@@ -37,11 +37,11 @@ Plugin runtime config is `{ bots: Record<string, WeComBotEntry> }` (`bots` defau
 
 | Field | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `enabled` | boolean | `false` (disabled when omitted) | Whether this bot instance connects |
+| `enabled` | boolean | `true` (`isBotConfigured` disables only when `enabled === false`) | Whether this bot instance is enabled; connection starts only when `bot_id` and `secret` are both non-empty |
 | `bot_id` | string | `''` | WeCom smart-bot Bot ID |
 | `secret` | string | `''` | Connection secret, redacted as `bots.*.secret` |
 | `ws_url` | string | `wss://openws.work.weixin.qq.com` | WebSocket gateway URL (empty string falls back to default) |
-| `upload_timeout_seconds` | number | Manager default (`60` when folded from legacy single-bot fields) | File upload timeout (seconds) |
+| `upload_timeout_seconds` | number | `60` | File upload timeout (seconds) |
 
 - **Legacy flatten fold and bridging**: `wecomConfigFromSection` maps top-level `wecom.*` onto plugin config. When `bots` is empty and any legacy flat field (`enabled`, `bot_id`, `secret`, `ws_url`) is non-empty, it folds them into `bots.default` (with `upload_timeout_seconds: 60`). Top-level `wecom` remains the persisted surface (`secretRelPaths` in `channelConfigBridges.ts` cover `wecom.secret` and `wecom.bots.*.secret`).
 - **Environment variables**: `WECOM__ENABLED`, `WECOM__BOT_ID`, `WECOM__SECRET`, `WECOM__WS_URL` (folded into `bots.default`), and `WECOM__BOTS` (JSON object). At boot, explicit fields in persisted `plugins.config['builtin:channel-wecom']` override seeds from the `wecom` section.

@@ -37,11 +37,11 @@
 
 | 字段 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `enabled` | boolean | `false`（缺省不自动连接） | 是否启用该 Bot 实例 |
+| `enabled` | boolean | `true`（`isBotConfigured` 仅在 `enabled === false` 时不启用） | 是否启用该 Bot 实例；需 `bot_id` 与 `secret` 均非空才会启动连接 |
 | `bot_id` | string | `''` | 企业微信智能机器人 Bot ID |
 | `secret` | string | `''` | 连接密钥，按 `bots.*.secret` 脱敏 |
 | `ws_url` | string | `wss://openws.work.weixin.qq.com` | WebSocket 接入地址（留空时使用默认值） |
-| `upload_timeout_seconds` | number | 由管理器默认（旧单 Bot 折叠时为 `60`） | 文件上传超时（秒） |
+| `upload_timeout_seconds` | number | `60` | 文件上传超时（秒） |
 
 - **旧扁平配置折叠与桥接**：`wecomConfigFromSection` 把顶层 `wecom.*` 段映射到插件配置。当 `bots` 为空且存在旧单 Bot 扁平字段（`enabled`、`bot_id`、`secret`、`ws_url` 任一非空）时，自动折叠为 `bots.default`（其中 `upload_timeout_seconds: 60`）。顶层 `wecom` 段仍是持久化表面（`channelConfigBridges.ts` 中 `secretRelPaths` 包含 `wecom.secret` 与 `wecom.bots.*.secret`）。
 - **环境变量**：`WECOM__ENABLED`、`WECOM__BOT_ID`、`WECOM__SECRET`、`WECOM__WS_URL`（折入 `bots.default`）以及 `WECOM__BOTS`（JSON 对象）。启动时 `plugins.config['builtin:channel-wecom']` 中的显式字段优先于 `wecom` 段种子值。
