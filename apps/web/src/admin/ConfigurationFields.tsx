@@ -8,7 +8,7 @@ import {
 } from './settings/modelPricing'
 import { EditableCombobox, Select, Switch, SecretInput } from '@coworker/ui/primitives'
 import { TagInput } from '@coworker/ui/patterns'
-import { CopyButton } from '@coworker/ui/patterns'
+import { CopyButton, formatDefaultValue } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
 import { CONFIG_LABELS } from './settings/configLabels'
 import { configFieldPresentation } from './settings/configFieldPresentation'
@@ -636,6 +636,18 @@ export function ConfigurationField({
     return token
   }
   const fieldId = `setting-${key}`
+  const defaultLabel = formatDefaultValue({
+    value: presentation.defaultValue,
+    choices: presentation.choices?.map((choice) => ({
+      value: choice.value,
+      label: t(choice.label),
+    })),
+    labels: {
+      enabled: t('common.enabled'),
+      disabled: t('common.off_2'),
+      empty: t('common.default_value_empty'),
+    },
+  })
   if (presentation.editor === 'locale')
     return (
       <Field
@@ -644,6 +656,7 @@ export function ConfigurationField({
         hint={presentation.hint}
         hot={hot}
         effectBadge={effectBadge}
+        defaultLabel={defaultLabel}
       >
         <Select value={String(value)} onChange={change} options={LOCALE_OPTIONS} />
       </Field>
@@ -658,6 +671,7 @@ export function ConfigurationField({
         hint={presentation.hint}
         hot={hot}
         effectBadge={effectBadge}
+        defaultLabel={defaultLabel}
       >
         <Select
           value={current}
@@ -726,6 +740,7 @@ export function ConfigurationField({
         label={label}
         hot={hot}
         effectBadge={effectBadge}
+        defaultLabel={defaultLabel}
         hint={hint}
       >
         <div className={ac('secret-field-row')}>
@@ -774,6 +789,7 @@ export function ConfigurationField({
           hint={presentation.hint}
           hot={hot}
           effectBadge={effectBadge}
+          defaultLabel={defaultLabel}
         >
           <Switch
             className={ac('switch config-switch')}
@@ -811,6 +827,7 @@ export function ConfigurationField({
         hint={presentation.hint}
         hot={hot}
         effectBadge={effectBadge}
+        defaultLabel={defaultLabel}
       >
         <input
           type="number"
@@ -830,6 +847,7 @@ export function ConfigurationField({
         hint={presentation.hint}
         hot={hot}
         effectBadge={effectBadge}
+        defaultLabel={defaultLabel}
       >
         <input
           type={presentation.inputType}
@@ -848,6 +866,7 @@ export function ConfigurationField({
       hint="settings.json_structure"
       hot={hot}
       effectBadge={effectBadge}
+      defaultLabel={defaultLabel}
     >
       <JsonEditor
         value={value}

@@ -83,3 +83,21 @@ describe('effectBadgesForKeys helper', () => {
     expect(effectBadgesForKeys([], isHot)('a')).toBeUndefined()
   })
 })
+
+describe('formatDefaultValue', () => {
+  it('formats booleans, localized choices, and blank strings without rendering empty lists', async () => {
+    const { formatDefaultValue } = await import('../src/patterns/defaultValue.js')
+    const labels = { enabled: '已开启', disabled: '已关闭', empty: '（留空）' }
+    expect(formatDefaultValue({ value: true, labels })).toBe('已开启')
+    expect(formatDefaultValue({ value: false, labels })).toBe('已关闭')
+    expect(
+      formatDefaultValue({
+        value: 'admin',
+        choices: [{ value: 'admin', label: '管理员' }],
+        labels,
+      }),
+    ).toBe('管理员')
+    expect(formatDefaultValue({ value: '', labels })).toBe('（留空）')
+    expect(formatDefaultValue({ value: [], labels })).toBeUndefined()
+  })
+})

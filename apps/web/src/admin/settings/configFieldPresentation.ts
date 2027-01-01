@@ -15,6 +15,7 @@ export type ConfigChoice = {
 export type ConfigFieldPresentation = {
   editor: ConfigFieldEditor
   hint?: string
+  defaultValue?: string | number | boolean | string[]
   placeholder?: string
   inputType?: 'url'
   minimum?: number
@@ -84,7 +85,59 @@ const FRACTION_FIELDS = new Set([
   'memory.auto_recall_relevance_threshold',
 ])
 
-export function configFieldPresentation(
+const DEFAULT_VALUES: Record<string, string | number | boolean> = {
+  'agent.bubble_max_concurrent': 10,
+  'agent.bubble_thinking': true,
+  'agent.bubble_timeout_resume_seconds': 300,
+  'agent.channel_progress_enabled': false,
+  'agent.channel_progress_reply_reminder_seconds': 60,
+  'agent.channel_progress_timeout_seconds': 600,
+  'agent.code_hard_timeout': 300,
+  'agent.concurrency_hint_cooldown_seconds': 600,
+  'agent.concurrency_hint_threshold': 2,
+  'agent.concurrency_hint_window_seconds': 180,
+  'agent.idle_sleep_seconds': 30,
+  'agent.image_max_dimension': 960,
+  'agent.inbox_batch_max': 10,
+  'agent.inbox_poll_interval': 2,
+  'agent.interaction_log_rotation_bytes': 52428800,
+  'agent.max_active_sprites': 5,
+  'agent.message_time_prefix': true,
+  'agent.palaces_dir': '.coworker/palaces',
+  'agent.passive_mode': false,
+  'agent.skills_dir': '.coworker/skills',
+  'agent.subconscious_dir': '.coworker/subconscious',
+  'agent.subconscious_max_cycles': 5,
+  'agent.subconscious_summarize_before_compress': true,
+  'agent.subconscious_thinking': true,
+  'agent.tick': true,
+  'api.compat_timeout_seconds': 180,
+  'api.compat_tool_result_fold_chars': 2000,
+  'api.host': '127.0.0.1',
+  'api.port': 8000,
+  'llm.fallback_recovery_seconds': 300,
+  'llm.max_tokens': 8192,
+  'llm.summary_thinking': false,
+  'llm.vision_thinking': true,
+  'memory.auto_recall_enabled': true,
+  'memory.auto_recall_limit': 5,
+  'memory.auto_recall_relevance_threshold': 0.5,
+  'memory.compress_ratio': 0.3,
+  'memory.context_budget_warn_threshold': 0.19,
+  'memory.mem0_embedder_model': 'sentence-transformers/paraphrase-multilingual-mpnet-base-v2',
+  'memory.mem0_llm_thinking': false,
+  'memory.persona_enabled': true,
+  'memory.short_term_max_tokens': 120000,
+  'memory.summary_budget_retries': 3,
+  'memory.summary_budget_tolerance': 0.1,
+  'memory.tree_backfill_concurrency': 5,
+  'memory.tree_backfill_max_leaves': 64,
+  'memory.tree_enabled': true,
+  'memory.tree_merge_reach_depth': 2,
+  'memory.tree_spine_cap_fraction': 0.3,
+}
+
+function baseConfigFieldPresentation(
   path: string,
   context: { passiveMode?: boolean } = {},
 ): ConfigFieldPresentation {
@@ -351,4 +404,13 @@ export function configFieldPresentation(
   }
   const fallbackHint = DEFAULT_FIELD_HINTS[path]
   return { editor: 'default', ...(fallbackHint ? { hint: fallbackHint } : {}) }
+}
+
+export function configFieldPresentation(
+  path: string,
+  context: { passiveMode?: boolean } = {},
+): ConfigFieldPresentation {
+  const base = baseConfigFieldPresentation(path, context)
+  const defaultValue = DEFAULT_VALUES[path]
+  return defaultValue === undefined ? base : { ...base, defaultValue }
 }

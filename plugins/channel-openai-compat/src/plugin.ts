@@ -230,6 +230,7 @@ export function createOpenAiCompatChannelPlugin(
                   {
                     key: 'compat_timeout_seconds',
                     type: 'integer',
+                    defaultValue: 180,
                     labelKey: 'field.compat_timeout_seconds.label',
                     hintKey: 'field.compat_timeout_seconds.hint',
                     hotReload: true,
@@ -240,6 +241,7 @@ export function createOpenAiCompatChannelPlugin(
                   {
                     key: 'compat_tool_result_fold_chars',
                     type: 'integer',
+                    defaultValue: 2000,
                     labelKey: 'field.compat_tool_result_fold_chars.label',
                     hintKey: 'field.compat_tool_result_fold_chars.hint',
                     hotReload: true,

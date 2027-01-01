@@ -7,6 +7,7 @@ import { Switch } from '../primitives/Switch.js'
 import { SettingsCard } from './SettingsPage.js'
 import { TagInput } from './TagInput.js'
 import { effectBadgesForKeys } from './effectBadges.js'
+import { formatDefaultValue } from './defaultValue.js'
 import css from './SchemaForm.module.css'
 
 export interface SchemaFormOption {
@@ -67,6 +68,7 @@ export interface SchemaFormLabels {
   readonly addItemLabel?: string
   /** Formats a field's declared default for the label-row caption. */
   readonly defaultLabel?: (value: string) => string
+  readonly defaultEmpty?: string
 }
 
 export interface SchemaFormProps {
@@ -160,18 +162,15 @@ function formatDefaultDisplay(
   if (field.defaultValue === undefined || field.type === 'secret' || field.type === 'json') {
     return undefined
   }
-  if (field.type === 'boolean') {
-    return field.defaultValue ? labels.enabled : labels.disabled
-  }
-  if (field.type === 'string_list' && Array.isArray(field.defaultValue)) {
-    return field.defaultValue.length ? field.defaultValue.join(', ') : undefined
-  }
-  if (field.type === 'select') {
-    const raw = String(field.defaultValue)
-    const option = (field.options ?? []).find((opt) => opt.value === raw)
-    return option ? resolveText(option.labelKey) : raw
-  }
-  return String(field.defaultValue)
+  return formatDefaultValue({
+    value: field.defaultValue,
+    choices: field.options?.map((opt) => ({ value: opt.value, label: resolveText(opt.labelKey) })),
+    labels: {
+      enabled: labels.enabled,
+      disabled: labels.disabled,
+      empty: labels.defaultEmpty ?? '—',
+    },
+  })
 }
 
 function cardBadge(fields: readonly SchemaFormField[], labels: SchemaFormLabels) {

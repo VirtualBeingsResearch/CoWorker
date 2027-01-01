@@ -50,6 +50,7 @@ const utilityExports = [
   'resolveSelectMenuPlacement',
   'SELECT_MENU_MARGIN',
   'effectBadgesForKeys',
+  'formatDefaultValue',
 ]
 
 describe('the shared UI showcase', () => {

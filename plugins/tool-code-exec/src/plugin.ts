@@ -98,6 +98,7 @@ export function createToolCodeExecPlugin(options: ToolCodeExecPluginOptions = {}
                   {
                     key: 'code_hard_timeout',
                     type: 'integer',
+                    defaultValue: 300,
                     labelKey: 'field.code_hard_timeout.label',
                     hintKey: 'field.code_hard_timeout.hint',
                     hotReload: false,

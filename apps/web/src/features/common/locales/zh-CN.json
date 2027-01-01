@@ -54,6 +54,7 @@
   "current_section_is_in_sync": "当前分组已同步",
   "dark": "深色",
   "data_confidence": "数据可信度",
+  "default_value_empty": "（留空）",
   "default_value_label": "默认值：{{value}}",
   "delete": "删除",
   "desktop": "桌面端",

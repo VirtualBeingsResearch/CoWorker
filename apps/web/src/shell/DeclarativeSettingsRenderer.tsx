@@ -326,6 +326,7 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
     addListItem: t('common.add_item'),
     addItemLabel: t('common.add_item'),
     defaultLabel: (value) => t('common.default_value_label', { value }),
+    defaultEmpty: t('common.default_value_empty'),
     removeListItem: (value) => t('common.remove_match_rule_item', { item: value }),
     emptyList: '',
     invalidJson: t('common.invalid_json_fix_this_field_before_saving'),

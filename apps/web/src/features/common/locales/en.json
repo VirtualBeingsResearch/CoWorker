@@ -54,6 +54,7 @@
   "current_section_is_in_sync": "Current section is in sync",
   "dark": "Dark",
   "data_confidence": "Data confidence",
+  "default_value_empty": "(blank)",
   "default_value_label": "Default: {{value}}",
   "delete": "Delete",
   "desktop": "Desktop",
