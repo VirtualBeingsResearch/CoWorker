@@ -1444,7 +1444,7 @@ export function createApp(options: ServerAppOptions): Hono {
     })
   })
 
-  app.get('/api/debug/tasks', (c) => {
+  app.get('/api/debug/tasks', async (c) => {
     const result = buildRuntimeDiagnostics({
       runtime,
       channels: options.channels,
@@ -1455,7 +1455,7 @@ export function createApp(options: ServerAppOptions): Hono {
     const entries = options.pluginHost?.extensionPoints.listEntries(
       RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
     )
-    return c.json(mergeRuntimeDiagnosticContributions(result, entries ?? []))
+    return c.json(await mergeRuntimeDiagnosticContributions(result, entries ?? []))
   })
 
   function tokensMatchConstantTime(supplied: string, expected: string): boolean {

@@ -55,6 +55,7 @@
 
 ## 相关文档
 
+- [企业微信接入指南](../../docs/channels/wecom.md)
 - [API 与消息信道（含企业微信说明）](../../docs/channels/api-and-channels.md)
 - [运行时插件系统](../../docs/development/plugins.md)
 

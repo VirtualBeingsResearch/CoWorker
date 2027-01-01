@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node --enable-source-maps packages/server/dist/cli.js",
     "server:check": "pnpm --filter @coworker/server run check",
+    "plugin:new": "tsx scripts/new-plugin.ts",
     "build": "tsx scripts/build-stamp.ts begin && pnpm --filter \"./packages/*\" --filter \"./plugins/*\" run build && tsx scripts/build-stamp.ts finish",
     "build:clean": "tsx scripts/build-clean.ts",
     "cleanup": "tsx scripts/cleanup.ts",

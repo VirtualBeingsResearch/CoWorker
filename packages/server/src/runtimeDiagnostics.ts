@@ -144,15 +144,15 @@ export function buildRuntimeDiagnostics(options: {
  * Each entry resolves to one task-like snapshot appended after the core tasks;
  * the aggregate `total` / `pending` counters are updated to stay consistent.
  */
-export function mergeRuntimeDiagnosticContributions(
+export async function mergeRuntimeDiagnosticContributions(
   result: { total: number; pending: number; tasks: DiagnosticTaskSnapshot[] },
   entries: ReadonlyArray<{ contribution: RuntimeDiagnosticEntry }>,
-): { total: number; pending: number; tasks: DiagnosticTaskSnapshot[] } {
+): Promise<{ total: number; pending: number; tasks: DiagnosticTaskSnapshot[] }> {
   const before = result.tasks.length
   for (const { contribution: entry } of entries) {
     let resolved: unknown
     try {
-      resolved = entry.resolve()
+      resolved = await entry.resolve()
     } catch {
       continue
     }

@@ -38,6 +38,7 @@ Periodically probes the local Tailscale MagicDNS hostname to derive HTTPS reacha
 ## Related Documentation
 
 - [Runtime Plugin System](../../docs/development/plugins.en.md)
+- [Tailscale remote-access endpoint discovery](../../docs/operations/tailscale.en.md)
 - [API and Channels (A2A endpoints)](../../docs/channels/api-and-channels.en.md)
 
 ## Verification Commands

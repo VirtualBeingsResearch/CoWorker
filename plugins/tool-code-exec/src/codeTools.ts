@@ -122,6 +122,14 @@ export class CodeJobRunner {
     return this.disposed
   }
 
+  runningJobCount(): number {
+    let count = 0
+    for (const job of this.jobs.values()) {
+      if (job.status === 'running') count += 1
+    }
+    return count
+  }
+
   /** Interpreter Python jobs run with, chosen as in `resolvePython`. */
   get python(): string {
     return resolvePython({ cwd: this.pythonCwd })

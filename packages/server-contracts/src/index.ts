@@ -134,7 +134,7 @@ export interface NetworkEndpointCandidatesContribution {
 export interface RuntimeDiagnosticEntry {
   readonly id: string
   readonly category: string
-  resolve(): unknown
+  resolve(): unknown | Promise<unknown>
 }
 
 export interface AdminConfigPatchedEvent {

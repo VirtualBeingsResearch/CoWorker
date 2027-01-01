@@ -83,6 +83,16 @@ _(All built-in business plugins live in top-level `plugins/<slug>` workspace pac
 - **Real channel status**: `webEvents.onChannelStatusChanged()` + `webApi.request('/api/admin/channels')` (or the contract-provided `useChannelHealth()` hook) drive the channel workbench cards with live health and metrics; audit/memory/chat display names resolve through `useChannelDisplayNameMap()` (descriptor `displayName` → `channelMeta` label), and neither the base nor the web app hard-codes channel names.
 - **Render fault isolation**: plugin routes, settings panels, channel cards, and public cards are wrapped in `<PluginErrorBoundary>` so one plugin crash never brings down navigation or other core views.
 
+### Scaffolding a Built-in Plugin
+
+Run the generator from the repository root to create a compliant `plugins/<slug>` workspace (supporting Tier 1 declarative forms and Tier 2 dynamic ESM frontends):
+
+```bash
+pnpm plugin:new --slug <name> --tier <1|2> --category <category>
+```
+
+The skeleton includes `package.json` (`build` / `typecheck` / `test`), `tsconfig`, `src/plugin.ts` with `target: 'node'` and bilingual metadata (plus `src/web/index.tsx` for Tier 2), paired `locales/{zh-CN,en}.json` and `locales/runtime.{zh-CN,en}.json`, a unit test, and bilingual READMEs. After generating it, follow the printed assembly checklist to register the plugin in `packages/server/src/plugins/builtinAssembly.ts` and add sorted rows to the index tables in this document and its Chinese companion.
+
 ### Building & Testing External Full-Stack Plugins
 
 See the copyable reference template at [`examples/fullstack-plugin/`](../../examples/fullstack-plugin/README.en.md), which demonstrates Tier 1 declarative config, Tier 2 dual-surface ESM, and a Tier 3 standalone page:

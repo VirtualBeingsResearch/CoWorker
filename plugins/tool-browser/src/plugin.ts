@@ -12,7 +12,11 @@ import {
   type CoworkerPlugin,
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
-import { NODE_HOST_ENV_SERVICE, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
+import {
+  NODE_HOST_ENV_SERVICE,
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+  WEB_UI_EXTENSION_POINT,
+} from '@coworker/server-contracts'
 import { BrowserSessionStore, createBrowserTools, type BrowserDriver } from './browserTools.js'
 import { TOOL_BROWSER_I18N_NAMESPACE, TOOL_BROWSER_RUNTIME_LOCALES } from './i18n.js'
 
@@ -107,7 +111,7 @@ function createScopeBundle(
  */
 export function createBrowserScopeFactory(
   storeOrOptions: BrowserSessionStore | ConstructorParameters<typeof BrowserSessionStore>[0] = {},
-): { factory: ScopedToolFactory; dispose: () => Promise<void> } {
+): { factory: ScopedToolFactory; dispose: () => Promise<void>; store: BrowserSessionStore } {
   const store =
     storeOrOptions instanceof BrowserSessionStore
       ? storeOrOptions
@@ -119,6 +123,7 @@ export function createBrowserScopeFactory(
       closedBubbleOwners.clear()
       await store.stop()
     },
+    store,
   }
 }
 
@@ -163,7 +168,7 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
         : hostEnv
           ? hostEnv.pluginDataDir || hostEnv.dataDir
           : process.cwd()
-      const { factory, dispose } = createBrowserScopeFactory({
+      const { factory, dispose, store } = createBrowserScopeFactory({
         screenshotsDir: path.join(screenshotsRoot, 'browser_screenshots'),
         ...(options.driver ? { driver: options.driver } : {}),
       })
@@ -172,6 +177,15 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
       // tools and awaits per-scope session closes before stopping the store.
       ctx.effect(() => dispose, 'browser:session-store')
       tools.registerScopedFactory(factory)
+      ctx.extensionPoints.contribute(
+        RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+        {
+          id: TOOL_BROWSER_PLUGIN_ID,
+          category: 'browser',
+          resolve: () => store.diagnostics(),
+        },
+        { key: TOOL_BROWSER_PLUGIN_ID, priority: 0 },
+      )
       ctx.extensionPoints.contribute(
         WEB_UI_EXTENSION_POINT,
         {

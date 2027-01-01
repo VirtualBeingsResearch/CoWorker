@@ -22,6 +22,7 @@ import {
   NODE_HOST_ENV_SERVICE,
   PUBLIC_HTTP_SERVICE,
   RELAY_STATUS_SERVICE,
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
   SERVER_RUNTIME_INFO_SERVICE,
   STATUS_FIELDS_EXTENSION_POINT,
   TUNNEL_STATUS_SERVICE,
@@ -156,6 +157,27 @@ export function createImPlugin(options: ImPluginOptions = {}): CoworkerPlugin {
         endpoints: serverInfo.publicEndpoints,
       })
       ctx.effect(() => () => im.close(), 'im:runtime')
+      ctx.extensionPoints.contribute(
+        RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+        {
+          id: IM_PLUGIN_ID,
+          category: 'im',
+          resolve: async () => {
+            const [diagnosis, health, hosted] = await Promise.all([
+              im.diagnose(),
+              im.health(),
+              im.rooms.listHosted(),
+            ])
+            return {
+              node_id: im.identity.node_id,
+              connected_peers: diagnosis.peers.filter((peer) => peer.online).length,
+              hosted_rooms: hosted.length,
+              outbox: health.outbox.length,
+            }
+          },
+        },
+        { key: IM_PLUGIN_ID, priority: 0 },
+      )
 
       // The runtime context arrives with the adapter start; traffic rows the
       // Attention bridge records before that are dropped (nothing has been

@@ -203,9 +203,6 @@ importers:
       '@coworker/core':
         specifier: workspace:*
         version: link:../core
-      '@coworker/im-runtime':
-        specifier: workspace:*
-        version: link:../im-runtime
       '@coworker/plugin-im':
         specifier: workspace:*
         version: link:../../plugins/im

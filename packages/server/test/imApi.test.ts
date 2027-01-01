@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { relayRouteAllowed } from '@coworker/plugin-net-relay'
-import type { ImRuntime } from '@coworker/im-runtime'
+import type { ImRuntime } from '@coworker/plugin-im'
 import {
   ackImFramesRequest,
   receiveImFrameRequest,

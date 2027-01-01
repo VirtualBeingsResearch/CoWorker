@@ -28,6 +28,7 @@ import {
   HOST_UPGRADE_SERVICE,
   NODE_HOST_ENV_SERVICE,
   PUBLIC_HTTP_SERVICE,
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
   SERVER_RUNTIME_INFO_SERVICE,
   UPGRADE_ROUTE_SERVICE,
   WEB_UI_EXTENSION_POINT,
@@ -789,6 +790,30 @@ export function createServiceHostPlugin(
         (slug) => urlsFor(slug, null)[0] ?? '',
       )
       const connections = new ServiceConnections()
+      const disposeDiagnostics = ctx.extensionPoints.contribute(
+        RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+        {
+          id: SERVICE_HOST_PLUGIN_ID,
+          category: 'service-host',
+          resolve: () => {
+            const services = store.list()
+            const byMode = { static: 0, managed: 0, external: 0 }
+            let runningManagedProcesses = 0
+            for (const spec of services) {
+              byMode[spec.mode] += 1
+              if (spec.mode === 'managed' && supervisor.snapshot(spec).status === 'running') {
+                runningManagedProcesses += 1
+              }
+            }
+            return {
+              total_services: services.length,
+              by_mode: byMode,
+              running_managed_processes: runningManagedProcesses,
+            }
+          },
+        },
+        { key: SERVICE_HOST_PLUGIN_ID, priority: 0 },
+      )
       const expireServices = async () =>
         store.exclusive(async () => {
           for (const spec of store.list()) {
@@ -1249,6 +1274,7 @@ export function createServiceHostPlugin(
         await disposeConfig()
         await disposePrompt()
         await disposeUi()
+        await disposeDiagnostics()
         await disposeToolFactory?.()
         connections.close()
         for (const dispose of adminRoutes) await dispose()

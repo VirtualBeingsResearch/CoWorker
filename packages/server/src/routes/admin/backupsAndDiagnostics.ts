@@ -168,7 +168,7 @@ export function registerBackupsAndDiagnosticsRoutes(app: Hono, ctx: AdminContext
     })
   })
 
-  app.get('/diagnostics/tasks', (c) => {
+  app.get('/diagnostics/tasks', async (c) => {
     const result = buildRuntimeDiagnostics({
       runtime,
       channels,
@@ -179,7 +179,7 @@ export function registerBackupsAndDiagnosticsRoutes(app: Hono, ctx: AdminContext
     // Runtime diagnostics are plugin-contributed since the relay/tunnel moved
     // into plugins; merge their entries after the core tasks.
     const entries = ctx.pluginHost?.extensionPoints.listEntries(RUNTIME_DIAGNOSTICS_EXTENSION_POINT)
-    return c.json(mergeRuntimeDiagnosticContributions(result, entries ?? []))
+    return c.json(await mergeRuntimeDiagnosticContributions(result, entries ?? []))
   })
 
   app.get('/audit', async (c) => {

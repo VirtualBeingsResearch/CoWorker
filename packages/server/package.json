@@ -23,7 +23,6 @@
     "@coworker/contracts": "workspace:*",
     "@coworker/core": "workspace:*",
     "@coworker/i18n": "workspace:*",
-    "@coworker/im-runtime": "workspace:*",
     "@coworker/memory": "workspace:*",
     "@coworker/migrate": "workspace:*",
     "@coworker/plugin-channel-openai-compat": "workspace:*",

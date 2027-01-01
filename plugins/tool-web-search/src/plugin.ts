@@ -6,10 +6,14 @@ import {
   type CoworkerPlugin,
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
-import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
+import {
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+  WEB_UI_EXTENSION_POINT,
+  resolvePluginWebBundle,
+} from '@coworker/server-contracts'
 import { TOOL_WEB_SEARCH_I18N_NAMESPACE, WEB_SEARCH_RUNTIME_LOCALES } from './i18n.js'
 import type { WebSearchProviderConfig } from './config.js'
-import { createWebTools } from './webTools.js'
+import { configuredProviders, createWebTools } from './webTools.js'
 
 export const TOOL_WEB_SEARCH_PLUGIN_ID = 'builtin:tool-web-search'
 
@@ -172,6 +176,22 @@ export function createToolWebSearchPlugin(
       const clientBundle = resolvePluginWebBundle(import.meta.url, {
         devEntry: 'plugins/tool-web-search/src/web/index.tsx',
       })
+      ctx.extensionPoints.contribute(
+        RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+        {
+          id: TOOL_WEB_SEARCH_PLUGIN_ID,
+          category: 'web-search',
+          resolve: () => {
+            const config = getSearchConfig()
+            return {
+              strategy: config.strategy ?? 'auto',
+              provider: config.provider ?? 'ddgs',
+              ready_providers: configuredProviders(config),
+            }
+          },
+        },
+        { key: TOOL_WEB_SEARCH_PLUGIN_ID, priority: 0 },
+      )
       ctx.extensionPoints.contribute(
         WEB_UI_EXTENSION_POINT,
         {

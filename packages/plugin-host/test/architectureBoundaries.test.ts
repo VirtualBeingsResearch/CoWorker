@@ -299,7 +299,11 @@ describe('Four-layer plugin architecture boundary guards', () => {
 
     // The server assembly layer (CLI entrypoint + injected section bridges) is
     // the only place allowed to import concrete plugin packages (Plan §1.2).
-    const serverAssemblyAllowlist = new Set(['src/cli.ts', 'src/plugins/channelConfigBridges.ts'])
+    const serverAssemblyAllowlist = new Set([
+      'src/cli.ts',
+      'src/plugins/builtinAssembly.ts',
+      'src/plugins/channelConfigBridges.ts',
+    ])
     const serverDir = path.join(PACKAGES_DIR, 'server')
     for (const file of collectSourceFiles(path.join(serverDir, 'src'), ['.ts', '.tsx', '.mts'])) {
       const rel = path.relative(serverDir, file).replaceAll('\\', '/')

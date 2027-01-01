@@ -83,6 +83,16 @@ _(注：所有内置业务插件均已迁入顶层 `plugins/<slug>` 独立工作
 - **信道插件真实状态**：`webEvents.onChannelStatusChanged()` + `webApi.request('/api/admin/channels')`（或契约内置的 `useChannelHealth()` hook）驱动信道概览卡展示真实健康态与指标；审计/记忆/气泡聊天的信道显示名统一经 `useChannelDisplayNameMap()`（descriptor `displayName` → `channelMeta` 标签）解析，基座与前端均不硬编码渠道名。
 - **渲染故障隔离**：宿主对插件路由、设置面板、信道卡与公开面卡片统一包裹 `<PluginErrorBoundary>`，单插件崩溃不影响宿主侧边栏与其他页面。
 
+### 生成内置插件骨架
+
+在仓库根目录用脚手架生成合规的 `plugins/<slug>` 工作区（支持 Tier 1 声明式与 Tier 2 动态 ESM 前端）：
+
+```bash
+pnpm plugin:new --slug <name> --tier <1|2> --category <category>
+```
+
+生成物包含 `package.json`（`build` / `typecheck` / `test`）、`tsconfig`、带 `target: 'node'` 与双语文案的 `src/plugin.ts`（Tier 2 另含 `src/web/index.tsx`）、成对的 `locales/{zh-CN,en}.json` 与 `locales/runtime.{zh-CN,en}.json`、单测和双语 README。命令完成后会打印装配清单；按提示在 `packages/server/src/plugins/builtinAssembly.ts` 注册，并在本文件与英文 companion 的字母序索引表中各补一行。
+
 ### 开发、构建与测试外部全栈插件
 
 仓库提供可直接复制的完整参考模板 [`examples/fullstack-plugin/`](../../examples/fullstack-plugin/README.md)，同时演示 Tier 1 声明式表单、Tier 2 双表面动态 ESM 与 Tier 3 独立整页：

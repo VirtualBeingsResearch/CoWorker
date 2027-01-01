@@ -16,8 +16,10 @@ examples/fullstack-plugin/
 ├── tsconfig.json             # Node 侧构建配置（输出 dist/index.js）
 ├── tsconfig.web.json         # Browser 侧类型检查配置
 ├── locales/
-│   ├── zh-CN.json            # 双语字典（中英文 key 严格 100% 对齐）
-│   └── en.json
+│   ├── zh-CN.json            # 浏览器/Tier 1 UI 字典（中英文 key 严格 100% 对齐）
+│   ├── en.json
+│   ├── runtime.zh-CN.json    # Node 运行时文案对（无运行时词条时可为空对象）
+│   └── runtime.en.json
 ├── src/
 │   ├── index.ts              # 默认导出 CoworkerPlugin 实例
 │   ├── plugin.ts             # Node 侧：可选管理端点 + server:web.ui (Tier 1/2/3)
@@ -35,6 +37,12 @@ examples/fullstack-plugin/
 └── test/
     └── webPlugin.test.ts     # 基于 @coworker/web-testing 的独立单测
 ```
+
+## 对齐最新插件约定
+
+- 本模板演示的是**仓库外独立外部插件**（`trustTier: 'local'`）；若要在本仓库新增**内置**业务插件，先运行 `pnpm plugin:new --slug <name> --tier <1|2> --category <category>` 生成工作区骨架，并按提示登记 `builtinAssembly.ts` 和 `docs/development/plugins.{md,en.md}` 索引。
+- 服务端 manifest 声明 `target: 'node'`、分类与双语文案；浏览器入口声明 `target: 'browser'` 且 `manifest.version` 随发布版本同步（内置插件由 `version:check` 强制核对）。
+- Tier 1 绑定统一使用 `{ mode: 'plugin_config', pluginId }`，UI 文案放在 `locales/{zh-CN,en}.json`，Node 运行时文案放在 `locales/runtime.{zh-CN,en}.json`，两组文件的中英文 key 必须对齐。
 
 ## 构建与测试
 

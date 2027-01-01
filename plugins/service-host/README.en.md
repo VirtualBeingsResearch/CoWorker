@@ -125,11 +125,12 @@ Additional implementation details (`src/supervisor.ts`, `src/auth.ts`, `src/prox
 Through `core:prompt.instructions`, the plugin contributes the `service-host:guide` instructions with aligned English and Chinese semantics, plus a single `hosted_service` tool description. Instructions follow the existing extension-point ordering while the plugin is enabled and are removed on disable. They guide model choices of hosting mode, allocated loopback ports, returned hosting URLs, and startup-log handling. Hosted code and logs remain untrusted input, and these instructions grant no additional operating-system permissions.
 
 - Extension point contribution: `PROMPT_INSTRUCTIONS_EXTENSION_POINT` (`core:prompt.instructions`), item `{ id: 'service-host-guide', resolve: () => tr('service_host.prompt.guide') }`, options `{ key: 'service-host:guide', priority: 0 }`.
-- `service_host.prompt.guide` (`packages/i18n/catalogs/{zh-CN,en}/service_host.toml`) tells the model to keep projects under workspace `services/<slug>`, listen on `HOST=127.0.0.1` with the assigned `PORT`, prefer relative asset paths or `COWORKER_BASE_PATH`, treat anonymous access as unavailable until an admin enables public exposure, and verify files and endpoints before publishing. Because these instructions enter the system prompt, enabling or disabling the plugin changes the prompt prefix.
+- `service_host.prompt.guide` (`plugins/service-host/locales/runtime.{zh-CN,en}.json`) tells the model to keep projects under workspace `services/<slug>`, listen on `HOST=127.0.0.1` with the assigned `PORT`, prefer relative asset paths or `COWORKER_BASE_PATH`, treat anonymous access as unavailable until an admin enables public exposure, and verify files and endpoints before publishing. Because these instructions enter the system prompt, enabling or disabling the plugin changes the prompt prefix.
 
 ## Related Documentation
 
 - [Security Policy (including optional service hosting)](../../SECURITY.en.md)
+- [Hosted services operations guide](../../docs/operations/service-host.en.md)
 - [Public Access (Cloudflare Tunnel, quick tunnel fallback)](../../docs/operations/tunnel.en.md)
 - [Runtime Plugin System](../../docs/development/plugins.en.md)
 

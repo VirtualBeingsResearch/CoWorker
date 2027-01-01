@@ -38,6 +38,7 @@
 ## 相关文档
 
 - [运行时插件系统](../../docs/development/plugins.md)
+- [Tailscale 远程访问端点发现](../../docs/operations/tailscale.md)
 - [API 与消息信道（A2A 端点）](../../docs/channels/api-and-channels.md)
 
 ## 验证命令

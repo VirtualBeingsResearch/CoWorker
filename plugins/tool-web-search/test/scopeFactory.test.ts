@@ -6,6 +6,7 @@ import {
   type ScopedToolFactory,
 } from '@coworker/core'
 import { validatePluginManifest, type PluginHostContext } from '@coworker/plugin-sdk'
+import { WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import {
   createToolWebSearchPlugin,
   createWebSearchScopeFactory,
@@ -135,8 +136,8 @@ describe('builtin:tool-web-search scoped factory', () => {
         },
       },
       extensionPoints: {
-        contribute(_token: unknown, item: unknown) {
-          uiContributions.push(item)
+        contribute(token: unknown, item: unknown) {
+          if (token === WEB_UI_EXTENSION_POINT) uiContributions.push(item)
           return () => undefined
         },
       },

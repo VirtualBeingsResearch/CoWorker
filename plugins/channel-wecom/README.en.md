@@ -55,6 +55,7 @@ Plugin runtime config is `{ bots: Record<string, WeComBotEntry> }` (`bots` defau
 
 ## Related Documentation
 
+- [WeCom Setup Guide](../../docs/channels/wecom.en.md)
 - [API and Channels (including WeCom)](../../docs/channels/api-and-channels.en.md)
 - [Runtime Plugin System](../../docs/development/plugins.en.md)
 

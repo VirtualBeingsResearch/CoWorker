@@ -12,7 +12,6 @@ import {
   ChannelProgressCoordinator,
   ChannelRegistry,
   ChannelTrafficStore,
-  createChannelProvider,
   DesktopDispatcher,
   DesktopRegistry,
   type ChannelAccessRule,
@@ -38,7 +37,6 @@ import {
   flushLoggingSync,
   createBubbleTools,
   createCommunicateTools,
-  createCoreProvider,
   createFileTools,
   createLLMProvider,
   createMainCommunicateAdapter,
@@ -91,20 +89,16 @@ import {
   ToolScopeRegistry,
   writeAdminOverrides,
 } from '@coworker/core'
-import { createToolBrowserPlugin } from '@coworker/plugin-tool-browser'
-import { createToolCodeExecPlugin, TOOL_CODE_EXEC_PLUGIN_ID } from '@coworker/plugin-tool-code-exec'
-import { createToolScriptPlugin } from '@coworker/plugin-tool-script'
+import { TOOL_CODE_EXEC_PLUGIN_ID } from '@coworker/plugin-tool-code-exec'
 import {
-  createToolWebSearchPlugin,
   TOOL_WEB_SEARCH_PLUGIN_ID,
   webSearchConfigFromSection,
 } from '@coworker/plugin-tool-web-search'
-import { configureLocale, createI18nProvider, tr } from '@coworker/i18n'
+import { configureLocale, tr } from '@coworker/i18n'
 import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
 import { MemoryEngine } from '@coworker/memory'
 import { CoworkerPluginHost, loadExternalPlugins } from '@coworker/plugin-host'
 import {
-  createWeixinPlugin,
   WEIXIN_PLUGIN_ID,
   weixinConfigFromSection,
   weixinEnvRuntimeConfig,
@@ -112,40 +106,18 @@ import {
 import {
   ServerPluginDispatchers,
   buildReleaseInfoFromEntry,
-  createServerProvider,
   resolvePromptInstructions,
 } from './plugins/index.js'
-import { createImPlugin, IM_PLUGIN_ID } from '@coworker/plugin-im'
-import {
-  NET_RELAY_PLUGIN_ID,
-  createNetRelayPlugin,
-  relayConfigFromSection,
-} from '@coworker/plugin-net-relay'
-import {
-  NET_TUNNEL_PLUGIN_ID,
-  createNetTunnelPlugin,
-  tunnelConfigFromSection,
-} from '@coworker/plugin-net-tunnel'
-import { createNetTailscalePlugin } from '@coworker/plugin-net-tailscale'
-import { createServiceHostPlugin } from '@coworker/plugin-service-host'
+import { IM_PLUGIN_ID, runImCliCommand } from '@coworker/plugin-im'
+import { NET_RELAY_PLUGIN_ID, relayConfigFromSection } from '@coworker/plugin-net-relay'
+import { NET_TUNNEL_PLUGIN_ID, tunnelConfigFromSection } from '@coworker/plugin-net-tunnel'
 import { TUNNEL_STATUS_SERVICE, type TunnelStatusService } from '@coworker/server-contracts'
-import {
-  TELEGRAM_PLUGIN_ID,
-  createTelegramChannelPlugin,
-  telegramConfigFromSection,
-} from '@coworker/plugin-channel-telegram'
-import {
-  WECOM_PLUGIN_ID,
-  createWeComChannelPlugin,
-  wecomConfigFromSection,
-} from '@coworker/plugin-channel-wecom'
+import { TELEGRAM_PLUGIN_ID, telegramConfigFromSection } from '@coworker/plugin-channel-telegram'
+import { WECOM_PLUGIN_ID, wecomConfigFromSection } from '@coworker/plugin-channel-wecom'
 import {
   OPENAI_COMPAT_PLUGIN_ID,
-  createOpenAiCompatChannelPlugin,
-  createRegistryExtraTokenStore,
   openaiCompatConfigFromApiSection,
 } from '@coworker/plugin-channel-openai-compat'
-import { createImRuntime, inspectPairingCode } from '@coworker/im-runtime'
 import { resolveRunningBuild } from './buildStamp.js'
 import {
   createEmbedder,
@@ -162,7 +134,12 @@ import {
 } from './memorySetup.js'
 import { buildEffectiveConfig, resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
 import { createLegacyConfigBridgeSet } from './plugins/channelConfigBridges.js'
-import { createStreamChannelPlugin } from './plugins/streamChannelPlugin.js'
+import {
+  BUILTIN_ADMIN_RESERVED_OWNERS,
+  BUILTIN_PUBLIC_RESERVED_OWNERS,
+  registerBuiltinBusinessPlugins,
+  registerBuiltinProviders,
+} from './plugins/builtinAssembly.js'
 import { AdminAuditStore } from './auditLog.js'
 import {
   serializeMemoryMigrationProgress,
@@ -1731,19 +1708,8 @@ export async function createRuntimeFromConfig(
       '127.0.0.1',
       ...(config.tunnel.publicUrl ? [new URL(config.tunnel.publicUrl).host] : []),
     ],
-    publicReservedOwners: [
-      { prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID },
-      // Reserved even while builtin:im is disabled, so no other plugin can
-      // claim the A2A endpoint surface out from under it.
-      { prefix: '/a2a', ownerPluginId: IM_PLUGIN_ID },
-    ],
-    adminReservedOwners: [
-      { prefix: '/relay', ownerPluginId: NET_RELAY_PLUGIN_ID },
-      { prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID },
-      { prefix: '/im', ownerPluginId: IM_PLUGIN_ID },
-      // The Weixin pairing management surface keeps its historic URLs.
-      { prefix: '/channels/weixin', ownerPluginId: WEIXIN_PLUGIN_ID },
-    ],
+    publicReservedOwners: BUILTIN_PUBLIC_RESERVED_OWNERS,
+    adminReservedOwners: BUILTIN_ADMIN_RESERVED_OWNERS,
   })
   const pluginHost = new CoworkerPluginHost({
     disabledPlugins,
@@ -1772,8 +1738,8 @@ export async function createRuntimeFromConfig(
   // Register all Layer 3 critical providers before any Layer 4 business plugin
   // so soft dependencies (such as NODE_HOST_ENV_SERVICE in optionalRequires)
   // are already mounted before business plugins initialize.
-  pluginHost.register(
-    createCoreProvider({
+  registerBuiltinProviders(pluginHost, {
+    core: {
       toolRegistry: runtime.tools,
       toolScopes,
       attention: {
@@ -1786,20 +1752,13 @@ export async function createRuntimeFromConfig(
           (owner.startsWith('sprite:') &&
             Boolean(spriteManager?.get(owner.slice('sprite:'.length)))),
       },
-    }),
-  )
-  pluginHost.register(
-    createChannelProvider({
+    },
+    channels: {
       registry: channels,
-      // Storage locations every channel runtime context is built from.
       storage: { dataDir: config.dataDir, stateDir: memoryDbPath, workspaceRoot },
-    }),
-  )
-  // The protected system channel for the WebSocket/SSE/Desktop/REST transports.
-  pluginHost.register(createStreamChannelPlugin({ adapter: streamAdapter }))
-  pluginHost.register(createI18nProvider())
-  pluginHost.register(
-    createServerProvider({
+    },
+    stream: { adapter: streamAdapter },
+    server: {
       dispatchers: pluginDispatchers,
       dataDir: config.dataDir,
       workspaceRoot,
@@ -1811,78 +1770,38 @@ export async function createRuntimeFromConfig(
           const host =
             effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
           const publicEndpoint = imPublicEndpoint ?? normalizeImA2aEndpoint(activeTunnelUrl())
-          return [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effectivePort}`]
+          return [
+            ...(publicEndpoint ? [publicEndpoint] : []),
+            'http://' + host + ':' + effectivePort,
+          ]
         },
       },
-    }),
-  )
-  // Heavy, high-privilege tools live in their own plugin packages: disabling
-  // one removes its tools from every domain and stops its backing resources.
-  pluginHost.register(createToolBrowserPlugin())
-  pluginHost.register(createToolCodeExecPlugin())
-  pluginHost.register(createToolScriptPlugin())
-  pluginHost.register(createToolWebSearchPlugin())
+    },
+  })
 
-  pluginHost.register(
-    createImPlugin({
-      getImPublicEndpoint,
-      setImPublicEndpoint,
-    }),
-  )
-  pluginHost.register(createTelegramChannelPlugin())
-  pluginHost.register(createWeComChannelPlugin())
-  pluginHost.register(
-    createOpenAiCompatChannelPlugin({
+  const appFetchHandle: { fetch?: (request: Request) => Promise<Response> } = {}
+  registerBuiltinBusinessPlugins(pluginHost, {
+    appFetchHandle,
+    im: { getImPublicEndpoint, setImPublicEndpoint },
+    openAiCompat: {
       runtime,
       tokens,
       stateDir: memoryDbPath,
       getShortTerm: () => runtime.shortTerm,
       getPersonStore: () => persons ?? null,
-      createExtraTokenStore: () =>
-        createRegistryExtraTokenStore(tokens, {
-          onChange: (snapshot) => persistExtraCommunicationTokens(config, snapshot),
-        }),
-    }),
-  )
-  pluginHost.register(
-    createWeixinPlugin({
-      stateDir: memoryDbPath,
-    }),
-  )
-  // The relay client forwards requests into the Hono app, which is built after
-  // the plugin host starts; hand it over through a holder the assembly fills in
-  // as soon as `app` exists, so every (re)activation of the plugin forwards.
-  const appFetchHandle: { fetch?: (request: Request) => Promise<Response> } = {}
-  pluginHost.register(
-    createNetRelayPlugin({
-      config,
-      tokens,
-      dispatchRequest: (request) => {
-        const fetch = appFetchHandle.fetch
-        if (!fetch) {
-          throw new Error('HTTP server is not ready to accept relay-forwarded requests yet')
-        }
-        return fetch(request)
-      },
-    }),
-  )
-  pluginHost.register(
-    createNetTunnelPlugin({
+      persistExtraTokens: (snapshot) => persistExtraCommunicationTokens(config, snapshot),
+    },
+    relay: { config, tokens },
+    tunnel: {
       config,
       port: effectivePort,
       isCommunicationTokenExplicit: () => tokens.isExplicit,
       isSetupComplete: () => !runtime.state.setup_mode,
       getQrEndpoint: () => imPublicEndpoint,
-    }),
-  )
-  pluginHost.register(createNetTailscalePlugin())
-  pluginHost.register(
-    createServiceHostPlugin({
-      tokens,
-      adminToken: () => adminToken,
-      serverPort: effectivePort,
-    }),
-  )
+    },
+    weixin: { stateDir: memoryDbPath },
+    serviceHost: { tokens, adminToken: () => adminToken, serverPort: effectivePort },
+  })
 
   if (config.plugins.allowExternal && externalPlugins.length > 0) {
     const externalLoaded = await loadExternalPlugins({
@@ -2422,13 +2341,6 @@ async function main(): Promise<void> {
 
   if (args[0] === 'im') {
     const sub = args[1] ?? ''
-    if (sub === 'inspect') {
-      const code = args.slice(2).find((arg) => !arg.startsWith('-')) ?? ''
-      const inspection = await inspectPairingCode(code)
-      process.stdout.write(`${JSON.stringify(inspection, null, 2)}\n`)
-      if (!inspection.valid) process.exitCode = 1
-      return
-    }
     if (sub === 'status' || sub === 'doctor') {
       const overrides = loadAdminOverrides(config.admin.configFile)
       const effectiveCfg = buildEffectiveConfig(config, '').effective
@@ -2450,35 +2362,27 @@ async function main(): Promise<void> {
           : ''
       const autoTunnelEndpoint =
         !customPublic && configuredTunnelUrl.toLowerCase().startsWith('https://')
-          ? `${configuredTunnelUrl}/a2a`
+          ? configuredTunnelUrl + '/a2a'
           : ''
       const publicEndpoint = customPublic || autoTunnelEndpoint
       const host = effHost === '0.0.0.0' || effHost === '::' ? '127.0.0.1' : effHost
-      const imRuntime = await createImRuntime({
+      const exitCode = await runImCliCommand(args.slice(1), {
         dataDir: config.dataDir,
-        endpoints: [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effPort}`],
-      })
-      try {
-        const diagnosis = await imRuntime.diagnose({
+        endpoints: [...(publicEndpoint ? [publicEndpoint] : []), 'http://' + host + ':' + effPort],
+        diagnoseContext: {
           tunnelUrl: configuredTunnelUrl || null,
           relayConnected: false,
           relayUrl:
             config.relay.url && config.relay.instanceId
-              ? `${config.relay.url}/i/${config.relay.instanceId}`
+              ? config.relay.url + '/i/' + config.relay.instanceId
               : null,
-        })
-        const output =
-          sub === 'status'
-            ? { node: diagnosis.node, peer_count: diagnosis.peers.length }
-            : diagnosis
-        process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
-      } finally {
-        await imRuntime.close()
-      }
+        },
+      })
+      if (exitCode !== 0) process.exitCode = exitCode
       return
     }
-    process.stderr.write('Usage: coworker im <inspect <code> | status | doctor> [--json]\n')
-    process.exitCode = 2
+    const exitCode = await runImCliCommand(args.slice(1), { dataDir: config.dataDir })
+    if (exitCode !== 0) process.exitCode = exitCode
     return
   }
 

@@ -1,0 +1,138 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { flushLogging, loadConfig, resetLogging } from '@coworker/core'
+import { OPENAI_COMPAT_PLUGIN_ID } from '@coworker/plugin-channel-openai-compat'
+import { IM_PLUGIN_ID } from '@coworker/plugin-im'
+import { SERVICE_HOST_PLUGIN_ID } from '@coworker/plugin-service-host'
+import { TOOL_BROWSER_PLUGIN_ID } from '@coworker/plugin-tool-browser'
+import { TOOL_CODE_EXEC_PLUGIN_ID } from '@coworker/plugin-tool-code-exec'
+import { TOOL_WEB_SEARCH_PLUGIN_ID } from '@coworker/plugin-tool-web-search'
+import { createApp } from '../src/app.js'
+import { createRuntimeFromConfig } from '../src/cli.js'
+
+const ADMIN_TOKEN = 'plugin-diagnostics-admin-token'
+const AUTH = { authorization: `Bearer ${ADMIN_TOKEN}` }
+
+const tempDirs: string[] = []
+const cleanups: Array<() => Promise<void>> = []
+const savedEnv = new Map<string, string | undefined>()
+
+beforeEach(() => {
+  for (const key of ['COWORKER_ENABLE_MOCK_PROVIDER', 'WEB_SEARCH__TAVILY_API_KEY']) {
+    savedEnv.set(key, process.env[key])
+  }
+  process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = '1'
+  process.env['WEB_SEARCH__TAVILY_API_KEY'] = 'sk-diag-secret-9f8e7d6c'
+})
+
+afterEach(async () => {
+  while (cleanups.length > 0) await cleanups.pop()!()
+  await flushLogging()
+  resetLogging()
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+  for (const [key, value] of savedEnv.entries()) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+  savedEnv.clear()
+})
+
+describe('plugin runtime diagnostics contributions', () => {
+  it('exposes safe plugin summaries while enabled and revokes them on disable', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-plugin-diagnostics-'))
+    tempDirs.push(tmp)
+    const dataDir = path.join(tmp, 'data')
+    mkdirSync(dataDir, { recursive: true })
+    const config = loadConfig({
+      COWORKER_DATA_DIR: dataDir,
+      COWORKER_PROFILE: 'desktop',
+      COWORKER_ENABLE_MOCK_PROVIDER: '1',
+      MEMORY__BACKEND: 'file',
+      ADMIN__TOKEN: ADMIN_TOKEN,
+    })
+    const booted = await createRuntimeFromConfig(config)
+    cleanups.push(async () => {
+      await booted.close()
+    })
+    if (!booted.pluginHost.getStatus(SERVICE_HOST_PLUGIN_ID)?.enabled) {
+      await booted.pluginHost.enable(SERVICE_HOST_PLUGIN_ID)
+    }
+    const app = createApp({
+      config,
+      inheritedConfig: booted.inheritedConfig,
+      runtime: booted.runtime,
+      tokens: booted.tokens,
+      streamHub: booted.streamHub,
+      channels: booted.channels,
+      pluginHost: booted.pluginHost,
+      pluginDispatchers: booted.pluginDispatchers,
+      adminToken: ADMIN_TOKEN,
+    })
+
+    const readDiagnostics = async () => {
+      const res = await app.request('/api/admin/diagnostics/tasks', { headers: AUTH })
+      expect(res.status).toBe(200)
+      return (await res.json()) as {
+        tasks: Array<{ name: string; details?: Record<string, unknown> }>
+      }
+    }
+
+    const first = await readDiagnostics()
+    expect(JSON.stringify(first)).not.toContain('sk-diag-secret-9f8e7d6c')
+    const byName = new Map(first.tasks.map((task) => [task.name, task]))
+    expect(byName.get(TOOL_BROWSER_PLUGIN_ID)?.details).toMatchObject({
+      active_sessions: 0,
+      open_pages: 0,
+      last_launch_error: null,
+    })
+    expect(byName.get(TOOL_CODE_EXEC_PLUGIN_ID)?.details).toMatchObject({
+      running_jobs_total: 0,
+    })
+    expect(
+      (
+        byName.get(TOOL_CODE_EXEC_PLUGIN_ID)?.details?.['scopes'] as Array<{
+          scope: string
+          running_jobs: number
+        }>
+      ).every((entry) => entry.running_jobs === 0),
+    ).toBe(true)
+    expect(byName.get(TOOL_WEB_SEARCH_PLUGIN_ID)?.details).toMatchObject({
+      strategy: 'auto',
+      provider: 'ddgs',
+      ready_providers: expect.arrayContaining(['tavily']),
+    })
+    expect(byName.get(IM_PLUGIN_ID)?.details).toMatchObject({
+      node_id: expect.any(String),
+      connected_peers: 0,
+      hosted_rooms: 0,
+      outbox: 0,
+    })
+    expect(byName.get(SERVICE_HOST_PLUGIN_ID)?.details).toMatchObject({
+      total_services: 0,
+      by_mode: { static: 0, managed: 0, external: 0 },
+      running_managed_processes: 0,
+    })
+    // OpenAI-compat is not one of the diagnostic contributors; ensure no mis-key.
+    expect(byName.has(OPENAI_COMPAT_PLUGIN_ID)).toBe(false)
+
+    const ids = [
+      TOOL_BROWSER_PLUGIN_ID,
+      TOOL_CODE_EXEC_PLUGIN_ID,
+      TOOL_WEB_SEARCH_PLUGIN_ID,
+      IM_PLUGIN_ID,
+      SERVICE_HOST_PLUGIN_ID,
+    ]
+    for (const id of ids) {
+      await booted.pluginHost.disable(id)
+      const after = await readDiagnostics()
+      expect(
+        after.tasks.some((task) => task.name === id),
+        `${id} should be revoked`,
+      ).toBe(false)
+    }
+  })
+})

@@ -15,5 +15,7 @@
 - [故障排查](troubleshooting.md)：服务、管理端、模型、记忆、Desktop、Relay 和容器的统一检查顺序。
 - [自托管中继（Relay）](relay.md)：路径型公网入口、端到端加密、配对、封禁与运维。
 - [公网访问（Cloudflare Tunnel）](tunnel.md)：出站隧道、临时与固定域名、能力边界和安全前提。
+- [Tailscale 远程访问端点发现](tailscale.md)：读取本机 Tailscale 状态并发布 HTTPS 端点候选。
+- [托管服务（Service Host）](service-host.md)：静态站点、受管进程与外部代理的启用、配置与安全边界。
 - [Relay v1 协议](relay-protocol.md)：密钥派生、内层 TLS、虚拟 HTTP 与兼容边界。
 - 涉及本地数据、外部服务和清理范围时，另见[数据与信任边界](../architecture/data-boundaries.md)。

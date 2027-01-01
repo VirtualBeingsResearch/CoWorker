@@ -11,7 +11,10 @@ import {
   type CoworkerPlugin,
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
-import { WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
+import {
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+  WEB_UI_EXTENSION_POINT,
+} from '@coworker/server-contracts'
 import { CodeJobRunner, createCodeTools } from './codeTools.js'
 import { CODE_EXEC_RUNTIME_LOCALES, TOOL_CODE_EXEC_I18N_NAMESPACE } from './i18n.js'
 
@@ -73,13 +76,14 @@ export interface ToolCodeExecPluginOptions {
 function createScopeBundle(
   scope: ToolScopeContext,
   hardTimeoutMs: number | undefined = scope.codeHardTimeoutMs,
-  runners?: Set<CodeJobRunner>,
+  runners?: Map<string, CodeJobRunner>,
 ): ScopedToolBundle {
   const runner = new CodeJobRunner({
     hardTimeoutMs,
     pythonCwd: scope.pythonCwd ?? scope.workspaceRoot,
   })
-  runners?.add(runner)
+  const runnerKey = `${scope.kind}:${scope.scopeId}`
+  runners?.set(runnerKey, runner)
   const publish = scope.codeJobDone
   if (publish) {
     runner.onJobFinished((snapshot) => publish(snapshot))
@@ -89,7 +93,7 @@ function createScopeBundle(
       ...(scope.kind === 'bubble' ? { allowBlock: true } : { inbox: scope.inbox ?? null }),
     }),
     dispose: () => {
-      runners?.delete(runner)
+      if (runners?.get(runnerKey) === runner) runners.delete(runnerKey)
       runner.dispose()
     },
   }
@@ -143,17 +147,33 @@ export function createToolCodeExecPlugin(
       if (!tools.registerScopedFactory) {
         throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')
       }
-      let liveConfig = ctx.config.get()
-      const runners = new Set<CodeJobRunner>()
+      const runners = new Map<string, CodeJobRunner>()
       const timeoutMsOf = (config: ToolCodeExecPluginConfig): number =>
         Math.max(500, Math.trunc(config.codeHardTimeout * 1000))
-      let currentTimeoutMs = timeoutMsOf(liveConfig)
+      let currentTimeoutMs = timeoutMsOf(ctx.config.get())
       ctx.config.onUpdate((next) => {
-        liveConfig = next
         currentTimeoutMs = timeoutMsOf(next)
-        for (const runner of runners) runner.setHardTimeoutMs(currentTimeoutMs)
+        for (const runner of runners.values()) runner.setHardTimeoutMs(currentTimeoutMs)
       })
       tools.registerScopedFactory((scope) => createScopeBundle(scope, currentTimeoutMs, runners))
+      ctx.extensionPoints.contribute(
+        RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+        {
+          id: TOOL_CODE_EXEC_PLUGIN_ID,
+          category: 'code-exec',
+          resolve: () => {
+            const scopes = [...runners.entries()].map(([scope, runner]) => ({
+              scope,
+              running_jobs: runner.runningJobCount(),
+            }))
+            return {
+              scopes,
+              running_jobs_total: scopes.reduce((sum, scope) => sum + scope.running_jobs, 0),
+            }
+          },
+        },
+        { key: TOOL_CODE_EXEC_PLUGIN_ID, priority: 0 },
+      )
       ctx.extensionPoints.contribute(
         WEB_UI_EXTENSION_POINT,
         {

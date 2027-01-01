@@ -145,6 +145,7 @@ export class BrowserSessionStore {
   private readonly sessions = new Map<string, BrowserSession>()
   private driver: BrowserDriver | null
   private stopped = false
+  private lastLaunchError: string | null = null
   private readonly driverFactory: () => Promise<BrowserDriver>
 
   constructor(options: BrowserSessionStoreOptions = {}) {
@@ -153,9 +154,23 @@ export class BrowserSessionStore {
     this.driverFactory = options.driverFactory ?? defaultLoadPlaywrightDriver
   }
 
+  private recordLaunchError(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error)
+    this.lastLaunchError =
+      message
+        .split(/\r?\n/)[0]
+        ?.replace(/https?:\/\/\S+/g, '[url]')
+        .slice(0, 200) || 'unknown error'
+  }
+
   async getDriver(): Promise<BrowserDriver> {
     if (!this.driver) {
-      this.driver = await this.driverFactory()
+      try {
+        this.driver = await this.driverFactory()
+      } catch (error) {
+        this.recordLaunchError(error)
+        throw error
+      }
     }
     return this.driver
   }
@@ -204,7 +219,13 @@ export class BrowserSessionStore {
       if (isAborted()) {
         throw new Error('Browser session was closed before launch completed')
       }
-      browser = await driver.launch({ headless: options.headless ?? true })
+      try {
+        browser = await driver.launch({ headless: options.headless ?? true })
+        this.lastLaunchError = null
+      } catch (error) {
+        this.recordLaunchError(error)
+        throw error
+      }
       if (isAborted()) {
         throw new Error('Browser session was closed during launch')
       }
@@ -265,6 +286,23 @@ export class BrowserSessionStore {
 
   all(): BrowserSession[] {
     return [...this.sessions.values()]
+  }
+
+  /** Safe runtime diagnostics: counts only, plus the latest launch error text. */
+  diagnostics(): {
+    active_sessions: number
+    open_pages: number
+    last_launch_error: string | null
+  } {
+    let openPages = 0
+    for (const session of this.sessions.values()) {
+      if (session.page) openPages += 1
+    }
+    return {
+      active_sessions: this.sessions.size,
+      open_pages: openPages,
+      last_launch_error: this.lastLaunchError,
+    }
   }
 
   /**
