@@ -82,6 +82,9 @@ describe('builtin tool plugins (browser / code-exec / script / web-search)', () 
     for (const field of budgetFields ?? []) {
       expect(field.type).toBe('integer')
       expect(field.hotReload).toBe(true)
+      expect(field.defaultValue).toBe(
+        TOOL_SCRIPT_DEFAULT_CONFIG[field.key as keyof typeof TOOL_SCRIPT_DEFAULT_CONFIG],
+      )
       for (const locale of ['en', 'zh-CN'] as const) {
         expect(scriptSettings?.locales?.[locale]?.[field.labelKey]).toBeTruthy()
         expect(scriptSettings?.locales?.[locale]?.[field.hintKey!]).toBeTruthy()

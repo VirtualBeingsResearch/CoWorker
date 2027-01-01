@@ -106,7 +106,7 @@ export function createToolScriptPlugin(): CoworkerPlugin<ToolScriptConfig> {
                   type: 'integer' as const,
                   labelKey: `${key}.label`,
                   hintKey: `${key}.hint`,
-                  default: TOOL_SCRIPT_DEFAULT_CONFIG[key],
+                  defaultValue: TOOL_SCRIPT_DEFAULT_CONFIG[key],
                   min: TOOL_SCRIPT_CONFIG_LIMITS[key][0],
                   max: TOOL_SCRIPT_CONFIG_LIMITS[key][1],
                   step: 1,

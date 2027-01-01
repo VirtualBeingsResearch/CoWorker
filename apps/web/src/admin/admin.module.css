@@ -1589,8 +1589,10 @@
 .secret-field-row > button.ghost.mini:not(:where([data-cw-button])) { flex: 0 0 auto; min-height: var(--admin-control-height); padding: 0 12px; }
 .field small { color: var(--admin-muted); font-size: 11px; line-height: 1.45; }
 .field > small + small { margin-top: -3px; }
-.effect-badge { display: inline-flex; align-items: center; min-height: 19px; padding: 0 6px; border-radius: var(--cw-radius-xs); font: 8px var(--admin-data); font-style: normal; white-space: nowrap; }
-.effect-badge.hot { color: var(--admin-vital); background: var(--admin-soft); }
+.field-default-badge { display: inline-flex; align-items: center; max-width: 100%; padding: 1px 7px; border: var(--cw-hairline-width) solid var(--cw-alias-border); border-radius: var(--cw-radius-xs); background: color-mix(in srgb, var(--cw-alias-field) 65%, transparent); color: var(--cw-alias-muted); font-size: 11px; font-weight: 400; line-height: 1.35; white-space: nowrap; }
+.effect-badge { display: inline-flex; align-items: center; min-height: 20px; padding: 1px 7px; border-radius: var(--cw-radius-xs); font-size: 11px; font-weight: 500; line-height: 1.35; font-style: normal; white-space: nowrap; }
+.effect-badge.hot { color: var(--cw-alias-status-success); background: color-mix(in srgb, var(--cw-alias-status-success) 10%, var(--cw-alias-panel)); }
+.effect-badge.restart { color: var(--cw-alias-status-warning); background: color-mix(in srgb, var(--cw-alias-status-warning) 11%, var(--cw-alias-panel)); }
 .field textarea { min-height: 105px; resize: vertical; }
 
 .switch { position: relative; display: flex; align-items: center; gap: 9px; align-self: end; min-height: 42px; color: var(--admin-muted); font-size: 12px; cursor: pointer; }
@@ -1619,7 +1621,7 @@ html:not([data-input-modality='pointer']) .switch input:focus-visible:not([data-
 .config-fields .field:has(.line-number-field) { grid-column: 1 / -1; }
 .string-list-field,
 .transport-list-field { grid-column: 1 / -1; }
-.string-list-editor { overflow: hidden; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-md); background: var(--admin-surface); }
+.string-list-editor { min-inline-size: 0; }
 .string-list-items { display: grid; }
 .string-list-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 42px; padding: 7px 8px 7px 12px; border-bottom: var(--cw-hairline-width) solid var(--admin-line); }
 .string-list-item code { overflow-wrap: anywhere; color: var(--admin-ink); font: 11px/1.5 var(--admin-data); }
@@ -6273,11 +6275,12 @@ html:not([data-input-modality='pointer']) .transport-list-editor input:focus-vis
 .settings-rows { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .settings-rows > [data-cw-settings-row] {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(160px, 232px);
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 280px);
   grid-template-rows: auto auto;
   align-items: center;
-  gap: 3px 24px;
+  gap: 4px 24px;
   min-width: 0;
+  min-height: 66px;
   padding: 14px 24px;
   border-block-end: var(--cw-hairline-width) solid var(--hub-line);
   font-weight: 400;
@@ -6317,8 +6320,18 @@ html:not([data-input-modality='pointer']) .transport-list-editor input:focus-vis
 
 /* Editors that need the full row width keep the caption above the control. */
 .settings-rows > .settings-row-wide {
+  display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: none;
+  gap: 8px;
+  min-height: 0;
+  padding: 14px 24px 16px;
+  border-block-end: var(--cw-hairline-width) solid var(--hub-line);
 }
+.settings-rows > .settings-row-wide:last-child { border-block-end: 0; }
+.settings-rows > .settings-row-wide > :is(span, small) { grid-column: 1; grid-row: auto; }
+.settings-rows > .settings-row-wide > span { color: var(--cw-alias-text); font-size: 14px; font-weight: 500; line-height: 1.55; }
+.settings-rows > .settings-row-wide > small { margin: 0; color: var(--cw-alias-muted); font-size: 12px; line-height: 1.5; }
 .settings-rows > .settings-row-wide > :is(input, textarea, .switch, .secret-field-row, [data-cw-select], .string-list-field, .transport-list-editor, .line-number-field) { grid-column: 1; grid-row: auto; }
 .settings-rows > .settings-row-wide > .switch { justify-self: start; }
 .settings-rows > [data-cw-settings-row] > .secret-field-row { grid-template-columns: minmax(0, 1fr) auto auto; }
@@ -6337,8 +6350,9 @@ html:not([data-input-modality='pointer']) .transport-list-editor input:focus-vis
   grid-column: 1 / -1;
   min-height: 0;
   margin: 0;
-  padding: 16px 24px 0;
-  border-block-end: 0;
+  padding: 16px 24px 12px;
+  border-block-end: var(--cw-hairline-width) solid var(--hub-line);
+  background: color-mix(in srgb, var(--cw-alias-field) 40%, transparent);
 }
 .settings-rows > .extra-tokens { padding: 16px 24px 20px; border-block-start: var(--cw-hairline-width) solid var(--hub-line); }
 .settings-rows > .extra-tokens > .config-section-heading { padding-bottom: 0; border-bottom: 0; }
@@ -6554,7 +6568,7 @@ html:not([data-input-modality='pointer']) .transport-list-editor input:focus-vis
 @media (max-width: 980px) {
   .hub-settings-card-body > .config-fields,
   .config-fields.hub-settings-grid { grid-template-columns: minmax(0, 1fr); }
-  .settings-rows > [data-cw-settings-row] { grid-template-columns: minmax(0, 1fr) minmax(150px, 200px); gap: 3px 16px; }
+  .settings-rows > [data-cw-settings-row] { grid-template-columns: minmax(0, 1fr) minmax(160px, 220px); gap: 4px 16px; }
 }
 
 /* Below the desktop shell the settings rail is fixed to the bottom; keep the

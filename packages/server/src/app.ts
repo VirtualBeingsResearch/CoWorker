@@ -374,6 +374,29 @@ export function createApp(options: ServerAppOptions): Hono {
     return c.redirect('/admin', 303)
   })
 
+  app.use('*', async (c, next) => {
+    const dispatchers = options.pluginDispatchers
+    if (!dispatchers || runtime.state.setup_mode || dispatchers.hostHttp.size === 0) {
+      await next()
+      return
+    }
+    const bindings = c.env as
+      | {
+          incoming?: { socket?: { remoteAddress?: string } }
+          server?: { incoming?: { socket?: { remoteAddress?: string } } }
+        }
+      | undefined
+    const remoteAddress =
+      bindings?.incoming?.socket?.remoteAddress ?? bindings?.server?.incoming?.socket?.remoteAddress
+    const response = await dispatchers.hostHttp.dispatch(
+      c.req.raw,
+      dispatchers.getReservedPrimaryHosts(),
+      remoteAddress,
+    )
+    if (response) return response
+    await next()
+  })
+
   const corsOrigins = options.corsOrigins ?? config.api.corsOrigins
   if (corsOrigins.length > 0) {
     app.use(

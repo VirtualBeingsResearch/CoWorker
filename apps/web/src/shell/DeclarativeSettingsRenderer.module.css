@@ -1,7 +1,13 @@
-.saveBar {
+div.saveBar[data-sticky] {
   position: sticky;
-  inset-block-end: 16px;
+  inset-block-end: 12px;
   z-index: 5;
+  padding-block: 10px;
+  padding-inline: 14px;
+  border: 0;
+  border-radius: var(--cw-radius-lg);
+  background: var(--cw-alias-card-fill);
+  box-shadow: var(--cw-elevation-overlay);
 }
 
 .saveState {
@@ -13,7 +19,20 @@
 }
 
 .saveStateDirty {
-  color: var(--cw-alias-status-warning);
+  color: var(--cw-alias-text);
+  font-weight: 500;
+}
+
+.saveDot {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--cw-alias-status-success);
+}
+
+.saveDotDirty {
+  background: var(--cw-alias-status-warning);
 }
 
 .highlightRow {

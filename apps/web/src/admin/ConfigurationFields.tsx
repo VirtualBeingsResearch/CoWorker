@@ -8,7 +8,7 @@ import {
 } from './settings/modelPricing'
 import { EditableCombobox, Select, Switch, SecretInput } from '@coworker/ui/primitives'
 import { TagInput } from '@coworker/ui/patterns'
-import { CopyButton } from '@coworker/ui/patterns'
+import { CopyButton, formatDefaultValue } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
 import { CONFIG_LABELS } from './settings/configLabels'
 import { configFieldPresentation } from './settings/configFieldPresentation'
@@ -201,13 +201,13 @@ function StringListEditor({
 }) {
   const { t } = useAdminI18n()
   return (
-    <div id={id} className={ac('field string-list-field settings-row-wide')}>
+    <div id={id} className={ac('string-list-field settings-row-wide')}>
       <span>{t(label)}</span>
       <TagInput
         className={ac('string-list-editor')}
         values={value}
         onChange={onChange}
-        addLabel={t('common.add_rule')}
+        addLabel={t('common.add_item')}
         removeLabel={(item) => t('common.remove_match_rule_item', { item })}
         emptyLabel={t('settings.no_participant_matching_is_configured')}
         placeholder={placeholder}
@@ -521,7 +521,7 @@ function TransportListEditor({
     onChange(enabled ? [...value, transport] : value.filter((item) => item !== transport))
   }
   return (
-    <div id={id} className={ac('field transport-list-field settings-row-wide')}>
+    <div id={id} className={ac('transport-list-field settings-row-wide')}>
       <span>{t('settings.handoff_live_transports')}</span>
       <div className={ac('transport-list-editor')}>
         {options.map((option) => (
@@ -604,6 +604,7 @@ export function ConfigurationField({
   invalidJsonText,
   setInvalidJsonText,
   hot = false,
+  effectBadge,
   passiveMode = false,
   activeAdminToken,
   row = false,
@@ -617,6 +618,7 @@ export function ConfigurationField({
   invalidJsonText?: string
   setInvalidJsonText: (path: string, text: string | undefined) => void
   hot?: boolean
+  effectBadge?: 'hot' | 'restart'
   passiveMode?: boolean
   activeAdminToken?: Json
   /** Render the caption in the row's copy column instead of inside a switch. */
@@ -634,9 +636,28 @@ export function ConfigurationField({
     return token
   }
   const fieldId = `setting-${key}`
+  const defaultLabel = formatDefaultValue({
+    value: presentation.defaultValue,
+    choices: presentation.choices?.map((choice) => ({
+      value: choice.value,
+      label: t(choice.label),
+    })),
+    labels: {
+      enabled: t('common.enabled'),
+      disabled: t('common.off_2'),
+      empty: t('common.default_value_empty'),
+    },
+  })
   if (presentation.editor === 'locale')
     return (
-      <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
+      <Field
+        id={fieldId}
+        label={label}
+        hint={presentation.hint}
+        hot={hot}
+        effectBadge={effectBadge}
+        defaultLabel={defaultLabel}
+      >
         <Select value={String(value)} onChange={change} options={LOCALE_OPTIONS} />
       </Field>
     )
@@ -644,7 +665,14 @@ export function ConfigurationField({
     const choices = presentation.choices || []
     const current = String(value ?? '')
     return (
-      <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
+      <Field
+        id={fieldId}
+        label={label}
+        hint={presentation.hint}
+        hot={hot}
+        effectBadge={effectBadge}
+        defaultLabel={defaultLabel}
+      >
         <Select
           value={current}
           onChange={change}
@@ -706,7 +734,15 @@ export function ConfigurationField({
         ? t('settings.leave_blank_to_keep_using_the_administrator')
         : t('settings.enter_a_new_value_recommended')
     return (
-      <Field id={fieldId} className={ac('settings-row-wide')} label={label} hot={hot} hint={hint}>
+      <Field
+        id={fieldId}
+        className={ac('settings-row-wide')}
+        label={label}
+        hot={hot}
+        effectBadge={effectBadge}
+        defaultLabel={defaultLabel}
+        hint={hint}
+      >
         <div className={ac('secret-field-row')}>
           <SecretInput
             value={secretInputs[path] || ''}
@@ -747,7 +783,14 @@ export function ConfigurationField({
   if (typeof value === 'boolean') {
     if (row)
       return (
-        <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
+        <Field
+          id={fieldId}
+          label={label}
+          hint={presentation.hint}
+          hot={hot}
+          effectBadge={effectBadge}
+          defaultLabel={defaultLabel}
+        >
           <Switch
             className={ac('switch config-switch')}
             aria-label={t(label)}
@@ -766,14 +809,26 @@ export function ConfigurationField({
           onChange={(event) => change(event.target.checked)}
         >
           {t(label)}
-          {hot && <em className={ac('effect-badge hot')}>{t('common.applies_now')}</em>}
+          {(effectBadge === 'hot' || (!effectBadge && hot)) && (
+            <em className={ac('effect-badge hot')}>{t('common.applies_now')}</em>
+          )}
+          {effectBadge === 'restart' && (
+            <em className={ac('effect-badge restart')}>{t('common.restart_required_short')}</em>
+          )}
         </Switch>
       </div>
     )
   }
   if (typeof value === 'number')
     return (
-      <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
+      <Field
+        id={fieldId}
+        label={label}
+        hint={presentation.hint}
+        hot={hot}
+        effectBadge={effectBadge}
+        defaultLabel={defaultLabel}
+      >
         <input
           type="number"
           value={value}
@@ -786,10 +841,18 @@ export function ConfigurationField({
     )
   if (typeof value === 'string')
     return (
-      <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
+      <Field
+        id={fieldId}
+        label={label}
+        hint={presentation.hint}
+        hot={hot}
+        effectBadge={effectBadge}
+        defaultLabel={defaultLabel}
+      >
         <input
           type={presentation.inputType}
           value={value}
+          title={value || undefined}
           onChange={(event) => change(event.target.value)}
           placeholder={presentation.placeholder}
         />
@@ -802,6 +865,8 @@ export function ConfigurationField({
       label={label}
       hint="settings.json_structure"
       hot={hot}
+      effectBadge={effectBadge}
+      defaultLabel={defaultLabel}
     >
       <JsonEditor
         value={value}

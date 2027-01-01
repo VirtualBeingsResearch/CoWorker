@@ -6,6 +6,8 @@ import { Tag } from '../primitives/Status.js'
 import { Switch } from '../primitives/Switch.js'
 import { SettingsCard } from './SettingsPage.js'
 import { TagInput } from './TagInput.js'
+import { effectBadgesForKeys } from './effectBadges.js'
+import { formatDefaultValue } from './defaultValue.js'
 import css from './SchemaForm.module.css'
 
 export interface SchemaFormOption {
@@ -21,11 +23,14 @@ export interface SchemaFormField {
   readonly hintKey?: string
   readonly placeholderKey?: string
   readonly hotReload?: boolean
+  /** Repeats the card-level apply-mode badge on every field; defaults to false. */
+  readonly showHotReloadTag?: boolean
   readonly options?: readonly SchemaFormOption[]
   readonly min?: number
   readonly max?: number
   readonly step?: number
   readonly required?: boolean
+  readonly defaultValue?: string | number | boolean | readonly string[]
   readonly visibleWhen?: { readonly key: string; readonly equals: string | number | boolean }
 }
 
@@ -43,6 +48,8 @@ export interface SchemaFormSecretStatus {
 
 export interface SchemaFormLabels {
   readonly hotReload: string
+  readonly appliesNow?: string
+  readonly restartBadge?: string
   readonly restartRequired: string
   readonly partialHotReload: string
   readonly showSecret: string
@@ -58,6 +65,10 @@ export interface SchemaFormLabels {
   readonly enabled: string
   readonly disabled: string
   readonly noFieldsHint?: string
+  readonly addItemLabel?: string
+  /** Formats a field's declared default for the label-row caption. */
+  readonly defaultLabel?: (value: string) => string
+  readonly defaultEmpty?: string
 }
 
 export interface SchemaFormProps {
@@ -143,6 +154,25 @@ function JsonSchemaInput({
   )
 }
 
+function formatDefaultDisplay(
+  field: SchemaFormField,
+  labels: SchemaFormLabels,
+  resolveText: (key: string) => string,
+): string | undefined {
+  if (field.defaultValue === undefined || field.type === 'secret' || field.type === 'json') {
+    return undefined
+  }
+  return formatDefaultValue({
+    value: field.defaultValue,
+    choices: field.options?.map((opt) => ({ value: opt.value, label: resolveText(opt.labelKey) })),
+    labels: {
+      enabled: labels.enabled,
+      disabled: labels.disabled,
+      empty: labels.defaultEmpty ?? '—',
+    },
+  })
+}
+
 function cardBadge(fields: readonly SchemaFormField[], labels: SchemaFormLabels) {
   if (fields.length === 0) return undefined
   const hotCount = fields.filter((field) => field.hotReload === true).length
@@ -186,7 +216,7 @@ export function SchemaForm({
             key={card.id}
             title={resolveText(card.titleKey)}
             description={card.descriptionKey ? resolveText(card.descriptionKey) : undefined}
-            badge={cardBadge(card.fields, labels)}
+            badge={cardBadge(visibleFields, labels)}
           >
             {visibleFields.length === 0 ? (
               labels.noFieldsHint ? (
@@ -194,174 +224,221 @@ export function SchemaForm({
               ) : null
             ) : (
               <div className={css.rows}>
-                {visibleFields.map((field) => {
-                  const rowId = `${fieldIdPrefix}${field.key}`
-                  const controlId = `${autoPrefix}-${field.key}`
-                  const labelId = `${controlId}-label`
-                  const hintId = field.hintKey ? `${controlId}-hint` : undefined
-                  const rawValue = values[field.key]
-                  const placeholder = field.placeholderKey
-                    ? resolveText(field.placeholderKey)
-                    : undefined
-                  const status = secretStatus[field.key]
-                  const hintText =
-                    field.type === 'secret'
-                      ? status?.configured
-                        ? labels.secretConfigured(status.last4 ?? '')
+                {(() => {
+                  const effectFor = effectBadgesForKeys(
+                    visibleFields.map((field) => field.key),
+                    (key) => visibleFields.find((field) => field.key === key)?.hotReload === true,
+                  )
+                  return visibleFields.map((field) => {
+                    const fieldEffect =
+                      field.showHotReloadTag !== undefined
+                        ? field.showHotReloadTag
+                          ? field.hotReload
+                            ? 'hot'
+                            : 'restart'
+                          : undefined
+                        : effectFor(field.key)
+                    const rowId = `${fieldIdPrefix}${field.key}`
+                    const controlId = `${autoPrefix}-${field.key}`
+                    const labelId = `${controlId}-label`
+                    const hintId = field.hintKey ? `${controlId}-hint` : undefined
+                    const rawValue = values[field.key]
+                    const placeholder = field.placeholderKey
+                      ? resolveText(field.placeholderKey)
+                      : undefined
+                    const status = secretStatus[field.key]
+                    const hintText =
+                      field.type === 'secret'
+                        ? status?.configured
+                          ? labels.secretConfigured(status.last4 ?? '')
+                          : field.hintKey
+                            ? resolveText(field.hintKey)
+                            : labels.secretUnset
                         : field.hintKey
                           ? resolveText(field.hintKey)
-                          : labels.secretUnset
-                      : field.hintKey
-                        ? resolveText(field.hintKey)
-                        : undefined
-                  const describedBy = hintText ? hintId : undefined
+                          : undefined
+                    const describedBy = hintText ? hintId : undefined
+                    const defaultDisplay = formatDefaultDisplay(field, labels, resolveText)
+                    const inputPlaceholder =
+                      placeholder ??
+                      ((field.type === 'string' ||
+                        field.type === 'number' ||
+                        field.type === 'integer') &&
+                      field.defaultValue !== undefined
+                        ? String(field.defaultValue)
+                        : undefined)
 
-                  return (
-                    <div
-                      key={field.key}
-                      id={rowId}
-                      className={css.fieldRow}
-                      data-cw-schema-field={field.key}
-                    >
-                      <div className={css.fieldMeta}>
-                        <div className={css.fieldLabelLine}>
-                          <span id={labelId} className={css.fieldLabel}>
-                            {resolveText(field.labelKey)}
-                            {field.required && (
-                              <span className={css.required} aria-hidden="true">
-                                {' '}
-                                *
+                    const isWide = field.type === 'string_list' || field.type === 'json'
+
+                    return (
+                      <div
+                        key={field.key}
+                        id={rowId}
+                        className={[
+                          css.fieldRow,
+                          isWide ? css.wideRow : undefined,
+                          field.type === 'boolean' ? css.switchRow : undefined,
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                        data-cw-schema-field={field.key}
+                      >
+                        <div className={css.fieldMeta}>
+                          <div className={css.fieldLabelLine}>
+                            <span id={labelId} className={css.fieldLabel}>
+                              {resolveText(field.labelKey)}
+                              {field.required && (
+                                <span className={css.required} aria-hidden="true">
+                                  {' '}
+                                  *
+                                </span>
+                              )}
+                            </span>
+                            {fieldEffect === 'hot' && (
+                              <Tag shape="pill" tone="success" className={css.effectTag}>
+                                {labels.appliesNow ?? labels.hotReload}
+                              </Tag>
+                            )}
+                            {fieldEffect === 'restart' && (
+                              <Tag shape="pill" tone="warning" className={css.effectTag}>
+                                {labels.restartBadge ?? labels.restartRequired}
+                              </Tag>
+                            )}
+                            {defaultDisplay && (
+                              <span className={css.defaultValue}>
+                                {labels.defaultLabel
+                                  ? labels.defaultLabel(defaultDisplay)
+                                  : defaultDisplay}
                               </span>
                             )}
-                          </span>
-                          {field.hotReload && (
-                            <Tag shape="pill" tone="success">
-                              {labels.hotReload}
-                            </Tag>
+                          </div>
+                          {hintText && (
+                            <p id={hintId} className={css.fieldHint}>
+                              {hintText}
+                            </p>
                           )}
                         </div>
-                        {hintText && (
-                          <p id={hintId} className={css.fieldHint}>
-                            {hintText}
-                          </p>
-                        )}
+
+                        <div className={css.fieldControl}>
+                          {field.type === 'boolean' && (
+                            <Switch
+                              id={controlId}
+                              checked={Boolean(rawValue)}
+                              disabled={disabled}
+                              aria-label={`${resolveText(field.labelKey)}：${rawValue ? labels.enabled : labels.disabled}`}
+                              aria-describedby={describedBy}
+                              onChange={(event) => onChange(field.key, event.currentTarget.checked)}
+                            >
+                              {null}
+                            </Switch>
+                          )}
+
+                          {field.type === 'string' && (
+                            <Input
+                              id={controlId}
+                              value={
+                                typeof rawValue === 'string' ? rawValue : String(rawValue ?? '')
+                              }
+                              placeholder={inputPlaceholder}
+                              required={field.required}
+                              disabled={disabled}
+                              aria-labelledby={labelId}
+                              aria-describedby={describedBy}
+                              onChange={(event) => onChange(field.key, event.currentTarget.value)}
+                            />
+                          )}
+
+                          {(field.type === 'number' || field.type === 'integer') && (
+                            <Input
+                              id={controlId}
+                              type="number"
+                              value={
+                                rawValue === undefined || rawValue === null ? '' : String(rawValue)
+                              }
+                              min={field.min}
+                              max={field.max}
+                              step={field.step ?? (field.type === 'integer' ? 1 : 'any')}
+                              placeholder={inputPlaceholder}
+                              required={field.required}
+                              disabled={disabled}
+                              aria-labelledby={labelId}
+                              aria-describedby={describedBy}
+                              onChange={(event) => {
+                                const raw = event.currentTarget.value
+                                onChange(field.key, raw === '' ? '' : Number(raw))
+                              }}
+                            />
+                          )}
+
+                          {field.type === 'select' && (
+                            <Select
+                              id={controlId}
+                              value={
+                                typeof rawValue === 'string' ? rawValue : String(rawValue ?? '')
+                              }
+                              disabled={disabled}
+                              aria-labelledby={labelId}
+                              aria-describedby={describedBy}
+                              options={(field.options ?? []).map((opt) => ({
+                                value: opt.value,
+                                label: resolveText(opt.labelKey),
+                              }))}
+                              onChange={(next) => onChange(field.key, next)}
+                            />
+                          )}
+
+                          {field.type === 'secret' && (
+                            <SecretInput
+                              id={controlId}
+                              value={secretInputs[field.key] ?? ''}
+                              placeholder={
+                                status?.configured
+                                  ? labels.secretKeepPlaceholder(status.last4 ?? '')
+                                  : placeholder
+                              }
+                              disabled={disabled}
+                              showLabel={labels.showSecret}
+                              hideLabel={labels.hideSecret}
+                              clearLabel={labels.clearSecret}
+                              aria-labelledby={labelId}
+                              aria-describedby={describedBy}
+                              onChange={(event) =>
+                                onSecretChange?.(field.key, event.currentTarget.value)
+                              }
+                              onClear={() => onSecretChange?.(field.key, '')}
+                            />
+                          )}
+
+                          {field.type === 'string_list' && (
+                            <TagInput
+                              values={Array.isArray(rawValue) ? rawValue.map(String) : []}
+                              placeholder={placeholder}
+                              disabled={disabled}
+                              addLabel={labels.addItemLabel ?? labels.addListItem}
+                              removeLabel={labels.removeListItem}
+                              emptyLabel={labels.emptyList}
+                              onChange={(next) => onChange(field.key, next)}
+                            />
+                          )}
+
+                          {field.type === 'json' && (
+                            <JsonSchemaInput
+                              id={controlId}
+                              value={rawValue}
+                              disabled={disabled}
+                              invalidText={invalidJsonDrafts?.get(field.key)}
+                              invalidMessage={labels.invalidJson}
+                              labelledBy={labelId}
+                              describedBy={describedBy}
+                              onChange={(next) => onChange(field.key, next)}
+                              onInvalidChange={(next) => onInvalidJsonChange?.(field.key, next)}
+                            />
+                          )}
+                        </div>
                       </div>
-
-                      <div className={css.fieldControl}>
-                        {field.type === 'boolean' && (
-                          <Switch
-                            id={controlId}
-                            checked={Boolean(rawValue)}
-                            disabled={disabled}
-                            aria-labelledby={labelId}
-                            aria-describedby={describedBy}
-                            onChange={(event) => onChange(field.key, event.currentTarget.checked)}
-                          >
-                            {rawValue ? labels.enabled : labels.disabled}
-                          </Switch>
-                        )}
-
-                        {field.type === 'string' && (
-                          <Input
-                            id={controlId}
-                            value={typeof rawValue === 'string' ? rawValue : String(rawValue ?? '')}
-                            placeholder={placeholder}
-                            required={field.required}
-                            disabled={disabled}
-                            aria-labelledby={labelId}
-                            aria-describedby={describedBy}
-                            onChange={(event) => onChange(field.key, event.currentTarget.value)}
-                          />
-                        )}
-
-                        {(field.type === 'number' || field.type === 'integer') && (
-                          <Input
-                            id={controlId}
-                            type="number"
-                            value={
-                              rawValue === undefined || rawValue === null ? '' : String(rawValue)
-                            }
-                            min={field.min}
-                            max={field.max}
-                            step={field.step ?? (field.type === 'integer' ? 1 : 'any')}
-                            placeholder={placeholder}
-                            required={field.required}
-                            disabled={disabled}
-                            aria-labelledby={labelId}
-                            aria-describedby={describedBy}
-                            onChange={(event) => {
-                              const raw = event.currentTarget.value
-                              onChange(field.key, raw === '' ? '' : Number(raw))
-                            }}
-                          />
-                        )}
-
-                        {field.type === 'select' && (
-                          <Select
-                            id={controlId}
-                            value={typeof rawValue === 'string' ? rawValue : String(rawValue ?? '')}
-                            disabled={disabled}
-                            aria-labelledby={labelId}
-                            aria-describedby={describedBy}
-                            options={(field.options ?? []).map((opt) => ({
-                              value: opt.value,
-                              label: resolveText(opt.labelKey),
-                            }))}
-                            onChange={(next) => onChange(field.key, next)}
-                          />
-                        )}
-
-                        {field.type === 'secret' && (
-                          <SecretInput
-                            id={controlId}
-                            value={secretInputs[field.key] ?? ''}
-                            placeholder={
-                              status?.configured
-                                ? labels.secretKeepPlaceholder(status.last4 ?? '')
-                                : placeholder
-                            }
-                            disabled={disabled}
-                            showLabel={labels.showSecret}
-                            hideLabel={labels.hideSecret}
-                            clearLabel={labels.clearSecret}
-                            aria-labelledby={labelId}
-                            aria-describedby={describedBy}
-                            onChange={(event) =>
-                              onSecretChange?.(field.key, event.currentTarget.value)
-                            }
-                            onClear={() => onSecretChange?.(field.key, '')}
-                          />
-                        )}
-
-                        {field.type === 'string_list' && (
-                          <TagInput
-                            values={Array.isArray(rawValue) ? rawValue.map(String) : []}
-                            placeholder={placeholder}
-                            disabled={disabled}
-                            addLabel={labels.addListItem}
-                            removeLabel={labels.removeListItem}
-                            emptyLabel={labels.emptyList}
-                            onChange={(next) => onChange(field.key, next)}
-                          />
-                        )}
-
-                        {field.type === 'json' && (
-                          <JsonSchemaInput
-                            id={controlId}
-                            value={rawValue}
-                            disabled={disabled}
-                            invalidText={invalidJsonDrafts?.get(field.key)}
-                            invalidMessage={labels.invalidJson}
-                            labelledBy={labelId}
-                            describedBy={describedBy}
-                            onChange={(next) => onChange(field.key, next)}
-                            onInvalidChange={(next) => onInvalidJsonChange?.(field.key, next)}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
+                    )
+                  })
+                })()}
               </div>
             )}
           </SettingsCard>

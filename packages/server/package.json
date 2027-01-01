@@ -36,6 +36,7 @@
     "@coworker/plugin-net-tailscale": "workspace:*",
     "@coworker/plugin-net-tunnel": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",
+    "@coworker/plugin-service-host": "workspace:*",
     "@coworker/plugin-tool-browser": "workspace:*",
     "@coworker/plugin-tool-code-exec": "workspace:*",
     "@coworker/plugin-tool-script": "workspace:*",

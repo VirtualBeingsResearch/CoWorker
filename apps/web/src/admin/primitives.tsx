@@ -124,6 +124,8 @@ export function Field({
   children,
   hint,
   hot = false,
+  effectBadge,
+  defaultLabel,
   className = '',
 }: {
   id?: string
@@ -131,9 +133,12 @@ export function Field({
   children: ReactNode
   hint?: string
   hot?: boolean
+  effectBadge?: 'hot' | 'restart'
+  defaultLabel?: string
   className?: string
 }) {
   const { t } = useAdminI18n()
+  const badge = effectBadge ?? (hot ? 'hot' : undefined)
   return (
     <SettingsRow
       id={id}
@@ -141,7 +146,15 @@ export function Field({
       label={
         <>
           {t(label)}
-          {hot && <em className={ac('effect-badge hot')}>{t('common.applies_now')}</em>}
+          {defaultLabel && (
+            <span className={ac('field-default-badge')}>
+              {t('common.default_value_label', { value: defaultLabel })}
+            </span>
+          )}
+          {badge === 'hot' && <em className={ac('effect-badge hot')}>{t('common.applies_now')}</em>}
+          {badge === 'restart' && (
+            <em className={ac('effect-badge restart')}>{t('common.restart_required_short')}</em>
+          )}
         </>
       }
       hint={hint ? t(hint) : undefined}

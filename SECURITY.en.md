@@ -58,6 +58,7 @@ For the current v0.x releases:
   Access on the hostname Desktop uses.
 - Keep `.env`, `providers.json`, runtime data, logs, exported configuration, and desktop credentials
   out of commits and vulnerability reports.
+- **Optional service hosting** — `builtin:service-host` is disabled by default. Managed child processes share Coworker’s operating-system user privileges. Use least-privileged containers or dedicated users. Static roots and managed working directories are restricted to the workspace or plugin `sites` directory. External proxy targets default to loopback, with administrator-approved upstreams treated as trusted dependencies. Anonymous public access is globally disabled by default. `/apps/<slug>/` responses use a CSP sandbox by default. The proxy removes the plugin session cookie and CoWorker authentication credentials from requests. Subpath proxies remove upstream Set-Cookie headers. Isolated subdomains retain application cookies with Domain attributes removed. `subpathOriginPolicy: "trusted"` allows hosted code to access same-origin administration resources and requires fully trusted code.
 - **Plugin frontend trust boundaries and isolation** (see the [Runtime Plugin System](docs/development/plugins.en.md)):
   - **External local plugins (Node + same-origin browser trust)**: external plugins are disabled by
     default and require both `COWORKER_ALLOW_EXTERNAL_PLUGINS=1` (or

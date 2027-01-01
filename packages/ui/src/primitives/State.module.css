@@ -6,8 +6,65 @@
   color: var(--cw-alias-muted);
   overflow-wrap: anywhere;
 }
+
 .state[data-align='center'] {
   place-content: center;
   justify-items: center;
   text-align: center;
+}
+
+.copy {
+  display: grid;
+  gap: 6px;
+  max-inline-size: 34rem;
+  min-inline-size: 0;
+}
+
+.copy > :is(p, small) {
+  margin: 0;
+  font-size: var(--cw-text-sm);
+  line-height: 1.55;
+}
+
+.copy > strong {
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.bordered {
+  gap: 12px;
+  padding: 32px 24px;
+  border: var(--cw-hairline-width) dashed
+    color-mix(in srgb, var(--cw-alias-border) 90%, var(--cw-alias-muted));
+  border-radius: var(--cw-radius-xl);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-card-fill) 70%, var(--cw-alias-field));
+}
+
+.bordered .icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  color: var(--cw-alias-accent);
+  background: color-mix(in srgb, var(--cw-alias-accent) 10%, transparent);
+}
+
+.bordered .copy > strong {
+  font-size: 15px;
+}
+
+.action {
+  margin-block-start: 4px;
+}
+
+.hint {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }

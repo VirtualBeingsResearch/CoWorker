@@ -32,9 +32,9 @@ import {
   WEB_SESSION_SERVICE,
   WEB_SLOTS_SERVICE,
   WEB_STYLE_SERVICE,
+  createLocaleRegistry,
   type WebChromePayload,
   type WebLanguage,
-  type WebLocaleBundle,
   type WebLocationSnapshot,
   type WebPrincipalKind,
   type WebSessionSnapshot,
@@ -206,7 +206,7 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
     i18nRevision += 1
     for (const listener of [...langListeners]) listener()
   }
-  const dicts = new Map<string, WebLocaleBundle>(Object.entries(CORE_LOCALE_BUNDLES))
+  const localeRegistry = createLocaleRegistry(CORE_LOCALE_BUNDLES)
   let dirtyGuardSeq = 0
   const dirtyGuards = new Map<string, () => boolean>()
   let chromeSeq = 0
@@ -341,15 +341,15 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
           },
           register: (namespace, bundle) =>
             callerCtx.effect(() => {
-              dicts.set(namespace, bundle)
+              const dispose = localeRegistry.add(namespace, bundle)
               notifyI18n()
               return () => {
-                if (dicts.get(namespace) === bundle) dicts.delete(namespace)
+                dispose()
                 notifyI18n()
               }
             }, `i18n:${namespace}`),
           t: (namespace, key, values) => {
-            const dict = dicts.get(namespace)?.[language]
+            const dict = localeRegistry.get(namespace)?.[language]
             const template =
               dict && Object.prototype.hasOwnProperty.call(dict, key) ? dict[key]! : key
             return interpolate(template, values)
@@ -475,7 +475,7 @@ export function createWebProviderController(options: WebProviderOptions): WebPro
     },
     translate(namespace, key, values, overrideLanguage) {
       const targetLang = overrideLanguage ?? language
-      const dict = dicts.get(namespace)?.[targetLang]
+      const dict = localeRegistry.get(namespace)?.[targetLang]
       const template = dict && Object.prototype.hasOwnProperty.call(dict, key) ? dict[key]! : key
       return interpolate(template, values)
     },

@@ -9,6 +9,8 @@ import {
 } from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
+  HOST_HTTP_SERVICE,
+  HOST_UPGRADE_SERVICE,
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
   NODE_HOST_ENV_SERVICE,
   PUBLIC_HTTP_SERVICE,
@@ -26,6 +28,10 @@ import {
 } from '@coworker/server-contracts'
 import { PluginHttpDispatcher, type ReservedRouteOwnerRule } from './dispatchers/httpDispatcher.js'
 import { PluginUpgradeDispatcher } from './dispatchers/upgradeDispatcher.js'
+import {
+  PluginHostHttpDispatcher,
+  PluginHostUpgradeDispatcher,
+} from './dispatchers/hostDispatcher.js'
 import { isReservedStandaloneSlug, validateWebUiContribution } from './webUiRegistry.js'
 
 export const DEFAULT_PUBLIC_RESERVED_PREFIXES = [
@@ -98,12 +104,16 @@ export interface ServerPluginDispatchersOptions {
   readonly publicReservedOwners?: readonly ReservedRouteOwnerRule[]
   readonly adminReservedPrefixes?: readonly string[]
   readonly adminReservedOwners?: readonly ReservedRouteOwnerRule[]
+  readonly getReservedPrimaryHosts?: () => readonly string[]
 }
 
 export class ServerPluginDispatchers {
   readonly publicHttp: PluginHttpDispatcher
   readonly adminHttp: PluginHttpDispatcher
   readonly upgrades: PluginUpgradeDispatcher
+  readonly hostHttp: PluginHostHttpDispatcher
+  readonly hostUpgrades: PluginHostUpgradeDispatcher
+  private readonly resolveReservedPrimaryHosts: () => readonly string[]
 
   constructor(options: ServerPluginDispatchersOptions = {}) {
     this.publicHttp = new PluginHttpDispatcher({
@@ -115,6 +125,14 @@ export class ServerPluginDispatchers {
       ...(options.adminReservedOwners ? { reservedOwners: options.adminReservedOwners } : {}),
     })
     this.upgrades = new PluginUpgradeDispatcher()
+    this.hostHttp = new PluginHostHttpDispatcher()
+    this.hostUpgrades = new PluginHostUpgradeDispatcher()
+    this.resolveReservedPrimaryHosts =
+      options.getReservedPrimaryHosts ?? (() => ['localhost', '127.0.0.1'])
+  }
+
+  getReservedPrimaryHosts(): readonly string[] {
+    return this.resolveReservedPrimaryHosts()
   }
 }
 
@@ -196,6 +214,8 @@ export function createServerProvider(options: ServerProviderOptions): CoworkerPl
         PUBLIC_HTTP_SERVICE.id,
         ADMIN_HTTP_SERVICE.id,
         UPGRADE_ROUTE_SERVICE.id,
+        HOST_HTTP_SERVICE.id,
+        HOST_UPGRADE_SERVICE.id,
       ],
       definesExtensionPoints: [
         STATUS_FIELDS_EXTENSION_POINT.id,
@@ -310,6 +330,20 @@ export function createServerProvider(options: ServerProviderOptions): CoworkerPl
         }),
         { shortcut: SERVER_UPGRADES_SHORTCUT },
       )
+      ctx.services.provideBound(HOST_HTTP_SERVICE, (callerCtx) => ({
+        registerHostHandler: (route) =>
+          callerCtx.effect(
+            () => options.dispatchers.hostHttp.register(callerCtx.pluginId, route),
+            `host-http:${route.subdomainPrefix ?? ''}*.${route.hostSuffix}`,
+          ),
+      }))
+      ctx.services.provideBound(HOST_UPGRADE_SERVICE, (callerCtx) => ({
+        registerHostUpgrade: (route) =>
+          callerCtx.effect(
+            () => options.dispatchers.hostUpgrades.register(callerCtx.pluginId, route),
+            `host-upgrade:${route.subdomainPrefix ?? ''}*.${route.hostSuffix}`,
+          ),
+      }))
     },
   }
 }
