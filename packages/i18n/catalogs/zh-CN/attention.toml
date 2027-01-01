@@ -7,10 +7,17 @@ reaction_invalid = "回应表情必须为 1 到 32 个字符。"
 reaction_actor_required = "需要回应者的 ID。"
 reaction_mode_invalid = "无效的回应模式：{{mode}}"
 
+[attention.im]
+room_announcement = "[群公告 v{{version}}] {{content}}"
+dm_attachment_only = "[附件]"
+channel_denied = "注意力策略禁止访问 {{channel}}。"
+
 [attention.tray]
 pin_label = "未读消息托盘"
 header = "{{count}} 个信道正在等待关注"
 update_header = "[托盘更新]"
+invites = "[待处理邀请]"
+invite_hint = '用 communicate(participant_id="invite:<invite_id>", extra={"action":"accept"}) 接受邀请，或用 "decline" 拒绝。'
 channel_line = "- {{channel}}：{{unread}} 条未读；最近发言者：{{speakers}}{{mention}}"
 channel_added = "- {{channel}}：新增 {{added}} 条未读；最近发言者：{{speakers}}{{mention}}"
 channel_updated = "- {{channel}}：新增 {{added}} 条未读（共 {{unread}} 条）；最近发言者：{{speakers}}{{mention}}"

@@ -1,5 +1,5 @@
 import { SUBPATH_CSP } from './proxy.js'
-import { tr } from '@coworker/i18n'
+import { trServiceHost as tr } from './i18n.js'
 import { access, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { HostedServiceSpec } from './types.js'

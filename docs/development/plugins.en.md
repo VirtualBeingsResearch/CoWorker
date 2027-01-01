@@ -103,6 +103,13 @@ pnpm run test
 - Isolated unit tests: use `createMockWebHost()` from `@coworker/web-testing` to exercise slot registration, locale switching, config patches, dirty guards, and unload cleanup under `vitest` with zero `apps/web` dependency.
 - Mounting: enable `COWORKER_ALLOW_EXTERNAL_PLUGINS=1` and list `dist/index.js` in `PLUGINS__EXTERNAL` (see [External Local Plugin Security Boundary](#external-local-plugin-security-boundary)) to run on `/`, `/admin`, and `/p/fullstack-example` without editing `apps/web`.
 
+### Per-Plugin i18n and Locale Layout
+
+- **Core vs. plugin text ownership**: cross-plugin core domain copy stays in the TOML catalogs under `packages/i18n/catalogs/<locale>/` and is read with `tr("catalog.key", ...)`. Plugin-owned copy lives inside the plugin package and never enters the central catalogs or the frontend bundle.
+- **File layout**: `plugins/<slug>/locales/{zh-CN,en}.json` holds UI strings only (Tier 1 declarative settings and Tier 2 browser UI); `plugins/<slug>/locales/runtime.{zh-CN,en}.json` holds Node runtime strings only (API errors, diagnostics/notices, model-facing tool schemas and tool results). Every plugin ships both pairs, with identical `zh-CN` / `en` key sets and identical `{{placeholder}}` sets per key; `plugins/*/src/web/**` must never import `runtime.*.json`.
+- **Node lookup and lifecycle**: plugins build a translator with `createPluginTranslator(namespace, fallbackDictionaries)` (following `currentLocale()` / `withLocale()`) and register their dictionaries through `ctx.i18n?.register(namespace, dictionaries)` in `apply()`, declaring `I18N_SERVICE.id` in `manifest.optionalRequires`; the host effect revokes the registration on disable or reload. Pure unit tests without a mounted host fall back to the bundled dictionaries.
+- **Declarative settings and browser UI**: `src/plugin.ts` loads `locales` statically from `locales/{zh-CN,en}.json` instead of inline literal blocks; `src/web/` imports the same UI locale pair.
+
 ## Three-Domain Tool Scopes and Heavy Tool Plugins
 
 - **`TOOL_SERVICE.registerScopedFactory(factory)`** (backed by `@coworker/core`'s `ToolScopeRegistry`): plugins register tool factories per `main` / `sprite` / `bubble` domain. Opening a scope (the main line, each sprite, each bubble) invokes the factory immediately and attaches the tools to that domain's registry (same-name overrides of inherited tools preserve schema slot order); whichever side closes first — the business scope or the plugin — idempotently tears the bundle down once (killing jobs, closing browser sessions).
@@ -177,7 +184,7 @@ External plugins must declare `apiVersion: 2` and `trustTier: 'local'`, and cann
 ## Verification Commands
 
 ```bash
-pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/ scripts/test/pluginDocs.test.ts
+pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/ scripts/test/pluginDocs.test.ts scripts/test/pluginI18n.test.ts
 pnpm run build:clean
 pnpm run verify:ci
 pnpm run server:check

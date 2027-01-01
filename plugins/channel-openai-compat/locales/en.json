@@ -1,0 +1,11 @@
+{
+  "card.compat.description": "Request timeout and tool-result folding threshold; applied immediately on save.",
+  "card.compat.title": "Compatibility Parameters",
+  "channel.label": "OpenAI-Compatible API",
+  "description": "Configure the /v1 Chat Completions compatibility endpoint and call_client_tool bridge.",
+  "field.compat_timeout_seconds.hint": "Maximum seconds a /v1 compatibility request waits to complete (1–3600).",
+  "field.compat_timeout_seconds.label": "OpenAI-compatible request timeout (seconds)",
+  "field.compat_tool_result_fold_chars.hint": "Tool results longer than this character count fold into a readable detail file to preserve context.",
+  "field.compat_tool_result_fold_chars.label": "Tool result folding threshold (chars)",
+  "title": "OpenAI-Compatible API"
+}

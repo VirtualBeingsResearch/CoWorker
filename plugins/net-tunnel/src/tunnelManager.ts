@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { tr } from '@coworker/i18n'
+import { trTunnel as tr } from './i18n.js'
 import { getLogger, type RuntimeConfig } from '@coworker/core'
 
 const log = getLogger('core.tunnel')

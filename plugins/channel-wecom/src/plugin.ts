@@ -22,6 +22,11 @@ export const WECOM_PLUGIN_ID = 'builtin:channel-wecom'
 
 const require = createRequire(import.meta.url)
 
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
+
 function wecomPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
@@ -125,10 +130,7 @@ export function createWeComChannelPlugin(
             labelKey: 'channel.label',
             iconName: 'Building2',
           },
-          locales: {
-            'zh-CN': { 'channel.label': '企业微信' },
-            en: { 'channel.label': 'WeCom' },
-          },
+          locales: UI_LOCALES,
         },
         { key: 'channel' },
       )

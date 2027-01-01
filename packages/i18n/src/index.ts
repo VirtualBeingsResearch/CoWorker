@@ -8,6 +8,9 @@ import type { SupportedLocale } from '@coworker/contracts'
 export const SUPPORTED_LOCALES: readonly SupportedLocale[] = ['zh-CN', 'en']
 export const DEFAULT_LOCALE: SupportedLocale = 'zh-CN'
 
+export type PluginLocaleDictionaries = Record<SupportedLocale, Record<string, string>>
+export type PluginTranslator = (key: string, params?: Record<string, unknown>) => string
+
 type CatalogMap = Map<string, string>
 
 const localeStore = new AsyncLocalStorage<SupportedLocale>()
@@ -155,6 +158,41 @@ export function trPlugin(
     }
     return `{{${name}}}`
   })
+}
+
+function interpolateCatalogTemplate(template: string, params: Record<string, unknown>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => {
+    if (Object.prototype.hasOwnProperty.call(params, name)) {
+      return String(params[name] ?? '')
+    }
+    return `{{${name}}}`
+  })
+}
+
+/**
+ * Builds a plugin-owned runtime translator. When the plugin is mounted under a
+ * host, `ctx.i18n.register(namespace, …)` populates the `I18N_SERVICE` catalog
+ * for this namespace and teardown removes it; pure unit tests that never mount
+ * a host fall back to the dictionaries bundled with the plugin. Both paths
+ * follow `currentLocale()` / `withLocale()`.
+ */
+export function createPluginTranslator(
+  namespace: string,
+  fallbackDictionaries: PluginLocaleDictionaries,
+): PluginTranslator {
+  const ns = namespace.trim()
+  if (!ns) throw new Error('Plugin i18n namespace must be non-empty')
+  return (key: string, params: Record<string, unknown> = {}) => {
+    const locale = currentLocale()
+    const registered = pluginCatalogs.get(ns)
+    const template =
+      registered?.[locale]?.[key] ??
+      registered?.[DEFAULT_LOCALE]?.[key] ??
+      fallbackDictionaries[locale]?.[key] ??
+      fallbackDictionaries[DEFAULT_LOCALE]?.[key] ??
+      key
+    return interpolateCatalogTemplate(template, params)
+  }
 }
 
 export * from './pluginContracts.js'

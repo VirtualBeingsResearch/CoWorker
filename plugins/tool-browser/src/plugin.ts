@@ -14,6 +14,11 @@ export const TOOL_BROWSER_PLUGIN_ID = 'builtin:tool-browser'
 
 const require = createRequire(import.meta.url)
 
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
+
 function toolBrowserPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
@@ -159,23 +164,7 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
               },
             ],
           },
-          locales: {
-            'zh-CN': {
-              title: '浏览器工具',
-              description: '共享单个 Chromium 会话池，为各作用域提供网页自动化能力。',
-              'card.runtime.title': '运行状态',
-              'card.runtime.description':
-                '浏览器工具按需惰性启动 Playwright Chromium；停用插件将立即关闭全部会话并注销 browser_* 工具。',
-            },
-            en: {
-              title: 'Browser Tools',
-              description:
-                'Shares a single Chromium session store to provide web automation across scopes.',
-              'card.runtime.title': 'Runtime Status',
-              'card.runtime.description':
-                'Launches Playwright Chromium lazily on demand; disabling this plugin closes all sessions and removes browser_* tools immediately.',
-            },
-          },
+          locales: UI_LOCALES,
         },
         { key: 'settings' },
       )

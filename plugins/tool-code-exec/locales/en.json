@@ -1,0 +1,8 @@
+{
+  "card.execution.description": "Configures the hard timeout ceiling for background code jobs in every scope.",
+  "card.execution.title": "Execution Limits",
+  "description": "Controls runtime limits for execute_code, get_code_result, and kill_code_job.",
+  "field.code_hard_timeout.hint": "Maximum runtime allowed for a single code job; requires a safe restart to apply.",
+  "field.code_hard_timeout.label": "Code execution hard timeout (seconds)",
+  "title": "Code Execution"
+}

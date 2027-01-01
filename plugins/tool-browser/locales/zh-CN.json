@@ -1,0 +1,6 @@
+{
+  "card.runtime.description": "浏览器工具按需惰性启动 Playwright Chromium；停用插件将立即关闭全部会话并注销 browser_* 工具。",
+  "card.runtime.title": "运行状态",
+  "description": "共享单个 Chromium 会话池，为各作用域提供网页自动化能力。",
+  "title": "浏览器工具"
+}

@@ -99,13 +99,22 @@ git status --short -- packages/server/public
   `CONTRIBUTING.md` and `SECURITY.md` use the same convention with `.en.md` companions. Update
   both versions together, keeping commands, configuration names, and product terms consistent.
 - Do not add hard-coded natural-language strings for Coworker-owned runtime text (tools, API
-  responses, channel output, runtime notices, or model-facing prompts). Place runtime
+  responses, channel output, runtime notices, or model-facing prompts). Keep cross-plugin core
   translations in domain TOML catalogs under `packages/i18n/catalogs/<locale>/` (updating `en`
-  and `zh-CN` together) and call `tr("catalog.key", ...)` at the call site. Keep semantic keys
-  and `{{placeholder}}` sets identical across every locale; never translate protocol names, IDs,
-  enum values, timestamps, file paths, or user/third-party text. Add or update tests for both
-  locale outputs when behavior is user-visible, rebuild `@coworker/i18n` (`pnpm run build`) to
-  refresh `packages/i18n/dist/catalogs.json`, and run `pnpm test packages/i18n/test/i18n.test.ts`.
+  and `zh-CN` together) and call `tr("catalog.key", ...)` at the call site. Plugin-owned text lives
+  inside the plugin package: `plugins/<slug>/locales/{zh-CN,en}.json` holds declarative-settings
+  and browser-UI strings only, while `plugins/<slug>/locales/runtime.{zh-CN,en}.json` holds Node
+  runtime strings (API errors, diagnostics/notices, tool schemas and tool results) and must never
+  be imported by `src/web/`. Plugin Node code reads it through
+  `createPluginTranslator(namespace, fallbackDictionaries)` (following `currentLocale()` /
+  `withLocale()`) and registers the dictionaries through `ctx.i18n?.register(...)` in `apply()`
+  with `I18N_SERVICE.id` in `manifest.optionalRequires`; the host revokes the registration on
+  disable or reload, and pure unit tests without a host fall back to the bundled dictionaries.
+  Keep semantic keys and `{{placeholder}}` sets identical across every locale; never translate
+  protocol names, IDs, enum values, timestamps, file paths, or user/third-party text. Add or
+  update tests for both locale outputs when behavior is user-visible, rebuild `@coworker/i18n`
+  (`pnpm run build`) to refresh `packages/i18n/dist/catalogs.json`, and run
+  `pnpm test packages/i18n/test/i18n.test.ts scripts/test/pluginI18n.test.ts`.
 - Localized user assets use companion files (`SKILL.en.md`, `PALACE.en.md`, or `MODE.en.md`).
   Only the documented prose fields may differ; stable metadata remains in the original file.
 - Identity prose and `data/thinking.md` are model-authored runtime state and never use localized

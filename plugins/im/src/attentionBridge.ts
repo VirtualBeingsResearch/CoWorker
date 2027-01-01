@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { tr } from '@coworker/i18n'
+import { trIm as tr } from './i18n.js'
 import type { ImRuntime } from '@coworker/im-runtime'
 import {
   formatImAddress,

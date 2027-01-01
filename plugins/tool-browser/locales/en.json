@@ -1,0 +1,6 @@
+{
+  "card.runtime.description": "Launches Playwright Chromium lazily on demand; disabling this plugin closes all sessions and removes browser_* tools immediately.",
+  "card.runtime.title": "Runtime Status",
+  "description": "Shares a single Chromium session store to provide web automation across scopes.",
+  "title": "Browser Tools"
+}

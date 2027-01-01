@@ -2,7 +2,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { Duplex } from 'node:stream'
 import * as tls from 'node:tls'
-import { tr } from '@coworker/i18n'
+import { trRelay as tr } from '../i18n.js'
 import { getLogger, type RuntimeConfig } from '@coworker/core'
 import { deepMerge, loadAdminOverrides, writeAdminOverrides } from '@coworker/core'
 import {

@@ -1,3 +1,4 @@
+export { NET_RELAY_I18N_NAMESPACE, trRelay } from './i18n.js'
 export {
   NET_RELAY_PLUGIN_ID,
   RELAY_CLIENT_SERVICE,

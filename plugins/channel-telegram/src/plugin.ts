@@ -21,6 +21,11 @@ export const TELEGRAM_PLUGIN_ID = 'builtin:channel-telegram'
 
 const require = createRequire(import.meta.url)
 
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
+
 function telegramPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
@@ -120,10 +125,7 @@ export function createTelegramChannelPlugin(
             labelKey: 'channel.label',
             iconName: 'Send',
           },
-          locales: {
-            'zh-CN': { 'channel.label': 'Telegram' },
-            en: { 'channel.label': 'Telegram' },
-          },
+          locales: UI_LOCALES,
         },
         { key: 'channel' },
       )

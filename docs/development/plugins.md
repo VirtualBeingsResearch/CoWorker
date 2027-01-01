@@ -103,6 +103,13 @@ pnpm run test
 - 独立单测：使用 `@coworker/web-testing` 的 `createMockWebHost()`，无需依赖 `apps/web` 即可在 `vitest` 中验证插槽注册、语言切换、配置补丁、脏状态守卫与停用回收。
 - 挂载验证：按[外部本地插件安全边界](#外部本地插件安全边界)设置 `COWORKER_ALLOW_EXTERNAL_PLUGINS=1` 与 `PLUGINS__EXTERNAL` 指向 `dist/index.js`，零修改 `apps/web` 即可在 `/`、`/admin` 与 `/p/fullstack-example` 完整运行。
 
+### 插件本地化与 per-plugin i18n
+
+- **核心文案 vs 插件文案归属**：跨插件共享的核心领域文案继续放在 `packages/i18n/catalogs/<locale>/` 的 TOML catalog 中，通过 `tr("catalog.key", ...)` 读取；插件自有文案放在插件包内，不进入中央 catalog 或前端 bundle。
+- **文件布局**：`plugins/<slug>/locales/{zh-CN,en}.json` 仅承载 UI 词条（Tier 1 声明式配置与 Tier 2 浏览器界面）；`plugins/<slug>/locales/runtime.{zh-CN,en}.json` 仅承载 Node 侧运行时词条（API 错误、诊断与通知、模型可见的工具 schema 与返回值）。两类文件均需成对存在，`zh-CN` 与 `en` 的 key 集合以及每个 key 的 `{{placeholder}}` 集合必须 100% 一致；`plugins/*/src/web/**` 严禁导入 `runtime.*.json`。
+- **Node 侧读取与生命周期**：插件通过 `createPluginTranslator(namespace, fallbackDictionaries)` 创建翻译函数（遵循 `currentLocale()` / `withLocale()`）；在 `apply()` 中调用 `ctx.i18n?.register(namespace, dictionaries)` 注册到 `I18N_SERVICE`，并在 `manifest.optionalRequires` 中声明 `I18N_SERVICE.id`，停用或重载时由宿主 effect 自动撤销。未挂载 Host 的纯单元测试自动回退到随包加载的字典。
+- **声明式表单与浏览器界面**：`src/plugin.ts` 从 `locales/{zh-CN,en}.json` 静态加载 `locales`，不再内联大型字面量对象；`src/web/` 直接导入同一对 UI 字典。
+
 ## 三域工具作用域与重型工具插件
 
 - **`TOOL_SERVICE.registerScopedFactory(factory)`**（由 `@coworker/core` 的 `ToolScopeRegistry` 支持）：插件按 `main` / `sprite` / `bubble` 三域注册工具工厂；任一域开启作用域（主线、每个精灵、每个气泡）时工厂即时产出工具并挂到该域注册表（同名覆盖继承工具且保持 schema 槽位顺序），域关闭或插件停用**任一端先发生**都会幂等回收同一份资源（关闭作业、关闭浏览器会话）。
@@ -177,7 +184,7 @@ v1 插件清单与 v2 不兼容，宿主会在 `apply()` 执行前拒载 `apiVer
 ## 验证命令
 
 ```bash
-pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/ scripts/test/pluginDocs.test.ts
+pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/ scripts/test/pluginDocs.test.ts scripts/test/pluginI18n.test.ts
 pnpm run build:clean
 pnpm run verify:ci
 pnpm run server:check

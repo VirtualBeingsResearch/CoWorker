@@ -7,7 +7,7 @@ import { TunnelError, type TunnelManager } from '@coworker/plugin-net-tunnel'
 import { CoworkerPluginHost } from '@coworker/plugin-host'
 import { createServerProvider, ServerPluginDispatchers } from '../src/plugins/index.js'
 import { NET_RELAY_PLUGIN_ID, createNetRelayPlugin } from '@coworker/plugin-net-relay'
-import { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin } from '@coworker/plugin-net-tunnel'
+import { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin, trTunnel } from '@coworker/plugin-net-tunnel'
 import { tr } from '@coworker/i18n'
 import { createHarness, mountApp, type Harness } from './helpers/runtimeHarness.js'
 
@@ -418,10 +418,10 @@ describe('admin response shapes and status codes', () => {
         ((await res.json()) as { detail?: string }).detail ?? ''
       const noToken = await readyPost('/api/admin/tunnel/connect', { mode: 'quick' })
       expect(noToken.status).toBe(409)
-      expect(await readyDetail(noToken)).toBe(tr('api.tunnel.communication_token_required'))
+      expect(await readyDetail(noToken)).toBe(trTunnel('api.tunnel.communication_token_required'))
       const reconnect = await readyPost('/api/admin/tunnel/reconnect')
       expect(reconnect.status).toBe(409)
-      expect(await readyDetail(reconnect)).toBe(tr('api.tunnel.communication_token_required'))
+      expect(await readyDetail(reconnect)).toBe(trTunnel('api.tunnel.communication_token_required'))
     })
 
     it('reports a tunnel the manager refuses to open as 409 and other failures as 500', async () => {

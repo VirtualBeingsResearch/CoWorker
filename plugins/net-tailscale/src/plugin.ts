@@ -13,6 +13,11 @@ export const NET_TAILSCALE_PLUGIN_ID = 'builtin:net-tailscale'
 
 const require = createRequire(import.meta.url)
 
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
+
 function tailscalePluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
@@ -123,23 +128,7 @@ export function createNetTailscalePlugin(options: NetTailscalePluginOptions = {}
               },
             ],
           },
-          locales: {
-            'zh-CN': {
-              title: 'Tailscale 端点发现',
-              description: '自动探测本机 Tailscale HTTPS 端点并发布为远程访问候选地址。',
-              'card.discovery.title': '自动探测状态',
-              'card.discovery.description':
-                '每 30 秒执行一次 tailscale status --json；无需额外配置，停用后立即停止探测并清空候选列表。',
-            },
-            en: {
-              title: 'Tailscale Discovery',
-              description:
-                'Automatically probes local Tailscale HTTPS endpoints and publishes remote access candidates.',
-              'card.discovery.title': 'Discovery Status',
-              'card.discovery.description':
-                'Runs tailscale status --json every 30 seconds; no extra configuration is required. Disabling stops probing and clears published candidates.',
-            },
-          },
+          locales: UI_LOCALES,
         },
         { key: 'settings' },
       )

@@ -1,0 +1,6 @@
+{
+  "card.discovery.description": "Runs tailscale status --json every 30 seconds; no extra configuration is required. Disabling stops probing and clears published candidates.",
+  "card.discovery.title": "Discovery Status",
+  "description": "Automatically probes local Tailscale HTTPS endpoints and publishes remote access candidates.",
+  "title": "Tailscale Discovery"
+}

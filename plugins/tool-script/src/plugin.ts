@@ -14,6 +14,11 @@ export const TOOL_SCRIPT_PLUGIN_ID = 'builtin:tool-script'
 
 const require = createRequire(import.meta.url)
 
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
+
 function toolScriptPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
@@ -132,58 +137,7 @@ export function createToolScriptPlugin(): CoworkerPlugin<ToolScriptConfig> {
               },
             ],
           },
-          locales: {
-            'zh-CN': {
-              title: '工具脚本',
-              description: '配置 JS 与 Python 工具编排的资源预算。',
-              'limits.title': '执行预算',
-              'limits.description': '保存后对下一次脚本调用生效，正在执行的脚本沿用启动时配置。',
-              'maxCalls.label': '每次脚本的工具调用上限',
-              'maxCalls.hint': '默认 200 次，设为 0 取消次数上限。读写调用使用同一预算。',
-              'maxContentBlocks.label': '结构化内容块上限',
-              'maxContentBlocks.hint':
-                '每次脚本通过 tools.emit 显式转交的内容块数，默认 8，0 表示禁用转交。',
-              'maxContentBytes.label': '结构化内容字节上限',
-              'maxContentBytes.hint':
-                '显式转交内容块的 UTF-8 JSON 总字节数，默认 8388608（8 MiB），0 表示禁用转交。',
-              'maxConcurrency.label': '并发调用上限',
-              'maxConcurrency.hint': '同时执行的子工具调用数，默认 6。',
-              'defaultTimeoutSeconds.label': '默认超时（秒）',
-              'defaultTimeoutSeconds.hint': '主线、精灵和气泡均默认 60 秒，不能超过最大超时。',
-              'maxTimeoutSeconds.label': '最大超时（秒）',
-              'maxTimeoutSeconds.hint': '脚本可请求的最长执行时间，默认 300 秒。',
-              'maxRefusedCalls.label': '拒绝调用上限',
-              'maxRefusedCalls.hint': '达到此数量的无效或被拒绝调用后停止脚本，默认 100。',
-            },
-            en: {
-              title: 'Tool Script',
-              description: 'Configure resource budgets for JS and Python tool orchestration.',
-              'limits.title': 'Execution Budgets',
-              'limits.description':
-                'Saved values apply to the next script invocation. Active scripts keep their initial configuration.',
-              'maxCalls.label': 'Tool calls per script',
-              'maxCalls.hint':
-                'Defaults to 200. Set 0 for unlimited calls. Reads and writes share this budget.',
-              'maxContentBlocks.label': 'Structured content blocks',
-              'maxContentBlocks.hint':
-                'Maximum native blocks explicitly forwarded with tools.emit per script. Defaults to 8. Set 0 to disable forwarding.',
-              'maxContentBytes.label': 'Structured content bytes',
-              'maxContentBytes.hint':
-                'Maximum total UTF-8 JSON bytes of explicitly forwarded blocks. Defaults to 8388608 (8 MiB). Set 0 to disable forwarding.',
-              'maxConcurrency.label': 'Concurrent calls',
-              'maxConcurrency.hint':
-                'Maximum child tool calls executing concurrently. Defaults to 6.',
-              'defaultTimeoutSeconds.label': 'Default timeout (seconds)',
-              'defaultTimeoutSeconds.hint':
-                'Defaults to 60 seconds for main, sprite, and bubble scopes. Must not exceed the maximum timeout.',
-              'maxTimeoutSeconds.label': 'Maximum timeout (seconds)',
-              'maxTimeoutSeconds.hint':
-                'Maximum runtime a script may request. Defaults to 300 seconds.',
-              'maxRefusedCalls.label': 'Refused calls per script',
-              'maxRefusedCalls.hint':
-                'Stop after this many invalid or refused calls. Defaults to 100.',
-            },
-          },
+          locales: UI_LOCALES,
         },
         { key: 'settings' },
       )

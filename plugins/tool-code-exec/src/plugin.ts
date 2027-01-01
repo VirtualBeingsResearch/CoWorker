@@ -13,6 +13,11 @@ export const TOOL_CODE_EXEC_PLUGIN_ID = 'builtin:tool-code-exec'
 
 const require = createRequire(import.meta.url)
 
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
+
 function toolCodeExecPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
@@ -126,28 +131,7 @@ export function createToolCodeExecPlugin(options: ToolCodeExecPluginOptions = {}
               },
             ],
           },
-          locales: {
-            'zh-CN': {
-              title: '代码执行',
-              description: '控制 execute_code、get_code_result 与 kill_code_job 的运行约束。',
-              'card.execution.title': '执行限制',
-              'card.execution.description': '为各作用域的后台代码作业设置硬超时上限。',
-              'field.code_hard_timeout.label': '代码执行硬超时（秒）',
-              'field.code_hard_timeout.hint':
-                '单个代码作业最长允许运行秒数；修改后需要安全重启生效。',
-            },
-            en: {
-              title: 'Code Execution',
-              description:
-                'Controls runtime limits for execute_code, get_code_result, and kill_code_job.',
-              'card.execution.title': 'Execution Limits',
-              'card.execution.description':
-                'Configures the hard timeout ceiling for background code jobs in every scope.',
-              'field.code_hard_timeout.label': 'Code execution hard timeout (seconds)',
-              'field.code_hard_timeout.hint':
-                'Maximum runtime allowed for a single code job; requires a safe restart to apply.',
-            },
-          },
+          locales: UI_LOCALES,
         },
         { key: 'settings' },
       )

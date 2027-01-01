@@ -222,7 +222,7 @@ export class AttentionControl {
       const empty = tr('attention.control.read_empty', { channel })
       if (!announcement?.content) return empty
       return [
-        tr('im.room_announcement', {
+        tr('attention.im.room_announcement', {
           version: announcement.version,
           content: announcement.content,
         }),
@@ -232,7 +232,7 @@ export class AttentionControl {
     const lines = [tr('attention.control.read_header', { count: result.messages.length, channel })]
     if (announcement?.content) {
       lines.push(
-        tr('im.room_announcement', {
+        tr('attention.im.room_announcement', {
           version: announcement.version,
           content: announcement.content,
         }),
@@ -248,7 +248,7 @@ export class AttentionControl {
             speaker: this.speakerLabel(ownerId, message),
             content:
               message.content ||
-              (message.attachments.length > 0 ? tr('im.dm_attachment_only') : ''),
+              (message.attachments.length > 0 ? tr('attention.im.dm_attachment_only') : ''),
           }),
       )
       for (const attLine of formatSavedAttachmentLines(

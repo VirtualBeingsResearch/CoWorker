@@ -35,6 +35,11 @@ export const OPENAI_COMPAT_PLUGIN_ID = 'builtin:channel-openai-compat'
 
 const require = createRequire(import.meta.url)
 
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
+
 function openAiCompatPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
@@ -275,36 +280,7 @@ export function createOpenAiCompatChannelPlugin(
             labelKey: 'channel.label',
             iconName: 'Plug',
           },
-          locales: {
-            'zh-CN': {
-              title: 'OpenAI 兼容接口',
-              description: '管理 /v1 Chat Completions 兼容端点与 call_client_tool 桥接参数。',
-              'channel.label': 'OpenAI 兼容 API',
-              'card.compat.title': '兼容接口参数',
-              'card.compat.description': '请求超时与工具结果折叠阈值，保存后立即生效。',
-              'field.compat_timeout_seconds.label': 'OpenAI 兼容请求超时（秒）',
-              'field.compat_timeout_seconds.hint':
-                '单次 /v1 兼容请求等待完成的最长秒数（1–3600）。',
-              'field.compat_tool_result_fold_chars.label': '工具结果折叠阈值（字符）',
-              'field.compat_tool_result_fold_chars.hint':
-                '单个工具结果超过该字符数时折叠为可读的详情文件，避免占满上下文。',
-            },
-            en: {
-              title: 'OpenAI-Compatible API',
-              description:
-                'Configure the /v1 Chat Completions compatibility endpoint and call_client_tool bridge.',
-              'channel.label': 'OpenAI-Compatible API',
-              'card.compat.title': 'Compatibility Parameters',
-              'card.compat.description':
-                'Request timeout and tool-result folding threshold; applied immediately on save.',
-              'field.compat_timeout_seconds.label': 'OpenAI-compatible request timeout (seconds)',
-              'field.compat_timeout_seconds.hint':
-                'Maximum seconds a /v1 compatibility request waits to complete (1–3600).',
-              'field.compat_tool_result_fold_chars.label': 'Tool result folding threshold (chars)',
-              'field.compat_tool_result_fold_chars.hint':
-                'Tool results longer than this character count fold into a readable detail file to preserve context.',
-            },
-          },
+          locales: UI_LOCALES,
         },
         { key: 'settings' },
       )

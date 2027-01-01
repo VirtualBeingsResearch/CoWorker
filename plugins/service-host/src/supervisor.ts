@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { existsSync } from 'node:fs'
-import { tr } from '@coworker/i18n'
+import { trServiceHost as tr } from './i18n.js'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer, connect } from 'node:net'
 import path from 'node:path'

@@ -1,0 +1,6 @@
+{
+  "card.discovery.description": "每 30 秒执行一次 tailscale status --json；无需额外配置，停用后立即停止探测并清空候选列表。",
+  "card.discovery.title": "自动探测状态",
+  "description": "自动探测本机 Tailscale HTTPS 端点并发布为远程访问候选地址。",
+  "title": "Tailscale 端点发现"
+}

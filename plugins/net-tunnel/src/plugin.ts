@@ -5,9 +5,10 @@ import {
   loadAdminOverrides,
   renderQrPng,
   saveAdminOverrides,
-  tr,
   type RuntimeConfig,
 } from '@coworker/core'
+import { I18N_SERVICE } from '@coworker/i18n'
+import { NET_TUNNEL_I18N_NAMESPACE, TUNNEL_RUNTIME_LOCALES, trTunnel as tr } from './i18n.js'
 import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
@@ -94,10 +95,12 @@ export function createNetTunnelPlugin(options: NetTunnelPluginOptions): Coworker
       docsUrl:
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/net-tunnel/README.md',
       requires: [ADMIN_HTTP_SERVICE.id],
+      optionalRequires: [I18N_SERVICE.id],
       providesServices: [TUNNEL_STATUS_SERVICE.id, TUNNEL_MANAGER_SERVICE.id],
       defaultEnabled: true,
     },
     async apply(ctx) {
+      ctx.i18n?.register(NET_TUNNEL_I18N_NAMESPACE, TUNNEL_RUNTIME_LOCALES)
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const tunnelManager =
         options.createTunnelManager?.({

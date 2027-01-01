@@ -1,6 +1,8 @@
 import { createRequire } from 'node:module'
 import WebSocket from 'ws'
-import { tr, type CommunicationTokenRegistry, type RuntimeConfig } from '@coworker/core'
+import { type CommunicationTokenRegistry, type RuntimeConfig } from '@coworker/core'
+import { I18N_SERVICE } from '@coworker/i18n'
+import { NET_RELAY_I18N_NAMESPACE, RELAY_RUNTIME_LOCALES, trRelay as tr } from './i18n.js'
 import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
@@ -86,10 +88,12 @@ export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPl
       docsUrl:
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/net-relay/README.md',
       requires: [ADMIN_HTTP_SERVICE.id],
+      optionalRequires: [I18N_SERVICE.id],
       providesServices: [RELAY_STATUS_SERVICE.id, RELAY_CLIENT_SERVICE.id],
       defaultEnabled: true,
     },
     async apply(ctx) {
+      ctx.i18n?.register(NET_RELAY_I18N_NAMESPACE, RELAY_RUNTIME_LOCALES)
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const relayClient =
         options.createRelayClient?.({ config: options.config }) ??

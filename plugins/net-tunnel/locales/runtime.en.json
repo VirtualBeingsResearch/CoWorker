@@ -1,0 +1,18 @@
+{
+  "api.state.tunnel_not_ready": "The tunnel manager is not ready",
+  "api.tunnel.communication_token_required": "Set API__COMMUNICATION_TOKEN explicitly before enabling the tunnel; otherwise the chat and message routes stay unauthenticated.",
+  "api.tunnel.qr_unavailable": "The tunnel is not connected, so there is no URL to encode.",
+  "api.tunnel.setup_incomplete": "Initial setup is not complete; the public tunnel cannot be enabled.",
+  "tunnel.binary_missing": "cloudflared was not found ({{path}}). Install it first: on Windows use winget install --id Cloudflare.cloudflared; on macOS use brew install cloudflared; on Debian/Ubuntu install it from Cloudflare's package repository; other platforms can download it from https://github.com/cloudflare/cloudflared/releases.",
+  "tunnel.binary_not_executable": "cloudflared exists but cannot run ({{path}}). The architecture may not match or the file is damaged; reinstall it.",
+  "tunnel.binary_outdated": "The installed cloudflared is too old to understand the startup flags. Upgrade it and retry.",
+  "tunnel.invalid_mode": "Unsupported tunnel mode: {{mode}}",
+  "tunnel.named_public_url_required": "Named mode requires the public URL (for example https://coworker.example.com).",
+  "tunnel.named_token_required": "Named mode requires a Cloudflare Tunnel token.",
+  "tunnel.no_url": "The tunnel is not connected, so there is no public URL to probe.",
+  "tunnel.not_configured": "No tunnel configuration is available yet.",
+  "tunnel.process_exited": "The cloudflared process exited unexpectedly",
+  "tunnel.unhealthy": "The tunnel stopped answering at {{url}}",
+  "tunnel.url_timeout": "The tunnel started, but {{url}} was not reachable in time",
+  "tunnel.url_timeout_short": "Timed out waiting for the ephemeral tunnel URL"
+}

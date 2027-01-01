@@ -1,0 +1,20 @@
+{
+  "defaultTimeoutSeconds.hint": "主线、精灵和气泡均默认 60 秒，不能超过最大超时。",
+  "defaultTimeoutSeconds.label": "默认超时（秒）",
+  "description": "配置 JS 与 Python 工具编排的资源预算。",
+  "limits.description": "保存后对下一次脚本调用生效，正在执行的脚本沿用启动时配置。",
+  "limits.title": "执行预算",
+  "maxCalls.hint": "默认 200 次，设为 0 取消次数上限。读写调用使用同一预算。",
+  "maxCalls.label": "每次脚本的工具调用上限",
+  "maxConcurrency.hint": "同时执行的子工具调用数，默认 6。",
+  "maxConcurrency.label": "并发调用上限",
+  "maxContentBlocks.hint": "每次脚本通过 tools.emit 显式转交的内容块数，默认 8，0 表示禁用转交。",
+  "maxContentBlocks.label": "结构化内容块上限",
+  "maxContentBytes.hint": "显式转交内容块的 UTF-8 JSON 总字节数，默认 8388608（8 MiB），0 表示禁用转交。",
+  "maxContentBytes.label": "结构化内容字节上限",
+  "maxRefusedCalls.hint": "达到此数量的无效或被拒绝调用后停止脚本，默认 100。",
+  "maxRefusedCalls.label": "拒绝调用上限",
+  "maxTimeoutSeconds.hint": "脚本可请求的最长执行时间，默认 300 秒。",
+  "maxTimeoutSeconds.label": "最大超时（秒）",
+  "title": "工具脚本"
+}

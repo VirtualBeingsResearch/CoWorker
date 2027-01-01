@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import { ATTENTION_SERVICE } from '@coworker/core'
 import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
-import { tr } from '@coworker/i18n'
+import { I18N_SERVICE, tr } from '@coworker/i18n'
 import {
   type ChannelAdapter,
   type ChannelDescriptor,
@@ -26,6 +26,7 @@ import { ImAttentionBridge } from './attentionBridge.js'
 import { ImToolService, isImDestination, type ImTrafficEvent } from './imTools.js'
 import { ackImFramesRequest, receiveImFrameRequest, streamImFramesRequest } from './imRoutes.js'
 import { registerImAdminRoutes } from './imAdminRoutes.js'
+import { IM_I18N_NAMESPACE, IM_RUNTIME_LOCALES } from './i18n.js'
 
 export const IM_PLUGIN_ID = 'builtin:im'
 export const IM_RUNTIME_SERVICE = defineServiceToken<ImRuntime>('builtin:im.runtime')
@@ -88,11 +89,15 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         // Workspace root for outbound file attachments; falls back to the
         // process working directory when the host provides no environment.
         NODE_HOST_ENV_SERVICE.id,
+        // Plugin-owned runtime translations; falls back to bundled dictionaries
+        // when a unit-test host does not mount the i18n provider.
+        I18N_SERVICE.id,
       ],
       providesServices: [IM_RUNTIME_SERVICE.id],
       defaultEnabled: true,
     },
     async apply(ctx) {
+      ctx.i18n?.register(IM_I18N_NAMESPACE, IM_RUNTIME_LOCALES)
       const serverInfo = ctx.services.require(SERVER_RUNTIME_INFO_SERVICE)
       const publicHttp = ctx.services.require(PUBLIC_HTTP_SERVICE)
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)

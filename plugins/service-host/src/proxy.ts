@@ -1,4 +1,4 @@
-import { tr } from '@coworker/i18n'
+import { trServiceHost as tr } from './i18n.js'
 import { request as httpRequest } from 'node:http'
 import { Readable } from 'node:stream'
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web'

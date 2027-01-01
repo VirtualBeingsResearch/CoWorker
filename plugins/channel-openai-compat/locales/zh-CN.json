@@ -1,0 +1,11 @@
+{
+  "card.compat.description": "请求超时与工具结果折叠阈值，保存后立即生效。",
+  "card.compat.title": "兼容接口参数",
+  "channel.label": "OpenAI 兼容 API",
+  "description": "管理 /v1 Chat Completions 兼容端点与 call_client_tool 桥接参数。",
+  "field.compat_timeout_seconds.hint": "单次 /v1 兼容请求等待完成的最长秒数（1–3600）。",
+  "field.compat_timeout_seconds.label": "OpenAI 兼容请求超时（秒）",
+  "field.compat_tool_result_fold_chars.hint": "单个工具结果超过该字符数时折叠为可读的详情文件，避免占满上下文。",
+  "field.compat_tool_result_fold_chars.label": "工具结果折叠阈值（字符）",
+  "title": "OpenAI 兼容接口"
+}

@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { tr, withLocale } from '@coworker/i18n'
+import { withLocale } from '@coworker/i18n'
+import { trIm as tr } from '../src/i18n.js'
 import { RoomError } from '@virtualbeings/im-proto/node'
 import { describe, expect, it, vi } from 'vitest'
 import type { ImRuntime } from '@coworker/im-runtime'

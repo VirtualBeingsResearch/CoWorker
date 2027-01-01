@@ -1,4 +1,4 @@
-import { tr } from '@coworker/i18n'
+import { trServiceHost as tr } from './i18n.js'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { CommunicationTokenRegistry } from '@coworker/core'
 import type { HostedServiceAccess, HostedServiceSpec } from './types.js'

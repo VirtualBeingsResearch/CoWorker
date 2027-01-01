@@ -25,6 +25,11 @@ export const WEIXIN_PLUGIN_ID = 'builtin:channel-weixin'
 
 const require = createRequire(import.meta.url)
 
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
+
 function weixinPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
@@ -198,10 +203,7 @@ export function createWeixinPlugin(
             labelKey: 'channel.label',
             iconName: 'MessagesSquare',
           },
-          locales: {
-            'zh-CN': { 'channel.label': '微信 Claw' },
-            en: { 'channel.label': 'Weixin Claw' },
-          },
+          locales: UI_LOCALES,
         },
         { key: 'channel' },
       )

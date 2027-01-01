@@ -1,3 +1,4 @@
+export { NET_TUNNEL_I18N_NAMESPACE, trTunnel } from './i18n.js'
 export {
   NET_TUNNEL_PLUGIN_ID,
   TUNNEL_MANAGER_SERVICE,

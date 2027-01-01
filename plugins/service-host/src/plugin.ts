@@ -4,7 +4,13 @@ import type { Duplex } from 'node:stream'
 import { access, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import * as net from 'node:net'
-import { tr, PROMPT_INSTRUCTIONS_EXTENSION_POINT } from '@coworker/core'
+import { PROMPT_INSTRUCTIONS_EXTENSION_POINT } from '@coworker/core'
+import { I18N_SERVICE } from '@coworker/i18n'
+import {
+  SERVICE_HOST_I18N_NAMESPACE,
+  SERVICE_HOST_RUNTIME_LOCALES,
+  trServiceHost as tr,
+} from './i18n.js'
 import {
   TOOL_SERVICE,
   type ScopedToolBundle,
@@ -46,6 +52,11 @@ export const SERVICE_HOST_PLUGIN_ID = 'builtin:service-host'
 export const HOSTED_SERVICE_TOOL_NAME = 'hosted_service'
 
 const require = createRequire(import.meta.url)
+
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
 
 function serviceHostPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
@@ -305,117 +316,7 @@ export function settingsContribution() {
         },
       ],
     },
-    locales: {
-      'zh-CN': {
-        'service_host.settings.title': '托管参数配置',
-        'service_host.settings.description':
-          '配置托管服务的域名路由、访问安全与进程资源上限；保存后立即生效。',
-        'service_host.settings.routing.title': '域名与子路径路由',
-        'service_host.settings.routing.description':
-          '配置外部访问域名、localhost 子域名与 /apps 子路径回退。服务管理列表见左侧“服务管理”。',
-        'service_host.settings.apps_domain': '托管服务域名后缀',
-        'service_host.settings.apps_domain_hint':
-          '填写泛域名根后缀（如 apps.example.com），系统会为每个服务生成 <标识>.<域名> 的 HTTPS 地址；需自行配置泛域名 DNS 与证书。留空则不启用独立域名地址。',
-        'service_host.settings.apps_domain_placeholder': 'apps.example.com',
-        'service_host.settings.subdomain_prefix': '子域名前缀',
-        'service_host.settings.subdomain_prefix_hint':
-          '可选，添加在独立域名最左侧的小写字母/数字前缀，例如设置为 dev- 后标识 demo 对应 dev-demo.apps.example.com。',
-        'service_host.settings.localhost': '启用 localhost 子域名',
-        'service_host.settings.localhost_hint':
-          '在本机通过 http://<标识>.localhost:<端口> 访问，绕过部分浏览器对裸子路径的安全限制。',
-        'service_host.settings.subpath': '启用 /apps 子路径回退',
-        'service_host.settings.subpath_hint':
-          '通过 http://127.0.0.1:<端口>/apps/<标识>/ 访问，适合临时隧道或无法配置泛域名的环境。',
-        'service_host.settings.access.title': '访问安全与上游白名单',
-        'service_host.settings.access.description':
-          '公网匿名访问默认关闭，需由管理员显式开启；外部服务代理仅允许访问白名单内的本机上游。',
-        'service_host.settings.public': '允许匿名公开访问',
-        'service_host.settings.public_hint':
-          '关闭时，任何服务都无法切换为“匿名公开”级别；开启后请谨慎为公开页面选择该级别。',
-        'service_host.settings.default_access': '新服务默认访问级别',
-        'service_host.settings.default_access_hint': '新建服务时预选的基础访问控制级别。',
-        'service_host.settings.upstream_hosts': '允许代理的上游主机名',
-        'service_host.settings.upstream_hosts_hint':
-          '除 localhost、127.0.0.1、::1 外，允许外部服务代理连接的主机名列表；不支持通配符，每行一个。',
-        'service_host.settings.upstream_hosts_placeholder': 'host.docker.internal',
-        'service_host.settings.origin_policy': '子路径源隔离策略',
-        'service_host.settings.origin_warning':
-          'sandbox 通过独立端口/子域隔离来源；trusted 允许 /apps 下的托管页面访问管理端同源资源与 Cookie，仅可用于完全可信的代码。',
-        'service_host.settings.origin_sandbox': '隔离（sandbox）',
-        'service_host.settings.origin_trusted': '完全信任（trusted，高风险）',
-        'service_host.settings.access_authenticated': '通信令牌',
-        'service_host.settings.access_admin': '管理员',
-        'service_host.settings.access_local_only': '仅本机',
-        'service_host.settings.access_public': '匿名公开',
-        'service_host.settings.limits.title': '资源限制与端口范围',
-        'service_host.settings.limits.description':
-          '限制托管服务总数和并发运行的受管进程数量，避免耗尽本机资源。',
-        'service_host.settings.max_services': '最大服务数量',
-        'service_host.settings.max_services_hint': '允许登记的服务总数（1–200）。',
-        'service_host.settings.max_processes': '最大运行进程数',
-        'service_host.settings.max_processes_hint':
-          '同时运行的受管后台进程上限（0–50），设为 0 可禁止启动受管进程。',
-        'service_host.settings.port_start': '端口范围起始值',
-        'service_host.settings.port_range_hint':
-          '受管进程分配端口的范围（1024–65535），起始值须小于等于结束值。',
-        'service_host.settings.port_end': '端口范围结束值',
-      },
-      en: {
-        'service_host.settings.title': 'Hosting settings',
-        'service_host.settings.description':
-          'Configure domain routing, access security, and process limits for hosted services. Changes apply immediately when saved.',
-        'service_host.settings.routing.title': 'Domain and subpath routing',
-        'service_host.settings.routing.description':
-          'Configure external domains, localhost subdomains, and the /apps subpath fallback. Use “Service management” in the sidebar to manage services.',
-        'service_host.settings.apps_domain': 'Hosted service domain suffix',
-        'service_host.settings.apps_domain_hint':
-          'A wildcard-capable domain suffix (such as apps.example.com) used to build https://<slug>.<domain> URLs. Wildcard DNS and TLS must be configured separately. Leave blank to disable domain URLs.',
-        'service_host.settings.apps_domain_placeholder': 'apps.example.com',
-        'service_host.settings.subdomain_prefix': 'Subdomain prefix',
-        'service_host.settings.subdomain_prefix_hint':
-          'Optional lowercase prefix prepended to slugs on the hosted domain, e.g. dev- turns demo into dev-demo.apps.example.com.',
-        'service_host.settings.localhost': 'Enable localhost subdomains',
-        'service_host.settings.localhost_hint':
-          'Serve at http://<slug>.localhost:<port> for better browser origin isolation on local development.',
-        'service_host.settings.subpath': 'Enable /apps path fallback',
-        'service_host.settings.subpath_hint':
-          'Serve at http://127.0.0.1:<port>/apps/<slug>/, useful behind quick tunnels or when wildcard domains are unavailable.',
-        'service_host.settings.access.title': 'Access security and upstream allowlist',
-        'service_host.settings.access.description':
-          'Anonymous public access stays off until an administrator enables it. External service proxies only connect to loopback or allowlisted upstreams.',
-        'service_host.settings.public': 'Allow anonymous public access',
-        'service_host.settings.public_hint':
-          'While disabled, no service can switch to Public. Enable only when you intend to host unauthenticated pages.',
-        'service_host.settings.default_access': 'Default access for new services',
-        'service_host.settings.default_access_hint':
-          'Preselected access level when adding a new service.',
-        'service_host.settings.upstream_hosts': 'Allowed upstream hostnames',
-        'service_host.settings.upstream_hosts_hint':
-          'Hostnames external service proxies may reach besides localhost, 127.0.0.1, and ::1. Exact hostnames only, no wildcards.',
-        'service_host.settings.upstream_hosts_placeholder': 'host.docker.internal',
-        'service_host.settings.origin_policy': 'Subpath origin policy',
-        'service_host.settings.origin_warning':
-          'sandbox isolates origins across ports/subdomains; trusted lets /apps pages access same-origin admin resources and cookies. Use trusted only for fully trusted code.',
-        'service_host.settings.origin_sandbox': 'Isolated (sandbox)',
-        'service_host.settings.origin_trusted': 'Fully trusted (trusted, high risk)',
-        'service_host.settings.access_authenticated': 'Communication token',
-        'service_host.settings.access_admin': 'Administrator',
-        'service_host.settings.access_local_only': 'Local only',
-        'service_host.settings.access_public': 'Anonymous public',
-        'service_host.settings.limits.title': 'Resource limits and port range',
-        'service_host.settings.limits.description':
-          'Cap total hosted services and concurrently running managed processes to protect host resources.',
-        'service_host.settings.max_services': 'Maximum services',
-        'service_host.settings.max_services_hint': 'Total registered services allowed (1–200).',
-        'service_host.settings.max_processes': 'Maximum running processes',
-        'service_host.settings.max_processes_hint':
-          'Maximum concurrently running managed background processes (0–50). Set to 0 to prevent starting managed processes.',
-        'service_host.settings.port_start': 'First port in range',
-        'service_host.settings.port_range_hint':
-          'Port range allocated to managed processes (1024–65535). Start must be less than or equal to end.',
-        'service_host.settings.port_end': 'Last port in range',
-      },
-    },
+    locales: UI_LOCALES,
   } as const
 }
 
@@ -712,40 +613,97 @@ export function toolBundle(
     connections,
   )
   const hostedService: Tool = {
-    definition: {
-      name: HOSTED_SERVICE_TOOL_NAME,
-      activityKind: 'explore',
-      description: tr('tool_schema.description.hosted_service'),
-      parameters: {
-        type: 'object',
-        properties: {
-          action: {
-            type: 'string',
-            enum: ['deploy', 'list', 'logs', 'start', 'stop', 'restart', 'delete', 'set_access'],
+    get definition() {
+      const parameter = (key: string): string => tr(`tool_schema.parameter.hosted_service.${key}`)
+      return {
+        name: HOSTED_SERVICE_TOOL_NAME,
+        activityKind: 'explore' as const,
+        description: tr('tool_schema.description.hosted_service'),
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              description: parameter('action'),
+              enum: ['deploy', 'list', 'logs', 'start', 'stop', 'restart', 'delete', 'set_access'],
+            },
+            slug: { type: 'string', description: parameter('slug') },
+            name: { type: 'string', description: parameter('name') },
+            mode: {
+              type: 'string',
+              description: parameter('mode'),
+              enum: ['static', 'managed', 'external'],
+            },
+            access: {
+              type: 'string',
+              description: parameter('access'),
+              enum: ['public', 'authenticated', 'admin', 'local_only'],
+            },
+            ttl_seconds: {
+              type: 'integer',
+              description: parameter('ttl_seconds'),
+              minimum: 1,
+              maximum: 31536000,
+            },
+            strip_prefix: {
+              type: 'boolean',
+              description: parameter('strip_prefix'),
+              default: true,
+            },
+            root_dir: { type: 'string', description: parameter('root_dir') },
+            spa_fallback: {
+              type: 'boolean',
+              description: parameter('spa_fallback'),
+              default: true,
+            },
+            command: { type: 'string', description: parameter('command') },
+            cwd: { type: 'string', description: parameter('cwd') },
+            env: {
+              type: 'object',
+              description: parameter('env'),
+              additionalProperties: { type: 'string' },
+            },
+            health_path: { type: 'string', description: parameter('health_path') },
+            restart_policy: {
+              type: 'string',
+              description: parameter('restart_policy'),
+              enum: ['always', 'on-failure', 'never'],
+            },
+            auto_start: {
+              type: 'boolean',
+              description: parameter('auto_start'),
+              default: true,
+            },
+            startup_timeout_ms: {
+              type: 'integer',
+              description: parameter('startup_timeout_ms'),
+              minimum: 1000,
+              maximum: 120000,
+            },
+            preferred_port: { type: 'integer', description: parameter('preferred_port') },
+            target_url: { type: 'string', description: parameter('target_url') },
+            status: {
+              type: 'string',
+              description: parameter('status'),
+              enum: ['stopped', 'starting', 'running', 'failed'],
+            },
+            tail: {
+              type: 'integer',
+              description: parameter('tail'),
+              minimum: 1,
+              maximum: 500,
+              default: 100,
+            },
+            stream: {
+              type: 'string',
+              description: parameter('stream'),
+              enum: ['all', 'stdout', 'stderr'],
+              default: 'all',
+            },
           },
-          slug: { type: 'string' },
-          name: { type: 'string' },
-          mode: { type: 'string', enum: ['static', 'managed', 'external'] },
-          access: { type: 'string', enum: ['public', 'authenticated', 'admin', 'local_only'] },
-          ttl_seconds: { type: 'integer', minimum: 1, maximum: 31536000 },
-          strip_prefix: { type: 'boolean', default: true },
-          root_dir: { type: 'string' },
-          spa_fallback: { type: 'boolean', default: true },
-          command: { type: 'string' },
-          cwd: { type: 'string' },
-          env: { type: 'object', additionalProperties: { type: 'string' } },
-          health_path: { type: 'string' },
-          restart_policy: { type: 'string', enum: ['always', 'on-failure', 'never'] },
-          auto_start: { type: 'boolean', default: true },
-          startup_timeout_ms: { type: 'integer', minimum: 1000, maximum: 120000 },
-          preferred_port: { type: 'integer' },
-          target_url: { type: 'string' },
-          status: { type: 'string', enum: ['stopped', 'starting', 'running', 'failed'] },
-          tail: { type: 'integer', minimum: 1, maximum: 500, default: 100 },
-          stream: { type: 'string', enum: ['all', 'stdout', 'stderr'], default: 'all' },
+          required: ['action'],
         },
-        required: ['action'],
-      },
+      }
     },
     async execute(args) {
       switch (String(args['action'] ?? '')) {
@@ -803,10 +761,12 @@ export function createServiceHostPlugin(
         UPGRADE_ROUTE_SERVICE.id,
         SERVER_RUNTIME_INFO_SERVICE.id,
       ],
+      optionalRequires: [I18N_SERVICE.id],
       defaultEnabled: false,
     },
     configSchema,
     async apply(ctx) {
+      ctx.i18n?.register(SERVICE_HOST_I18N_NAMESPACE, SERVICE_HOST_RUNTIME_LOCALES)
       const toolService = ctx.services.require(TOOL_SERVICE)
       let disposeToolFactory: (() => void | Promise<void>) | undefined
       const nodeEnv = ctx.services.require(NODE_HOST_ENV_SERVICE)
