@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import {
   getLogger,
@@ -5,7 +6,6 @@ import {
   renderQrPng,
   saveAdminOverrides,
   tr,
-  coworkerVersion,
   type RuntimeConfig,
 } from '@coworker/core'
 import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
@@ -33,6 +33,13 @@ const log = getLogger('server.net-tunnel')
 
 export const NET_TUNNEL_PLUGIN_ID = 'builtin:net-tunnel'
 
+const require = createRequire(import.meta.url)
+
+function tunnelPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
+
 /** Direct handle on the live tunnel supervisor for embedders and tests. */
 export const TUNNEL_MANAGER_SERVICE = defineServiceToken<TunnelManager>(
   'builtin:net-tunnel.manager',
@@ -57,7 +64,7 @@ export interface NetTunnelPluginOptions {
     port: number
     dataDir: string
   }) => TunnelManager
-  /** Overrides the manifest version; defaults to the workspace version. */
+  /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
 }
 
@@ -71,9 +78,10 @@ export function createNetTunnelPlugin(options: NetTunnelPluginOptions): Coworker
   return {
     manifest: {
       id: NET_TUNNEL_PLUGIN_ID,
-      version: options.version ?? coworkerVersion(),
+      version: options.version ?? tunnelPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Tunnel',
       description: 'Cloudflare tunnel supervision with admin management routes and endpoint QR',
       requires: [ADMIN_HTTP_SERVICE.id],

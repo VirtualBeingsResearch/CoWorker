@@ -85,6 +85,30 @@ describe('scripts/check_version.ts workspace manifests', () => {
     expect(result.errors).toContain('plugins/tool-browser/package.json: expected 1.2.3, got 1.2.4')
   })
 
+  it('checks plugins/<slug>/src/web/index.tsx manifest version literals', () => {
+    const root = makeTree('1.2.3')
+    const webEntry = path.join(root, 'plugins', 'service-host', 'src', 'web', 'index.tsx')
+    mkdirSync(path.dirname(webEntry), { recursive: true })
+    const source = (version: string) =>
+      `const plugin = {\n  manifest: {\n    id: 'builtin:service-host',\n    version: '${version}',\n    apiVersion: 2,\n  },\n  apply() {},\n}\n`
+    writeFileSync(webEntry, source('1.2.3'), 'utf8')
+    expect(checkVersions({ root, env: {} })).toEqual({ ok: true, version: '1.2.3', errors: [] })
+
+    writeFileSync(webEntry, source('1.2.4'), 'utf8')
+    const result = checkVersions({ root, env: {} })
+    expect(result.ok).toBe(false)
+    expect(result.errors).toContain(
+      'plugins/service-host/src/web/index.tsx: expected 1.2.3, got 1.2.4',
+    )
+
+    writeFileSync(webEntry, 'export default { manifest: { id: "builtin:service-host" } }\n', 'utf8')
+    const missing = checkVersions({ root, env: {} })
+    expect(missing.ok).toBe(false)
+    expect(missing.errors).toContain(
+      'plugins/service-host/src/web/index.tsx: missing manifest.version',
+    )
+  })
+
   it('ignores a leftover legacy web/package.json', () => {
     const root = makeTree('1.2.3')
     mkdirSync(path.join(root, 'web'), { recursive: true })

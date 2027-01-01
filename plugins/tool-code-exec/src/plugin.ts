@@ -1,6 +1,6 @@
+import { createRequire } from 'node:module'
 import {
   TOOL_SERVICE,
-  coworkerVersion,
   type ScopedToolBundle,
   type ScopedToolFactory,
   type ToolScopeContext,
@@ -11,8 +11,15 @@ import { CodeJobRunner, createCodeTools } from './codeTools.js'
 
 export const TOOL_CODE_EXEC_PLUGIN_ID = 'builtin:tool-code-exec'
 
+const require = createRequire(import.meta.url)
+
+function toolCodeExecPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
+
 export interface ToolCodeExecPluginOptions {
-  /** Overrides the manifest version; defaults to the workspace version. */
+  /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
 }
 
@@ -62,9 +69,10 @@ export function createToolCodeExecPlugin(options: ToolCodeExecPluginOptions = {}
   return {
     manifest: {
       id: TOOL_CODE_EXEC_PLUGIN_ID,
-      version: options.version ?? coworkerVersion(),
+      version: options.version ?? toolCodeExecPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Code Execution Tools',
       description:
         'execute_code / get_code_result / kill_code_job with a job runner bound to each main, sprite, and bubble scope',

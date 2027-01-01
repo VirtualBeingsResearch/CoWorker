@@ -70,6 +70,7 @@ export function createWeComChannelPlugin(
       version: options.version ?? wecomPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'WeCom Channel',
       description: 'WeCom smart-bot WebSocket channel adapter with multi-bot hot reload',
       requires: [CHANNEL_SERVICE.id],

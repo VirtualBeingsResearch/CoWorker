@@ -482,7 +482,23 @@ describe('Four-layer plugin architecture boundary guards', () => {
       !spec.startsWith('@coworker/plugin-sdk/') &&
       spec !== '@coworker/plugin-host' &&
       !spec.startsWith('@coworker/plugin-host/')
-    const hardcodedBusinessPluginId = /\bbuiltin:(?:tool|channel|net|im)(?:[-.:/\s'"`]|$)/
+    const pluginSlugs = fs.existsSync(PLUGINS_DIR)
+      ? fs
+          .readdirSync(PLUGINS_DIR, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => entry.name)
+          .sort()
+      : []
+    const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // Dynamic slug scan catches every builtin plugin (including service-host and
+    // future prefixes); the legacy prefix fallback still blocks base-style IDs
+    // used by tests or external plugins before their slug exists.
+    const builtinIdPrefixes = [...new Set(['tool', 'channel', 'net', 'im', ...pluginSlugs])]
+      .sort()
+      .map(escapeRegex)
+    const hardcodedBusinessPluginId = new RegExp(
+      '\\bbuiltin:(?:' + builtinIdPrefixes.join('|') + ')(?:[-.:/\\s\'"`]|$)',
+    )
 
     const files = collectSourceFiles(APPS_WEB_SRC_DIR, ['.ts', '.tsx', '.mts', '.mjs'])
     expect(files.length).toBeGreaterThan(0)
@@ -509,7 +525,7 @@ describe('Four-layer plugin architecture boundary guards', () => {
       const codeOnly = stripComments(raw)
       expect(
         hardcodedBusinessPluginId.test(codeOnly),
-        `${rel} must not reference hardcoded builtin:(tool|channel|net|im) plugin IDs`,
+        `${rel} must not reference hardcoded builtin plugin IDs`,
       ).toBe(false)
     }
   })

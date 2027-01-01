@@ -1,9 +1,5 @@
-import {
-  TOOL_SERVICE,
-  coworkerVersion,
-  type ScopedToolFactory,
-  type ToolScopeContext,
-} from '@coworker/core'
+import { createRequire } from 'node:module'
+import { TOOL_SERVICE, type ScopedToolFactory, type ToolScopeContext } from '@coworker/core'
 import {
   PLUGIN_API_VERSION,
   type CoworkerPlugin,
@@ -13,6 +9,13 @@ import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server
 import { createWebTools, type WebSearchProviderConfig } from './webTools.js'
 
 export const TOOL_WEB_SEARCH_PLUGIN_ID = 'builtin:tool-web-search'
+
+const require = createRequire(import.meta.url)
+
+function webSearchPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
 
 const WEB_SEARCH_SECRET_PATHS = [
   'bochaApiKey',
@@ -75,7 +78,7 @@ export interface ToolWebSearchPluginOptions {
   readonly getSearchConfig?: () => WebSearchProviderConfig
   /** Fetch implementation used by the tools; defaults to `globalThis.fetch`. */
   readonly fetchImpl?: typeof fetch
-  /** Overrides the manifest version; defaults to the workspace version. */
+  /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
 }
 
@@ -125,9 +128,10 @@ export function createToolWebSearchPlugin(
   return {
     manifest: {
       id: TOOL_WEB_SEARCH_PLUGIN_ID,
-      version: options.version ?? coworkerVersion(),
+      version: options.version ?? webSearchPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Web Search Tools',
       description: 'search_web / fetch_url backed by the configured web_search providers',
       requires: [TOOL_SERVICE.id],

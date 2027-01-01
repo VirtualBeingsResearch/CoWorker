@@ -115,6 +115,7 @@ export function createWeixinPlugin(
       version: options.version ?? weixinPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Weixin Claw Channel',
       description: 'Weixin iLink long-polling channel adapter and QR pairing management',
       requires: [CHANNEL_SERVICE.id, ADMIN_HTTP_SERVICE.id],

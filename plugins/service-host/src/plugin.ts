@@ -1,9 +1,10 @@
+import { createRequire } from 'node:module'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { access, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import * as net from 'node:net'
-import { tr, coworkerVersion, PROMPT_INSTRUCTIONS_EXTENSION_POINT } from '@coworker/core'
+import { tr, PROMPT_INSTRUCTIONS_EXTENSION_POINT } from '@coworker/core'
 import {
   TOOL_SERVICE,
   type ScopedToolBundle,
@@ -43,6 +44,13 @@ import { serveStatic } from './staticServer.js'
 
 export const SERVICE_HOST_PLUGIN_ID = 'builtin:service-host'
 export const HOSTED_SERVICE_TOOL_NAME = 'hosted_service'
+
+const require = createRequire(import.meta.url)
+
+function serviceHostPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
 
 export interface ServiceHostPluginOptions {
   readonly tokens: CommunicationTokenRegistry
@@ -770,9 +778,10 @@ export function createServiceHostPlugin(
   return {
     manifest: {
       id: SERVICE_HOST_PLUGIN_ID,
-      version: options.version ?? coworkerVersion(),
+      version: options.version ?? serviceHostPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Hosted Services',
       description: 'Publishes static sites and local services behind controlled host routes',
       requires: [

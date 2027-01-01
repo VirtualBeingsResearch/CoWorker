@@ -1,4 +1,5 @@
-import { ATTENTION_SERVICE, coworkerVersion } from '@coworker/core'
+import { createRequire } from 'node:module'
+import { ATTENTION_SERVICE } from '@coworker/core'
 import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
 import { tr } from '@coworker/i18n'
 import {
@@ -28,6 +29,13 @@ import { registerImAdminRoutes } from './imAdminRoutes.js'
 
 export const IM_PLUGIN_ID = 'builtin:im'
 export const IM_RUNTIME_SERVICE = defineServiceToken<ImRuntime>('builtin:im.runtime')
+
+const require = createRequire(import.meta.url)
+
+function imPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
 export interface ImPluginOptions {
   /** Root CoWorker data directory (keeps existing IM identity and SQLite paths unchanged). */
   readonly imDataDir: string
@@ -51,9 +59,10 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
   return {
     manifest: {
       id: IM_PLUGIN_ID,
-      version: coworkerVersion(),
+      version: imPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Coworker IM',
       description: 'Peer-to-peer E2EE IM protocol, rooms, reverse SSE stream, and Attention bridge',
       requires: [

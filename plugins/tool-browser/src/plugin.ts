@@ -1,7 +1,7 @@
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import {
   TOOL_SERVICE,
-  coworkerVersion,
   type ScopedToolBundle,
   type ScopedToolFactory,
   type ToolScopeContext,
@@ -12,8 +12,15 @@ import { BrowserSessionStore, createBrowserTools, type BrowserDriver } from './b
 
 export const TOOL_BROWSER_PLUGIN_ID = 'builtin:tool-browser'
 
+const require = createRequire(import.meta.url)
+
+function toolBrowserPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
+
 export interface ToolBrowserPluginOptions {
-  /** Overrides the manifest version; defaults to the workspace version. */
+  /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
   /** Optional driver override (primarily for tests); defaults to lazy Playwright loading. */
   readonly driver?: BrowserDriver
@@ -97,9 +104,10 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
   return {
     manifest: {
       id: TOOL_BROWSER_PLUGIN_ID,
-      version: options.version ?? coworkerVersion(),
+      version: options.version ?? toolBrowserPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Browser Automation Tools',
       description: 'browser_* tools sharing one Chromium session store owned by this plugin',
       requires: [TOOL_SERVICE.id],

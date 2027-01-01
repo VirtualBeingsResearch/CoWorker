@@ -1,9 +1,9 @@
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { type ChannelDescriptor, CHANNEL_SERVICE } from '@coworker/channel-contracts'
 import { tr } from '@coworker/i18n'
 import {
   TOOL_SERVICE,
-  coworkerVersion,
   type AgentRuntime,
   type CommunicationTokenRegistry,
   type PersonStore,
@@ -32,6 +32,13 @@ export { OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS, openaiCompatConfigFromApiSection 
 export type { OpenAiCompatPluginRuntimeConfig } from './config.js'
 
 export const OPENAI_COMPAT_PLUGIN_ID = 'builtin:channel-openai-compat'
+
+const require = createRequire(import.meta.url)
+
+function openAiCompatPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
 
 export const openaiCompatDescriptor: ChannelDescriptor = {
   id: 'openai',
@@ -91,7 +98,7 @@ export interface OpenAiCompatPluginOptions {
   readonly getPersonStore?: () => PersonStore | null
   /** Builds the extra communication-token store the channel may write. */
   readonly createExtraTokenStore?: () => ExtraTokenStore
-  /** Overrides the manifest version; defaults to the workspace version. */
+  /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
 }
 
@@ -107,9 +114,10 @@ export function createOpenAiCompatChannelPlugin(
   return {
     manifest: {
       id: OPENAI_COMPAT_PLUGIN_ID,
-      version: options.version ?? coworkerVersion(),
+      version: options.version ?? openAiCompatPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'OpenAI-Compatible API',
       description: 'OpenAI-compatible /v1 chat completions endpoint with client tool bridge',
       requires: [CHANNEL_SERVICE.id, TOOL_SERVICE.id, PUBLIC_HTTP_SERVICE.id],

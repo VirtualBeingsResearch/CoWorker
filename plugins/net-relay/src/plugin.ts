@@ -1,10 +1,6 @@
+import { createRequire } from 'node:module'
 import WebSocket from 'ws'
-import {
-  coworkerVersion,
-  tr,
-  type CommunicationTokenRegistry,
-  type RuntimeConfig,
-} from '@coworker/core'
+import { tr, type CommunicationTokenRegistry, type RuntimeConfig } from '@coworker/core'
 import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
@@ -23,6 +19,13 @@ export * from './relay/crypto.js'
 
 export const NET_RELAY_PLUGIN_ID = 'builtin:net-relay'
 
+const require = createRequire(import.meta.url)
+
+function relayPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
+
 /** Direct handle on the live relay client for embedders and tests. */
 export const RELAY_CLIENT_SERVICE = defineServiceToken<RelayClient>('builtin:net-relay.client')
 
@@ -38,7 +41,7 @@ export interface NetRelayPluginOptions {
   readonly dispatchRequest?: (request: Request) => Promise<Response>
   /** Test/assembly override for the client instance. */
   readonly createRelayClient?: (deps: { config: RuntimeConfig }) => RelayClient
-  /** Overrides the manifest version; defaults to the workspace version. */
+  /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
 }
 
@@ -67,9 +70,10 @@ export function createNetRelayPlugin(options: NetRelayPluginOptions): CoworkerPl
   return {
     manifest: {
       id: NET_RELAY_PLUGIN_ID,
-      version: options.version ?? coworkerVersion(),
+      version: options.version ?? relayPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Relay Client',
       description: 'Outbound end-to-end encrypted relay session with admin management routes',
       requires: [ADMIN_HTTP_SERVICE.id],

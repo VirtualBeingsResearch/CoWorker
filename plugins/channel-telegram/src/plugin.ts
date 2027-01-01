@@ -69,6 +69,7 @@ export function createTelegramChannelPlugin(
       version: options.version ?? telegramPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Telegram Channel',
       description: 'Telegram bot long-poll channel adapter with multi-bot hot reload',
       requires: [CHANNEL_SERVICE.id],

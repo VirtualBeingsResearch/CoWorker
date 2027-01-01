@@ -1,4 +1,4 @@
-import { coworkerVersion } from '@coworker/core'
+import { createRequire } from 'node:module'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import {
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
@@ -11,10 +11,17 @@ export { detectTailscaleHttpsCandidates, type EndpointCandidate } from './tailsc
 
 export const NET_TAILSCALE_PLUGIN_ID = 'builtin:net-tailscale'
 
+const require = createRequire(import.meta.url)
+
+function tailscalePluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
+
 const REFRESH_INTERVAL_MS = 30_000
 
 export interface NetTailscalePluginOptions {
-  /** Overrides the manifest version; defaults to the workspace version. */
+  /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
   /** Test/assembly override for the discovery probe. */
   readonly detectCandidates?: () => Promise<EndpointCandidate[]>
@@ -30,9 +37,10 @@ export function createNetTailscalePlugin(options: NetTailscalePluginOptions = {}
   return {
     manifest: {
       id: NET_TAILSCALE_PLUGIN_ID,
-      version: options.version ?? coworkerVersion(),
+      version: options.version ?? tailscalePluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Tailscale Endpoints',
       description: 'Publishes Tailscale HTTPS endpoint candidates for remote access',
       defaultEnabled: true,

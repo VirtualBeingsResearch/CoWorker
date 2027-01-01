@@ -1,4 +1,5 @@
-import { TOOL_SERVICE, coworkerVersion, type ScopedToolFactory, type Tool } from '@coworker/core'
+import { createRequire } from 'node:module'
+import { TOOL_SERVICE, type ScopedToolFactory, type Tool } from '@coworker/core'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import {
@@ -10,6 +11,13 @@ import {
 import { createToolScriptTool } from './toolScriptTools.js'
 
 export const TOOL_SCRIPT_PLUGIN_ID = 'builtin:tool-script'
+
+const require = createRequire(import.meta.url)
+
+function toolScriptPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
 
 /** One script tool and cancellation domain per main, sprite, or bubble scope. */
 export function createToolScriptScopeFactory(
@@ -62,7 +70,7 @@ export function createToolScriptPlugin(): CoworkerPlugin<ToolScriptConfig> {
   return {
     manifest: {
       id: TOOL_SCRIPT_PLUGIN_ID,
-      version: coworkerVersion(),
+      version: toolScriptPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
       target: 'node',
