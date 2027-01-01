@@ -39,6 +39,7 @@ Coworker 是自主 Agent，不是安全沙箱。它的工具可以用运行进�
   `API__COMMUNICATION_TOKEN`；建议在值守台域名前启用 Cloudflare Access 并对
   `/api/admin/*` 限速。Desktop 不能携带 Access 凭据，桌面使用的域名不应启用 Access。
 - 不要把 `.env`、`providers.json`、运行时数据、日志、导出的配置和桌面端凭据提交到仓库或附在漏洞报告中。
+- **可选服务托管插件**：`builtin:service-host` 默认关闭。受管子进程与 Coworker 共享同一操作系统用户权限，部署环境应采用最小权限容器或独立用户。静态目录和受管工作目录限定在工作区或插件 `sites` 目录。外部代理默认仅允许回环地址，管理员显式允许的上游属于可信依赖。匿名公开访问全局默认关闭。`/apps/<slug>/` 响应默认使用 CSP sandbox。代理移除请求中的插件会话 Cookie 和用于 CoWorker 鉴权的 Authorization。子路径代理移除上游 Set-Cookie，独立子域名保留应用 Cookie 并移除 Domain 属性。`subpathOriginPolicy: "trusted"` 会允许托管代码访问管理端同源资源，仅适用于完全可信的代码。
 - **插件前端信任边界与隔离策略**（详见[运行时插件系统](docs/development/plugins.md)）：
   - **外部本地插件（Node + 浏览器同源信任）**：外部插件默认关闭，必须同时设置 `COWORKER_ALLOW_EXTERNAL_PLUGINS=1`（或 `PLUGINS__ALLOW_EXTERNAL=true`）并在 `plugins.external` 显式列出本地绝对路径或已安装包名。Tier 2 嵌入式动态 ESM 插件与宿主 SPA 运行在**同一浏览器源**下，拥有与宿主前端同等的 DOM、存储与管理端接口访问权限，与服务端同进程信任边界完全对称。
   - **双表面 `surface × principal` 隔离**：服务端根据请求表面（`public` / `admin`）和访问者身份（`anonymous` / `authenticated` / `admin`）严格过滤 UI 清单；`GET /api/public/plugins/ui-manifest` 绝不返回 `admin` 专属插件的 ID、Schema 或资产令牌。面向公开表面的 Tier 2 前端产物可被匿名访客直接下载，严禁内嵌任何密钥或内部私密信息。

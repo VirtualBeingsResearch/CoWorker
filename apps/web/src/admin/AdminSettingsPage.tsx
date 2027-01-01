@@ -37,7 +37,13 @@ import {
   Tag,
   useToast,
 } from '@coworker/ui/primitives'
-import { NoticeBanner, Drawer, StickyActionBar, useConfirm } from '@coworker/ui/patterns'
+import {
+  NoticeBanner,
+  Drawer,
+  StickyActionBar,
+  effectBadgesForKeys,
+  useConfirm,
+} from '@coworker/ui/patterns'
 import { noticeTone } from './noticeTone'
 import type { Json } from './settings/types'
 import { useSettingsDraft } from './settings/useSettingsDraft'
@@ -458,8 +464,13 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   )
 
   /** One config row, shared by the card stack and the legacy grid. */
-  const renderField = (key: string, value: unknown, options: { row?: boolean } = {}) => {
+  const renderField = (
+    key: string,
+    value: unknown,
+    options: { row?: boolean; effectBadge?: 'hot' | 'restart' } = {},
+  ) => {
     const path = `${group}.${key}`
+    const effectBadge = options.effectBadge ?? (!options.row && isHot(path) ? 'hot' : undefined)
     if (HIDDEN_CONFIG.has(path) || key === 'config_file' || path.endsWith('runtime_config_file'))
       return null
     if (
@@ -485,6 +496,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
           id={`setting-${key}`}
           key={key}
           label={CONFIG_LABELS[path] || humanize(key)}
+          effectBadge={effectBadge}
           hint="settings.empty_uses_the_provider_default_choosing"
         >
           <Select
@@ -500,6 +512,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
           id={`setting-${key}`}
           key={key}
           label={CONFIG_LABELS[path]}
+          effectBadge={effectBadge}
           hint="settings.connection_coworker_uses_first_at_startup"
         >
           <Select
@@ -526,6 +539,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         invalidJsonText={invalidJsonDrafts.get(path)}
         setInvalidJsonText={setInvalidJsonText}
         hot={options.row ? false : isHot(path)}
+        effectBadge={effectBadge}
         passiveMode={Boolean(draft.agent?.passive_mode)}
         activeAdminToken={activeAdminToken}
         row={options.row}
@@ -852,6 +866,9 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   )
   const entriesByKey = new Map(visibleEntries)
 
+  const effectBadgeFor = (keys: readonly string[]) =>
+    effectBadgesForKeys(keys, (key) => isHot(`${group}.${key}`))
+
   const settingsCards = (() => {
     const cards = settingsCardsFor(group)
     if (!cards.length) return null
@@ -866,43 +883,54 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     const rest = visibleEntries.filter(
       ([key]) => !used.has(key) && key !== 'managed_providers' && key !== 'model_prices',
     )
+    const restEffect = effectBadgeFor(rest.map(([key]) => key))
     return (
       <>
-        {rendered.map(({ meta, fields }) => (
-          <SettingsCard
-            key={meta.id}
-            title={t(meta.title)}
-            description={t(meta.description)}
-            badge={hotReloadBadge(fields, isHot, group, t)}
-          >
-            <div className={ac('settings-rows')}>
-              {fields.map((key) => renderField(key, entriesByKey.get(key), { row: true }))}
-              {meta.id === 'tokens' && group === 'api' && (
-                <ExtraCommunicationTokens
-                  tokens={
-                    draft.api?.communication_tokens &&
-                    typeof draft.api.communication_tokens === 'object' &&
-                    !Array.isArray(draft.api.communication_tokens)
-                      ? draft.api.communication_tokens
-                      : {}
-                  }
-                  change={(next) => change('communication_tokens', next)}
-                  secretInputs={secretInputs}
-                  setSecretInputs={setSecretInputs}
-                  secretStatus={data.secret_status || {}}
-                  hot={isHot('api.communication_tokens')}
-                />
-              )}
-            </div>
-          </SettingsCard>
-        ))}
+        {rendered.map(({ meta, fields }) => {
+          const effectFor = effectBadgeFor(fields)
+          return (
+            <SettingsCard
+              key={meta.id}
+              title={t(meta.title)}
+              description={t(meta.description)}
+              badge={hotReloadBadge(fields, isHot, group, t)}
+            >
+              <div className={ac('settings-rows')}>
+                {fields.map((key) =>
+                  renderField(key, entriesByKey.get(key), {
+                    row: true,
+                    effectBadge: effectFor(key),
+                  }),
+                )}
+                {meta.id === 'tokens' && group === 'api' && (
+                  <ExtraCommunicationTokens
+                    tokens={
+                      draft.api?.communication_tokens &&
+                      typeof draft.api.communication_tokens === 'object' &&
+                      !Array.isArray(draft.api.communication_tokens)
+                        ? draft.api.communication_tokens
+                        : {}
+                    }
+                    change={(next) => change('communication_tokens', next)}
+                    secretInputs={secretInputs}
+                    setSecretInputs={setSecretInputs}
+                    secretStatus={data.secret_status || {}}
+                    hot={isHot('api.communication_tokens')}
+                  />
+                )}
+              </div>
+            </SettingsCard>
+          )
+        })}
         {rest.length > 0 && (
           <SettingsCard
             title={t('settings.other_settings')}
             description={t('settings.these_options_are_not_part_of_the_groups_above')}
           >
             <div className={ac('settings-rows')}>
-              {rest.map(([key, value]) => renderField(key, value, { row: true }))}
+              {rest.map(([key, value]) =>
+                renderField(key, value, { row: true, effectBadge: restEffect(key) }),
+              )}
             </div>
           </SettingsCard>
         )}

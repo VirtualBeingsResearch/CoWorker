@@ -117,6 +117,7 @@ import { createImPlugin, IM_PLUGIN_ID } from '@coworker/plugin-im'
 import { NET_RELAY_PLUGIN_ID, createNetRelayPlugin } from '@coworker/plugin-net-relay'
 import { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin } from '@coworker/plugin-net-tunnel'
 import { createNetTailscalePlugin } from '@coworker/plugin-net-tailscale'
+import { createServiceHostPlugin } from '@coworker/plugin-service-host'
 import { TUNNEL_STATUS_SERVICE, type TunnelStatusService } from '@coworker/server-contracts'
 import {
   TELEGRAM_PLUGIN_ID,
@@ -1711,6 +1712,12 @@ export async function createRuntimeFromConfig(
   // The `/v1/*` prefix is handed over to the OpenAI-compatible endpoint
   // plugin: only it may register routes under that reserved prefix.
   const pluginDispatchers = new ServerPluginDispatchers({
+    getReservedPrimaryHosts: () => [
+      config.api.host,
+      'localhost',
+      '127.0.0.1',
+      ...(config.tunnel.publicUrl ? [new URL(config.tunnel.publicUrl).host] : []),
+    ],
     publicReservedOwners: [
       { prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID },
       // Reserved even while builtin:im is disabled, so no other plugin can
@@ -1860,6 +1867,13 @@ export async function createRuntimeFromConfig(
     }),
   )
   pluginHost.register(createNetTailscalePlugin())
+  pluginHost.register(
+    createServiceHostPlugin({
+      tokens,
+      adminToken: () => adminToken,
+      serverPort: effectivePort,
+    }),
+  )
 
   if (config.plugins.allowExternal && externalPlugins.length > 0) {
     const externalLoaded = await loadExternalPlugins({
@@ -2647,21 +2661,32 @@ async function main(): Promise<void> {
   streamHub.attach(server as unknown as Server, {
     tokens,
     dataDir: config.dataDir,
-    shouldDeferUpgrade: (pathname) => pluginDispatchers.upgrades.hasHandler(pathname),
+    shouldDeferUpgrade: (pathname, req) =>
+      Boolean(
+        req &&
+        pluginDispatchers.hostUpgrades.hasHandler(req, pluginDispatchers.getReservedPrimaryHosts()),
+      ) || pluginDispatchers.upgrades.hasHandler(pathname),
   })
   ;(server as unknown as Server).on('upgrade', (req, socket, head) => {
-    if (!pluginDispatchers.upgrades.hasHandler(req.url)) return
-    void pluginDispatchers.upgrades
-      .dispatch(req, socket, head)
-      .then((handled) => {
-        if (!handled && !socket.destroyed) {
-          socket.destroy()
-        }
-      })
-      .catch((err) => {
-        log.warn('Plugin WebSocket upgrade failed:', err)
-        if (!socket.destroyed) socket.destroy()
-      })
+    const reservedHosts = pluginDispatchers.getReservedPrimaryHosts()
+    const hostMatch = pluginDispatchers.hostUpgrades.hasHandler(req, reservedHosts)
+    const pathMatch = pluginDispatchers.upgrades.hasHandler(req.url)
+    if (!hostMatch && !pathMatch) return
+    if (hostMatch && runtime.state.setup_mode) {
+      socket.destroy()
+      return
+    }
+    void (async () => {
+      const hostHandled = hostMatch
+        ? await pluginDispatchers.hostUpgrades.dispatch(req, socket, head, reservedHosts)
+        : false
+      const handled =
+        hostHandled || (pathMatch && (await pluginDispatchers.upgrades.dispatch(req, socket, head)))
+      if (!handled && !socket.destroyed) socket.destroy()
+    })().catch((err) => {
+      log.warn('Plugin WebSocket upgrade failed:', err)
+      if (!socket.destroyed) socket.destroy()
+    })
   })
 
   runtime.startLoop()

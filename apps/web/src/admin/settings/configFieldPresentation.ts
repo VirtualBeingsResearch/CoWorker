@@ -15,12 +15,39 @@ export type ConfigChoice = {
 export type ConfigFieldPresentation = {
   editor: ConfigFieldEditor
   hint?: string
+  defaultValue?: string | number | boolean | string[]
   placeholder?: string
   inputType?: 'url'
   minimum?: number
   maximum?: number
   step?: number | 'any'
   choices?: ConfigChoice[]
+}
+
+const DEFAULT_FIELD_HINTS: Record<string, string> = {
+  'agent.max_active_sprites': 'settings.max_active_sprites_hint',
+  'agent.desktop_registry_dir': 'settings.desktop_registry_dir_hint',
+  'agent.passive_mode': 'settings.passive_mode_hint',
+  'agent.bubble_max_concurrent': 'settings.maximum_number_of_concurrent_bubble_branches',
+  'agent.bubble_thinking': 'settings.enables_model_thinking_for_background_bubbles',
+  'agent.bubble_timeout_resume_seconds': 'settings.time_window_in_seconds_to_resume_timed_out',
+  'agent.code_hard_timeout': 'settings.hard_timeout_in_seconds_for_code_execution',
+  'agent.identity_dir': 'settings.directory_for_identity_and_profile_files',
+  'agent.image_max_dimension': 'settings.maximum_image_edge_in_pixels_sent_to',
+  'agent.inbox_batch_max': 'settings.maximum_inbox_messages_read_per_poll',
+  'agent.inbox_dir': 'settings.directory_for_incoming_inbox_messages',
+  'agent.inbox_poll_interval': 'settings.interval_in_seconds_between_inbox_checks',
+  'agent.logs_dir': 'settings.directory_for_runtime_log_files',
+  'agent.message_time_prefix': 'settings.prefixes_incoming_messages_with_received_time',
+  'agent.outbox_dir': 'settings.directory_for_outbound_outbox_messages',
+  'agent.palaces_dir': 'settings.directory_containing_palace_files',
+  'agent.skills_dir': 'settings.directory_containing_skill_files',
+  'agent.subconscious_dir': 'settings.directory_containing_subconscious_mode_files',
+  'agent.subconscious_max_cycles': 'settings.maximum_reasoning_cycles_per_subconscious_run',
+  'agent.subconscious_summarize_before_compress':
+    'settings.summarizes_history_before_compacting_subconscious',
+  'agent.subconscious_thinking': 'settings.enables_model_thinking_during_subconscious_runs',
+  'agent.tick': 'settings.enables_the_lifecycle_heartbeat_for_background',
 }
 
 const POSITIVE_INTEGER_FIELDS = new Set([
@@ -58,7 +85,59 @@ const FRACTION_FIELDS = new Set([
   'memory.auto_recall_relevance_threshold',
 ])
 
-export function configFieldPresentation(
+const DEFAULT_VALUES: Record<string, string | number | boolean> = {
+  'agent.bubble_max_concurrent': 10,
+  'agent.bubble_thinking': true,
+  'agent.bubble_timeout_resume_seconds': 300,
+  'agent.channel_progress_enabled': false,
+  'agent.channel_progress_reply_reminder_seconds': 60,
+  'agent.channel_progress_timeout_seconds': 600,
+  'agent.code_hard_timeout': 300,
+  'agent.concurrency_hint_cooldown_seconds': 600,
+  'agent.concurrency_hint_threshold': 2,
+  'agent.concurrency_hint_window_seconds': 180,
+  'agent.idle_sleep_seconds': 30,
+  'agent.image_max_dimension': 960,
+  'agent.inbox_batch_max': 10,
+  'agent.inbox_poll_interval': 2,
+  'agent.interaction_log_rotation_bytes': 52428800,
+  'agent.max_active_sprites': 5,
+  'agent.message_time_prefix': true,
+  'agent.palaces_dir': '.coworker/palaces',
+  'agent.passive_mode': false,
+  'agent.skills_dir': '.coworker/skills',
+  'agent.subconscious_dir': '.coworker/subconscious',
+  'agent.subconscious_max_cycles': 5,
+  'agent.subconscious_summarize_before_compress': true,
+  'agent.subconscious_thinking': true,
+  'agent.tick': true,
+  'api.compat_timeout_seconds': 180,
+  'api.compat_tool_result_fold_chars': 2000,
+  'api.host': '127.0.0.1',
+  'api.port': 8000,
+  'llm.fallback_recovery_seconds': 300,
+  'llm.max_tokens': 8192,
+  'llm.summary_thinking': false,
+  'llm.vision_thinking': true,
+  'memory.auto_recall_enabled': true,
+  'memory.auto_recall_limit': 5,
+  'memory.auto_recall_relevance_threshold': 0.5,
+  'memory.compress_ratio': 0.3,
+  'memory.context_budget_warn_threshold': 0.19,
+  'memory.mem0_embedder_model': 'sentence-transformers/paraphrase-multilingual-mpnet-base-v2',
+  'memory.mem0_llm_thinking': false,
+  'memory.persona_enabled': true,
+  'memory.short_term_max_tokens': 120000,
+  'memory.summary_budget_retries': 3,
+  'memory.summary_budget_tolerance': 0.1,
+  'memory.tree_backfill_concurrency': 5,
+  'memory.tree_backfill_max_leaves': 64,
+  'memory.tree_enabled': true,
+  'memory.tree_merge_reach_depth': 2,
+  'memory.tree_spine_cap_fraction': 0.3,
+}
+
+function baseConfigFieldPresentation(
   path: string,
   context: { passiveMode?: boolean } = {},
 ): ConfigFieldPresentation {
@@ -257,7 +336,12 @@ export function configFieldPresentation(
         : path === 'api.compat_tool_result_fold_chars'
           ? 'settings.tool_results_longer_than_this_are_folded_into_a'
           : undefined
-    return { editor: 'default', minimum: 1, step: 1, ...(hint ? { hint } : {}) }
+    return {
+      editor: 'default',
+      minimum: 1,
+      step: 1,
+      ...(hint || DEFAULT_FIELD_HINTS[path] ? { hint: hint || DEFAULT_FIELD_HINTS[path] } : {}),
+    }
   }
   if (NON_NEGATIVE_INTEGER_FIELDS.has(path)) {
     const hint =
@@ -272,14 +356,23 @@ export function configFieldPresentation(
             : path === 'memory.summary_budget_retries'
               ? 'settings.retries_allowed_after_the_summary_first_exceeds'
               : undefined
-    return { editor: 'default', minimum: 0, step: 1, ...(hint ? { hint } : {}) }
+    return {
+      editor: 'default',
+      minimum: 0,
+      step: 1,
+      ...(hint || DEFAULT_FIELD_HINTS[path] ? { hint: hint || DEFAULT_FIELD_HINTS[path] } : {}),
+    }
   }
   if (INTEGER_FIELDS.has(path)) {
     const hint =
       path === 'agent.interaction_log_rotation_bytes'
         ? 'settings.bytes_for_example_52428800_is_about_50_mib'
         : undefined
-    return { editor: 'default', step: 1, ...(hint ? { hint } : {}) }
+    return {
+      editor: 'default',
+      step: 1,
+      ...(hint || DEFAULT_FIELD_HINTS[path] ? { hint: hint || DEFAULT_FIELD_HINTS[path] } : {}),
+    }
   }
   if (FRACTION_FIELDS.has(path)) {
     const hint =
@@ -309,5 +402,15 @@ export function configFieldPresentation(
       inputType: 'url',
     }
   }
-  return { editor: 'default' }
+  const fallbackHint = DEFAULT_FIELD_HINTS[path]
+  return { editor: 'default', ...(fallbackHint ? { hint: fallbackHint } : {}) }
+}
+
+export function configFieldPresentation(
+  path: string,
+  context: { passiveMode?: boolean } = {},
+): ConfigFieldPresentation {
+  const base = baseConfigFieldPresentation(path, context)
+  const defaultValue = DEFAULT_VALUES[path]
+  return defaultValue === undefined ? base : { ...base, defaultValue }
 }

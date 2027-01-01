@@ -33,6 +33,45 @@ export interface PluginHttpRoute {
   handler(ctx: PluginRouteContext): Response | Promise<Response>
 }
 
+export interface PluginHostMatcher {
+  /** A DNS suffix beginning with a dot, such as ".apps.example.com". */
+  readonly hostSuffix: string
+  /** Optional label prefix removed before returning the service subdomain. */
+  readonly subdomainPrefix?: string
+}
+
+export interface PluginHostRouteContext {
+  readonly remoteAddress?: string
+  readonly request: Request
+  readonly url: URL
+  readonly host: string
+  readonly subdomain: string
+}
+
+export interface PluginHostHttpRoute extends PluginHostMatcher {
+  handler(ctx: PluginHostRouteContext): Response | null | Promise<Response | null>
+}
+
+export interface PluginHostUpgradeRoute extends PluginHostMatcher {
+  handle(
+    req: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    meta: { readonly host: string; readonly subdomain: string },
+  ): boolean | void | Promise<boolean | void>
+}
+
+export interface HostHttpRouteRegistry {
+  registerHostHandler(route: PluginHostHttpRoute): Dispose
+}
+
+export interface HostUpgradeRouteRegistry {
+  registerHostUpgrade(route: PluginHostUpgradeRoute): Dispose
+}
+
+export const HOST_HTTP_SERVICE = defineServiceToken<HostHttpRouteRegistry>('server:host_http')
+export const HOST_UPGRADE_SERVICE =
+  defineServiceToken<HostUpgradeRouteRegistry>('server:host_upgrades')
 export interface PluginUpgradeRoute {
   /** Exact path or prefix (such as `/ws/collab` or `/ws/events`). */
   readonly pathPrefix: string

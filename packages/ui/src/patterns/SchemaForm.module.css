@@ -12,12 +12,29 @@
 
 .fieldRow {
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(0, 1.4fr);
-  align-items: start;
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 280px);
+  align-items: center;
   gap: 8px 24px;
   min-inline-size: 0;
+  min-block-size: 66px;
   padding-block: 14px;
   border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+.fieldRow.wideRow {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+}
+
+.fieldRow.wideRow .fieldControl {
+  inline-size: 100%;
+}
+
+.fieldRow.switchRow .fieldControl {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .fieldRow:first-child {
@@ -53,6 +70,27 @@
   margin: 0;
   color: var(--cw-alias-muted);
   font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.effectTag {
+  flex: none;
+  font-size: 11px;
+}
+
+.defaultValue {
+  display: inline-flex;
+  align-items: center;
+  max-inline-size: 100%;
+  padding: 1px 7px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-field) 65%, transparent);
+  color: var(--cw-alias-muted);
+  font-size: 11px;
+  font-weight: 400;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }

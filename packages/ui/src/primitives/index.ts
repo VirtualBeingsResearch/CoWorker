@@ -27,7 +27,11 @@ export { Tag, StateDot, ConnectionIndicator, type TagTone, type StateDotTone } f
 export { ShortcutKeys } from './ShortcutKeys.js'
 export { SearchField, type SearchFieldProps } from './SearchField.js'
 export { Pill, type PillProps } from './Pill.js'
-export { DisclosureRow } from './DisclosureRow.js'
+export {
+  DisclosureRow,
+  type DisclosureRowProps,
+  type DisclosureRowVariant,
+} from './DisclosureRow.js'
 export { CodeSurface } from './CodeSurface.js'
 export { JsonTree } from './JsonTree.js'
 export { Avatar, type AvatarProps } from './Avatar.js'

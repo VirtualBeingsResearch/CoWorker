@@ -10,6 +10,7 @@ test('uses the same bounded number metadata for every configuration surface', ()
     minimum: 1,
     maximum: 65_535,
     step: 1,
+    defaultValue: 8000,
   })
   assert.deepEqual(configFieldPresentation('memory.compress_ratio'), {
     editor: 'default',
@@ -17,6 +18,7 @@ test('uses the same bounded number metadata for every configuration surface', ()
     maximum: 1,
     step: 0.01,
     hint: 'settings.share_of_the_window_kept_after_compression',
+    defaultValue: 0.3,
   })
   assert.equal(
     lookupCoreValue('zh-CN', configFieldPresentation('memory.compress_ratio').hint),
@@ -70,4 +72,12 @@ test('describes channel processing placeholders in Chinese source copy', () => {
     ),
     /超时|结束/,
   )
+})
+
+test('exposes built-in defaults across core settings sections for default labels', () => {
+  assert.equal(configFieldPresentation('agent.code_hard_timeout').defaultValue, 300)
+  assert.equal(configFieldPresentation('agent.bubble_thinking').defaultValue, true)
+  assert.equal(configFieldPresentation('memory.compress_ratio').defaultValue, 0.3)
+  assert.equal(configFieldPresentation('llm.max_tokens').defaultValue, 8192)
+  assert.equal(configFieldPresentation('api.compat_timeout_seconds').defaultValue, 180)
 })
