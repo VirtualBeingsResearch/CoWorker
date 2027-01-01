@@ -26,7 +26,13 @@ import {
   type TriggerRuntimeConfig,
   type UsageStatsStore,
 } from '@coworker/core'
-import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
+import {
+  MemoryEngine,
+  NoopEmbedder,
+  InMemoryMemoryStore,
+  type Embedder,
+  type MemoryStore,
+} from '@coworker/memory'
 import { createApp } from '../../src/app.js'
 import { StreamChannelAdapter, StreamHub } from '../../src/streamHub.js'
 import { streamChannelDescriptor } from '../../src/plugins/streamChannelPlugin.js'
@@ -58,6 +64,10 @@ export interface HarnessOptions {
   alarms?: AlarmStore
   /** Overrides for the runtime's `TRIGGER__*` guardrails. */
   triggerConfig?: Partial<TriggerRuntimeConfig>
+  /** Long-term store to use instead of the default in-memory one; initialized here. */
+  memoryStore?: MemoryStore
+  /** Embedder paired with `memoryStore`; defaults to the no-op embedder. */
+  embedder?: Embedder
 }
 
 /**
@@ -71,8 +81,8 @@ export async function createHarness(options: HarnessOptions = {}) {
     COWORKER_PROFILE: 'desktop',
     ...options.env,
   })
-  const store = new InMemoryMemoryStore()
-  const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+  const store = options.memoryStore ?? new InMemoryMemoryStore()
+  const memory = new MemoryEngine({ store, embedder: options.embedder ?? new NoopEmbedder() })
   await memory.init()
   const brain = new Brain('mock', 'm1')
   const setupMode = options.setupMode ?? false

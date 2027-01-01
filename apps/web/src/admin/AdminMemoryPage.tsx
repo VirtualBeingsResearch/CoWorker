@@ -1,3 +1,4 @@
+import { MemoryMigrationPanel } from './MemoryMigrationPanel'
 import { ac } from './adminStyles'
 import { useFollowTail } from '../hooks/useFollowTail'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
@@ -150,6 +151,10 @@ export function MemoryCenter({
               key={subject.subjectId || 'main'}
               spriteId={subject.subjectId}
               subjectName={activeName}
+            />
+            <MemoryMigrationPanel
+              confirmationName={confirmationName}
+              spriteId={subject.subjectId}
             />
           </div>
         ) : (
