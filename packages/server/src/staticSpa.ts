@@ -16,6 +16,78 @@ const MIME_BY_EXT: Record<string, string> = {
   '.woff': 'font/woff',
 }
 
+const NON_PAGE_PREFIXES = [
+  '/api',
+  '/assets',
+  '/sse',
+  '/ws',
+  '/a2a',
+  '/logs',
+  '/messages',
+  '/status',
+  '/profile',
+  '/health',
+  '/switch_model',
+] as const
+
+/** Explicit HTML navigation only: missing, wildcard, or `text/html;q=0` do not qualify. */
+export function acceptsHtmlNavigation(acceptHeader: string | undefined): boolean {
+  if (!acceptHeader) return false
+  return acceptHeader.split(',').some((entry) => {
+    const [mediaType = '', ...params] = entry.split(';')
+    if (mediaType.trim().toLowerCase() !== 'text/html') return false
+    let quality = 1
+    for (const param of params) {
+      const [name, value] = param.split('=')
+      if (name?.trim().toLowerCase() !== 'q') continue
+      const parsed = Number(value?.trim())
+      quality = Number.isFinite(parsed) ? parsed : 0
+    }
+    return quality > 0
+  })
+}
+
+function hasNonHtmlExtension(pathname: string): boolean {
+  const lastSegment = pathname.split('/').filter(Boolean).pop()
+  if (!lastSegment) return false
+  let decoded = lastSegment
+  try {
+    decoded = decodeURIComponent(lastSegment)
+  } catch {
+    // Malformed percent-encoding keeps the raw segment for the extension check.
+  }
+  const dot = decoded.lastIndexOf('.')
+  if (dot < 0) return false
+  const extension = decoded.slice(dot).toLowerCase()
+  return extension !== '.html' && extension !== '.htm'
+}
+
+/**
+ * Whether an unmatched request should receive the SPA `index.html` as an HTML
+ * navigation fallback (with a true 404/500 status) instead of a plain/API response.
+ */
+export function isSpaHtmlFallbackEligible(
+  method: string,
+  pathname: string,
+  acceptHeader: string | undefined,
+): boolean {
+  const normalizedMethod = method.toUpperCase()
+  if (normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD') return false
+  if (!acceptsHtmlNavigation(acceptHeader)) return false
+  if (
+    NON_PAGE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
+  ) {
+    return false
+  }
+  return !hasNonHtmlExtension(pathname)
+}
+
+export type SpaIndexResponder = (options?: {
+  status?: number
+  headOnly?: boolean
+  varyAccept?: boolean
+}) => Promise<Response>
+
 export function resolveWebDistDir(explicitDir?: string): string | null {
   if (explicitDir?.trim()) {
     const resolved = path.resolve(explicitDir)
@@ -86,17 +158,36 @@ async function loadAsset(filePath: string): Promise<StaticAsset | null> {
   return asset
 }
 
-async function sendStaticFile(filePath: string, cacheControl: string): Promise<Response> {
+async function sendStaticFile(
+  filePath: string,
+  cacheControl: string,
+  options: { status?: number; headOnly?: boolean; varyAccept?: boolean } = {},
+): Promise<Response> {
   const asset = await loadAsset(filePath)
   if (!asset) return new Response('Not Found', { status: 404 })
-  return new Response(asset.bytes as unknown as ConstructorParameters<typeof Response>[0], {
-    status: 200,
-    headers: {
-      'content-type': asset.contentType,
-      'content-length': String(asset.bytes.byteLength),
-      'cache-control': cacheControl,
+  const headers: Record<string, string> = {
+    'content-type': asset.contentType,
+    'content-length': String(asset.bytes.byteLength),
+    'cache-control': cacheControl,
+  }
+  if (options.varyAccept) headers['vary'] = 'Accept'
+  return new Response(
+    options.headOnly ? null : (asset.bytes as unknown as ConstructorParameters<typeof Response>[0]),
+    {
+      status: options.status ?? 200,
+      headers,
     },
-  })
+  )
+}
+
+export function createSpaIndexResponder(webDistDir?: string): SpaIndexResponder | null {
+  const root = resolveWebDistDir(webDistDir)
+  if (!root) return null
+  const indexPath = path.join(root, 'index.html')
+  return (options = {}) => {
+    const status = options.status ?? 200
+    return sendStaticFile(indexPath, status >= 400 ? 'no-store' : 'no-cache', options)
+  }
 }
 
 /**
@@ -106,15 +197,16 @@ async function sendStaticFile(filePath: string, cacheControl: string): Promise<R
 export function mountStaticSpa(app: Hono, webDistDir?: string): void {
   const root = resolveWebDistDir(webDistDir)
   if (!root) return
+  const serveIndex = createSpaIndexResponder(root)
+  if (!serveIndex) return
+  const serveIndexHandler = () => serveIndex()
 
-  const serveIndex = () => sendStaticFile(path.join(root, 'index.html'), 'no-cache')
-
-  app.get('/', serveIndex)
-  app.get('/index.html', serveIndex)
-  app.get('/admin', serveIndex)
-  app.get('/admin/*', serveIndex)
-  app.get('/p/:slug', serveIndex)
-  app.get('/p/:slug/*', serveIndex)
+  app.get('/', serveIndexHandler)
+  app.get('/index.html', serveIndexHandler)
+  app.get('/admin', serveIndexHandler)
+  app.get('/admin/*', serveIndexHandler)
+  app.get('/p/:slug', serveIndexHandler)
+  app.get('/p/:slug/*', serveIndexHandler)
 
   app.get('/favicon.png', () =>
     sendStaticFile(path.join(root, 'favicon.png'), 'public, max-age=86400'),

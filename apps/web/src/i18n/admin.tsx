@@ -11,6 +11,7 @@ import { Select } from '@coworker/ui/primitives'
 import { Globe2 } from 'lucide-react'
 
 import { ThemeSwitch } from '../theme/ThemeSwitch'
+import { isKnownPublicPathname } from '../shell/routeMatch'
 import { CORE_LOCALE_BUNDLES, resolveCoreMessage, type TranslateFn } from './locales'
 
 export type AdminLanguage = 'zh' | 'en'
@@ -68,7 +69,9 @@ export function LanguageProvider({
 
   useEffect(() => {
     document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en'
-    if (surface === 'status') document.title = language === 'zh' ? '搭档状态' : 'Coworker Status'
+    if (surface === 'status' && isKnownPublicPathname(window.location.pathname)) {
+      document.title = language === 'zh' ? '搭档状态' : 'Coworker Status'
+    }
   }, [language, surface])
 
   const value = useMemo<AdminI18nValue>(() => {

@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { Hono, type Context } from 'hono'
+import { HTTPException } from 'hono/http-exception'
 import { cors } from 'hono/cors'
 import {
   MessagePayloadSchema,
@@ -84,7 +85,7 @@ import {
   mergeRuntimeDiagnosticContributions,
 } from './runtimeDiagnostics.js'
 import type { MemoryMigrationCoordinator } from './memorySetup.js'
-import { mountStaticSpa } from './staticSpa.js'
+import { createSpaIndexResponder, isSpaHtmlFallbackEligible, mountStaticSpa } from './staticSpa.js'
 import {
   formatSseData,
   RegistrationActiveError,
@@ -94,6 +95,76 @@ import {
 } from './streamHub.js'
 
 const log = getLogger('server.app')
+
+function internalErrorPageHtml(language: 'zh' | 'en'): string {
+  const english = language === 'en'
+  const lang = english ? 'en' : 'zh-CN'
+  const title = english ? 'Service temporarily unavailable' : '服务暂时不可用'
+  const message = english
+    ? 'The server ran into an unexpected error. Refresh the page to try again. Your local data and background runtime are unaffected.'
+    : '服务器遇到了一个意外错误，请稍后刷新页面重试。你的本地数据与后台运行未受影响。'
+  const refresh = english ? 'Refresh page' : '刷新页面'
+  const home = english ? 'Back to home' : '返回首页'
+  return `<!doctype html>
+<html lang="${lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>500 · Internal Server Error</title>
+<style>
+:root { color-scheme: light dark; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f9fafb; color: #0f1115; font-family: system-ui, sans-serif; }
+main { width: min(440px, calc(100vw - 32px)); padding: 32px; border: 1px solid #e5e7eb; border-radius: 16px; background: #fff; box-sizing: border-box; }
+h1 { margin: 0 0 10px; font-size: 22px; font-weight: 600; }
+p { margin: 0 0 22px; color: #606774; font-size: 14px; line-height: 1.6; }
+nav { display: flex; gap: 10px; flex-wrap: wrap; }
+a { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border: 1px solid #e5e7eb; border-radius: 10px; color: #0f1115; text-decoration: none; font-size: 14px; font-weight: 500; }
+a:first-child { border-color: #0f1115; background: #0f1115; color: #fff; }
+@media (prefers-color-scheme: dark) {
+  body { background: #1a1b1e; color: #f9fafb; }
+  main { border-color: #3a3a3d; background: #232324; }
+  p { color: #a5a5ab; }
+  a { border-color: #3a3a3d; color: #f9fafb; }
+  a:first-child { border-color: #f9fafb; background: #f9fafb; color: #151517; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>${title}</h1>
+<p>${message}</p>
+<nav>
+<a href="">${refresh}</a>
+<a href="/">${home}</a>
+</nav>
+</main>
+</body>
+</html>`
+}
+
+function errorPageLanguage(acceptLanguage: string | undefined): 'zh' | 'en' {
+  if (!acceptLanguage) return 'zh'
+  const ranges = acceptLanguage
+    .split(',')
+    .map((entry, index) => {
+      const [tagPart = '', ...params] = entry.split(';')
+      let quality = 1
+      for (const param of params) {
+        const [name, value] = param.split('=')
+        if (name?.trim().toLowerCase() !== 'q') continue
+        const parsed = Number(value?.trim())
+        quality = Number.isFinite(parsed) ? parsed : 0
+      }
+      return { tag: tagPart.trim().toLowerCase(), quality, index }
+    })
+    .filter((range) => range.quality > 0)
+    .sort((left, right) => right.quality - left.quality || left.index - right.index)
+  for (const range of ranges) {
+    if (range.tag === 'en' || range.tag.startsWith('en-')) return 'en'
+    if (range.tag === 'zh' || range.tag.startsWith('zh-')) return 'zh'
+  }
+  return 'zh'
+}
 
 const DESKTOP_DEDUP_LIMIT = 4096
 /** How long a model-authored `/profile` readme stays fresh (Python `_PROFILE_README_INTERVAL`). */
@@ -1932,6 +2003,43 @@ export function createApp(options: ServerAppOptions): Hono {
       await next()
     })
   }
+
+  const spaIndexResponder = createSpaIndexResponder(options.webDistDir)
+
+  app.notFound(async (c) => {
+    if (
+      spaIndexResponder &&
+      isSpaHtmlFallbackEligible(c.req.method, c.req.path, c.req.header('accept'))
+    ) {
+      return spaIndexResponder({
+        status: 404,
+        headOnly: c.req.method.toUpperCase() === 'HEAD',
+        varyAccept: true,
+      })
+    }
+    if (c.req.path === '/api' || c.req.path.startsWith('/api/')) {
+      return c.json({ detail: 'Not Found' }, 404)
+    }
+    return c.text('404 Not Found', 404)
+  })
+
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) return err.getResponse()
+    log.error('Unhandled HTTP error', { method: c.req.method, path: c.req.path, err })
+    if (isSpaHtmlFallbackEligible(c.req.method, c.req.path, c.req.header('accept'))) {
+      const headOnly = c.req.method.toUpperCase() === 'HEAD'
+      const language = errorPageLanguage(c.req.header('accept-language'))
+      return new Response(headOnly ? null : internalErrorPageHtml(language), {
+        status: 500,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          vary: 'Accept, Accept-Language',
+        },
+      })
+    }
+    return c.json({ detail: 'Internal Server Error' }, 500)
+  })
 
   return app
 }

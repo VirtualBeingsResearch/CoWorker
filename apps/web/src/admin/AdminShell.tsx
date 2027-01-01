@@ -72,6 +72,7 @@ type AdminShellProps = {
   onNavigateHref: (href: string) => void
   onSectionLinkClick: (event: MouseEvent<HTMLAnchorElement>, next: Section) => void
   onLogout: () => void
+  notFound?: boolean
   children: ReactNode
 }
 
@@ -131,6 +132,7 @@ export function AdminShell({
   onNavigateHref,
   onSectionLinkClick,
   onLogout,
+  notFound = false,
   children,
 }: AdminShellProps) {
   const { t, tr } = useAdminI18n()
@@ -236,7 +238,7 @@ export function AdminShell({
         Boolean(matchPluginRoutePattern(entry.contribution.pathPattern, currentPathname)),
       )
     : undefined
-  const settingsMode = contentLayout(section, params) === 'settings'
+  const settingsMode = !notFound && contentLayout(section, params) === 'settings'
   const normalizedQuery = settingsQuery.trim().toLocaleLowerCase()
   const settingsGroupParam = params.get('group') || 'llm'
   const activeSettingsPlugin =
@@ -345,44 +347,46 @@ export function AdminShell({
                 ? 'shell.backing_off_after_request_error'
                 : 'shell.waiting_for_life_signal',
         )
-  const crumbs = activePluginPath
-    ? [
-        {
-          label: matchedPluginRoute
-            ? translatePlugin(
-                matchedPluginRoute.contribution.namespace,
-                matchedPluginRoute.contribution.titleKey,
-              )
-            : activePluginPath.slug,
-          key: `plugin:${activePluginPath.slug}`,
-        },
-      ]
-    : activeSettingsPlugin
+  const crumbs = notFound
+    ? [{ label: tr('common.page_not_found'), key: 'not-found' }]
+    : activePluginPath
       ? [
-          { label: tr('web.hub.settings_root'), key: 'web.hub.settings_root' },
           {
-            label: tr(
-              SETTINGS_GROUP_LABEL_KEY[
-                activeSettingsPlugin.contribution.settingsGroup ?? 'plugins'
-              ] ?? 'web.hub.plugin_extensions',
-            ),
-            key: `plugin-group:${activeSettingsPlugin.contribution.settingsGroup ?? 'plugins'}`,
-          },
-          {
-            label: translatePlugin(
-              activeSettingsPlugin.contribution.namespace,
-              activeSettingsPlugin.contribution.navLabelKey,
-            ),
-            key: `plugin-setting:${activeSettingsPlugin.pluginId}:${activeSettingsPlugin.contribution.key}`,
+            label: matchedPluginRoute
+              ? translatePlugin(
+                  matchedPluginRoute.contribution.namespace,
+                  matchedPluginRoute.contribution.titleKey,
+                )
+              : activePluginPath.slug,
+            key: `plugin:${activePluginPath.slug}`,
           },
         ]
-      : pageCrumbs(section, params, dynamicChannelGroups).map((crumb) => ({
-          label: tr(crumb.labelKey),
-          key: crumb.labelKey,
-        }))
+      : activeSettingsPlugin
+        ? [
+            { label: tr('web.hub.settings_root'), key: 'web.hub.settings_root' },
+            {
+              label: tr(
+                SETTINGS_GROUP_LABEL_KEY[
+                  activeSettingsPlugin.contribution.settingsGroup ?? 'plugins'
+                ] ?? 'web.hub.plugin_extensions',
+              ),
+              key: `plugin-group:${activeSettingsPlugin.contribution.settingsGroup ?? 'plugins'}`,
+            },
+            {
+              label: translatePlugin(
+                activeSettingsPlugin.contribution.namespace,
+                activeSettingsPlugin.contribution.navLabelKey,
+              ),
+              key: `plugin-setting:${activeSettingsPlugin.pluginId}:${activeSettingsPlugin.contribution.key}`,
+            },
+          ]
+        : pageCrumbs(section, params, dynamicChannelGroups).map((crumb) => ({
+            label: tr(crumb.labelKey),
+            key: crumb.labelKey,
+          }))
   const secondaryLink = (id: Section) => {
     const ItemIcon = PRIMARY.find(([sectionId]) => sectionId === id)?.[2] ?? SECONDARY_ICONS[id]
-    const selected = !activePluginPath && section === id
+    const selected = !notFound && !activePluginPath && section === id
     return (
       <a
         className={ac(`workspace-section-link${selected ? ' active' : ''}`)}
@@ -399,7 +403,8 @@ export function AdminShell({
   const renderPluginNavLink = (entry: (typeof sortedPluginNav)[number]) => {
     const nav = entry.contribution
     const NavIcon = nav.icon ?? Blocks
-    const selected = currentPathname === nav.path || currentPathname.startsWith(`${nav.path}/`)
+    const selected =
+      !notFound && (currentPathname === nav.path || currentPathname.startsWith(`${nav.path}/`))
     return (
       <a
         className={ac(`workspace-section-link${selected ? ' active' : ''}`)}
@@ -417,7 +422,7 @@ export function AdminShell({
   }
   const brand = name ? `${name} · ${tr('web.hub.title')}` : tr('web.hub.title')
   const chromeTabs = chrome.tabs
-  const layout = contentLayout(section, params)
+  const layout = notFound ? 'page' : contentLayout(section, params)
   const paletteCommands = paletteOpen
     ? [
         ...visiblePrimary
@@ -614,7 +619,7 @@ export function AdminShell({
             </div>
             <nav className={ac('workspace-nav')} aria-label={tr('web.hub.title')}>
               {visiblePrimary.map(([id, key, Icon]) => {
-                const selected = !activePluginPath && section === id
+                const selected = !notFound && !activePluginPath && section === id
                 return (
                   <a
                     className={ac(`workspace-section-link${selected ? ' active' : ''}`)}

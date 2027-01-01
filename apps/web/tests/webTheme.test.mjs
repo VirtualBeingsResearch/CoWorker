@@ -88,7 +88,18 @@ test('explicit preferences still apply when the browser denies storage', () => {
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
 const admin = await readAdminStyles()
-const [palette, status, statusCard, main, bootstrap, preferences] = await Promise.all(
+const [
+  palette,
+  status,
+  statusCard,
+  main,
+  bootstrap,
+  preferences,
+  errorCard,
+  errorTopbar,
+  notFound,
+  appError,
+] = await Promise.all(
   [
     '../../../packages/ui/src/styles/web.css',
     '../../../packages/ui/src/styles/web-foundation.css',
@@ -96,6 +107,10 @@ const [palette, status, statusCard, main, bootstrap, preferences] = await Promis
     '../src/main.tsx',
     '../index.html',
     '../src/i18n/admin.tsx',
+    '../src/shell/ErrorStateCard.module.css',
+    '../src/shell/ErrorTopbar.module.css',
+    '../src/shell/NotFoundPage.module.css',
+    '../src/shell/AppErrorBoundary.module.css',
   ].map(read),
 )
 
@@ -164,7 +179,10 @@ test('status analytics read the shared palette through aliases', () => {
 
 test('Web mounts and localizes the appearance control using the first-paint theme key', () => {
   assert.ok(bootstrap.includes(`localStorage.getItem('${THEME_STORAGE_KEY}')`))
-  assert.match(main, /<ThemeProvider runtime=\{webTheme\}>\s*<Root\s*\/>/)
+  assert.match(
+    main,
+    /<ThemeProvider runtime=\{webTheme\}>\s*<AppErrorBoundary>\s*<Root\s*\/>\s*<\/AppErrorBoundary>/,
+  )
   assert.match(preferences, /<ThemeSwitch\s+className=\{className\}\s+labels=/)
   assert.match(preferences, /<AppearanceSwitch\s+className=\{switchClassName\}\s*\/>/)
   for (const [key, translation] of [
@@ -194,5 +212,20 @@ test('Web mounts and localizes the appearance control using the first-paint them
     ['muted', 'muted'],
   ]) {
     assert.ok(admin.includes(`--admin-${property}: var(--cw-alias-${alias});`))
+  }
+})
+
+test('error pages CSS modules use semantic tokens without color literals', () => {
+  const modules = [
+    ['ErrorStateCard', errorCard],
+    ['ErrorTopbar', errorTopbar],
+    ['NotFoundPage', notFound],
+    ['AppErrorBoundary', appError],
+  ]
+  for (const [name, css] of modules) {
+    assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i, `${name} must not hardcode hex colors`)
+    assert.doesNotMatch(css, /\b(?:rgba?|hsla?)\s*\(/i, `${name} must not hardcode color functions`)
+    assert.doesNotMatch(css, /oklch\(\s*[\d.]+/i, `${name} must not hardcode oklch colors`)
+    assert.ok(!css.includes('light-dark('), `${name} must not declare color literals`)
   }
 })
