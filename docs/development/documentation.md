@@ -15,6 +15,12 @@
 - 运行模型和信任边界放 `architecture/`；
 - 构建、测试和发布维护放 `development/`。
 
+内置插件文档按三层职责分工：
+
+- 内置插件的技术与配置手册放在 `plugins/<slug>/README.md` 与 `README.en.md`（成对双语，互链语言切换与返回 `docs/development/plugins.{md,en.md}` 的链接），并在 `docs/development/plugins.{md,en.md}` 的极简字母序索引表中添加一行指向对应语言 README 的链接；
+- 面向终端用户的接入与运维教程继续放在 `docs/{channels,operations}/`，插件 README 仅做同语言互链，不复制用户教程；
+- `docs/development/plugins.{md,en.md}` 只承载跨插件平台契约与索引表，正文不写死插件总数或分类计数；插件目录增删、README 双语成对、索引 1:1 同步与字母序、去计数和相对链接有效性由 `scripts/test/pluginDocs.test.ts` 自动守卫。
+
 不要为单页新建一级目录。根 README 只保留产品定位和最短成功路径，细节链接到权威页面。
 
 ## 双语

@@ -4,7 +4,7 @@
 
 [← Back to Development and Collaboration](README.en.md)
 
-CoWorker manages outer capabilities across both server and browser through a **four-layer isomorphic business-autonomous architecture** built on native `cordis@4.0.0-rc.16` inside `@coworker/plugin-host` and a zero-dependency, domain-agnostic `@coworker/plugin-sdk` (API v2). The 13 built-in business plugins and external local plugins (`plugins.external`) use the same server-side manifest dispatch. Plugins with browser contributions also share Capability Path static serving, browser-native ESM `import()`, and W3C Import Map loading. `apps/web` holds zero static imports of concrete business plugins and zero hardcoded business plugin IDs.
+CoWorker manages outer capabilities across both server and browser through a **four-layer isomorphic business-autonomous architecture** built on native `cordis@4.0.0-rc.16` inside `@coworker/plugin-host` and a zero-dependency, domain-agnostic `@coworker/plugin-sdk` (API v2). All built-in business plugins (`plugins/*`) and external local plugins (`plugins.external`) use the same server-side manifest dispatch. Plugins with browser contributions also share Capability Path static serving, browser-native ESM `import()`, and W3C Import Map loading. `apps/web` holds zero static imports of concrete business plugins and zero hardcoded business plugin IDs.
 
 ## Four-Layer Architecture
 
@@ -25,25 +25,25 @@ CoWorker manages outer capabilities across both server and browser through a **f
 4. **Layer 4 · Business Plugins (server and browser mounted through the exact same plugin mechanism)**
    - Consume Layer 3 contracts and SDK primitives; registrations through `provideBound` are attributed to the calling plugin and revoked automatically in LIFO order on unload. Every augmented shortcut property is optional (`?:`) and shares the exact same runtime path as `ctx.services.require(...)`. Browser entries under `plugins/*/src/web/index.tsx` and server entries under `src/plugin.ts` are both standard `CoworkerPlugin` objects.
 
-## Initial Built-in Business Plugins (Full-Stack Mapping)
+## Built-in Business Plugin Index
 
-| Plugin ID | Source | Frontend Tier | Responsibility |
+| Plugin ID | Source & Docs | Frontend Tier | Responsibility |
 | :--- | :--- | :--- | :--- |
-| `builtin:tool-browser` | `plugins/tool-browser` | **Tier 1** declarative | Owns the shared `BrowserSessionStore` and every `browser_*` tool; Playwright (optional dependency) ships with this plugin, closing all sessions on disable |
-| `builtin:tool-code-exec` | `plugins/tool-code-exec` | **Tier 1** declarative | Owns `CodeJobRunner` plus `execute_code` / `get_code_result` / `kill_code_job` with one runner per `main` / `sprite` / `bubble` scope |
-| `builtin:tool-script` | `plugins/tool-script` | **Tier 1** declarative settings | Owns `tool_script`, its JS/Python bridge, quotas, output spill files, and per-scope cancellation |
-| `builtin:net-tailscale` | `plugins/net-tailscale` | **Tier 1** declarative | Periodically probes Tailscale HTTPS endpoints and publishes candidates on `server:network.endpoint_candidates` |
-| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | **Tier 1** declarative + `channelMeta` | Owns the reserved `/v1/*` prefix and the `call_client_tool` scoped tool; `api.compat_*` keys flow through the plugin config bridge |
-| `builtin:tool-web-search` | `plugins/tool-web-search` | **Tier 2** dynamic ESM | Owns `search_web` / `fetch_url` (Readability + linkedom + Turndown ship with this plugin) plus its standalone settings UI in `src/web/` and `locales/` |
-| `builtin:channel-weixin` | `plugins/channel-weixin` | **Tier 2** dynamic ESM | Owns `WeixinChannelManager`, QR login, and `ctx.effect`-scoped polling; mounts via `ADMIN_CHANNEL_ITEM_EP` and `ADMIN_BOOTSTRAP_STEP_EP` |
-| `builtin:channel-telegram` | `plugins/channel-telegram` | **Tier 2** dynamic ESM | Owns `TelegramChannelManager` (grammy ships with this plugin) and multi-bot management UI mounted via channel and bootstrap slots |
-| `builtin:channel-wecom` | `plugins/channel-wecom` | **Tier 2** dynamic ESM | Owns `WeComChannelManager` (`ws` adapter ships with this plugin) and multi-bot management UI mounted via channel and bootstrap slots |
-| `builtin:net-relay` | `plugins/net-relay` | **Tier 2** dynamic ESM | Owns the outbound E2EE relay session, `/api/admin/relay*` routes, `server:relay_status`, and its standalone Relay management view |
-| `builtin:net-tunnel` | `plugins/net-tunnel` | **Tier 2** dynamic ESM | Owns the `cloudflared` supervisor, `/api/admin/tunnel*` routes (incl. endpoint QR), `server:tunnel_status`, and its standalone Tunnel management view |
-| `builtin:service-host` | `plugins/service-host` | **Tier 1** declarative + **Tier 2** dynamic ESM | Disabled by default, owns static sites, managed processes, HTTP/WebSocket proxies, a single `hosted_service` agent tool, and its admin view |
-| `builtin:im` | `plugins/im` | **Tier 2** dynamic ESM (bundles `@coworker/ui/node-admin`) | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*`, and `/api/admin/im/*`; bundles `@coworker/ui/node-admin` inside its own `dist/web/` output |
+| `builtin:channel-openai-compat` | [`plugins/channel-openai-compat`](../../plugins/channel-openai-compat/README.en.md) | **Tier 1** declarative + `channelMeta` | Serves `/v1/*` OpenAI-compatible endpoints, `call_client_tool` bridging, and `api.compat_*` config bridging |
+| `builtin:channel-telegram` | [`plugins/channel-telegram`](../../plugins/channel-telegram/README.en.md) | **Tier 2** dynamic ESM | Owns the multi-bot `TelegramChannelManager` long-polling channel and management UI |
+| `builtin:channel-wecom` | [`plugins/channel-wecom`](../../plugins/channel-wecom/README.en.md) | **Tier 2** dynamic ESM | Owns the multi-bot `WeComChannelManager` WebSocket channel and management UI |
+| `builtin:channel-weixin` | [`plugins/channel-weixin`](../../plugins/channel-weixin/README.en.md) | **Tier 2** dynamic ESM | Owns the `WeixinChannelManager` Weixin Claw long-polling channel, QR pairing, and management UI |
+| `builtin:im` | [`plugins/im`](../../plugins/im/README.en.md) | **Tier 2** dynamic ESM | Owns the E2EE IM network runtime, A2A routes, attention bridge, and admin console |
+| `builtin:net-relay` | [`plugins/net-relay`](../../plugins/net-relay/README.en.md) | **Tier 2** dynamic ESM | Owns the outbound E2EE relay session, `/api/admin/relay*` routes, and admin view |
+| `builtin:net-tailscale` | [`plugins/net-tailscale`](../../plugins/net-tailscale/README.en.md) | **Tier 1** declarative | Periodically probes local Tailscale HTTPS endpoints and publishes remote-access candidates |
+| `builtin:net-tunnel` | [`plugins/net-tunnel`](../../plugins/net-tunnel/README.en.md) | **Tier 2** dynamic ESM | Owns the `cloudflared` supervisor, `/api/admin/tunnel*` routes, and tunnel management UI |
+| `builtin:service-host` | [`plugins/service-host`](../../plugins/service-host/README.en.md) | **Tier 1** declarative + **Tier 2** dynamic ESM | Hosts static sites, managed processes, and external HTTP proxies with the `hosted_service` tool |
+| `builtin:tool-browser` | [`plugins/tool-browser`](../../plugins/tool-browser/README.en.md) | **Tier 1** declarative | Owns the shared `BrowserSessionStore` and `browser_*` tools per scope |
+| `builtin:tool-code-exec` | [`plugins/tool-code-exec`](../../plugins/tool-code-exec/README.en.md) | **Tier 1** declarative | Owns per-scope isolated `CodeJobRunner` instances and code-execution tools |
+| `builtin:tool-script` | [`plugins/tool-script`](../../plugins/tool-script/README.en.md) | **Tier 1** declarative | Provides `tool_script` JS/Python tool orchestration, budgets, and native block forwarding |
+| `builtin:tool-web-search` | [`plugins/tool-web-search`](../../plugins/tool-web-search/README.en.md) | **Tier 2** dynamic ESM | Owns the `search_web` / `fetch_url` tools and search provider settings panel |
 
-_(All 13 built-in business plugins live in top-level `plugins/<slug>` workspace packages; `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, `turndown`, `@virtualbeings/im-proto`, or `@coworker/im-runtime`; `@coworker/channels` keeps only `shared/*` and `desktop/*` without `grammy`; and `apps/web` holds zero static imports of any concrete business plugin or `@coworker/ui/{im,node-admin}`.)_
+_(All built-in business plugins live in top-level `plugins/<slug>` workspace packages; `@coworker/core` no longer depends on `playwright`, `linkedom`, `@mozilla/readability`, `turndown`, `@virtualbeings/im-proto`, or `@coworker/im-runtime`; `@coworker/channels` keeps only `shared/*` and `desktop/*` without `grammy`; and `apps/web` holds zero static imports of any concrete business plugin or `@coworker/ui/{im,node-admin}`.)_
 
 ## Isomorphic Frontend Extensions (Tier 1 / Tier 2 / Tier 3)
 
@@ -108,57 +108,8 @@ pnpm run test
 - **`TOOL_SERVICE.registerScopedFactory(factory)`** (backed by `@coworker/core`'s `ToolScopeRegistry`): plugins register tool factories per `main` / `sprite` / `bubble` domain. Opening a scope (the main line, each sprite, each bubble) invokes the factory immediately and attaches the tools to that domain's registry (same-name overrides of inherited tools preserve schema slot order); whichever side closes first — the business scope or the plugin — idempotently tears the bundle down once (killing jobs, closing browser sessions).
 - **Scope context**: `ToolScopeContext` carries `workspaceRoot`, `dataDir`, `inbox` (late-completion notices for long-running tools), `imageMaxDimension`, `codeHardTimeoutMs`, `pythonCwd` (a worktree bubble still resolves the Python interpreter from the main project), and a `codeJobDone` callback.
 - **The generic `code_job_done` contract**: `@coworker/core` exposes only the structural `CodeJobEventSource` / `CodeJobEventHub` (`triggers/codeJobEvents.ts`); the code-execution plugin publishes each scope's finished jobs into the owning runtime's hub, so `AgentRuntime` and `LifecycleTriggerSource` never reference the concrete runner type. Pure process primitives (`spawnShell` / `killProcessTree` / `UTF8_ENV`) stay in `@coworker/core` at `runtime/processExec.ts`, shared by the code-execution plugin and `CommandProbeTriggerSource` so probes and jobs agree on encoding and process behavior.
-- **Web Hub binding**: `web_search`'s settings UI (`plugins/tool-web-search/src/web/`) mounts dynamically via `server:web.ui` and `ADMIN_SETTINGS_PANEL_EP`, while `tool-browser` and `tool-code-exec` attach via Tier 1 `declarativeConfig`. All four tool plugins are disablable business plugins (not `critical`); manage them under **Settings → Plugin Extensions → Plugins**.
-
-### Nested tool orchestration
-
-`builtin:tool-script` is default-enabled and contributes one `tool_script` instance to each main, sprite, and bubble scope. It has no separate browser bundle. The shared Plugins console controls enablement and declarative settings control budgets. Disabling code execution leaves script orchestration available, and disabling script orchestration leaves code execution available.
-
-`ToolScopeRegistry` injects a read-only `scope.tools` invoker into each factory. `names()` and `isAvailable()` inspect the current registry dynamically, including inherited plugin tools and interception rules. `invoke()` dispatches through that same registry and combines the call signal with the factory and scope cancellation signals. It preserves the caller owner, inline mode, derived tool-call IDs, errors, and recalled memory IDs. Main, sprite, and bubble assembly supply `toolObserver` through `createToolInvocationObserver` so nested calls and explicit skill loads reach the owning runtime's interaction log and usage statistics. The generic SDK and host have no script-specific contracts.
-
-Unloading a factory first removes its tools and then aborts its cancellation domain. Scope closure also aborts that domain. The script bundle cancels active runs, kills script subprocess trees, aborts queued calls, signals active child tools, and waits for script execution promises before disposal completes. Child tools must cooperate with their abort signal to stop work already dispatched. Captured invokers cannot dispatch further calls after cancellation, and re-enabling creates fresh bundles. Script subprocesses retain the operating-system permissions documented in the security model.
-
-The tool schema order follows scoped plugin attachment. Disabling removes `tool_script` from every active scope and re-enabling restores it. The bilingual descriptions list the current restrictions and budget defaults. Changes to these descriptions alter prompt-cache prefixes.
-
-### Listing script tools
-
-`tools.list()` returns an array of callable tool names in the current scope. JavaScript returns a Promise, so await it. Scripts output values through explicit return or printing. A standalone expression or assignment to a local variable produces no output.
-
-```js
-return await tools.list()
-```
-
-```python
-result = tools.list()
-```
-
-For diagnostic output, use `console.log(JSON.stringify(await tools.list()))` in JavaScript or `print(tools.list())` in Python. An actual `[]` means no tools remain after current scope visibility, interception, and forbidden-tool filtering. `tools.list()` queries the live scope. `tools.names` and `tools.has(name)` use the script-start snapshot. Discovery does not invoke a child tool or consume the call quota.
-
-### Script budgets and nested results
-
-The declarative Tool Script settings page uses plugin configuration and requires no separate browser bundle. Save configuration through the shared plugin API or the settings page. Changes apply to the next invocation in existing main, sprite, and bubble scopes. Active scripts keep their initial budgets.
-
-| Configuration | Default | Accepted values |
-| --- | --- | --- |
-| `maxCalls` | 200 | Nonnegative safe integer, 0 disables the count limit |
-| `maxConcurrency` | 6 | Integer from 1 to 256 |
-| `maxContentBlocks` | 8 | Integer from 0 to 256, 0 disables native block forwarding |
-| `maxContentBytes` | 8388608 (8 MiB) | Integer from 0 to 67108864 (64 MiB), 0 disables native block forwarding |
-| `defaultTimeoutSeconds` | 60 | Integer from 1 to 86400, at most `maxTimeoutSeconds` |
-| `maxTimeoutSeconds` | 300 | Integer from 1 to 86400 |
-| `maxRefusedCalls` | 100 | Positive safe integer |
-
-Reads and writes share the same call budget. There is no separate write-tool name list or write quota. Concurrency, deadlines, refused-call protection, cancellation, spill retention, scope interception, and nested-call accounting remain active when `maxCalls=0`. The removed `maxWriteCalls` embedder option and `TOOL_SCRIPT_WRITE_TOOLS` export are no longer supported.
-
-Only `tool_script`, `restart_self`, `sleep`, `breathe`, `switch_model`, `clear_short_term_memory`, `bubble_done`, and `bubble_wait_input` remain blocked. Other tools still require visibility and permission in the current scope. Code tasks retain their native runner ownership and background lifetime. Script completion, timeout, or cancellation does not implicitly terminate jobs already handed to the code runner. Use `kill_code_job` or dispose the owning code scope to terminate them.
-
-`call_client_tool` returns a dispatch acknowledgment and call ID. It does not await client execution. The native dispatch completes the current HTTP turn unless a batch was prepared by the native caller. Script `Promise.all` and Python `tools.parallel` do not prepare a client batch. Subsequent dispatches to the same conversation require another active HTTP turn. The channel continues validating participant and conversation, native-name restrictions, and bubble pinning.
-
-Child replies include `content_blocks` for script inspection when supplied by the native tool. A script explicitly forwards selected blocks using `await tools.emit(reply, [0])` in JS or `tools.emit(reply, [0])` in Python. Indices are zero-based. Omitting indices selects all blocks in that reply. Returning a reply object does not implicitly forward its native blocks, and printing or returning that object can serialize its base64 data as text. Return a concise summary when native data is unnecessary.
-
-Emitted blocks are returned to the owning model after a leading text block containing script output and the execution summary. Defaults allow 8 native blocks and 8 MiB of aggregate UTF-8 JSON data per invocation, including base64 strings and metadata. The generated summary text block is excluded from these native-block budgets. These byte counts do not measure model tokens or image-processing costs. A budget overflow rejects that entire emission and follows `on_error`, with the refusal recorded in the summary. Re-emitting the same reply block is deduplicated. Earlier selections survive later script failures. Setting either forwarding budget to 0 disables forwarding. The budgets apply to selected native blocks and do not constrain child execution or the size of replies inspected inside the script. Script text is still governed by `output_limit`.
-
-Full output spills use timestamped run-bundle directories named `YYMMDD-HHMMSS-<6-hex>` (such as `261231-213034-4b4b37/`), created exclusively to avoid concurrent collisions. Each directory splits output by stream: `meta.json` is always written (recording execution status, duration, call counts, errors, and the file index), alongside non-empty payload files `stdout.log`, `result.json` (structured return values) or `result.txt` (string return values), `stderr.log`, and `error.txt`. Structured return values therefore remain valid JSON in `result.json` even when the script also writes stdout or stderr, with script-supplied fields and escaped strings preserved as returned. The truncation notice lists the directory path together with each file's character count, line count, and JSON shape outline; inline previews also reserve tail budget for errors, stderr tails, and return values pushed past `output_limit` by verbose stdout. Legacy single-file `.log` spills remain readable and participate in normal retention cleanup (newest 50 entries for seven days by default) alongside bundle directories. Workspace-wide `find_files` and `grep_files` walks skip `.coworker/tool_script` by default while still searching it when targeted explicitly. Scripts retain host OS permissions and resource budgets do not provide an OS sandbox. The bilingual tool descriptions have been updated and alter prompt-cache prefixes.
+- **Web Hub binding**: `web_search`'s settings UI (`plugins/tool-web-search/src/web/`) mounts dynamically via `server:web.ui` and `ADMIN_SETTINGS_PANEL_EP`, while `tool-browser`, `tool-code-exec`, and `tool-script` attach via Tier 1 `declarativeConfig`. All built-in tool plugins are disablable business plugins (not `critical`); manage them under **Settings → Plugin Extensions → Plugins**.
+- **Scoped tool invoker**: `ToolScopeRegistry` injects a read-only `scope.tools` invoker into each factory. `names()` and `isAvailable()` inspect the current registry dynamically, including inherited plugin tools and interception rules. `invoke()` dispatches through that same registry and combines the call signal with the factory and scope cancellation signals. It preserves the caller owner, inline mode, derived tool-call IDs, errors, and recalled memory IDs. Main, sprite, and bubble assembly supply `toolObserver` through `createToolInvocationObserver` so nested calls and explicit skill loads reach the owning runtime's interaction log and usage statistics. See [`builtin:tool-script`](../../plugins/tool-script/README.en.md) for the script orchestration built on this invoker.
 
 ## Dependency Declarations & API v2 Rules
 
@@ -194,7 +145,7 @@ After evaluating `@cordisjs/core@3.18.1` against `cordis@4.0.0-rc.16` under Node
 - **Native vs. adapter responsibilities**:
   - **Native Cordis 4**: component `Fiber` lifecycles, hard service-capability dependencies (`inject`), `isolate()` realm isolation, Standard Schema async config validation with concurrent supersede (`fiber.update`), managed tasks and cancellation (`fiber.task` / `fiber.signal`), and reverse-dependency shutdown (`root.fiber.dispose`).
   - **`@coworker/plugin-host` adapter**: serial LIFO async cleanup stack (compensating for Cordis 4 running sibling effects concurrently), per-execution `execAlive` guards (rejecting late registrations after timeout or restart), bounded startup/teardown timeouts with residual-task diagnostics, caller-bound service wrappers (`provideBound` + collision-guarded `BusinessContextExtensions` shortcuts), automatic Fiber restart on config update when no `onUpdate` handler is registered, and the generic `ExtensionPointBus` / `PluginEventBus`.
-- **Pre-release risk & rollback boundary**: RC pre-release risk is explicitly accepted and mitigated by exact version pinning plus the behavioral suite in `packages/plugin-host/test/pluginHost.test.ts`. Rollback is bounded strictly to replacing the internal adapter inside `packages/plugin-host`, switching `packages/plugin-host/package.json` back from `cordis@4.0.0-rc.16` to `@cordisjs/core@3.18.1`, and refreshing `pnpm-lock.yaml` — with zero changes to plugin IDs, user data directories, persisted config keys, or any of the 13 business plugins.
+- **Pre-release risk & rollback boundary**: RC pre-release risk is explicitly accepted and mitigated by exact version pinning plus the behavioral suite in `packages/plugin-host/test/pluginHost.test.ts`. Rollback is bounded strictly to replacing the internal adapter inside `packages/plugin-host`, switching `packages/plugin-host/package.json` back from `cordis@4.0.0-rc.16` to `@cordisjs/core@3.18.1`, and refreshing `pnpm-lock.yaml` — with zero changes to plugin IDs, user data directories, persisted config keys, or any built-in business plugin.
 - **Architecture, style & isomorphic guards**: `packages/plugin-host/test/architectureBoundaries.test.ts` continuously enforces SDK zero-dependency, zero Cordis leakage in both source and emitted `.d.ts` declarations, no concrete-plugin imports in non-assembly server or domain packages, an acyclic workspace dependency graph, a business-autonomy canary test, zero concrete plugin imports or hardcoded `builtin:(tool|channel|net|im)` IDs in `apps/web/src`, `plugins/*/src/web` isolation (no host/backend/peer-plugin imports, `.module.css` only, 100% aligned `locales/{zh-CN,en}.json` keys), `packages/server/public/index.html` Import Map completeness, and built `dist/web/` exclusion of shared singletons plus `THIRD_PARTY_NOTICES.md`; `packages/ui/test/invariants.test.ts` audits every `plugins/*/src/web/**/*.module.css`; and `packages/plugin-host/test/browserHost.test.ts` continuously verifies `@coworker/plugin-host/browser` bundles cleanly under esbuild `platform: 'browser'` with zero `node:*` imports and enforces `manifest.target` rejection.
 
 ## Migrating from SDK v1 (v1 → v2)
@@ -211,32 +162,8 @@ v1 manifests are incompatible; the host rejects any plugin whose `apiVersion !==
 ## Model-Facing Prompt and Tool Changes
 
 - **Deterministic `core:prompt.instructions` assembly**: `[CHANNELS]` instructions for both the main line and sprites sort by `priority` desc → `pluginId` asc → `key` code-point asc so prompt-cache prefixes stay stable across startup order changes and reloads.
-- **Dynamic tool availability**: `browser_*`, `execute_code`/`get_code_result`/`kill_code_job`, `search_web`/`fetch_url`, `call_client_tool`, `tool_script`, and IM tools attach and detach live across main, sprite, and bubble scopes as their owning plugins are enabled or disabled; disabling `builtin:tool-code-exec` preserves core OS process primitives for `CommandProbeTriggerSource`.
+- **Dynamic tool availability**: `browser_*`, `execute_code`/`get_code_result`/`kill_code_job`, `search_web`/`fetch_url`, `call_client_tool`, `tool_script`, `hosted_service`, and IM tools attach and detach live across main, sprite, and bubble scopes as their owning plugins are enabled or disabled; disabling `builtin:tool-code-exec` preserves core OS process primitives for `CommandProbeTriggerSource`.
 - **Bubble client-tool disable notice**: when `builtin:channel-openai-compat` is disabled while a bubble is active and its inherited `call_client_tool` becomes unavailable, the model receives the localized `bubble.client_tool_unavailable` message (`packages/i18n/catalogs/{en,zh-CN}/runtime.toml`).
-
-## Optional Service-Hosting Plugin
-
-`builtin:service-host` is an optional Node built-in plugin that is disabled by default. Once enabled, the agent uses the `hosted_service` tool (routed by `action`) to manage static sites, supervised local processes, and approved HTTP upstreams. It uses the generic Host HTTP and Upgrade dispatch capabilities and supports `<slug>.localhost:<port>`, configured service subdomains, and `/apps/<slug>/` path fallback. The admin view can inspect service status and logs, start, stop, or restart managed processes, change access levels, create static or external services, and delete service records.
-
-The security boundary must remain explicit. Managed processes run as the same operating-system user as Coworker. Their working directories are restricted to the workspace or plugin sites directory, and inherited environment variables are filtered through an allowlist. Hosted code retains the full process permissions of that operating-system user. Do not give the agent production credentials. External proxy targets are limited to loopback by default, and additional upstream hosts require explicit administrator approval. Anonymous public access is disabled by default. The agent may request `public` access, but an administrator must first enable the global gate. Path-fallback responses use a CSP sandbox without `allow-same-origin` by default. The proxy removes the service-session cookie and CoWorker authentication credentials from requests. Subpath proxies remove upstream Set-Cookie headers. Isolated subdomains retain application cookies with Domain attributes removed. Administrators can set `subpathOriginPolicy` to `"trusted"` to remove subpath isolation. Hosted code can then access same-origin administration resources, so this setting requires fully trusted code. Applications that need browser storage should prefer a dedicated service subdomain.
-
-Plugin settings hot-reload through declarative configuration. Service records live in the plugin data directory's `services.json`, and deleting a service does not remove workspace source files. Disabling the plugin revokes its routes and stops managed processes.
-
-The Hosted Services admin page provides open and copy actions for service addresses, access controls, process actions, and a log drawer. Settings expose `appsDomain`, `subdomainPrefix`, `enableLocalhostSubdomains`, `allowSubpathFallback`, `defaultAccess`, `allowPublicExposure`, `subpathOriginPolicy`, `allowedUpstreamHosts`, service and process limits, and the port range. Defaults allow 20 records and 5 managed processes, with ports 19100–19999. Deployment infrastructure supplies DNS, wildcard TLS, and tunnel routing for service subdomains. The plugin does not change Cloudflare settings. Quick Tunnels can use `/apps/<slug>/` fallback.
-
-After enabling the plugin, call `hosted_service` with `action="deploy"` and the following arguments. `root_dir` and `cwd` accept workspace-relative paths. Static roots and managed working directories must already exist.
-
-```json
-{"action":"deploy","slug":"demo","name":"Demo","mode":"static","root_dir":"public/demo","access":"authenticated","ttl_seconds":3600}
-```
-
-Managed mode accepts `mode: "managed"`, `command`, and `cwd`, with optional `env`, `preferred_port`, `health_path`, `startup_timeout_ms`, `restart_policy`, and `auto_start`. Commands read runtime information from `PORT`, `HOST`, `COWORKER_BASE_PATH`, `COWORKER_PUBLIC_URL`, and `COWORKER_SERVICE_SLUG`. Explicit `env` entries reach the child process, so keep production credentials out of these entries. `auto_start` controls startup when the plugin is enabled again. Initial deployment still starts and probes the service. External mode accepts `mode: "external"` and `target_url`, limited to an HTTP origin without credentials or a subpath.
-
-`hosted_service` routes by `action`: `start`, `stop`, `restart`, `delete`, and `set_access` control an existing service, with `set_access` requiring `access`. Stop persists the disabled state, and delete removes only the service record. `action="list"` supports `mode` and `status` filters; `action="logs"` supports `tail` and `stream` and returns an error when the service does not exist. Optional `ttl_seconds` blocks new HTTP and WebSocket connections at expiry, followed by background process shutdown, connection teardown, and persisted disabling.
-
-The supervisor connects to a dedicated launcher over IPC. On disconnect, the launcher reclaims its own process tree. This replaces cleanup based on historical PID files and avoids terminating unrelated programs after PID reuse. Unexpected exits trigger restart backoff, with automatic retries stopping after five failures within 60 seconds. Logs retain the latest 500 lines in memory.
-
-Through `core:prompt.instructions`, the plugin contributes the `service-host:guide` instructions with aligned English and Chinese semantics, plus a single `hosted_service` tool description. Instructions follow the existing extension-point ordering while the plugin is enabled and are removed on disable. They guide model choices of hosting mode, allocated loopback ports, returned hosting URLs, and startup-log handling. Hosted code and logs remain untrusted input, and these instructions grant no additional operating-system permissions.
 
 ## External Local Plugin Security Boundary
 
@@ -250,7 +177,7 @@ External plugins must declare `apiVersion: 2` and `trustTier: 'local'`, and cann
 ## Verification Commands
 
 ```bash
-pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/
+pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/ scripts/test/pluginDocs.test.ts
 pnpm run build:clean
 pnpm run verify:ci
 pnpm run server:check

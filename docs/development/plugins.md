@@ -4,7 +4,7 @@
 
 [← 返回开发与协作](README.md)
 
-CoWorker 前后端统一采用 **「四层业务自治同构架构」**，以原生 `cordis@4.0.0-rc.16` 为底层运行时、以零依赖无业务的 `@coworker/plugin-sdk`（API v2）为契约边界，将业务能力的定义权、界面扩展与资源管理交还给各领域模块。13 个内置业务插件与外部本地插件（`plugins.external`）使用相同的服务端 Manifest 分发。带有浏览器扩展的插件还共享 Capability Path 静态托管、浏览器原生 ESM `import()` 与 W3C Import Map 加载链路。`apps/web` 对内置业务插件保持零静态导入、零业务 ID 硬编码。
+CoWorker 前后端统一采用 **「四层业务自治同构架构」**，以原生 `cordis@4.0.0-rc.16` 为底层运行时、以零依赖无业务的 `@coworker/plugin-sdk`（API v2）为契约边界，将业务能力的定义权、界面扩展与资源管理交还给各领域模块。所有内置业务插件（`plugins/*`）与外部本地插件（`plugins.external`）使用相同的服务端 Manifest 分发。带有浏览器扩展的插件还共享 Capability Path 静态托管、浏览器原生 ESM `import()` 与 W3C Import Map 加载链路。`apps/web` 对内置业务插件保持零静态导入、零业务 ID 硬编码。
 
 ## 四层架构
 
@@ -25,25 +25,25 @@ CoWorker 前后端统一采用 **「四层业务自治同构架构」**，以原
 4. **第四层 · 业务插件（前后端同机制装配）**
    - 消费第三层契约与 SDK 令牌，注册型操作通过 `provideBound` 自动归属调用插件并在停用/重载时自动按 LIFO 撤销；所有业务快捷属性均为可选（`?:`），可与 `ctx.services.require(...)` 互换使用。浏览器端 `plugins/*/src/web/index.tsx` 与服务端 `src/plugin.ts` 同为标准 `CoworkerPlugin`。
 
-## 首批内置业务插件（前后端映射）
+## 内置业务插件索引
 
-| 插件 ID | 源码位置 | 前端形态 | 职责 |
+| 插件 ID | 源码与文档 | 前端形态 | 职责 |
 | :--- | :--- | :--- | :--- |
-| `builtin:tool-browser` | `plugins/tool-browser` | **Tier 1** 声明式 | 托管共享 `BrowserSessionStore` 与全部 `browser_*` 工具；Playwright（可选依赖）随本插件安装，停用即撤下工具并关闭全部会话 |
-| `builtin:tool-code-exec` | `plugins/tool-code-exec` | **Tier 1** 声明式 | 托管 `CodeJobRunner` 与 `execute_code` / `get_code_result` / `kill_code_job`；按 `main` / `sprite` / `bubble` 三域各建独立作业运行器 |
-| `builtin:tool-script` | `plugins/tool-script` | **Tier 1** 声明式设置 | 托管 `tool_script`、JS/Python 桥接、配额、输出落盘和按作用域取消 |
-| `builtin:net-tailscale` | `plugins/net-tailscale` | **Tier 1** 声明式 | 周期探测 Tailscale HTTPS 端点并经 `server:network.endpoint_candidates` 扩展点发布候选 |
-| `builtin:channel-openai-compat` | `plugins/channel-openai-compat` | **Tier 1** 声明式 + `channelMeta` | 拥有 `/v1/*` 保留前缀与 `call_client_tool` 三域作用域工具；`api.compat_*` 配置段经插件配置桥接 |
-| `builtin:tool-web-search` | `plugins/tool-web-search` | **Tier 2** 动态 ESM | 托管 `search_web` / `fetch_url`（Readability + linkedom + Turndown 随本插件安装），独立前端设置页与双语字典位于 `src/web/` 与 `locales/` |
-| `builtin:channel-weixin` | `plugins/channel-weixin` | **Tier 2** 动态 ESM | 托管 `WeixinChannelManager`、扫码登录与轮询清理（接入 `ctx.effect`）；经 `ADMIN_CHANNEL_ITEM_EP` 与 `ADMIN_BOOTSTRAP_STEP_EP` 挂载 |
-| `builtin:channel-telegram` | `plugins/channel-telegram` | **Tier 2** 动态 ESM | 托管 `TelegramChannelManager`（grammy 随本插件安装）与多 Bot 实例管理面板；经信道与引导槽位挂载 |
-| `builtin:channel-wecom` | `plugins/channel-wecom` | **Tier 2** 动态 ESM | 托管 `WeComChannelManager`（`ws` 适配随本插件安装）与多 Bot 实例管理面板；经信道与引导槽位挂载 |
-| `builtin:net-relay` | `plugins/net-relay` | **Tier 2** 动态 ESM | 拥有出站 E2EE Relay 会话与 `/api/admin/relay*` 管理路由，提供 `server:relay_status` 与独立前端管理页 |
-| `builtin:net-tunnel` | `plugins/net-tunnel` | **Tier 2** 动态 ESM | 拥有 `cloudflared` 监督器与 `/api/admin/tunnel*` 管理路由（含端点 QR），提供 `server:tunnel_status` 与独立前端管理页 |
-| `builtin:service-host` | `plugins/service-host` | **Tier 1** 声明式 + **Tier 2** 动态 ESM | 默认关闭，托管静态站点、受管进程与 HTTP/WebSocket 代理，提供单个 `hosted_service` Agent 工具和独立管理页 |
-| `builtin:im` | `plugins/im` | **Tier 2** 动态 ESM（复用 `@coworker/ui/node-admin`） | 托管 `ImRuntime`、`ImProtoAttentionBridge`、`ImToolService`、`/a2a*` 与 `/api/admin/im/*`；将 `@coworker/ui/node-admin` 打包进自身 `dist/web/` |
+| `builtin:channel-openai-compat` | [`plugins/channel-openai-compat`](../../plugins/channel-openai-compat/README.md) | **Tier 1** 声明式 + `channelMeta` | 提供 `/v1/*` OpenAI-compatible 端点与 `call_client_tool` 桥接，桥接 `api.compat_*` 配置 |
+| `builtin:channel-telegram` | [`plugins/channel-telegram`](../../plugins/channel-telegram/README.md) | **Tier 2** 动态 ESM | 托管 `TelegramChannelManager` 多 Bot 长轮询信道与管理面板 |
+| `builtin:channel-wecom` | [`plugins/channel-wecom`](../../plugins/channel-wecom/README.md) | **Tier 2** 动态 ESM | 托管 `WeComChannelManager` 多 Bot WebSocket 信道与管理面板 |
+| `builtin:channel-weixin` | [`plugins/channel-weixin`](../../plugins/channel-weixin/README.md) | **Tier 2** 动态 ESM | 托管 `WeixinChannelManager` 微信 Claw 长轮询信道、扫码配对与管理面板 |
+| `builtin:im` | [`plugins/im`](../../plugins/im/README.md) | **Tier 2** 动态 ESM | 托管端到端加密 IM 网络运行时、A2A 路由、注意力桥接与管理控制台 |
+| `builtin:net-relay` | [`plugins/net-relay`](../../plugins/net-relay/README.md) | **Tier 2** 动态 ESM | 托管出站端到端加密 Relay 会话、`/api/admin/relay*` 路由与管理面板 |
+| `builtin:net-tailscale` | [`plugins/net-tailscale`](../../plugins/net-tailscale/README.md) | **Tier 1** 声明式 | 周期探测本机 Tailscale HTTPS 端点并发布远程访问候选地址 |
+| `builtin:net-tunnel` | [`plugins/net-tunnel`](../../plugins/net-tunnel/README.md) | **Tier 2** 动态 ESM | 托管 `cloudflared` 监督器、`/api/admin/tunnel*` 路由与隧道管理面板 |
+| `builtin:service-host` | [`plugins/service-host`](../../plugins/service-host/README.md) | **Tier 1** 声明式 + **Tier 2** 动态 ESM | 托管静态站点、受管进程与外部 HTTP 代理，提供 `hosted_service` 工具 |
+| `builtin:tool-browser` | [`plugins/tool-browser`](../../plugins/tool-browser/README.md) | **Tier 1** 声明式 | 托管共享 `BrowserSessionStore` 与各作用域的 `browser_*` 工具 |
+| `builtin:tool-code-exec` | [`plugins/tool-code-exec`](../../plugins/tool-code-exec/README.md) | **Tier 1** 声明式 | 托管按作用域隔离的 `CodeJobRunner` 与代码执行工具 |
+| `builtin:tool-script` | [`plugins/tool-script`](../../plugins/tool-script/README.md) | **Tier 1** 声明式 | 提供 `tool_script` JS/Python 工具编排、预算控制与原生块转交 |
+| `builtin:tool-web-search` | [`plugins/tool-web-search`](../../plugins/tool-web-search/README.md) | **Tier 2** 动态 ESM | 托管 `search_web` / `fetch_url` 工具与搜索引擎设置面板 |
 
-_(注：全部 13 个内置业务插件均已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability`、`turndown`、`@virtualbeings/im-proto` 与 `@coworker/im-runtime`，`@coworker/channels` 仅保留 `shared/*` 与 `desktop/*` 并卸掉 `grammy`，`apps/web` 不再静态导入任何内置业务插件或 `@coworker/ui/{im,node-admin}`。)_
+_(注：所有内置业务插件均已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability`、`turndown`、`@virtualbeings/im-proto` 与 `@coworker/im-runtime`，`@coworker/channels` 仅保留 `shared/*` 与 `desktop/*` 并卸掉 `grammy`，`apps/web` 不再静态导入任何内置业务插件或 `@coworker/ui/{im,node-admin}`。)_
 
 ## 前端同构扩展体系（Tier 1 / Tier 2 / Tier 3）
 
@@ -108,57 +108,8 @@ pnpm run test
 - **`TOOL_SERVICE.registerScopedFactory(factory)`**（由 `@coworker/core` 的 `ToolScopeRegistry` 支持）：插件按 `main` / `sprite` / `bubble` 三域注册工具工厂；任一域开启作用域（主线、每个精灵、每个气泡）时工厂即时产出工具并挂到该域注册表（同名覆盖继承工具且保持 schema 槽位顺序），域关闭或插件停用**任一端先发生**都会幂等回收同一份资源（关闭作业、关闭浏览器会话）。
 - **作用域上下文**：`ToolScopeContext` 携带 `workspaceRoot`、`dataDir`、`inbox`（长时工具回执）、`imageMaxDimension`、`codeHardTimeoutMs`、`pythonCwd`（worktree 气泡的 Python 解释器仍从主工程解析）与 `codeJobDone` 回调。
 - **`code_job_done` 通用契约**：`@coworker/core` 只暴露结构化的 `CodeJobEventSource` / `CodeJobEventHub`（`triggers/codeJobEvents.ts`）；代码执行插件把各自作用域的完成事件发布进所属运行时的 hub，`AgentRuntime` 与 `LifecycleTriggerSource` 零依赖具体运行器类型。纯进程原语（`spawnShell` / `killProcessTree` / `UTF8_ENV`）保留在 `@coworker/core` 的 `runtime/processExec.ts`，供代码执行插件与 `CommandProbeTriggerSource` 共享同一编码与进程行为。
-- **Web Hub 绑定**：`web_search` 设置面板（`plugins/tool-web-search/src/web/`）经 `server:web.ui` 与 `ADMIN_SETTINGS_PANEL_EP` 动态挂载，`tool-browser` 与 `tool-code-exec` 经 Tier 1 `declarativeConfig` 接入；四个工具插件均为可停用的业务插件（非 `critical`），启停入口在「设置 → 插件扩展 → 插件管理」。
-
-### 嵌套工具编排
-
-`builtin:tool-script` 默认启用，为主线、精灵和气泡各提供一个 `tool_script` 实例。它没有独立浏览器包，通过共享插件管理界面启停，通过声明式设置页面管理预算。停用代码执行插件仍可使用脚本编排，停用脚本编排插件也保留代码执行能力。
-
-`ToolScopeRegistry` 向每个工厂注入只读的 `scope.tools` 调用入口。`names()` 和 `isAvailable()` 动态读取当前注册表，反映继承的插件工具和拦截规则。`invoke()` 通过同一注册表分派调用，并组合调用、工厂和作用域的取消信号，保留调用者 owner、inline 模式、派生调用 ID、错误及召回记忆 ID。主线、精灵和气泡在装配时通过 `createToolInvocationObserver` 提供 `toolObserver`，将嵌套调用和显式技能加载记录到所属运行时的交互日志与用量统计。通用 SDK 和宿主无需增加脚本专用契约。
-
-工厂卸载先移除工具，再取消其运行域。作用域关闭也会取消该运行域。脚本资源包取消正在运行的脚本，终止脚本子进程树，取消排队调用，向正在执行的子工具传递取消信号，并等待脚本执行 Promise 结束后完成回收。已经分派的子工具需要配合取消信号停止自身工作。保存的调用入口在取消后无法继续调用，重新启用会创建全新资源包。脚本子进程仍具有安全模型中说明的操作系统权限。
-
-工具注册跟随作用域插件挂载。停用插件会从所有活动作用域移除其 schema，重新启用后恢复。双语描述已同步当前限制和预算，描述变更会影响提示缓存前缀。
-
-### 列出脚本可用工具
-
-`tools.list()` 返回当前作用域可调用工具的名称数组。JavaScript 返回 Promise，需要 await。脚本通过显式返回或打印输出结果，单独的表达式或局部变量赋值不会输出该值。
-
-```js
-return await tools.list()
-```
-
-```python
-result = tools.list()
-```
-
-调试输出可以在 JavaScript 中使用 `console.log(JSON.stringify(await tools.list()))`，在 Python 中使用 `print(tools.list())`。实际返回 `[]` 表示当前作用域经过可见性、拦截和禁用过滤后没有剩余工具。`tools.list()` 查询实时作用域，`tools.names` 和 `tools.has(name)` 使用脚本启动时的快照。查询工具列表不会执行子工具，也不消耗调用次数配额。
-
-### 脚本预算与子调用结果
-
-工具脚本通过统一声明式设置页面管理插件配置，无需独立浏览器构建。保存后对已有主线、精灵和气泡作用域的下一次调用生效，正在执行的脚本沿用启动时预算。
-
-| 配置 | 默认值 | 可用值 |
-| --- | --- | --- |
-| `maxCalls` | 200 | 非负安全整数，0 表示不限次数 |
-| `maxConcurrency` | 6 | 1 到 256 的整数 |
-| `maxContentBlocks` | 8 | 0 到 256 的整数，0 表示禁用原生内容块转交 |
-| `maxContentBytes` | 8388608（8 MiB） | 0 到 67108864（64 MiB）的整数，0 表示禁用原生内容块转交 |
-| `defaultTimeoutSeconds` | 60 | 1 到 86400 的整数，不能超过 `maxTimeoutSeconds` |
-| `maxTimeoutSeconds` | 300 | 1 到 86400 的整数 |
-| `maxRefusedCalls` | 100 | 正安全整数 |
-
-读写调用共用总预算，已移除独立写工具名单及写配额。`maxCalls=0` 时并发、超时、拒绝保护、取消、落盘清理、作用域拦截和统计仍然有效。原 `maxWriteCalls` 嵌入选项及 `TOOL_SCRIPT_WRITE_TOOLS` 导出已移除。
-
-仅保留 `tool_script`、`restart_self`、`sleep`、`breathe`、`switch_model`、`clear_short_term_memory`、`bubble_done` 和 `bubble_wait_input` 的禁用。其他工具仍需在当前作用域内可见且允许调用。代码任务沿用所属 runner 的归属和后台生命周期，脚本结束、超时或取消不会隐式终止已经派发的后台任务，可通过 `kill_code_job` 或关闭代码作用域终止。
-
-`call_client_tool` 返回派发确认和调用 ID，不等待客户端执行结果。除非原生调用方预先准备批次，原生派发会结束当前 HTTP 轮次。脚本 `Promise.all` 和 Python `tools.parallel` 不会准备客户端批次，同一会话后续派发需要新的活跃 HTTP 轮次。通道继续校验参与者、会话、原生工具名称限制以及气泡会话绑定。
-
-子调用回复保留原工具的 `content_blocks` 供脚本检查。JS 用 `await tools.emit(reply, [0])`、Python 用 `tools.emit(reply, [0])` 显式选择转交给所属模型的内容块，索引从 0 开始，省略索引表示选择该回复的全部块。直接返回回复对象不会隐式转交原生块，打印或返回该对象可能将其中的 base64 数据序列化成文本。不需要原生数据时应返回简洁摘要。
-
-选中的内容块会交给所属模型，最前面追加包含脚本输出和执行摘要的文本块。每次调用默认允许转交 8 个原生块、合计 8 MiB 的 UTF-8 JSON 数据，字节数包含 base64 字符串和元数据。自动生成的摘要文本块不计入原生块预算，字节计数不代表模型 token 数或图片处理费用。超预算时整次选择被拒绝，按 `on_error` 处理，并在摘要中记录拒绝。重复选择同一回复块会去重，后续脚本失败时已选择的块仍保留。任一转交预算设为 0 都会禁用转交。此预算只约束选中的原生块，子工具执行和脚本内部检查的回复大小仍沿用原有机制。脚本文本继续受 `output_limit` 管理。
-
-完整输出落盘采用 `YYMMDD-HHMMSS-<6位hex>` 形式的时间戳短目录（如 `261231-213034-4b4b37/`），通过独占创建避免并发冲突。目录内按流拆分为独立文件：始终写出 `meta.json`（包含执行状态、耗时、工具调用计数、错误与文件索引），仅对非空输出按需写出 `stdout.log`、`result.json`（结构化返回值）或 `result.txt`（字符串返回值）、`stderr.log` 与 `error.txt`。这样即便脚本同时打印日志、写 stderr 与返回对象，`result.json` 仍保持合法 JSON 且字段和转义字符串原样保留。截断提示列出目录路径与各文件的字符数、行数及 JSON 顶层轮廓；同时内联预览在输出超限时为错误、stderr 尾部和被 stdout 挤出的返回值保留尾部预算。旧的单文件 `.log` 落盘仍可读取，并与新目录一起按数量和时长（默认最近 50 份、7 天）清理；全局 `find_files`/`grep_files` 遍历工作区时默认跳过 `.coworker/tool_script`，但显式指定该路径或其子目录时仍可检索。脚本仍具有宿主操作系统权限，资源预算不构成操作系统沙箱。双语工具描述已更新，提示缓存前缀会随之变化。
+- **Web Hub 绑定**：`web_search` 设置面板（`plugins/tool-web-search/src/web/`）经 `server:web.ui` 与 `ADMIN_SETTINGS_PANEL_EP` 动态挂载，`tool-browser`、`tool-code-exec` 与 `tool-script` 经 Tier 1 `declarativeConfig` 接入；内置工具插件均为可停用的业务插件（非 `critical`），启停入口在「设置 → 插件扩展 → 插件管理」。
+- **作用域内工具调用入口**：`ToolScopeRegistry` 向每个工厂注入只读的 `scope.tools` 调用入口。`names()` 和 `isAvailable()` 动态读取当前注册表，反映继承的插件工具和拦截规则；`invoke()` 通过同一注册表分派调用，并组合调用、工厂和作用域的取消信号，保留调用者 owner、inline 模式、派生调用 ID、错误及召回记忆 ID。主线、精灵和气泡在装配时通过 `createToolInvocationObserver` 提供 `toolObserver`，将嵌套调用和显式技能加载记录到所属运行时的交互日志与用量统计。基于该入口的脚本编排实现见 [`builtin:tool-script`](../../plugins/tool-script/README.md)。
 
 ## 依赖声明与 API v2 约定
 
@@ -194,7 +145,7 @@ result = tools.list()
 - **原生与适配层职责划分**：
   - **Cordis 4 原生承担**：组件 `Fiber` 生命周期、服务能力硬依赖（`inject`）、`isolate()` 作用域隔离、Standard Schema 异步校验与并发 supersede（`fiber.update`）、托管任务与取消信号（`fiber.task` / `fiber.signal`）、逆序停机（`root.fiber.dispose`）。
   - **`@coworker/plugin-host` 适配层补齐**：串行 LIFO 异步清理栈（补偿 Cordis 4 并发执行兄弟 effect）、执行期 `execAlive` 令牌（阻断超时或重启后的迟到注册）、有界启动/卸载超时与残留任务诊断、调用方绑定服务包装（`provideBound` + `BusinessContextExtensions` 快捷入口防冲突）、无 `onUpdate` 处理器时的配置自动重启，以及通用 `ExtensionPointBus` / `PluginEventBus`。
-- **预发布风险与回退边界**：显式接受 `4.0.0-rc.16` 的预发布风险并通过精确锁版 + `packages/plugin-host/test/pluginHost.test.ts` 行为套件回归兜底。回退仅涉及替换 `packages/plugin-host` 内部适配器实现与锁文件依赖（将 `packages/plugin-host/package.json` 中的 `cordis@4.0.0-rc.16` 换回 `@cordisjs/core@3.18.1` 并重生成 `pnpm-lock.yaml`），不改变任何插件 ID、用户数据目录、配置键或 13 个业务插件代码。
+- **预发布风险与回退边界**：显式接受 `4.0.0-rc.16` 的预发布风险并通过精确锁版 + `packages/plugin-host/test/pluginHost.test.ts` 行为套件回归兜底。回退仅涉及替换 `packages/plugin-host` 内部适配器实现与锁文件依赖（将 `packages/plugin-host/package.json` 中的 `cordis@4.0.0-rc.16` 换回 `@cordisjs/core@3.18.1` 并重生成 `pnpm-lock.yaml`），不改变任何插件 ID、用户数据目录、配置键或各内置业务插件代码。
 - **架构、样式与同构守卫**：`packages/plugin-host/test/architectureBoundaries.test.ts` 持续验证 SDK 零依赖、全仓源码与 `.d.ts` 产物无 Cordis 泄漏、非装配文件不导入具体插件、工作区无循环依赖、业务自治金丝雀、`apps/web/src` 零具体插件导入与零硬编码 `builtin:(tool|channel|net|im)` ID、`plugins/*/src/web` 与后端/宿主/跨插件隔离、仅 `.module.css`、中英文 `locales/*.json` key 100% 对齐、`packages/server/public/index.html` Import Map 完整性及 `dist/web/` 排除共享单例与 `THIRD_PARTY_NOTICES.md`；`packages/ui/test/invariants.test.ts` 将全部 `plugins/*/src/web/**/*.module.css` 纳入 CSS 不变量审计；`packages/plugin-host/test/browserHost.test.ts` 持续验证 `@coworker/plugin-host/browser` 通过 esbuild `platform: 'browser'` 零 `node:*` 打包与 `manifest.target` 拒载语义。
 
 ## 从 SDK v1 迁移（v1 → v2）
@@ -211,33 +162,8 @@ v1 插件清单与 v2 不兼容，宿主会在 `apply()` 执行前拒载 `apiVer
 ## 模型可见改动说明
 
 - **`core:prompt.instructions` 确定性拼装**：主线与精灵的 `[CHANNELS]` 段落按 `priority` 降序 → `pluginId` 升序 → `key` 码点升序稳定输出，插件乱序启停或重载后不破坏 Prompt Cache 前缀。
-- **动态工具集可见性**：`browser_*`、`execute_code`/`get_code_result`/`kill_code_job`、`search_web`/`fetch_url`、`call_client_tool` 与 IM 工具随对应插件启停在主线、精灵与泡泡作用域实时增删；停用插件不会移除纯进程原语，也不会破坏 `CommandProbeTriggerSource`。
+- **动态工具集可见性**：`browser_*`、`execute_code`/`get_code_result`/`kill_code_job`、`search_web`/`fetch_url`、`call_client_tool`、`tool_script`、`hosted_service` 与 IM 工具随对应插件启停在主线、精灵与泡泡作用域实时增删；停用插件不会移除纯进程原语，也不会破坏 `CommandProbeTriggerSource`。
 - **泡泡客户端工具停用提示**：当泡泡运行期间 `builtin:channel-openai-compat` 被停用导致继承的 `call_client_tool` 不可用时，模型会收到双语提示 `bubble.client_tool_unavailable`（`packages/i18n/catalogs/{zh-CN,en}/runtime.toml`）。
-
-## 可选的服务托管插件
-
-`builtin:service-host` 是默认关闭的 Node 端内置插件。启用后，Agent 可通过 `hosted_service` 工具（按 `action` 路由）管理静态站点、受管本机进程与获准的 HTTP 上游。它使用通用 Host HTTP 与 Upgrade 分发能力，支持 `<slug>.localhost:<port>`、配置的服务子域名和 `/apps/<slug>/` 路径回退。管理端可查看服务状态与日志、启停或重启受管进程、调整访问级别、创建静态或外部服务并删除记录。
-
-安全边界需要明确说明。受管进程与 Coworker 以同一操作系统用户运行，工作目录限定在工作区或插件站点目录，基础环境变量通过白名单筛选。托管代码具有该操作系统用户的完整进程权限。不要为 Agent 提供生产凭据。外部代理默认限制到回环地址，额外上游主机需要管理员显式允许。匿名公开访问默认关闭，即使 Agent 请求 `public` 访问级别，也必须由管理员启用全局开关。子路径响应默认使用不含 `allow-same-origin` 的 CSP sandbox。代理会剥离请求中的服务会话 Cookie 与用于 CoWorker 鉴权的 Authorization。子路径代理移除上游 Set-Cookie，独立子域名保留应用 Cookie 并移除 Domain 属性。管理员可设置 `subpathOriginPolicy: "trusted"` 解除子路径隔离，此时托管代码能够访问管理端同源资源，仅适用于完全可信的代码。需要浏览器持久存储的应用应优先使用独立服务子域名。
-
-管理配置通过插件声明式设置项热更新。服务清单保存在插件数据目录的 `services.json`，删除服务不会删除工作区源码。插件停用会撤销路由并停止受管进程。
-
-管理端的“托管服务”页面提供服务地址的打开与复制、权限调整、进程控制和日志抽屉。配置页提供 `appsDomain`、`subdomainPrefix`、`enableLocalhostSubdomains`、`allowSubpathFallback`、`defaultAccess`、`allowPublicExposure`、`subpathOriginPolicy`、`allowedUpstreamHosts`、服务数、进程数和端口范围。默认最多保存 20 个服务、运行 5 个受管进程，端口池为 19100–19999。服务子域名的 DNS、泛域名 TLS 和隧道入口需由部署环境配置，插件不会自动修改 Cloudflare 设置。临时隧道可使用 `/apps/<slug>/` 回退。
-
-启用插件后，可通过 `hosted_service` 的 `action="deploy"` 提供以下参数。`root_dir` 和 `cwd` 可使用工作区相对路径，静态目录和受管工作目录必须已存在。
-
-```json
-{"action":"deploy","slug":"demo","name":"Demo","mode":"static","root_dir":"public/demo","access":"authenticated","ttl_seconds":3600}
-```
-
-受管模式使用 `mode: "managed"`、`command` 和 `cwd`，可选 `env`、`preferred_port`、`health_path`、`startup_timeout_ms`、`restart_policy` 和 `auto_start`。命令从 `PORT`、`HOST`、`COWORKER_BASE_PATH`、`COWORKER_PUBLIC_URL` 与 `COWORKER_SERVICE_SLUG` 读取运行信息。显式传入的 `env` 会交给子进程，应避免在此放入生产凭据。`auto_start` 控制插件重新启用时的自动启动，首次部署仍会启动并探测服务。外部模式使用 `mode: "external"` 和 `target_url`，仅支持无凭据、无子路径的 HTTP origin。
-
-`hosted_service` 按 `action` 路由：`start`、`stop`、`restart`、`delete`、`set_access` 控制已有服务，其中 `set_access` 需提供 `access`。停止会持久化禁用状态，删除只移除服务记录。`action="list"` 支持 `mode` 和 `status` 筛选，`action="logs"` 支持 `tail` 与 `stream`，且服务不存在时返回错误。可选的 `ttl_seconds` 到期后会阻止 HTTP 和 WebSocket 新连接，并在后台停止进程、断开连接和持久化禁用状态。
-
-进程监督器通过 IPC 连接到专用启动器，连接断开后启动器回收自己的进程树。此机制替代根据历史 PID 文件盲目结束进程，避免 PID 被其他程序复用时误杀。异常退出使用退避重启，60 秒内达到五次失败后停止自动重试，日志仅在内存中保留最近 500 行。
-
-插件通过 `core:prompt.instructions` 的 `service-host:guide` 注入中英文对齐的托管指引，并注册单个 `hosted_service` 工具描述。指引在插件启用期间按扩展点既有顺序拼装，停用后移除，指导模型选择模式、使用分配的回环端口、返回托管 URL 和处理启动日志。托管代码与日志属于不可信输入，指引不会授予额外系统权限。
-
 
 ## 外部本地插件安全边界
 
@@ -251,7 +177,7 @@ v1 插件清单与 v2 不兼容，宿主会在 `apply()` 执行前拒载 `apiVer
 ## 验证命令
 
 ```bash
-pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/
+pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/ scripts/test/pluginDocs.test.ts
 pnpm run build:clean
 pnpm run verify:ci
 pnpm run server:check
