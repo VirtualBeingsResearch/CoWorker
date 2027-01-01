@@ -4,7 +4,12 @@ import { access, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import * as net from 'node:net'
 import { tr, coworkerVersion, PROMPT_INSTRUCTIONS_EXTENSION_POINT } from '@coworker/core'
-import { TOOL_SERVICE, type ScopedToolBundle, type Tool } from '@coworker/core'
+import {
+  TOOL_SERVICE,
+  type ScopedToolBundle,
+  type Tool,
+  type ToolExecuteOutput,
+} from '@coworker/core'
 import {
   PLUGIN_API_VERSION,
   type CoworkerPlugin,
@@ -37,6 +42,7 @@ import type {
 import { serveStatic } from './staticServer.js'
 
 export const SERVICE_HOST_PLUGIN_ID = 'builtin:service-host'
+export const HOSTED_SERVICE_TOOL_NAME = 'hosted_service'
 
 export interface ServiceHostPluginOptions {
   readonly tokens: CommunicationTokenRegistry
@@ -452,7 +458,7 @@ function json(body: unknown, status = 200): Response {
   })
 }
 
-function toolBundle(
+function createServiceOperations(
   store: HostedServiceStore,
   supervisor: ServiceSupervisor,
   config: () => ServiceHostConfig,
@@ -460,42 +466,11 @@ function toolBundle(
   serverPort: number,
   resolveUrls: (slug: string, port: number | null) => string[],
   connections: ServiceConnections,
-): ScopedToolBundle {
+) {
   const output = (value: unknown) => JSON.stringify(value, null, 2)
-  const deploy: Tool = {
-    definition: {
-      name: 'service_deploy',
-      description: tr('service_host.tool.deploy.description'),
-      parameters: {
-        type: 'object',
-        properties: {
-          slug: { type: 'string' },
-          name: { type: 'string' },
-          mode: { type: 'string', enum: ['static', 'managed', 'external'] },
-          access: {
-            type: 'string',
-            enum: ['public', 'authenticated', 'admin', 'local_only'],
-            default: 'authenticated',
-          },
-          ttl_seconds: { type: 'integer', minimum: 1, maximum: 31536000 },
-          root_dir: { type: 'string' },
-          spa_fallback: { type: 'boolean', default: true },
-          health_path: { type: 'string' },
-          restart_policy: { type: 'string', enum: ['always', 'on-failure', 'never'] },
-          auto_start: { type: 'boolean', default: true },
-          startup_timeout_ms: { type: 'integer', minimum: 1000, maximum: 120000 },
-          cwd: { type: 'string' },
-          command: { type: 'string' },
-          env: { type: 'object', additionalProperties: { type: 'string' } },
-          target_url: { type: 'string' },
-          preferred_port: { type: 'integer' },
-          strip_prefix: { type: 'boolean', default: true },
-        },
-        required: ['slug', 'name', 'mode'],
-      },
-    },
-    async execute(args) {
-      const normalized = { ...args }
+  const deploy = (rawArgs: Record<string, unknown>): Promise<ToolExecuteOutput> =>
+    store.exclusive(async () => {
+      const normalized = { ...rawArgs }
       for (const [camel, snake] of Object.entries({
         rootDir: 'root_dir',
         spaFallback: 'spa_fallback',
@@ -511,7 +486,7 @@ function toolBundle(
         if (normalized[snake] === undefined && normalized[camel] !== undefined)
           normalized[snake] = normalized[camel]
       }
-      args = normalized
+      const args = normalized
       const slug = String(args['slug'] ?? '')
         .trim()
         .toLowerCase()
@@ -639,23 +614,9 @@ function toolBundle(
       }
       const snapshot = supervisor.snapshot(spec)
       return output({ ...snapshot, urls: resolveUrls(slug, snapshot.port) })
-    },
-  }
-  const control: Tool = {
-    definition: {
-      name: 'service_control',
-      description: tr('service_host.tool.control.description'),
-      parameters: {
-        type: 'object',
-        properties: {
-          slug: { type: 'string' },
-          action: { type: 'string', enum: ['start', 'stop', 'restart', 'delete', 'set_access'] },
-          access: { type: 'string', enum: ['public', 'authenticated', 'admin', 'local_only'] },
-        },
-        required: ['slug', 'action'],
-      },
-    },
-    async execute(args) {
+    })
+  const control = (args: Record<string, unknown>): Promise<string> =>
+    store.exclusive(async () => {
       const slug = String(args['slug'] ?? '')
       const spec = store.get(slug)
       if (!spec) throw new Error(tr('service_host.error.not_found'))
@@ -697,74 +658,106 @@ function toolBundle(
         ...supervisor.snapshot(updated),
         urls: resolveUrls(slug, supervisor.snapshot(updated).port),
       })
-    },
+    })
+  const list = async (args: Record<string, unknown>): Promise<string> => {
+    return output(
+      store
+        .list()
+        .filter(
+          (spec) =>
+            (!args['mode'] || spec.mode === args['mode']) &&
+            (!args['status'] || supervisor.snapshot(spec).status === args['status']),
+        )
+        .map((spec) => ({
+          ...supervisor.snapshot(spec),
+          urls: resolveUrls(spec.slug, supervisor.snapshot(spec).port),
+        })),
+    )
   }
-  const list: Tool = {
+  const logs = async (args: Record<string, unknown>): Promise<string> => {
+    const slug = String(args['slug'] ?? '')
+    if (!store.get(slug)) throw new Error(tr('service_host.error.not_found'))
+    const tail = Math.max(1, Math.min(500, Number(args['tail'] ?? 100)))
+    return output(
+      supervisor.logs(slug, tail, (args['stream'] as 'all' | 'stdout' | 'stderr') ?? 'all'),
+    )
+  }
+  return { deploy, control, list, logs }
+}
+
+export function toolBundle(
+  store: HostedServiceStore,
+  supervisor: ServiceSupervisor,
+  config: () => ServiceHostConfig,
+  roots: readonly string[],
+  serverPort: number,
+  resolveUrls: (slug: string, port: number | null) => string[],
+  connections: ServiceConnections,
+): ScopedToolBundle {
+  const ops = createServiceOperations(
+    store,
+    supervisor,
+    config,
+    roots,
+    serverPort,
+    resolveUrls,
+    connections,
+  )
+  const hostedService: Tool = {
     definition: {
-      name: 'service_list',
-      description: tr('service_host.tool.list.description'),
+      name: HOSTED_SERVICE_TOOL_NAME,
+      description: tr('tool_schema.description.hosted_service'),
       parameters: {
         type: 'object',
         properties: {
-          mode: { type: 'string', enum: ['static', 'managed', 'external'] },
-          status: { type: 'string', enum: ['stopped', 'starting', 'running', 'failed'] },
-        },
-        additionalProperties: false,
-      },
-    },
-    concurrencySafe: true,
-    async execute(args) {
-      return output(
-        store
-          .list()
-          .filter(
-            (spec) =>
-              (!args['mode'] || spec.mode === args['mode']) &&
-              (!args['status'] || supervisor.snapshot(spec).status === args['status']),
-          )
-          .map((spec) => ({
-            ...supervisor.snapshot(spec),
-            urls: resolveUrls(spec.slug, supervisor.snapshot(spec).port),
-          })),
-      )
-    },
-  }
-  const logs: Tool = {
-    concurrencySafe: true,
-    definition: {
-      name: 'service_logs',
-      description: tr('service_host.tool.logs.description'),
-      parameters: {
-        type: 'object',
-        properties: {
+          action: {
+            type: 'string',
+            enum: ['deploy', 'list', 'logs', 'start', 'stop', 'restart', 'delete', 'set_access'],
+          },
           slug: { type: 'string' },
+          name: { type: 'string' },
+          mode: { type: 'string', enum: ['static', 'managed', 'external'] },
+          access: { type: 'string', enum: ['public', 'authenticated', 'admin', 'local_only'] },
+          ttl_seconds: { type: 'integer', minimum: 1, maximum: 31536000 },
+          strip_prefix: { type: 'boolean', default: true },
+          root_dir: { type: 'string' },
+          spa_fallback: { type: 'boolean', default: true },
+          command: { type: 'string' },
+          cwd: { type: 'string' },
+          env: { type: 'object', additionalProperties: { type: 'string' } },
+          health_path: { type: 'string' },
+          restart_policy: { type: 'string', enum: ['always', 'on-failure', 'never'] },
+          auto_start: { type: 'boolean', default: true },
+          startup_timeout_ms: { type: 'integer', minimum: 1000, maximum: 120000 },
+          preferred_port: { type: 'integer' },
+          target_url: { type: 'string' },
+          status: { type: 'string', enum: ['stopped', 'starting', 'running', 'failed'] },
           tail: { type: 'integer', minimum: 1, maximum: 500, default: 100 },
           stream: { type: 'string', enum: ['all', 'stdout', 'stderr'], default: 'all' },
         },
-        required: ['slug'],
+        required: ['action'],
       },
     },
     async execute(args) {
-      const tail = Math.max(1, Math.min(500, Number(args['tail'] ?? 100)))
-      return output(
-        supervisor.logs(
-          String(args['slug'] ?? ''),
-          tail,
-          (args['stream'] as 'all' | 'stdout' | 'stderr') ?? 'all',
-        ),
-      )
+      switch (String(args['action'] ?? '')) {
+        case 'deploy':
+          return ops.deploy(args)
+        case 'list':
+          return ops.list(args)
+        case 'logs':
+          return ops.logs(args)
+        case 'start':
+        case 'stop':
+        case 'restart':
+        case 'delete':
+        case 'set_access':
+          return ops.control(args)
+        default:
+          throw new Error(tr('service_host.error.invalid_action'))
+      }
     },
   }
-  return {
-    tools: [deploy, control, list, logs].map((tool) =>
-      tool.concurrencySafe
-        ? tool
-        : {
-            ...tool,
-            execute: (args, context) => store.exclusive(() => tool.execute(args, context)),
-          },
-    ),
-  }
+  return { tools: [hostedService] }
 }
 
 async function accessPath(target: string): Promise<void> {
@@ -1117,7 +1110,7 @@ export function createServiceHostPlugin(
         { key: 'settings' },
       )
 
-      const adminTools = toolBundle(
+      const ops = createServiceOperations(
         store,
         supervisor,
         () => runtimeConfig,
@@ -1125,7 +1118,7 @@ export function createServiceHostPlugin(
         options.serverPort,
         urlsFor,
         connections,
-      ).tools
+      )
       const adminJson = (body: unknown, status = 200) => json(body, status)
       const adminRoutes = [
         adminHttp.registerRoute({
@@ -1158,15 +1151,12 @@ export function createServiceHostPlugin(
               if (!input || Array.isArray(input))
                 return adminJson({ error: tr('service_host.error.invalid_service') }, 400)
               try {
-                const result = await adminTools[0]!.execute(
-                  {
-                    ...input,
-                    slug: params['slug'] ?? input['slug'],
-                    root_dir: input['rootDir'] ?? input['root_dir'],
-                    target_url: input['targetUrl'] ?? input['target_url'],
-                  },
-                  {},
-                )
+                const result = await ops.deploy({
+                  ...input,
+                  slug: params['slug'] ?? input['slug'],
+                  root_dir: input['rootDir'] ?? input['root_dir'],
+                  target_url: input['targetUrl'] ?? input['target_url'],
+                })
                 const content = typeof result === 'string' ? result : result.content
                 audit?.(
                   'service-host.deploy',
@@ -1213,9 +1203,9 @@ export function createServiceHostPlugin(
               return adminJson({ error: tr('service_host.error.invalid_action') }, 400)
             }
             try {
-              const result = await adminTools[1]!.execute({ slug, action }, {})
+              const content = await ops.control({ slug, action })
               audit?.(`service-host.${action}`, slug, 'ok')
-              return adminJson(JSON.parse(typeof result === 'string' ? result : result.content))
+              return adminJson(JSON.parse(content))
             } catch (error) {
               audit?.(`service-host.${action}`, slug, 'failed')
               return adminJson(
@@ -1270,9 +1260,9 @@ export function createServiceHostPlugin(
             const slug = params['slug'] ?? ''
             if (!store.get(slug))
               return adminJson({ error: tr('service_host.error.not_found') }, 404)
-            const result = await adminTools[1]!.execute({ slug, action: 'delete' }, {})
+            const content = await ops.control({ slug, action: 'delete' })
             audit?.('service-host.delete', slug, 'ok')
-            return adminJson(JSON.parse(typeof result === 'string' ? result : result.content))
+            return adminJson(JSON.parse(content))
           },
         }),
       ]

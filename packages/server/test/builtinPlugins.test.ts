@@ -476,7 +476,15 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       await booted.pluginHost.enable(SERVICE_HOST_PLUGIN_ID)
       expect(booted.pluginHost.getStatus(SERVICE_HOST_PLUGIN_ID)?.enabled).toBe(true)
       expect(booted.pluginDispatchers.hostHttp.size).toBe(1)
-      expect(booted.runtime.tools.has('service_deploy')).toBe(true)
+      expect(booted.runtime.tools.has('hosted_service')).toBe(true)
+      for (const legacyTool of [
+        'service_deploy',
+        'service_control',
+        'service_list',
+        'service_logs',
+      ]) {
+        expect(booted.runtime.tools.has(legacyTool)).toBe(false)
+      }
       const manifest = (await (
         await app.request('/api/admin/plugins/ui-manifest', { headers: AUTH })
       ).json()) as { plugins: Array<{ id: string; entryUrl: string | null }> }
@@ -573,7 +581,7 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
         ).toBe(200)
       await booted.pluginHost.disable(SERVICE_HOST_PLUGIN_ID)
       expect(booted.pluginDispatchers.hostHttp.size).toBe(0)
-      expect(booted.runtime.tools.has('service_deploy')).toBe(false)
+      expect(booted.runtime.tools.has('hosted_service')).toBe(false)
       await booted.pluginHost.enable(SERVICE_HOST_PLUGIN_ID)
       expect(
         booted.pluginHost.getStatus(SERVICE_HOST_PLUGIN_ID)?.state,
@@ -619,7 +627,7 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       ).toBe(200)
       await booted.pluginHost.disable(SERVICE_HOST_PLUGIN_ID)
       expect(booted.pluginDispatchers.hostHttp.size).toBe(0)
-      expect(booted.runtime.tools.has('service_deploy')).toBe(false)
+      expect(booted.runtime.tools.has('hosted_service')).toBe(false)
 
       await booted.pluginHost.disable(IM_PLUGIN_ID)
       const statusWithoutIm = (await (await app.request('/status')).json()) as { node_id?: string }

@@ -37,17 +37,31 @@ process_limit = "The running managed-process limit has been reached."
 not_found = "The requested hosted service was not found."
 invalid_action = "The requested service action is invalid."
 
-[service_host.tool.deploy]
-description = "Create or update a static site, managed local process, or approved local HTTP service and return its access URLs. Public access requires administrator enablement."
-
-[service_host.tool.control]
-description = "Start, stop, restart, delete, or change the access level of a hosted service."
-
-[service_host.tool.list]
-description = "List hosted services with their status, access level, process information, and URLs."
-
-[service_host.tool.logs]
-description = "Read recent stdout and stderr lines from a managed hosted service."
-
 [service_host.prompt]
-guide = "Hosted services are available through service_deploy, service_control, service_list, and service_logs. Put projects under services/<slug> in the workspace. Managed processes receive HOST=127.0.0.1 and an allocated PORT. Prefer relative asset paths or COWORKER_BASE_PATH. Public access is unavailable until an administrator enables it. Review files and endpoints before publishing."
+guide = "Hosted services are managed through the hosted_service tool: action=\"deploy\" creates or updates a service, action=\"list\" lists services, action=\"logs\" reads managed-process logs, and action=\"start\"/\"stop\"/\"restart\"/\"delete\"/\"set_access\" controls a service. Put projects under services/<slug> in the workspace. Managed processes receive HOST=127.0.0.1 and an allocated PORT. Prefer relative asset paths or COWORKER_BASE_PATH. Public access is unavailable until an administrator enables it. Review files and endpoints before publishing."
+
+[tool_schema.description]
+hosted_service = "Manage hosted services: deploy static sites, managed local processes, or external HTTP proxies (deploy); list services (list); read managed process logs (logs); and start, stop, restart, delete, or change the access level of a service (start/stop/restart/delete/set_access)."
+
+[tool_schema.parameter.hosted_service]
+action = "Action to perform: deploy creates or updates a service; list lists services; logs reads managed-process logs; start, stop, and restart control a service; delete removes a service; set_access changes its access level."
+slug = "Service slug (lowercase letters, digits, and hyphens); required for every action except list."
+name = "deploy: display name of the service."
+mode = "deploy: service mode: static site, managed process, or external proxy; list: filter by this mode."
+access = "deploy: access level (defaults to authenticated); set_access: required target access level. public requires administrator enablement."
+ttl_seconds = "deploy: optional lifetime in seconds (1–31536000); the service is disabled when it expires."
+strip_prefix = "deploy: whether to strip the /apps/<slug> path prefix; defaults to true."
+root_dir = "deploy with mode=static: static directory, which may be workspace-relative; must stay inside the workspace or plugin sites directory."
+spa_fallback = "deploy with mode=static: fall back to index.html for missing files; defaults to true."
+command = "deploy with mode=managed: command that starts the managed process."
+cwd = "deploy with mode=managed: working directory, which may be workspace-relative; must already exist inside the allowed roots."
+env = "deploy with mode=managed: environment variables passed to the child process."
+health_path = "deploy with mode=managed: site-relative path used for health checks, such as /health."
+restart_policy = "deploy with mode=managed: restart policy: always, on-failure (default), or never."
+auto_start = "deploy with mode=managed: start automatically when the plugin is enabled again; defaults to true."
+startup_timeout_ms = "deploy with mode=managed: milliseconds to wait for the port to open during startup (1000–120000, default 15000)."
+preferred_port = "deploy with mode=managed: preferred port, which must lie inside the configured port range."
+target_url = "deploy with mode=external: upstream HTTP origin root, such as http://127.0.0.1:3000, without credentials, path, or query parameters."
+status = "list: filter by status: stopped, starting, running, or failed."
+tail = "logs: number of recent lines to return (1–500, default 100)."
+stream = "logs: log stream: all (default), stdout, or stderr."

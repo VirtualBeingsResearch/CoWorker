@@ -39,7 +39,7 @@ CoWorker 前后端统一采用 **「四层业务自治同构架构」**，以原
 | `builtin:channel-wecom` | `plugins/channel-wecom` | **Tier 2** 动态 ESM | 托管 `WeComChannelManager`（`ws` 适配随本插件安装）与多 Bot 实例管理面板；经信道与引导槽位挂载 |
 | `builtin:net-relay` | `plugins/net-relay` | **Tier 2** 动态 ESM | 拥有出站 E2EE Relay 会话与 `/api/admin/relay*` 管理路由，提供 `server:relay_status` 与独立前端管理页 |
 | `builtin:net-tunnel` | `plugins/net-tunnel` | **Tier 2** 动态 ESM | 拥有 `cloudflared` 监督器与 `/api/admin/tunnel*` 管理路由（含端点 QR），提供 `server:tunnel_status` 与独立前端管理页 |
-| `builtin:service-host` | `plugins/service-host` | **Tier 1** 声明式 + **Tier 2** 动态 ESM | 默认关闭，托管静态站点、受管进程与 HTTP/WebSocket 代理，提供四个 Agent 工具和独立管理页 |
+| `builtin:service-host` | `plugins/service-host` | **Tier 1** 声明式 + **Tier 2** 动态 ESM | 默认关闭，托管静态站点、受管进程与 HTTP/WebSocket 代理，提供单个 `hosted_service` Agent 工具和独立管理页 |
 | `builtin:im` | `plugins/im` | **Tier 2** 动态 ESM（复用 `@coworker/ui/node-admin`） | 托管 `ImRuntime`、`ImProtoAttentionBridge`、`ImToolService`、`/a2a*` 与 `/api/admin/im/*`；将 `@coworker/ui/node-admin` 打包进自身 `dist/web/` |
 
 _(注：全部 12 个内置业务插件均已迁入顶层 `plugins/<slug>` 独立工作区包，`@coworker/core` 不再依赖 `playwright`、`linkedom`、`@mozilla/readability`、`turndown`、`@virtualbeings/im-proto` 与 `@coworker/im-runtime`，`@coworker/channels` 仅保留 `shared/*` 与 `desktop/*` 并卸掉 `grammy`，`apps/web` 不再静态导入任何内置业务插件或 `@coworker/ui/{im,node-admin}`。)_
@@ -165,7 +165,7 @@ v1 插件清单与 v2 不兼容，宿主会在 `apply()` 执行前拒载 `apiVer
 
 ## 可选的服务托管插件
 
-`builtin:service-host` 是默认关闭的 Node 端内置插件。启用后，Agent 可通过 `service_deploy`、`service_control`、`service_list` 和 `service_logs` 管理静态站点、受管本机进程与获准的 HTTP 上游。它使用通用 Host HTTP 与 Upgrade 分发能力，支持 `<slug>.localhost:<port>`、配置的服务子域名和 `/apps/<slug>/` 路径回退。管理端可查看服务状态与日志、启停或重启受管进程、调整访问级别、创建静态或外部服务并删除记录。
+`builtin:service-host` 是默认关闭的 Node 端内置插件。启用后，Agent 可通过 `hosted_service` 工具（按 `action` 路由）管理静态站点、受管本机进程与获准的 HTTP 上游。它使用通用 Host HTTP 与 Upgrade 分发能力，支持 `<slug>.localhost:<port>`、配置的服务子域名和 `/apps/<slug>/` 路径回退。管理端可查看服务状态与日志、启停或重启受管进程、调整访问级别、创建静态或外部服务并删除记录。
 
 安全边界需要明确说明。受管进程与 Coworker 以同一操作系统用户运行，工作目录限定在工作区或插件站点目录，基础环境变量通过白名单筛选。托管代码具有该操作系统用户的完整进程权限。不要为 Agent 提供生产凭据。外部代理默认限制到回环地址，额外上游主机需要管理员显式允许。匿名公开访问默认关闭，即使 Agent 请求 `public` 访问级别，也必须由管理员启用全局开关。子路径响应默认使用不含 `allow-same-origin` 的 CSP sandbox。代理会剥离请求中的服务会话 Cookie 与用于 CoWorker 鉴权的 Authorization。子路径代理移除上游 Set-Cookie，独立子域名保留应用 Cookie 并移除 Domain 属性。管理员可设置 `subpathOriginPolicy: "trusted"` 解除子路径隔离，此时托管代码能够访问管理端同源资源，仅适用于完全可信的代码。需要浏览器持久存储的应用应优先使用独立服务子域名。
 
@@ -173,19 +173,19 @@ v1 插件清单与 v2 不兼容，宿主会在 `apply()` 执行前拒载 `apiVer
 
 管理端的“托管服务”页面提供服务地址的打开与复制、权限调整、进程控制和日志抽屉。配置页提供 `appsDomain`、`subdomainPrefix`、`enableLocalhostSubdomains`、`allowSubpathFallback`、`defaultAccess`、`allowPublicExposure`、`subpathOriginPolicy`、`allowedUpstreamHosts`、服务数、进程数和端口范围。默认最多保存 20 个服务、运行 5 个受管进程，端口池为 19100–19999。服务子域名的 DNS、泛域名 TLS 和隧道入口需由部署环境配置，插件不会自动修改 Cloudflare 设置。临时隧道可使用 `/apps/<slug>/` 回退。
 
-启用插件后，可向 `service_deploy` 提供以下参数。`root_dir` 和 `cwd` 可使用工作区相对路径，静态目录和受管工作目录必须已存在。
+启用插件后，可通过 `hosted_service` 的 `action="deploy"` 提供以下参数。`root_dir` 和 `cwd` 可使用工作区相对路径，静态目录和受管工作目录必须已存在。
 
 ```json
-{"slug":"demo","name":"Demo","mode":"static","root_dir":"public/demo","access":"authenticated","ttl_seconds":3600}
+{"action":"deploy","slug":"demo","name":"Demo","mode":"static","root_dir":"public/demo","access":"authenticated","ttl_seconds":3600}
 ```
 
 受管模式使用 `mode: "managed"`、`command` 和 `cwd`，可选 `env`、`preferred_port`、`health_path`、`startup_timeout_ms`、`restart_policy` 和 `auto_start`。命令从 `PORT`、`HOST`、`COWORKER_BASE_PATH`、`COWORKER_PUBLIC_URL` 与 `COWORKER_SERVICE_SLUG` 读取运行信息。显式传入的 `env` 会交给子进程，应避免在此放入生产凭据。`auto_start` 控制插件重新启用时的自动启动，首次部署仍会启动并探测服务。外部模式使用 `mode: "external"` 和 `target_url`，仅支持无凭据、无子路径的 HTTP origin。
 
-`service_control` 接收 `slug` 与 `action`，动作支持 `start`、`stop`、`restart`、`delete`、`set_access`。停止会持久化禁用状态，删除只移除服务记录。`service_list` 支持 `mode` 和 `status` 筛选，`service_logs` 支持 `tail` 与 `stream`。可选的 `ttl_seconds` 到期后会阻止 HTTP 和 WebSocket 新连接，并在后台停止进程、断开连接和持久化禁用状态。
+`hosted_service` 按 `action` 路由：`start`、`stop`、`restart`、`delete`、`set_access` 控制已有服务，其中 `set_access` 需提供 `access`。停止会持久化禁用状态，删除只移除服务记录。`action="list"` 支持 `mode` 和 `status` 筛选，`action="logs"` 支持 `tail` 与 `stream`，且服务不存在时返回错误。可选的 `ttl_seconds` 到期后会阻止 HTTP 和 WebSocket 新连接，并在后台停止进程、断开连接和持久化禁用状态。
 
 进程监督器通过 IPC 连接到专用启动器，连接断开后启动器回收自己的进程树。此机制替代根据历史 PID 文件盲目结束进程，避免 PID 被其他程序复用时误杀。异常退出使用退避重启，60 秒内达到五次失败后停止自动重试，日志仅在内存中保留最近 500 行。
 
-插件通过 `core:prompt.instructions` 的 `service-host:guide` 注入中英文对齐的托管指引，并注册四个工具描述。指引在插件启用期间按扩展点既有顺序拼装，停用后移除，指导模型选择模式、使用分配的回环端口、返回托管 URL 和处理启动日志。托管代码与日志属于不可信输入，指引不会授予额外系统权限。
+插件通过 `core:prompt.instructions` 的 `service-host:guide` 注入中英文对齐的托管指引，并注册单个 `hosted_service` 工具描述。指引在插件启用期间按扩展点既有顺序拼装，停用后移除，指导模型选择模式、使用分配的回环端口、返回托管 URL 和处理启动日志。托管代码与日志属于不可信输入，指引不会授予额外系统权限。
 
 
 ## 外部本地插件安全边界

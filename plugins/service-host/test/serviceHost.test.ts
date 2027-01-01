@@ -1,16 +1,26 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+  symlinkSync,
+} from 'node:fs'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { withLocale } from '@coworker/i18n'
+import { tr, withLocale } from '@coworker/i18n'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CommunicationTokenRegistry } from '@coworker/core'
+import { CommunicationTokenRegistry, ToolRegistry, type Tool } from '@coworker/core'
 import { ServiceAuthenticator } from '../src/auth.js'
+import { HOSTED_SERVICE_TOOL_NAME, toolBundle } from '../src/plugin.js'
+import { ServiceConnections } from '../src/proxy.js'
 import { serveStatic } from '../src/staticServer.js'
 import { HostedServiceStore, validateSlug } from '../src/store.js'
 import { ServiceSupervisor } from '../src/supervisor.js'
-import type { HostedServiceSpec } from '../src/types.js'
+import type { HostedServiceSpec, ServiceHostConfig } from '../src/types.js'
 
 const tempDirs: string[] = []
 
@@ -140,6 +150,341 @@ describe('service-host authentication', () => {
         '127.0.0.1',
       ),
     ).toBe(true)
+  })
+})
+
+describe('hosted_service tool', () => {
+  const quote = (value: string) => `"${value.replaceAll('"', '\\"')}"`
+  const parameterNames = [
+    'action',
+    'slug',
+    'name',
+    'mode',
+    'access',
+    'ttl_seconds',
+    'strip_prefix',
+    'root_dir',
+    'spa_fallback',
+    'command',
+    'cwd',
+    'env',
+    'health_path',
+    'restart_policy',
+    'auto_start',
+    'startup_timeout_ms',
+    'preferred_port',
+    'target_url',
+    'status',
+    'tail',
+    'stream',
+  ]
+  const CJK = /[\u3400-\u9fff]/u
+
+  async function openHostedTool(overrides: Partial<ServiceHostConfig> = {}) {
+    const root = tempDir()
+    const sites = path.join(root, 'sites')
+    mkdirSync(sites, { recursive: true })
+    const store = await HostedServiceStore.open(path.join(root, 'plugin', 'services.json'))
+    const supervisor = new ServiceSupervisor({ start: 30600, end: 30700 }, [root, sites])
+    const connections = new ServiceConnections()
+    const config: ServiceHostConfig = {
+      allowedUpstreamHosts: ['example.invalid'],
+      ...overrides,
+    }
+    const bundle = toolBundle(
+      store,
+      supervisor,
+      () => config,
+      [root, sites],
+      18080,
+      (slug) => [`http://${slug}.localhost:18080/`],
+      connections,
+    )
+    const tool = bundle.tools.find((item) => item.definition.name === HOSTED_SERVICE_TOOL_NAME)
+    if (!tool) throw new Error('hosted_service tool not exposed')
+    return {
+      root,
+      sites,
+      store,
+      supervisor,
+      tool,
+      async dispose() {
+        connections.close()
+        await supervisor.dispose()
+      },
+    }
+  }
+
+  async function callTool(tool: Tool, args: Record<string, unknown>): Promise<string> {
+    const result = await tool.execute(args, {})
+    return typeof result === 'string' ? result : result.content
+  }
+
+  it('exposes a single hosted_service tool with action routing and 21 parameters', async () => {
+    const { tool, dispose } = await openHostedTool()
+    try {
+      expect(tool.definition.name).toBe(HOSTED_SERVICE_TOOL_NAME)
+      const properties = tool.definition.parameters['properties'] as Record<string, unknown>
+      expect(Object.keys(properties).sort()).toEqual([...parameterNames].sort())
+      expect(tool.definition.parameters['required']).toEqual(['action'])
+    } finally {
+      await dispose()
+    }
+  })
+
+  it('deploys static and external services and filters them with list', async () => {
+    const { root, store, tool, dispose } = await openHostedTool()
+    try {
+      const site = path.join(root, 'site')
+      mkdirSync(site)
+      writeFileSync(path.join(site, 'index.html'), '<h1>docs</h1>')
+      const deployed = JSON.parse(
+        await callTool(tool, {
+          action: 'deploy',
+          slug: 'docs',
+          name: 'Docs',
+          mode: 'static',
+          rootDir: 'site',
+          spaFallback: false,
+        }),
+      ) as {
+        status: string
+        urls: string[]
+        spec: HostedServiceSpec
+      }
+      expect(deployed.status).toBe('running')
+      expect(deployed.urls).toEqual(['http://docs.localhost:18080/'])
+      expect(deployed.spec.staticConfig?.rootDir).toBe(realpathSync(site))
+      expect(deployed.spec.staticConfig?.spaFallback).toBe(false)
+
+      const external = JSON.parse(
+        await callTool(tool, {
+          action: 'deploy',
+          slug: 'external-demo',
+          name: 'External',
+          mode: 'external',
+          targetUrl: 'http://example.invalid:3000',
+        }),
+      ) as { status: string; spec: HostedServiceSpec }
+      expect(external.status).toBe('running')
+      expect(external.spec.mode).toBe('external')
+      expect(external.spec.externalConfig?.targetUrl).toBe('http://example.invalid:3000/')
+      expect(store.list()).toHaveLength(2)
+
+      const slugs = (result: string) =>
+        (JSON.parse(result) as Array<{ spec: HostedServiceSpec }>).map((item) => item.spec.slug)
+      expect(slugs(await callTool(tool, { action: 'list' }))).toEqual(['docs', 'external-demo'])
+      expect(slugs(await callTool(tool, { action: 'list', mode: 'external' }))).toEqual([
+        'external-demo',
+      ])
+      expect(slugs(await callTool(tool, { action: 'list', mode: 'static' }))).toEqual(['docs'])
+      expect(slugs(await callTool(tool, { action: 'list', status: 'running' }))).toEqual([
+        'docs',
+        'external-demo',
+      ])
+      expect(slugs(await callTool(tool, { action: 'list', status: 'stopped' }))).toEqual([])
+    } finally {
+      await dispose()
+    }
+  })
+
+  it('rejects an unknown action', async () => {
+    const { tool, dispose } = await openHostedTool()
+    try {
+      const expected = withLocale('en', () => tr('service_host.error.invalid_action'))
+      await expect(withLocale('en', () => tool.execute({ action: 'explode' }, {}))).rejects.toThrow(
+        expected,
+      )
+    } finally {
+      await dispose()
+    }
+  })
+
+  it('reports not_found when logs targets a missing slug', async () => {
+    const { tool, dispose } = await openHostedTool()
+    try {
+      const expected = withLocale('en', () => tr('service_host.error.not_found'))
+      await expect(
+        withLocale('en', () => callTool(tool, { action: 'logs', slug: 'missing' })),
+      ).rejects.toThrow(expected)
+    } finally {
+      await dispose()
+    }
+  })
+
+  it('manages a managed service through logs, stop, start, restart, set_access, and delete', async () => {
+    const { root, store, tool, dispose } = await openHostedTool()
+    try {
+      const cwd = path.join(root, 'services', 'worker')
+      mkdirSync(cwd, { recursive: true })
+      const script = path.join(cwd, 'server.mjs')
+      writeFileSync(
+        script,
+        "import net from 'node:net'; const server = net.createServer(); server.listen(Number(process.env.PORT), '127.0.0.1', () => { console.log('ready'); console.error('warn-line'); }); setInterval(() => {}, 10000);",
+      )
+      const deployed = JSON.parse(
+        await callTool(tool, {
+          action: 'deploy',
+          slug: 'worker',
+          name: 'Worker',
+          mode: 'managed',
+          command: `${quote(process.execPath)} ${quote(script)}`,
+          cwd: 'services/worker',
+          startup_timeout_ms: 5000,
+        }),
+      ) as { status: string; port: number | null }
+      expect(deployed.status).toBe('running')
+      expect(deployed.port).toBeGreaterThanOrEqual(30600)
+
+      await vi.waitFor(
+        async () => {
+          const entries = JSON.parse(
+            await callTool(tool, { action: 'logs', slug: 'worker', tail: 10 }),
+          ) as Array<{ stream: string; line: string }>
+          expect(entries.some((entry) => entry.line.includes('ready'))).toBe(true)
+          expect(entries.some((entry) => entry.line.includes('warn-line'))).toBe(true)
+        },
+        { timeout: 5000, interval: 100 },
+      )
+      const stdout = JSON.parse(
+        await callTool(tool, { action: 'logs', slug: 'worker', tail: 10, stream: 'stdout' }),
+      ) as Array<{ stream: string; line: string }>
+      expect(stdout.length).toBeGreaterThan(0)
+      expect(stdout.every((entry) => entry.stream === 'stdout')).toBe(true)
+      const stderr = JSON.parse(
+        await callTool(tool, { action: 'logs', slug: 'worker', tail: 10, stream: 'stderr' }),
+      ) as Array<{ stream: string; line: string }>
+      expect(stderr.some((entry) => entry.line.includes('warn-line'))).toBe(true)
+      expect(
+        JSON.parse(await callTool(tool, { action: 'logs', slug: 'worker', tail: 1 })),
+      ).toHaveLength(1)
+
+      const stopped = JSON.parse(await callTool(tool, { action: 'stop', slug: 'worker' })) as {
+        status: string
+        spec: { enabled: boolean }
+      }
+      expect(stopped.status).toBe('stopped')
+      expect(stopped.spec.enabled).toBe(false)
+
+      const started = JSON.parse(await callTool(tool, { action: 'start', slug: 'worker' })) as {
+        status: string
+        spec: { enabled: boolean }
+      }
+      expect(started.status).toBe('running')
+      expect(started.spec.enabled).toBe(true)
+
+      const restarted = JSON.parse(await callTool(tool, { action: 'restart', slug: 'worker' })) as {
+        status: string
+      }
+      expect(restarted.status).toBe('running')
+
+      const access = JSON.parse(
+        await callTool(tool, { action: 'set_access', slug: 'worker', access: 'admin' }),
+      ) as { spec: { access: string } }
+      expect(access.spec.access).toBe('admin')
+
+      const deleted = JSON.parse(await callTool(tool, { action: 'delete', slug: 'worker' })) as {
+        deleted: boolean
+        slug: string
+      }
+      expect(deleted).toEqual({ deleted: true, slug: 'worker' })
+      expect(store.get('worker')).toBeNull()
+    } finally {
+      await dispose()
+    }
+  }, 20_000)
+
+  it('keeps read-only list and logs off the store write lock while write ops wait', async () => {
+    const { tool, store, dispose } = await openHostedTool()
+    try {
+      await callTool(tool, {
+        action: 'deploy',
+        slug: 'static-demo',
+        name: 'Static',
+        mode: 'static',
+        root_dir: '.',
+      })
+      const listBlocked = new Promise<string>((_, reject) => {
+        setTimeout(() => reject(new Error('list blocked on write lock')), 1000)
+      })
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let acquired!: () => void
+      const lockAcquired = new Promise<void>((resolve) => {
+        acquired = resolve
+      })
+      const holding = store.exclusive(async () => {
+        acquired()
+        await gate
+      })
+      await lockAcquired
+      try {
+        const listResult = await Promise.race([callTool(tool, { action: 'list' }), listBlocked])
+        expect(JSON.parse(listResult)).toHaveLength(1)
+        const logsResult = await callTool(tool, { action: 'logs', slug: 'static-demo' })
+        expect(JSON.parse(logsResult)).toEqual([])
+        let writeSettled = false
+        const write = callTool(tool, {
+          action: 'set_access',
+          slug: 'static-demo',
+          access: 'admin',
+        }).then(() => {
+          writeSettled = true
+        })
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(writeSettled).toBe(false)
+        release()
+        await holding
+        await write
+        expect(store.get('static-demo')?.access).toBe('admin')
+      } finally {
+        release()
+      }
+    } finally {
+      await dispose()
+    }
+  })
+
+  it('localizes the tool and all 21 parameter descriptions for zh-CN and en', async () => {
+    const { tool, dispose } = await openHostedTool()
+    try {
+      const registry = new ToolRegistry()
+      registry.register(tool)
+      const definition = (locale: 'zh-CN' | 'en') =>
+        withLocale(locale, () =>
+          registry.definitions().find((item) => item.name === HOSTED_SERVICE_TOOL_NAME),
+        )!
+      const zh = definition('zh-CN')
+      const en = definition('en')
+      expect(zh.description).toBe(
+        withLocale('zh-CN', () => tr('tool_schema.description.hosted_service')),
+      )
+      expect(en.description).toBe(
+        withLocale('en', () => tr('tool_schema.description.hosted_service')),
+      )
+      expect(zh.description).not.toBe('tool_schema.description.hosted_service')
+      expect(en.description).not.toBe('tool_schema.description.hosted_service')
+      expect(zh.description).toMatch(CJK)
+      expect(en.description).not.toMatch(CJK)
+
+      const zhProps = zh.parameters['properties'] as Record<string, { description?: string }>
+      const enProps = en.parameters['properties'] as Record<string, { description?: string }>
+      expect(Object.keys(zhProps).sort()).toEqual([...parameterNames].sort())
+      for (const name of parameterNames) {
+        const key = `tool_schema.parameter.hosted_service.${name}`
+        const zhDescription = withLocale('zh-CN', () => tr(key))
+        const enDescription = withLocale('en', () => tr(key))
+        expect(zhDescription, key).not.toBe(key)
+        expect(enDescription, key).not.toBe(key)
+        expect(zhProps[name]?.description, key).toBe(zhDescription)
+        expect(enProps[name]?.description, key).toBe(enDescription)
+        expect(enProps[name]?.description, key).not.toMatch(CJK)
+      }
+    } finally {
+      await dispose()
+    }
   })
 })
 
