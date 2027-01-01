@@ -313,6 +313,8 @@ export function DeclarativeSettingsRenderer({ entry }: { readonly entry: UiManif
 
   const formLabels: SchemaFormLabels = {
     hotReload: t('common.applies_without_restart'),
+    appliesNow: t('common.applies_now'),
+    restartBadge: t('common.restart_required_short'),
     restartRequired: t('common.requires_a_safe_restart'),
     partialHotReload: t('common.some_changes_apply_immediately'),
     showSecret: t('common.show_secret'),

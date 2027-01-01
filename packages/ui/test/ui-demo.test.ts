@@ -45,7 +45,12 @@ const imported = new Set(demoFiles.flatMap((file) => [...importedNames(read(file
 
 // Positioning helpers re-exported alongside Select; they are exercised through
 // the Select demos rather than demonstrated directly.
-const utilityExports = ['resolveSelectMenuLeft', 'resolveSelectMenuPlacement', 'SELECT_MENU_MARGIN']
+const utilityExports = [
+  'resolveSelectMenuLeft',
+  'resolveSelectMenuPlacement',
+  'SELECT_MENU_MARGIN',
+  'effectBadgesForKeys',
+]
 
 describe('the shared UI showcase', () => {
   it('demonstrates every runtime export of primitives and patterns', () => {

@@ -1589,8 +1589,9 @@
 .secret-field-row > button.ghost.mini:not(:where([data-cw-button])) { flex: 0 0 auto; min-height: var(--admin-control-height); padding: 0 12px; }
 .field small { color: var(--admin-muted); font-size: 11px; line-height: 1.45; }
 .field > small + small { margin-top: -3px; }
-.effect-badge { display: inline-flex; align-items: center; min-height: 19px; padding: 0 6px; border-radius: var(--cw-radius-xs); font: 8px var(--admin-data); font-style: normal; white-space: nowrap; }
-.effect-badge.hot { color: var(--admin-vital); background: var(--admin-soft); }
+.effect-badge { display: inline-flex; align-items: center; min-height: 20px; padding: 1px 7px; border-radius: var(--cw-radius-xs); font-size: 11px; font-weight: 500; line-height: 1.35; font-style: normal; white-space: nowrap; }
+.effect-badge.hot { color: var(--cw-alias-status-success); background: color-mix(in srgb, var(--cw-alias-status-success) 10%, var(--cw-alias-panel)); }
+.effect-badge.restart { color: var(--cw-alias-status-warning); background: color-mix(in srgb, var(--cw-alias-status-warning) 11%, var(--cw-alias-panel)); }
 .field textarea { min-height: 105px; resize: vertical; }
 
 .switch { position: relative; display: flex; align-items: center; gap: 9px; align-self: end; min-height: 42px; color: var(--admin-muted); font-size: 12px; cursor: pointer; }

@@ -74,6 +74,11 @@
   overflow-wrap: anywhere;
 }
 
+.effectTag {
+  flex: none;
+  font-size: 11px;
+}
+
 .defaultValue {
   display: inline-flex;
   align-items: center;

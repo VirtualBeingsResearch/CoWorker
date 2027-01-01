@@ -604,6 +604,7 @@ export function ConfigurationField({
   invalidJsonText,
   setInvalidJsonText,
   hot = false,
+  effectBadge,
   passiveMode = false,
   activeAdminToken,
   row = false,
@@ -617,6 +618,7 @@ export function ConfigurationField({
   invalidJsonText?: string
   setInvalidJsonText: (path: string, text: string | undefined) => void
   hot?: boolean
+  effectBadge?: 'hot' | 'restart'
   passiveMode?: boolean
   activeAdminToken?: Json
   /** Render the caption in the row's copy column instead of inside a switch. */
@@ -636,7 +638,13 @@ export function ConfigurationField({
   const fieldId = `setting-${key}`
   if (presentation.editor === 'locale')
     return (
-      <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
+      <Field
+        id={fieldId}
+        label={label}
+        hint={presentation.hint}
+        hot={hot}
+        effectBadge={effectBadge}
+      >
         <Select value={String(value)} onChange={change} options={LOCALE_OPTIONS} />
       </Field>
     )
@@ -644,7 +652,13 @@ export function ConfigurationField({
     const choices = presentation.choices || []
     const current = String(value ?? '')
     return (
-      <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
+      <Field
+        id={fieldId}
+        label={label}
+        hint={presentation.hint}
+        hot={hot}
+        effectBadge={effectBadge}
+      >
         <Select
           value={current}
           onChange={change}
@@ -706,7 +720,14 @@ export function ConfigurationField({
         ? t('settings.leave_blank_to_keep_using_the_administrator')
         : t('settings.enter_a_new_value_recommended')
     return (
-      <Field id={fieldId} className={ac('settings-row-wide')} label={label} hot={hot} hint={hint}>
+      <Field
+        id={fieldId}
+        className={ac('settings-row-wide')}
+        label={label}
+        hot={hot}
+        effectBadge={effectBadge}
+        hint={hint}
+      >
         <div className={ac('secret-field-row')}>
           <SecretInput
             value={secretInputs[path] || ''}
@@ -747,7 +768,13 @@ export function ConfigurationField({
   if (typeof value === 'boolean') {
     if (row)
       return (
-        <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
+        <Field
+          id={fieldId}
+          label={label}
+          hint={presentation.hint}
+          hot={hot}
+          effectBadge={effectBadge}
+        >
           <Switch
             className={ac('switch config-switch')}
             aria-label={t(label)}
@@ -766,14 +793,25 @@ export function ConfigurationField({
           onChange={(event) => change(event.target.checked)}
         >
           {t(label)}
-          {hot && <em className={ac('effect-badge hot')}>{t('common.applies_now')}</em>}
+          {(effectBadge === 'hot' || (!effectBadge && hot)) && (
+            <em className={ac('effect-badge hot')}>{t('common.applies_now')}</em>
+          )}
+          {effectBadge === 'restart' && (
+            <em className={ac('effect-badge restart')}>{t('common.restart_required_short')}</em>
+          )}
         </Switch>
       </div>
     )
   }
   if (typeof value === 'number')
     return (
-      <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
+      <Field
+        id={fieldId}
+        label={label}
+        hint={presentation.hint}
+        hot={hot}
+        effectBadge={effectBadge}
+      >
         <input
           type="number"
           value={value}
@@ -786,7 +824,13 @@ export function ConfigurationField({
     )
   if (typeof value === 'string')
     return (
-      <Field id={fieldId} label={label} hint={presentation.hint} hot={hot}>
+      <Field
+        id={fieldId}
+        label={label}
+        hint={presentation.hint}
+        hot={hot}
+        effectBadge={effectBadge}
+      >
         <input
           type={presentation.inputType}
           value={value}
@@ -803,6 +847,7 @@ export function ConfigurationField({
       label={label}
       hint="settings.json_structure"
       hot={hot}
+      effectBadge={effectBadge}
     >
       <JsonEditor
         value={value}
