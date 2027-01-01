@@ -175,11 +175,67 @@ function readPaths(configPath: string): Map<string, string[]> {
   return new Map(Object.entries(config.compilerOptions?.paths ?? {}))
 }
 
+function resolveTsConfigPaths(
+  paths: Map<string, string[]>,
+  configDir: string,
+  specifier: string,
+): string[] | undefined {
+  const exact = paths.get(specifier)
+  if (exact) {
+    return exact.map((target) => path.resolve(configDir, target))
+  }
+  let best: { prefixLen: number; suffixLen: number; matched: string; targets: string[] } | undefined
+  for (const [pattern, targets] of paths) {
+    const star = pattern.indexOf('*')
+    if (star === -1 || pattern.indexOf('*', star + 1) !== -1) continue
+    const prefix = pattern.slice(0, star)
+    const suffix = pattern.slice(star + 1)
+    if (
+      specifier.length >= prefix.length + suffix.length &&
+      specifier.startsWith(prefix) &&
+      specifier.endsWith(suffix)
+    ) {
+      if (
+        !best ||
+        prefix.length > best.prefixLen ||
+        (prefix.length === best.prefixLen && suffix.length > best.suffixLen)
+      ) {
+        best = {
+          prefixLen: prefix.length,
+          suffixLen: suffix.length,
+          matched: specifier.slice(prefix.length, specifier.length - suffix.length),
+          targets,
+        }
+      }
+    }
+  }
+  if (!best) return undefined
+  return best.targets.map((target) => path.resolve(configDir, target.replace('*', best.matched)))
+}
+
 function expectEveryPathExists(paths: Map<string, string[]>, configDir: string): void {
   expect(paths.size).toBeGreaterThan(0)
   for (const [specifier, targets] of paths) {
     expect(targets.length, specifier).toBeGreaterThan(0)
+    const patternStar = specifier.indexOf('*')
+    if (patternStar !== -1) {
+      expect(specifier.indexOf('*', patternStar + 1), specifier).toBe(-1)
+      for (const target of targets) {
+        const targetStar = target.indexOf('*')
+        expect(targetStar, `${specifier} -> ${target}`).toBeGreaterThanOrEqual(0)
+        expect(target.indexOf('*', targetStar + 1), `${specifier} -> ${target}`).toBe(-1)
+        const baseDir = path.resolve(configDir, target.slice(0, targetStar))
+        const tail = target.slice(targetStar + 1).replace(/^[/\\]+/, '')
+        expect(existsSync(baseDir), `${specifier} -> ${target}`).toBe(true)
+        const matches = readdirSync(baseDir, { withFileTypes: true }).filter(
+          (entry) => entry.isDirectory() && existsSync(path.join(baseDir, entry.name, tail)),
+        )
+        expect(matches.length, `${specifier} -> ${target}`).toBeGreaterThan(0)
+      }
+      continue
+    }
     for (const target of targets) {
+      expect(target.includes('*'), `${specifier} -> ${target}`).toBe(false)
       const resolved = path.resolve(configDir, target)
       expect(existsSync(resolved), `${specifier} -> ${target}`).toBe(true)
     }
@@ -399,8 +455,15 @@ describe('tsconfig paths stay in step with package exports', () => {
     expectEveryPathExists(testsPaths, testsDir)
   })
 
-  it('covers every TS export of the explicit backend/protocol whitelist', () => {
+  it('covers every TS export of backend/protocol packages and all plugins/*', () => {
+    const pluginsRoot = path.join(repoRoot, 'plugins')
+    const pluginPackages = workspacePackages(repoRoot)
+      .filter((pkg) => path.dirname(pkg.directory) === pluginsRoot)
+      .map((pkg) => pkg.name)
+    expect(pluginPackages.length).toBeGreaterThan(0)
+
     const whitelist = new Set([
+      '@coworker/channel-contracts',
       '@coworker/channels',
       '@coworker/contracts',
       '@coworker/core',
@@ -409,26 +472,15 @@ describe('tsconfig paths stay in step with package exports', () => {
       '@coworker/logging',
       '@coworker/memory',
       '@coworker/migrate',
-      '@coworker/plugin-channel-openai-compat',
-      '@coworker/plugin-channel-telegram',
-      '@coworker/plugin-channel-wecom',
-      '@coworker/plugin-channel-weixin',
       '@coworker/plugin-build',
       '@coworker/plugin-host',
-      '@coworker/plugin-im',
-      '@coworker/plugin-net-relay',
-      '@coworker/plugin-net-tailscale',
-      '@coworker/plugin-net-tunnel',
       '@coworker/plugin-sdk',
-      '@coworker/plugin-tool-browser',
-      '@coworker/plugin-tool-code-exec',
-      '@coworker/plugin-tool-script',
-      '@coworker/plugin-tool-web-search',
       '@coworker/server',
       '@coworker/server-contracts',
       '@coworker/web-contracts',
       '@coworker/web-testing',
       '@virtualbeings/im-proto',
+      ...pluginPackages,
     ])
     const expected = new Map<string, string>()
     for (const entry of moduleExports(repoRoot)) {
@@ -451,9 +503,8 @@ describe('tsconfig paths stay in step with package exports', () => {
     }
 
     for (const [specifier, source] of expected) {
-      const mapped = testsPaths.get(specifier)
-      expect(mapped, `${specifier} is missing from tsconfig.tests.json paths`).toBeDefined()
-      const resolved = mapped!.map((target) => path.resolve(testsDir, target))
+      const resolved = resolveTsConfigPaths(testsPaths, testsDir, specifier)
+      expect(resolved, `${specifier} is missing from tsconfig.tests.json paths`).toBeDefined()
       expect(resolved, `${specifier} should map to ${path.relative(repoRoot, source)}`).toContain(
         source,
       )

@@ -1,16 +1,33 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import YAML from 'yaml'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
+const tempDirs: string[] = []
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
 
 function workflowText(name: string): string {
   return readFileSync(path.join(ROOT, '.github/workflows', name), 'utf8')
 }
 
-function releaseAllowlist(workflow: string): string[] {
+function releaseStaticAllowlist(workflow: string): string[] {
   const block = workflow.match(
     /for path in \\\r?\n([\s\S]*?)\r?\n\s*do\r?\n\s*allowed\["\$path"\]=1/,
   )
@@ -21,43 +38,20 @@ function releaseAllowlist(workflow: string): string[] {
     .filter(Boolean)
 }
 
-const PACKAGE_MANIFESTS = [
-  'packages/channel-contracts/package.json',
-  'packages/channels/package.json',
-  'packages/conformance/package.json',
-  'packages/contracts/package.json',
-  'packages/core/package.json',
-  'packages/dsh-plugin/package.json',
-  'packages/i18n/package.json',
-  'packages/im-proto/package.json',
-  'packages/im-runtime/package.json',
-  'packages/logging/package.json',
-  'packages/memory/package.json',
-  'packages/migrate/package.json',
-  'packages/plugin-build/package.json',
-  'packages/plugin-host/package.json',
-  'packages/plugin-sdk/package.json',
-  'packages/server-contracts/package.json',
-  'packages/server/package.json',
-  'packages/ui/package.json',
-  'packages/web-contracts/package.json',
-  'packages/web-testing/package.json',
-]
+function releaseDynamicAllowlistSpecs(workflow: string): string[] {
+  const match = workflow.match(/git ls-files -z -- ([^\r\n]+)/)
+  if (!match) throw new Error('prepare-release.yml dynamic manifest allowlist was not found')
+  return Array.from(match[1]!.matchAll(/'([^']+)'/g), (entry) => entry[1]!)
+}
 
-const PLUGIN_MANIFESTS = [
-  'plugins/channel-openai-compat/package.json',
-  'plugins/channel-telegram/package.json',
-  'plugins/channel-wecom/package.json',
-  'plugins/channel-weixin/package.json',
-  'plugins/im/package.json',
-  'plugins/net-relay/package.json',
-  'plugins/net-tailscale/package.json',
-  'plugins/net-tunnel/package.json',
-  'plugins/tool-browser/package.json',
-  'plugins/tool-code-exec/package.json',
-  'plugins/tool-script/package.json',
-  'plugins/tool-web-search/package.json',
-]
+function listTrackedByPathspecs(cwd: string, specs: readonly string[]): string[] {
+  const output = execFileSync('git', ['ls-files', '-z', '--', ...specs], {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+  })
+  return output.split('\0').filter(Boolean).sort()
+}
 
 function workspaceGroupManifests(group: 'packages' | 'plugins'): string[] {
   const dir = path.join(ROOT, group)
@@ -135,30 +129,74 @@ describe('CI and Release GitHub Workflows', () => {
     expect(workflow).toContain('gh pr create')
     expect(workflow).toContain('gh workflow run ci.yml --repo "$GITHUB_REPOSITORY"')
     expect(workflow).toContain('Refusing generated change outside the version file allowlist')
-    expect(PACKAGE_MANIFESTS).toEqual(workspaceGroupManifests('packages'))
-    expect(PLUGIN_MANIFESTS).toEqual(workspaceGroupManifests('plugins'))
-    const allowlist = releaseAllowlist(workflow)
-    expect(allowlist).toEqual(
-      expect.arrayContaining([
-        'VERSION',
-        'package.json',
-        'apps/web/package.json',
-        ...PACKAGE_MANIFESTS,
-        ...PLUGIN_MANIFESTS,
-        'pyproject.toml',
-        'uv.lock',
-        'CHANGELOG.md',
-      ]),
-    )
-    expect(allowlist.filter((entry) => entry.startsWith('packages/'))).toEqual(PACKAGE_MANIFESTS)
-    expect(allowlist.filter((entry) => entry.startsWith('plugins/'))).toEqual(PLUGIN_MANIFESTS)
-    expect(allowlist).not.toContain('web/package.json')
-    expect(allowlist).not.toContain('web/package-lock.json')
+    expect(workflow).toContain('git ls-files --others --exclude-standard -z')
+    expect(workflow).toContain('Refusing untracked file generated during release preparation')
+
+    const staticAllowlist = releaseStaticAllowlist(workflow)
+    expect(staticAllowlist).toEqual([
+      'VERSION',
+      'package.json',
+      'apps/web/package.json',
+      'pyproject.toml',
+      'uv.lock',
+      'CHANGELOG.md',
+    ])
+    const dynamicSpecs = releaseDynamicAllowlistSpecs(workflow)
+    expect(dynamicSpecs).toEqual([
+      ':(glob)packages/*/package.json',
+      ':(glob)plugins/*/package.json',
+    ])
+    if (existsSync(path.join(ROOT, '.git'))) {
+      expect(listTrackedByPathspecs(ROOT, dynamicSpecs)).toEqual(
+        [...workspaceGroupManifests('packages'), ...workspaceGroupManifests('plugins')].sort(),
+      )
+    }
+    expect(staticAllowlist).not.toContain('web/package.json')
+    expect(staticAllowlist).not.toContain('web/package-lock.json')
     expect(workflow).not.toMatch(/^\s*web\/package(?:-lock)?\.json\s*\\?$/m)
     expect(workflow).not.toContain('Cargo.toml')
     expect(workflow).not.toContain('apps/coworker-desktop')
     expect(workflow).toContain('Build CoWorker Release Draft')
     expect(workflow).toContain('Publish CoWorker Release')
+  })
+
+  it('prepare-release.yml dynamic allowlist pathspecs match only tracked single-level manifests', () => {
+    const workflow = workflowText('prepare-release.yml')
+    const dynamicSpecs = releaseDynamicAllowlistSpecs(workflow)
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-release-allowlist-'))
+    tempDirs.push(dir)
+
+    execFileSync('git', ['init', '-q'], {
+      cwd: dir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    const write = (rel: string) => {
+      const full = path.join(dir, rel)
+      mkdirSync(path.dirname(full), { recursive: true })
+      writeFileSync(full, '{"version":"1.0.0"}\n', 'utf8')
+    }
+    for (const tracked of [
+      'packages/alpha/package.json',
+      'plugins/beta/package.json',
+      'packages/alpha/test/fixtures/package.json',
+      'plugins/beta/nested/package.json',
+      'web/package.json',
+      'apps/web/package.json',
+    ]) {
+      write(tracked)
+    }
+    execFileSync('git', ['-c', 'core.autocrlf=false', 'add', '.'], {
+      cwd: dir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    write('plugins/untracked/package.json')
+
+    expect(listTrackedByPathspecs(dir, dynamicSpecs)).toEqual([
+      'packages/alpha/package.json',
+      'plugins/beta/package.json',
+    ])
   })
 
   it('ci.yml builds the web bundle on pnpm and enforces the Web browser tests', () => {
