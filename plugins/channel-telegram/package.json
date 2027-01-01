@@ -24,7 +24,7 @@
     "@coworker/logging": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",
     "@coworker/server-contracts": "workspace:*",
-    "grammy": "^1.48.0"
+    "grammy": "^1.48.1"
   },
   "devDependencies": {
     "@coworker/plugin-build": "workspace:*",
@@ -32,7 +32,7 @@
     "@coworker/web-contracts": "workspace:*",
     "@coworker/web-testing": "workspace:*",
     "@types/react": "^19.3.4",
-    "lucide-react": "^1.92.0",
+    "lucide-react": "^1.98.0",
     "react": "^19.3.1"
   }
 }
