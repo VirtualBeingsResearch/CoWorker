@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
   formatSafePathForDisplay,
@@ -78,4 +79,26 @@ test('isChunkLoadError detects dynamic import and chunk failure errors', () => {
   assert.equal(isChunkLoadError({ name: 'ChunkLoadError' }), true)
   assert.equal(isChunkLoadError(new Error('ordinary render failure')), false)
   assert.equal(isChunkLoadError(null), false)
+})
+
+const adminAppSource = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8')
+const appErrorBoundarySource = await readFile(
+  new URL('../src/shell/AppErrorBoundary.tsx', import.meta.url),
+  'utf8',
+)
+
+test('admin 404 title waits for an authenticated ready app state', () => {
+  assert.ok(
+    adminAppSource.includes(
+      'const showAdminNotFound = ready && bootstrap !== null && !bootstrap.required && adminNotFound',
+    ),
+  )
+  assert.ok(adminAppSource.includes('document.title = showAdminNotFound'))
+})
+
+test('root error boundary refreshes the language when it catches a crash', () => {
+  assert.match(
+    appErrorBoundarySource,
+    /static getDerivedStateFromError[\s\S]*?language: detectInitialLanguage\(\)/,
+  )
 })

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { HTTPException } from 'hono/http-exception'
 import { createHarness, mountApp } from './helpers/runtimeHarness.js'
 import { acceptsHtmlNavigation, isSpaHtmlFallbackEligible } from '../src/staticSpa.js'
 
@@ -151,10 +152,40 @@ describe('custom 404 and global error fallbacks', () => {
     expect(htmlResponse.headers.get('cache-control')).toBe('no-store')
     expect(htmlResponse.headers.get('vary')).toContain('Accept')
     const htmlBody = await htmlResponse.text()
+    expect(htmlBody).toContain('<html lang="zh-CN">')
     expect(htmlBody).toContain('刷新页面')
     expect(htmlBody).toContain('href="/"')
     expect(htmlBody).not.toContain(secretMarker)
     expect(htmlBody).not.toContain('internal/file.ts')
+
+    const englishResponse = await app.request('/boom-page', {
+      headers: { accept: 'text/html', 'accept-language': 'en-US,en;q=0.9' },
+    })
+    expect(englishResponse.status).toBe(500)
+    const englishBody = await englishResponse.text()
+    expect(englishBody).toContain('<html lang="en">')
+    expect(englishBody).toContain('Refresh page')
+    expect(englishBody).toContain('Back to home')
+    expect(englishBody).not.toContain(secretMarker)
+    expect(englishBody).not.toContain('internal/file.ts')
+  })
+
+  it('preserves HTTPException responses instead of rewriting them to 500', async () => {
+    const { app } = await createTestApp()
+    app.get('/api/teapot', () => {
+      throw new HTTPException(418, { message: 'teapot' })
+    })
+    app.get('/forbidden-page', () => {
+      throw new HTTPException(403, { message: 'forbidden' })
+    })
+
+    const apiResponse = await app.request('/api/teapot', { headers: { accept: 'text/html' } })
+    expect(apiResponse.status).toBe(418)
+
+    const htmlResponse = await app.request('/forbidden-page', {
+      headers: { accept: 'text/html' },
+    })
+    expect(htmlResponse.status).toBe(403)
   })
 
   it('falls back gracefully to plain 404 when no SPA index is available', async () => {

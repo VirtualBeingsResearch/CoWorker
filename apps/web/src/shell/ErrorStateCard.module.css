@@ -80,6 +80,8 @@
   box-sizing: border-box;
   display: grid;
   place-items: center;
+  align-content: center;
+  gap: 10px;
   inline-size: 100%;
   padding: 22px 24px;
   border: var(--cw-hairline-width) solid var(--cw-alias-border);
@@ -170,11 +172,11 @@
 .pathStatus {
   flex: none;
   padding: 2px 7px;
-  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-danger) 26%, var(--cw-alias-border));
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
   border-radius: 999px;
   corner-shape: round;
-  color: var(--cw-alias-danger);
-  background: color-mix(in srgb, var(--cw-alias-danger) 7%, var(--cw-alias-panel));
+  color: var(--cw-alias-muted);
+  background: var(--cw-alias-panel);
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 500;
@@ -301,6 +303,53 @@
   justify-content: flex-start;
 }
 
+.actionLink {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-inline-size: 0;
+  min-block-size: var(--cw-control-md);
+  padding: 4px 12px;
+  border: var(--cw-hairline-width) solid transparent;
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  color: var(--cw-alias-text);
+  background: transparent;
+  font: inherit;
+  font-size: var(--cw-text-sm);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.actionLink[data-cw-variant='outline'] {
+  box-shadow: inset 0 0 0 var(--cw-hairline-width) var(--cw-alias-border);
+}
+
+.actionLink[data-cw-variant='primary'] {
+  background: var(--cw-alias-action-fill);
+  color: var(--cw-alias-action-text, var(--cw-alias-on-accent));
+}
+
+.actionLink:focus-visible {
+  border-color: var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 0;
+}
+
+@media (hover: hover) {
+  .actionLink:hover {
+    background: var(--cw-alias-hover);
+  }
+
+  .actionLink[data-cw-variant='primary']:hover {
+    background: var(--cw-alias-action-hover);
+  }
+}
+
 .footer {
   display: flex;
   flex-wrap: wrap;
@@ -308,7 +357,8 @@
   justify-content: space-between;
   gap: 8px 16px;
   inline-size: 100%;
-  padding-top: 2px;
+  padding-top: 12px;
+  border-top: var(--cw-hairline-width) solid var(--cw-alias-border);
   color: var(--cw-alias-muted);
   font-size: 11px;
   line-height: 1.5;

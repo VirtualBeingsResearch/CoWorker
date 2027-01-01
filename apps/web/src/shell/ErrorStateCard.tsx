@@ -38,6 +38,26 @@ function cx(...classes: Array<string | false | null | undefined>): string {
   return classes.filter(Boolean).join(' ')
 }
 
+export interface ErrorStateActionLinkProps {
+  readonly href: string
+  readonly variant?: 'primary' | 'outline' | 'ghost'
+  readonly onClick?: (event: MouseEvent<HTMLAnchorElement>) => void
+  readonly children: ReactNode
+}
+
+export function ErrorStateActionLink({
+  href,
+  variant = 'outline',
+  onClick,
+  children,
+}: ErrorStateActionLinkProps) {
+  return (
+    <a href={href} className={styles.actionLink} data-cw-variant={variant} onClick={onClick}>
+      {children}
+    </a>
+  )
+}
+
 export function ErrorStateCard({
   variant,
   kaomoji,
@@ -77,9 +97,11 @@ export function ErrorStateCard({
         )}
         aria-labelledby={titleId}
       >
-        <span className={styles.badge}>{badgeLabel}</span>
-        <div className={styles.kaomojiStage} aria-hidden="true">
-          <span className={styles.kaomoji}>{kaomoji}</span>
+        <div className={styles.kaomojiStage}>
+          <span className={styles.kaomoji} aria-hidden="true">
+            {kaomoji}
+          </span>
+          <span className={styles.badge}>{badgeLabel}</span>
         </div>
         <header className={styles.header}>
           <TitleTag id={titleId} className={styles.title}>

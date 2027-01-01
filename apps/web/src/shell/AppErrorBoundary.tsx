@@ -1,7 +1,7 @@
-import { Component, type ReactNode } from 'react'
+import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { Button } from '@coworker/ui/primitives'
 import { createCoreTranslator, detectInitialLanguage, type AdminLanguage } from '../i18n/admin'
-import { ErrorStateCard } from './ErrorStateCard'
+import { ErrorStateActionLink, ErrorStateCard } from './ErrorStateCard'
 import { ErrorTopbar } from './ErrorTopbar'
 import { formatSafePathForDisplay, isChunkLoadError } from './routeMatch'
 import styles from './AppErrorBoundary.module.css'
@@ -38,8 +38,12 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
     language: detectInitialLanguage(),
   }
 
-  static getDerivedStateFromError(error: unknown): { error: Error } {
-    return { error: normalizeError(error) }
+  static getDerivedStateFromError(error: unknown): { error: Error; language: AdminLanguage } {
+    return { error: normalizeError(error), language: detectInitialLanguage() }
+  }
+
+  override componentDidCatch(_error: unknown, _info: ErrorInfo): void {
+    document.title = createCoreTranslator(this.state.language)('common.error_boundary_title')
   }
 
   private readonly handleLanguageChange = (language: AdminLanguage) => {
@@ -49,6 +53,7 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
       // Storage may be unavailable in privacy-constrained browser contexts.
     }
     document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en'
+    document.title = createCoreTranslator(language)('common.error_boundary_title')
     this.setState({ language })
   }
 
@@ -98,12 +103,12 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
                 <Button variant="primary" onClick={() => window.location.reload()}>
                   {t('common.reload_and_recover')}
                 </Button>
-                <Button variant="outline" onClick={() => window.location.assign('/')}>
+                <ErrorStateActionLink href="/" variant="outline">
                   {t('common.back_to_status_home')}
-                </Button>
-                <Button variant="ghost" onClick={() => window.location.assign('/admin')}>
+                </ErrorStateActionLink>
+                <ErrorStateActionLink href="/admin" variant="ghost">
                   {t('common.go_to_admin_hub')}
-                </Button>
+                </ErrorStateActionLink>
               </>
             }
             footerLeft={t('common.error_boundary_footer')}

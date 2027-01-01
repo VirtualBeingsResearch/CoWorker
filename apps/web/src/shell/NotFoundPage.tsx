@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { Button } from '@coworker/ui/primitives'
 import { useAdminI18n } from '../i18n/admin'
 import { ThemeSwitch } from '../theme/ThemeSwitch'
-import { ErrorStateCard } from './ErrorStateCard'
+import { ErrorStateActionLink, ErrorStateCard } from './ErrorStateCard'
 import { ErrorTopbar } from './ErrorTopbar'
 import { formatSafePathForDisplay } from './routeMatch'
 import styles from './NotFoundPage.module.css'
@@ -42,12 +42,12 @@ export function NotFoundPage() {
           pathStatusTag="404"
           actions={
             <>
-              <Button variant="primary" onClick={() => window.location.assign('/')}>
+              <ErrorStateActionLink href="/" variant="primary">
                 {t('common.back_to_status_home')}
-              </Button>
-              <Button variant="outline" onClick={() => window.location.assign('/admin')}>
+              </ErrorStateActionLink>
+              <ErrorStateActionLink href="/admin" variant="outline">
                 {t('common.go_to_admin_hub')}
-              </Button>
+              </ErrorStateActionLink>
               <Button
                 variant="ghost"
                 onClick={() => {

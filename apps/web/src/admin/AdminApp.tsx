@@ -226,6 +226,7 @@ export default function AdminApp() {
   const legacyImView = !pluginPath && params.get('section') === 'attention'
   const adminNotFound =
     !pluginPath && !legacyNetworkView && !legacyImView && isUnknownAdminLocation(href)
+  const showAdminNotFound = ready && bootstrap !== null && !bootstrap.required && adminNotFound
   const isScopedMaintenance = maintenanceView && (params.has('subject') || params.has('sprite'))
   const [lifeState, setLifeState] = useState<LifeState>('quiet')
   const [spriteCount, setSpriteCount] = useState(0)
@@ -417,12 +418,12 @@ export default function AdminApp() {
   const name = identity.name || ''
   useEffect(() => {
     const hub = tr('web.hub.title')
-    document.title = adminNotFound
+    document.title = showAdminNotFound
       ? `404 · ${hub}`
       : ready && displayName
         ? `${displayName} · ${hub}`
         : hub
-  }, [adminNotFound, language, displayName, ready, tr])
+  }, [showAdminNotFound, language, displayName, ready, tr])
   const confirmationName = identity.confirmation_name || ''
   if (!sessionChecked)
     return <AdminLoading message={t('shell.confirming_local_supervision_status')} />

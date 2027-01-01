@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { Hono, type Context } from 'hono'
+import { HTTPException } from 'hono/http-exception'
 import { cors } from 'hono/cors'
 import {
   MessagePayloadSchema,
@@ -95,8 +96,17 @@ import {
 
 const log = getLogger('server.app')
 
-const INTERNAL_ERROR_HTML = `<!doctype html>
-<html lang="zh-CN">
+function internalErrorPageHtml(language: 'zh' | 'en'): string {
+  const english = language === 'en'
+  const lang = english ? 'en' : 'zh-CN'
+  const title = english ? 'Service temporarily unavailable' : '服务暂时不可用'
+  const message = english
+    ? 'The server ran into an unexpected error. Refresh the page to try again. Your local data and background runtime are unaffected.'
+    : '服务器遇到了一个意外错误，请稍后刷新页面重试。你的本地数据与后台运行未受影响。'
+  const refresh = english ? 'Refresh page' : '刷新页面'
+  const home = english ? 'Back to home' : '返回首页'
+  return `<!doctype html>
+<html lang="${lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -121,15 +131,40 @@ a:first-child { border-color: #0f1115; background: #0f1115; color: #fff; }
 </head>
 <body>
 <main>
-<h1>服务暂时不可用</h1>
-<p>服务器遇到了一个意外错误，请稍后刷新页面重试。你的本地数据与后台运行未受影响。</p>
+<h1>${title}</h1>
+<p>${message}</p>
 <nav>
-<a href="">刷新页面</a>
-<a href="/">返回首页</a>
+<a href="">${refresh}</a>
+<a href="/">${home}</a>
 </nav>
 </main>
 </body>
 </html>`
+}
+
+function errorPageLanguage(acceptLanguage: string | undefined): 'zh' | 'en' {
+  if (!acceptLanguage) return 'zh'
+  const ranges = acceptLanguage
+    .split(',')
+    .map((entry, index) => {
+      const [tagPart = '', ...params] = entry.split(';')
+      let quality = 1
+      for (const param of params) {
+        const [name, value] = param.split('=')
+        if (name?.trim().toLowerCase() !== 'q') continue
+        const parsed = Number(value?.trim())
+        quality = Number.isFinite(parsed) ? parsed : 0
+      }
+      return { tag: tagPart.trim().toLowerCase(), quality, index }
+    })
+    .filter((range) => range.quality > 0)
+    .sort((left, right) => right.quality - left.quality || left.index - right.index)
+  for (const range of ranges) {
+    if (range.tag === 'en' || range.tag.startsWith('en-')) return 'en'
+    if (range.tag === 'zh' || range.tag.startsWith('zh-')) return 'zh'
+  }
+  return 'zh'
+}
 
 const DESKTOP_DEDUP_LIMIT = 4096
 /** How long a model-authored `/profile` readme stays fresh (Python `_PROFILE_README_INTERVAL`). */
@@ -1989,15 +2024,17 @@ export function createApp(options: ServerAppOptions): Hono {
   })
 
   app.onError((err, c) => {
+    if (err instanceof HTTPException) return err.getResponse()
     log.error('Unhandled HTTP error', { method: c.req.method, path: c.req.path, err })
     if (isSpaHtmlFallbackEligible(c.req.method, c.req.path, c.req.header('accept'))) {
       const headOnly = c.req.method.toUpperCase() === 'HEAD'
-      return new Response(headOnly ? null : INTERNAL_ERROR_HTML, {
+      const language = errorPageLanguage(c.req.header('accept-language'))
+      return new Response(headOnly ? null : internalErrorPageHtml(language), {
         status: 500,
         headers: {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
-          vary: 'Accept',
+          vary: 'Accept, Accept-Language',
         },
       })
     }

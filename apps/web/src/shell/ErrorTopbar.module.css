@@ -158,6 +158,10 @@
     padding-inline: 4px;
   }
 
+  .themeSlot {
+    display: none;
+  }
+
   .preferenceDivider,
   .topbarDivider {
     display: none;
