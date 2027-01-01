@@ -4,7 +4,7 @@
 
 [← 返回开发与协作](README.md)
 
-CoWorker 前后端统一采用 **「四层业务自治同构架构」**，以原生 `cordis@4.0.0-rc.16` 为底层运行时、以零依赖无业务的 `@coworker/plugin-sdk`（API v2）为契约边界，将业务能力的定义权、界面扩展与资源管理交还给各领域模块。所有内置业务插件（plugins/*）与外部本地插件（`plugins.external`）使用相同的服务端 Manifest 分发。带有浏览器扩展的插件还共享 Capability Path 静态托管、浏览器原生 ESM `import()` 与 W3C Import Map 加载链路。`apps/web` 对内置业务插件保持零静态导入、零业务 ID 硬编码。
+CoWorker 前后端统一采用 **「四层业务自治同构架构」**，以原生 `cordis@4.0.0-rc.16` 为底层运行时、以零依赖无业务的 `@coworker/plugin-sdk`（API v2）为契约边界，将业务能力的定义权、界面扩展与资源管理交还给各领域模块。所有内置业务插件（`plugins/*`）与外部本地插件（`plugins.external`）使用相同的服务端 Manifest 分发。带有浏览器扩展的插件还共享 Capability Path 静态托管、浏览器原生 ESM `import()` 与 W3C Import Map 加载链路。`apps/web` 对内置业务插件保持零静态导入、零业务 ID 硬编码。
 
 ## 四层架构
 
@@ -29,7 +29,7 @@ CoWorker 前后端统一采用 **「四层业务自治同构架构」**，以原
 
 | 插件 ID | 源码与文档 | 前端形态 | 职责 |
 | :--- | :--- | :--- | :--- |
-| `builtin:channel-openai-compat` | [`plugins/channel-openai-compat`](../../plugins/channel-openai-compat/README.md) | **Tier 1** 声明式 + `channelMeta` | 提供 `/v1/*` [OI]-compatible 端点与 `call_client_tool` 桥接，桥接 `api.compat_*` 配置 |
+| `builtin:channel-openai-compat` | [`plugins/channel-openai-compat`](../../plugins/channel-openai-compat/README.md) | **Tier 1** 声明式 + `channelMeta` | 提供 `/v1/*` OpenAI-compatible 端点与 `call_client_tool` 桥接，桥接 `api.compat_*` 配置 |
 | `builtin:channel-telegram` | [`plugins/channel-telegram`](../../plugins/channel-telegram/README.md) | **Tier 2** 动态 ESM | 托管 `TelegramChannelManager` 多 Bot 长轮询信道与管理面板 |
 | `builtin:channel-wecom` | [`plugins/channel-wecom`](../../plugins/channel-wecom/README.md) | **Tier 2** 动态 ESM | 托管 `WeComChannelManager` 多 Bot WebSocket 信道与管理面板 |
 | `builtin:channel-weixin` | [`plugins/channel-weixin`](../../plugins/channel-weixin/README.md) | **Tier 2** 动态 ESM | 托管 `WeixinChannelManager` 微信 Claw 长轮询信道、扫码配对与管理面板 |
@@ -108,7 +108,7 @@ pnpm run test
 - **`TOOL_SERVICE.registerScopedFactory(factory)`**（由 `@coworker/core` 的 `ToolScopeRegistry` 支持）：插件按 `main` / `sprite` / `bubble` 三域注册工具工厂；任一域开启作用域（主线、每个精灵、每个气泡）时工厂即时产出工具并挂到该域注册表（同名覆盖继承工具且保持 schema 槽位顺序），域关闭或插件停用**任一端先发生**都会幂等回收同一份资源（关闭作业、关闭浏览器会话）。
 - **作用域上下文**：`ToolScopeContext` 携带 `workspaceRoot`、`dataDir`、`inbox`（长时工具回执）、`imageMaxDimension`、`codeHardTimeoutMs`、`pythonCwd`（worktree 气泡的 Python 解释器仍从主工程解析）与 `codeJobDone` 回调。
 - **`code_job_done` 通用契约**：`@coworker/core` 只暴露结构化的 `CodeJobEventSource` / `CodeJobEventHub`（`triggers/codeJobEvents.ts`）；代码执行插件把各自作用域的完成事件发布进所属运行时的 hub，`AgentRuntime` 与 `LifecycleTriggerSource` 零依赖具体运行器类型。纯进程原语（`spawnShell` / `killProcessTree` / `UTF8_ENV`）保留在 `@coworker/core` 的 `runtime/processExec.ts`，供代码执行插件与 `CommandProbeTriggerSource` 共享同一编码与进程行为。
-- **Web Hub 绑定**：`web_search` 设置面板（`plugins/tool-web-search/src/web/`）经 `server:web.ui` 与 `ADMIN_SETTINGS_PANEL_EP` 动态挂载，`tool-browser` 与 `tool-code-exec` 经 Tier 1 `declarativeConfig` 接入；内置工具插件均为可停用的业务插件（非 `critical`），启停入口在「设置 → 插件扩展 → 插件管理」。
+- **Web Hub 绑定**：`web_search` 设置面板（`plugins/tool-web-search/src/web/`）经 `server:web.ui` 与 `ADMIN_SETTINGS_PANEL_EP` 动态挂载，`tool-browser`、`tool-code-exec` 与 `tool-script` 经 Tier 1 `declarativeConfig` 接入；内置工具插件均为可停用的业务插件（非 `critical`），启停入口在「设置 → 插件扩展 → 插件管理」。
 - **作用域内工具调用入口**：`ToolScopeRegistry` 向每个工厂注入只读的 `scope.tools` 调用入口。`names()` 和 `isAvailable()` 动态读取当前注册表，反映继承的插件工具和拦截规则；`invoke()` 通过同一注册表分派调用，并组合调用、工厂和作用域的取消信号，保留调用者 owner、inline 模式、派生调用 ID、错误及召回记忆 ID。主线、精灵和气泡在装配时通过 `createToolInvocationObserver` 提供 `toolObserver`，将嵌套调用和显式技能加载记录到所属运行时的交互日志与用量统计。基于该入口的脚本编排实现见 [`builtin:tool-script`](../../plugins/tool-script/README.md)。
 
 ## 依赖声明与 API v2 约定
@@ -162,7 +162,7 @@ v1 插件清单与 v2 不兼容，宿主会在 `apply()` 执行前拒载 `apiVer
 ## 模型可见改动说明
 
 - **`core:prompt.instructions` 确定性拼装**：主线与精灵的 `[CHANNELS]` 段落按 `priority` 降序 → `pluginId` 升序 → `key` 码点升序稳定输出，插件乱序启停或重载后不破坏 Prompt Cache 前缀。
-- **动态工具集可见性**：`browser_*`、`execute_code`/`get_code_result`/`kill_code_job`、`search_web`/`fetch_url`、`call_client_tool`、`tool_script` 与 `hosted_service` 随对应插件启停在主线、精灵与泡泡作用域实时增删；停用插件不会移除纯进程原语，也不会破坏 `CommandProbeTriggerSource`。
+- **动态工具集可见性**：`browser_*`、`execute_code`/`get_code_result`/`kill_code_job`、`search_web`/`fetch_url`、`call_client_tool`、`tool_script`、`hosted_service` 与 IM 工具随对应插件启停在主线、精灵与泡泡作用域实时增删；停用插件不会移除纯进程原语，也不会破坏 `CommandProbeTriggerSource`。
 - **泡泡客户端工具停用提示**：当泡泡运行期间 `builtin:channel-openai-compat` 被停用导致继承的 `call_client_tool` 不可用时，模型会收到双语提示 `bubble.client_tool_unavailable`（`packages/i18n/catalogs/{zh-CN,en}/runtime.toml`）。
 
 ## 外部本地插件安全边界

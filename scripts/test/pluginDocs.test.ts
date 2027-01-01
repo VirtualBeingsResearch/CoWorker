@@ -130,6 +130,7 @@ describe('built-in plugin documentation guard', () => {
         const slugMatch = href.match(/^\.\.\/\.\.\/plugins\/([^/]+)\/README(?:\.en)?\.md$/)
         expect(slugMatch, `${label}: unexpected link ${href}`).not.toBeNull()
         const slug = slugMatch![1]!
+        expect(cells[0], `${label}: plugin ID mismatch for ${slug}`).toBe(`\`builtin:${slug}\``)
         expect(href, `${label}: wrong language link for ${slug}`).toBe(
           `../../plugins/${slug}/${expectedSuffix}`,
         )

@@ -4,7 +4,7 @@
 
 [← 返回运行时插件系统](../../docs/development/plugins.md)
 
-提供兼容 [OI] Chat Completions 协议的 `/v1/*` 公开端点，并向主线与精灵作用域提供把工具调用桥接回 HTTP 客户端的 `call_client_tool` 工具。
+提供兼容 OpenAI Chat Completions 协议的 `/v1/*` 公开端点，并向主线与精灵作用域提供把工具调用桥接回 HTTP 客户端的 `call_client_tool` 工具。
 
 ## 基本信息
 

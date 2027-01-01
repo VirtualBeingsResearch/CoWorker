@@ -52,7 +52,7 @@
 | `subdomainPrefix` | `''` | string，`''` 或匹配 `^[a-z0-9][a-z0-9-]{0,30}$` | 子域名标签前缀（如 `dev-`） |
 | `enableLocalhostSubdomains` | `true` | boolean | 是否启用 `<slug>.localhost:<port>` 访问 |
 | `allowSubpathFallback` | `true` | boolean | 是否启用 `/apps/<slug>/` 子路径回退 |
-| `allowPublicExposure` | `false` | boolean | 全局匿名公开访问开关；为 `false` 时任何 `public` 级别服务均拒绝部署/访问（`403`） |
+| `allowPublicExposure` | `false` | boolean | 全局匿名公开访问开关；为 `false` 时任何 `public` 级别服务在部署时拒绝（`400`/`422`）且访问时拒绝（`403`） |
 | `defaultAccess` | `'authenticated'` | `'authenticated'` \| `'admin'` \| `'local_only'` \| `'public'` | 部署时未显式指定 `access` 的默认访问级别 |
 | `subpathOriginPolicy` | `'sandbox'` | `'sandbox'` \| `'trusted'` | 子路径与静态响应的隔离策略（见安全边界） |
 | `allowedUpstreamHosts` | `[]` | string 数组（小写比较） | 除回环地址外，允许 `external` 模式代理的目标主机名白名单 |
@@ -61,7 +61,7 @@
 | `portRangeStart` | `19100` | 整数 `1024–65535` 且 `<= portRangeEnd` | 受管进程端口池起始端口（schema 总会补全默认值） |
 | `portRangeEnd` | `19999` | 整数 `1024–65535` 且 `>= portRangeStart` | 受管进程端口池结束端口 |
 
-`configSchema` 未提供的其他键不会注入运行时合并对象（运行时按 `{ ...defaults, ...ctx.config.get() }` 合并）。
+运行时配置按 `{ ...defaults, ...ctx.config.get() }` 合并。
 
 ## `hosted_service` 工具与参数
 

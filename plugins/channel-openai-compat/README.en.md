@@ -4,7 +4,7 @@
 
 [← Back to CoWorker Runtime Plugin System](../../docs/development/plugins.en.md)
 
-Serves [OI] Chat Completions–compatible `/v1/*` public endpoints and provides the `call_client_tool` tool in main and sprite tool scopes to bridge tool calls back to the HTTP client.
+Serves OpenAI Chat Completions–compatible `/v1/*` public endpoints and provides the `call_client_tool` tool in main and sprite tool scopes to bridge tool calls back to the HTTP client.
 
 ## Basic Information
 
