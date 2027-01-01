@@ -67,6 +67,7 @@ function fakeChroma(
     memories: 'col-primary',
     memories_lexical: 'col-fallback',
     graph_edges: 'col-graph',
+    graph_edges_lexical: 'col-graph-fallback',
   }
   const rawItems: Record<string, Record<string, Stored>> = structuredClone(initial)
   const cachedKeys: Record<string, string[] | null> = {}

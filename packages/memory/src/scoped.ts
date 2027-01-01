@@ -1,9 +1,13 @@
 import type { MemoryQuery, MemoryRecord } from '@coworker/contracts'
 import type {
   MemoryAccess,
+  MemoryBackupCleanupResult,
   MemoryDeleteOptions,
   MemoryFactExtractor,
   MemoryListFilter,
+  MemoryMigrationBackup,
+  MemoryMigrationProgress,
+  MemoryMigrationStatusSnapshot,
   MemoryUpdateOptions,
   MemoryWriteOptions,
   MemoryWriteResult,
@@ -299,5 +303,30 @@ export class ScopedMemoryView implements ScopedMemoryEngine {
     const existing = await this.engine.get(id)
     if (!existing || !this.isWritable(existing.user_id)) return null
     return this.engine.restore(id)
+  }
+
+  /** Migration status is engine-wide: a scoped view sees the whole backend. */
+  async inspectMigrationStatus(
+    options: {
+      probe?: boolean
+      extraBackups?: MemoryMigrationBackup[]
+      signal?: AbortSignal
+    } = {},
+  ): Promise<MemoryMigrationStatusSnapshot> {
+    return this.engine.inspectMigrationStatus(options)
+  }
+
+  getMigrationProgress(): MemoryMigrationProgress {
+    return this.engine.getMigrationProgress()
+  }
+
+  async cleanupBackups(
+    options: {
+      names?: string[]
+      includeStagingLeftovers?: boolean
+      signal?: AbortSignal
+    } = {},
+  ): Promise<MemoryBackupCleanupResult> {
+    return this.engine.cleanupBackups(options)
   }
 }
