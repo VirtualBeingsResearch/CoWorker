@@ -5,7 +5,6 @@
   "im.async_action_failed": "[Action failed] {{tracking_id}} ({{target}}, {{action}}): {{reason}}",
   "im.async_post_failed": "[Message delivery failed] {{client_msg_id}} ({{target}}): {{reason}}",
   "im.attachment_path_required": "Each attachment needs a local file path.",
-  "im.channel_denied": "Attention policy denies access to {{channel}}.",
   "im.control_forbidden": "Only the main line can call im:control.",
   "im.dm_attachment_only": "[Attachment]",
   "im.dm_attachment_unavailable": "[Attachment unavailable: {{filename}}]",
@@ -43,7 +42,6 @@
   "im.recall_notice": "[Recalled #{{seq}}]",
   "im.relay_disabled": "Relay disabled.",
   "im.relay_enabled": "Relay enabled.",
-  "im.room_announcement": "[Announcement v{{version}}] {{content}}",
   "im.room_dm_inbound": "[{{room}} member DM | {{time}}] {{speaker}}: {{content}}",
   "im.room_dm_inbound_labeled": "[{{label}} | {{time}}] {{speaker}}: {{content}}",
   "im.room_dm_label": "{{room}} member DM",
@@ -56,9 +54,7 @@
   "im.room_thread": "[Thread #{{root_seq}} {{root_speaker}}: {{root_excerpt}}]",
   "im.space_summary": "{{name}} · {{count}} visible child rooms · recently active: {{recent}}",
   "im.space_tags_updated": "[Space permissions updated] Your tags in {{space}} are now {{tags}}. Visible child rooms: {{count}}.",
-  "im.tray_invite_hint": "Use communicate(participant_id=\"invite:<invite_id>\", extra={\"action\":\"accept\"}) to accept an invitation, or use \"decline\" to decline.",
   "im.tray_invite_line": "- {{invite_id}}: “{{room}}” ({{kind}}, Host: {{host}}) · Invited by: {{inviter}} · Note: \"{{note}}\" · Expires: {{expires_local}}",
-  "im.tray_invites": "[Pending invitations]",
   "im.unavailable": "IM is unavailable in this runtime.",
   "im.unreachable": "unreachable"
 }

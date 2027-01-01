@@ -35,13 +35,13 @@
 - **按作用域分派与归属**：
   - `main` 与 `sprite` 作用域：工厂返回上述 `browser_*` 工具集（`createBrowserTools`），精灵作用域的 `defaultOwner` 设为 `scope.scopeId`（主线为 `'main'`），并注入 `imageMaxDimension`。
   - `bubble` 作用域：工厂返回 `{ tools: [] }`，泡泡继承主线注册表中的 `browser_*` 工具（调用时通过 `ToolContext.owner` 标识自身），但工厂绑定保证泡泡关闭时执行 `store.closeByOwner(scope.scopeId)` 回收该泡泡打开的全部会话；已关闭泡泡 owner 的后续调用会被 `assertOwnerLive` 拒绝。
-- **声明式界面**（`server:web.ui`，key `settings`）：`binding` 为 `{ mode: 'plugin_config', pluginId: 'builtin:tool-browser' }`，`settingsGroup: 'tools'`、`navId: 'tool-browser'`、`order: 10`。唯一卡片 `runtime` 的 `fields` 为空，展示内联 `locales` 中的运行状态说明。
+- **声明式界面**（`server:web.ui`，key `settings`）：`binding` 为 `{ mode: 'plugin_config', pluginId: 'builtin:tool-browser' }`，`settingsGroup: 'tools'`、`navId: 'tool-browser'`、`order: 10`。唯一卡片 `runtime` 的 `fields` 为空，展示 `locales/{zh-CN,en}.json` 中的运行状态说明。
 
 ## 配置与默认值
 
 - **显式 `configSchema`，无可配置运行参数**：本插件声明 `configSchema`（仅接受空对象并拒绝未知字段），不读取 `ctx.config`；`declarativeConfig` 绑定仅用于呈现说明卡片（字段列表为空）。
 - **惰性加载**：插件 `apply` 时不启动 Chromium。首次实际调用浏览器工具时，`BrowserSessionStore` 才通过 `import('playwright')`（失败后尝试 `import('playwright-core')`）惰性加载驱动并启动 Chromium。
-- **截图存储目录**：通过 `NODE_HOST_ENV_SERVICE` 解析，默认 `<pluginDataDir>/browser_screenshots`（`pluginDataDir` 为宿主按插件 ID 隔离的目录；旧路径 `<dataDir>/browser_screenshots` 保持可读兼容）。显式 `options.dataDir` 仍作为测试/嵌入方覆盖，无宿主环境时回退 `<cwd>/browser_screenshots`。
+- **截图存储目录**：通过 `NODE_HOST_ENV_SERVICE` 解析，默认 `<pluginDataDir>/browser_screenshots`（`pluginDataDir` 为宿主按插件 ID 隔离的目录；旧版本写入 `<dataDir>/browser_screenshots` 的文件保留在原路径可继续读取）。显式 `options.dataDir` 仍作为测试/嵌入方覆盖，无宿主环境时回退 `<cwd>/browser_screenshots`。
 
 ## 安全与运行边界
 

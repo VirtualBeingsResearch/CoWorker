@@ -182,7 +182,7 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
         {
           id: TOOL_BROWSER_PLUGIN_ID,
           category: 'browser',
-          resolve: () => store.diagnostics(),
+          resolve: () => ({ done: true, ...store.diagnostics() }),
         },
         { key: TOOL_BROWSER_PLUGIN_ID, priority: 0 },
       )

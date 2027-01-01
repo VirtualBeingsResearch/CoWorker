@@ -5,7 +5,6 @@
   "im.async_action_failed": "[异步操作失败] {{tracking_id}} ({{target}}, {{action}})：{{reason}}",
   "im.async_post_failed": "[消息发送失败] {{client_msg_id}} ({{target}})：{{reason}}",
   "im.attachment_path_required": "每个附件都需要提供本地文件路径。",
-  "im.channel_denied": "注意力策略禁止访问 {{channel}}。",
   "im.control_forbidden": "只有主线可以调用 im:control。",
   "im.dm_attachment_only": "[附件]",
   "im.dm_attachment_unavailable": "[附件暂不可用：{{filename}}]",
@@ -43,7 +42,6 @@
   "im.recall_notice": "[已撤回 #{{seq}}]",
   "im.relay_disabled": "中继已停用。",
   "im.relay_enabled": "中继已启用。",
-  "im.room_announcement": "[群公告 v{{version}}] {{content}}",
   "im.room_dm_inbound": "[{{room}} 成员私信 | {{time}}] {{speaker}}：{{content}}",
   "im.room_dm_inbound_labeled": "[{{label}} | {{time}}] {{speaker}}：{{content}}",
   "im.room_dm_label": "{{room}} 成员私信",
@@ -56,9 +54,7 @@
   "im.room_thread": "[子线程 #{{root_seq}} {{root_speaker}}：{{root_excerpt}}]",
   "im.space_summary": "{{name}} · {{count}} 个可见子房间 · 近期活跃：{{recent}}",
   "im.space_tags_updated": "[空间权限更新] 在 {{space}} 中你的 Tag 已更新为：{{tags}}（当前可见 {{count}} 个子房间）",
-  "im.tray_invite_hint": "用 communicate(participant_id=\"invite:<invite_id>\", extra={\"action\":\"accept\"}) 接受邀请，或用 \"decline\" 拒绝。",
   "im.tray_invite_line": "- {{invite_id}}: 「{{room}}」({{kind}}, Host: {{host}}) · 邀请人: {{inviter}} · 附言: \"{{note}}\" · 截止: {{expires_local}}",
-  "im.tray_invites": "[待处理邀请]",
   "im.unavailable": "当前运行时未启用 IM 服务。",
   "im.unreachable": "不可达"
 }

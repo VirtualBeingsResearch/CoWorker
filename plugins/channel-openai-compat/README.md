@@ -56,7 +56,7 @@
 ## 安全与运行边界
 
 - **鉴权与参与者**：`/v1` 请求使用 `CommunicationTokenRegistry` 通信令牌鉴权；信道 `requiresKnownParticipant: true`，控制参与者为 `openai:control`。
-- **数据落盘位置**：通过 `NODE_HOST_ENV_SERVICE` 解析存储目录，空白新实例默认写入 `<pluginDataDir>/attachments` 与 `<pluginDataDir>/openai_details`；升级老实例若旧路径 `<dataDir>/attachments` 或 `<stateDir>/openai_details`（`stateDir` 未指定时为 `<dataDir>/memory`）已有数据则继续沿用并在日志说明。测试/嵌入方可显式传 `options.dataDir`/`stateDir` 覆盖。
+- **数据落盘位置**：通过 `NODE_HOST_ENV_SERVICE` 解析存储目录，空白新实例默认写入 `<pluginDataDir>/attachments` 与 `<pluginDataDir>/openai_details`；升级老实例仅当旧 `<stateDir>/openai_details`（`stateDir` 未指定时为 `<dataDir>/memory`）已有数据时沿用原详情与附件目录并在日志说明；共享的 `<dataDir>/attachments` 本身不单独触发老实例判定。测试/嵌入方可显式传 `options.dataDir`/`stateDir` 覆盖。
 - **停用回收**：信道注册、`/v1/*` 路由与作用域工具工厂均绑定在插件上下文的生命周期上；停用插件会注销 `/v1/*` 路由、停止 `openai` 信道并从所有工具作用域移除 `call_client_tool` 工厂，不会移除宿主核心通信工具。
 
 ## 相关文档

@@ -169,6 +169,7 @@ export function createImPlugin(options: ImPluginOptions = {}): CoworkerPlugin {
               im.rooms.listHosted(),
             ])
             return {
+              done: true,
               node_id: im.identity.node_id,
               connected_peers: diagnosis.peers.filter((peer) => peer.online).length,
               hosted_rooms: hosted.length,

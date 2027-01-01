@@ -84,9 +84,10 @@ The agent calls the `hosted_service` tool with an `action`. A typical deployment
 - External proxies are restricted to loopback addresses by default; extra hosts must be added to
   `allowedUpstreamHosts`. Proxying strips the service session cookie and unrelated `Authorization`
   headers.
-- Disabling the plugin closes active proxy connections first, then withdraws routes, the tool
-  factory, and prompt contributions, and finally stops all managed processes. The launcher reaps
-  its process tree when the host IPC channel disconnects, avoiding stale-PID kills.
+- Disabling the plugin first withdraws config, prompt, UI, diagnostics, and tool-factory
+  contributions, then closes active proxy connections and unregisters routes, and finally stops all
+  managed processes. The launcher reaps its process tree when the host IPC channel disconnects,
+  avoiding stale-PID kills.
 
 ## Troubleshooting
 

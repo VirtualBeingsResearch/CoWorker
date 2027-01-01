@@ -56,7 +56,7 @@ Plugin runtime config (`plugins.config['builtin:channel-openai-compat']`, valida
 ## Security and Runtime Boundaries
 
 - **Authentication and participants**: `/v1` requests authenticate against `CommunicationTokenRegistry` communication tokens; the channel sets `requiresKnownParticipant: true` with `openai:control` as its control participant.
-- **Storage locations**: directories resolve through `NODE_HOST_ENV_SERVICE`; blank new instances default to `<pluginDataDir>/attachments` and `<pluginDataDir>/openai_details`. Upgraded instances keep the legacy `<dataDir>/attachments` / `<stateDir>/openai_details` paths (with `<dataDir>/memory` when `stateDir` is unset) when they already contain data, logging the choice. Tests/embedders may pass explicit `options.dataDir` / `stateDir` overrides.
+- **Storage locations**: directories resolve through `NODE_HOST_ENV_SERVICE`; blank new instances default to `<pluginDataDir>/attachments` and `<pluginDataDir>/openai_details`. Upgraded instances keep the legacy details and attachments paths only when `<stateDir>/openai_details` (with `<dataDir>/memory` when `stateDir` is unset) already contains data, logging the choice; a non-empty shared `<dataDir>/attachments` folder alone does not trigger legacy mode. Tests/embedders may pass explicit `options.dataDir` / `stateDir` overrides.
 - **Disable cleanup**: channel registration, `/v1/*` routes, and the scoped tool factory are bound to the plugin context lifetime. Disabling unregisters `/v1/*` routes, stops the `openai` channel, and removes `call_client_tool` from all tool scopes without touching core host communication tools.
 
 ## Related Documentation

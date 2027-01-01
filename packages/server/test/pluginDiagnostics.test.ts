@@ -77,13 +77,40 @@ describe('plugin runtime diagnostics contributions', () => {
       const res = await app.request('/api/admin/diagnostics/tasks', { headers: AUTH })
       expect(res.status).toBe(200)
       return (await res.json()) as {
-        tasks: Array<{ name: string; details?: Record<string, unknown> }>
+        total: number
+        pending: number
+        tasks: Array<{ name: string; details?: Record<string, unknown>; done: boolean }>
       }
     }
+
+    const ids = [
+      TOOL_BROWSER_PLUGIN_ID,
+      TOOL_CODE_EXEC_PLUGIN_ID,
+      TOOL_WEB_SEARCH_PLUGIN_ID,
+      IM_PLUGIN_ID,
+      SERVICE_HOST_PLUGIN_ID,
+    ]
+    const configRes = await app.request('/api/admin/config', { headers: AUTH })
+    expect(configRes.status).toBe(200)
+    const configBody = (await configRes.json()) as {
+      config: { web_search?: { tavily_api_key?: string } }
+      secret_status: Record<string, { configured: boolean; last4: string }>
+    }
+    expect(JSON.stringify(configBody)).not.toContain('sk-diag-secret-9f8e7d6c')
+    expect(configBody.config.web_search?.tavily_api_key).toBe('')
+    expect(configBody.secret_status['web_search.tavily_api_key']).toEqual({
+      configured: true,
+      last4: '7d6c',
+    })
 
     const first = await readDiagnostics()
     expect(JSON.stringify(first)).not.toContain('sk-diag-secret-9f8e7d6c')
     const byName = new Map(first.tasks.map((task) => [task.name, task]))
+    for (const id of ids) {
+      expect(byName.get(id)?.done, `${id} should be reported as completed`).toBe(true)
+    }
+    expect(first.tasks.filter((task) => ids.includes(task.name) && !task.done)).toEqual([])
+    expect(first.pending).toBe(first.tasks.filter((task) => !task.done).length)
     expect(byName.get(TOOL_BROWSER_PLUGIN_ID)?.details).toMatchObject({
       active_sessions: 0,
       open_pages: 0,
@@ -119,13 +146,6 @@ describe('plugin runtime diagnostics contributions', () => {
     // OpenAI-compat is not one of the diagnostic contributors; ensure no mis-key.
     expect(byName.has(OPENAI_COMPAT_PLUGIN_ID)).toBe(false)
 
-    const ids = [
-      TOOL_BROWSER_PLUGIN_ID,
-      TOOL_CODE_EXEC_PLUGIN_ID,
-      TOOL_WEB_SEARCH_PLUGIN_ID,
-      IM_PLUGIN_ID,
-      SERVICE_HOST_PLUGIN_ID,
-    ]
     for (const id of ids) {
       await booted.pluginHost.disable(id)
       const after = await readDiagnostics()

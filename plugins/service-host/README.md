@@ -40,7 +40,7 @@
 
 ### 声明式绑定与热更新机制
 
-- 配置持久化在 `plugins.config['builtin:service-host']`：`declarativeConfig.binding` 为 `{ mode: 'plugin_config', pluginId: 'builtin:service-host' }`，挂载于 `settingsGroup: 'network'`，`navId: 'service-host-config'`（`order: 90`），全部字段 `hotReload: true`。设置表单文案来自 `src/plugin.ts` 内联的 `service_host.settings.*` 双语 `locales`，管理面板文案来自 `locales/{zh-CN,en}.json`。
+- 配置持久化在 `plugins.config['builtin:service-host']`：`declarativeConfig.binding` 为 `{ mode: 'plugin_config', pluginId: 'builtin:service-host' }`，挂载于 `settingsGroup: 'network'`，`navId: 'service-host-config'`（`order: 90`），全部字段 `hotReload: true`。设置表单与管理面板文案均来自 `plugins/service-host/locales/{zh-CN,en}.json`（含 `service_host.settings.*` 等双语词条）。
 - 分为三张声明式卡片：`routing`（域名与子路径）、`accessSecurity`（访问与安全）、`limits`（资源上限）。
 - `ctx.config.onUpdate` 就地生效：关闭现有活跃连接（`connections.close()`），合并新配置到 `runtimeConfig`，调用 `supervisor.reconfigure` 更新端口池范围，并重新注册 Host/子路径路由（无需重启 Fiber）。
 

@@ -40,6 +40,7 @@ function importSpecifiers(source: string): string[] {
   const patterns = [
     /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g,
     /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+    /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
   ]
   for (const pattern of patterns) {
     for (const match of clean.matchAll(pattern)) {
@@ -99,6 +100,8 @@ describe('per-plugin i18n guardrails', () => {
         '.tsx',
         '.mts',
         '.mjs',
+        '.js',
+        '.jsx',
       ])) {
         for (const spec of importSpecifiers(readFileSync(file, 'utf8'))) {
           if (
@@ -114,7 +117,7 @@ describe('per-plugin i18n guardrails', () => {
   })
 
   it('keeps inline declarative locale literal blocks out of plugin entrypoints', () => {
-    const inlineLocaleBlock = /locales\s*:\s*\{\s*(?:['"]zh-CN['"]|zh-CN)\s*:\s*\{/
+    const inlineLocaleBlock = /locales\s*:\s*\{\s*(?:['"](?:zh-CN|en)['"]|zh-CN|en)\s*:\s*\{/
     const offenders: string[] = []
     for (const slug of pluginSlugs()) {
       const file = path.join(PLUGINS_DIR, slug, 'src', 'plugin.ts')

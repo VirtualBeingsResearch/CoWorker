@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   PLUGIN_API_VERSION,
+  validatePluginManifest,
   type CoworkerPlugin,
   type ExtensionPointToken,
 } from '@coworker/plugin-sdk'
@@ -101,6 +102,13 @@ describe.each(scannedWebPluginSlugs())('builtin browser plugin conformance: %s',
     expect(plugin.manifest.id).toBe(id)
     expect(plugin.manifest.version).toBe(readPluginPackageVersion(slug))
     expect(plugin.manifest.displayName.trim()).not.toBe('')
+    expect(validatePluginManifest(plugin.manifest)).toEqual([])
+    expect(plugin.manifest.category).toMatch(/^[a-z][a-z0-9_-]*$/)
+    expect(plugin.manifest.localizedDisplayName?.['zh-CN']?.trim()).toBeTruthy()
+    expect(plugin.manifest.localizedDisplayName?.en?.trim()).toBeTruthy()
+    expect(plugin.manifest.localizedDescription?.['zh-CN']?.trim()).toBeTruthy()
+    expect(plugin.manifest.localizedDescription?.en?.trim()).toBeTruthy()
+    expect(plugin.manifest.docsUrl).toBeTruthy()
 
     const zhLocale = readZhLocale(slug)
     const sampleKey = Object.keys(zhLocale)[0]

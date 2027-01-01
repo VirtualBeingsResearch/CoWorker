@@ -2343,7 +2343,9 @@ async function main(): Promise<void> {
     const sub = args[1] ?? ''
     if (sub === 'status' || sub === 'doctor') {
       const overrides = loadAdminOverrides(config.admin.configFile)
-      const effectiveCfg = buildEffectiveConfig(config, '').effective
+      const effectiveCfg = buildEffectiveConfig(config, '', process.env, {
+        pluginSectionBridges: createLegacyConfigBridgeSet().bridges,
+      }).effective
       const effApi = asRec(effectiveCfg['api'])
       const effTunnel = asRec(effectiveCfg['tunnel'])
       const effHost =

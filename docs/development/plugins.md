@@ -91,7 +91,7 @@ _(注：所有内置业务插件均已迁入顶层 `plugins/<slug>` 独立工作
 pnpm plugin:new --slug <name> --tier <1|2> --category <category>
 ```
 
-生成物包含 `package.json`（`build` / `typecheck` / `test`）、`tsconfig`、带 `target: 'node'` 与双语文案的 `src/plugin.ts`（Tier 2 另含 `src/web/index.tsx`）、成对的 `locales/{zh-CN,en}.json` 与 `locales/runtime.{zh-CN,en}.json`、单测和双语 README。命令完成后会打印装配清单；按提示在 `packages/server/src/plugins/builtinAssembly.ts` 注册，并在本文件与英文 companion 的字母序索引表中各补一行。
+生成物包含 `package.json`（`build` / `typecheck` / `test`）、`tsconfig`、带 `target: 'node'` 与双语文案的 `src/plugin.ts`（Tier 2 另含 `src/web/index.tsx`）、成对的 `locales/{zh-CN,en}.json` 与 `locales/runtime.{zh-CN,en}.json`、单测和双语 README；生成的 Node 入口会把 runtime 词条注册到 `I18N_SERVICE`。生成后先在仓库根目录执行 `pnpm install` 链接新工作区包并更新 `pnpm-lock.yaml`，再按命令打印的装配清单在 `packages/server/src/plugins/builtinAssembly.ts` 注册，并在本文件与英文 companion 的字母序索引表中各补一行。
 
 ### 开发、构建与测试外部全栈插件
 

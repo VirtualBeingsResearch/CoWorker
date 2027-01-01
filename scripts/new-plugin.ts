@@ -134,6 +134,7 @@ export function generatePluginScaffold(options: NewPluginOptions): NewPluginResu
     },
     ...(tier === 2 ? { coworker: { web: { entry: 'src/web/index.tsx' } } } : {}),
     dependencies: {
+      '@coworker/i18n': 'workspace:*',
       '@coworker/plugin-sdk': 'workspace:*',
       '@coworker/server-contracts': 'workspace:*',
     },
@@ -190,6 +191,7 @@ export function generatePluginScaffold(options: NewPluginOptions): NewPluginResu
   }
 
   const pluginTs = `import { createRequire } from 'node:module'
+import { I18N_SERVICE } from '@coworker/i18n'
 import {
   PLUGIN_API_VERSION,
   type CoworkerPlugin,
@@ -205,6 +207,12 @@ ${tier === 2 ? `const UI_LOCALES = {\n  'zh-CN': require('../locales/zh-CN.json'
 function pluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
+
+const RUNTIME_I18N_NAMESPACE = '${pluginId}'
+const RUNTIME_LOCALES = {
+  'zh-CN': require('../locales/runtime.zh-CN.json') as Record<string, string>,
+  en: require('../locales/runtime.en.json') as Record<string, string>,
 }
 
 const configSchema: PluginConfigSchema<Record<string, unknown>> = {
@@ -234,10 +242,12 @@ export function create${title.replace(/\s+/g, '')}Plugin(): CoworkerPlugin<Recor
         en: ${JSON.stringify(enDescription)},
       },
       docsUrl: 'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/${slug}/README.md',
+      optionalRequires: [I18N_SERVICE.id],
       defaultEnabled: true,
     },
     configSchema,
     apply(ctx) {
+      ctx.i18n?.register(RUNTIME_I18N_NAMESPACE, RUNTIME_LOCALES)
       ctx.extensionPoints.contribute(
         WEB_UI_EXTENSION_POINT,
         {
@@ -290,6 +300,13 @@ const plugin: CoworkerPlugin = {
     trustTier: 'builtin',
     target: 'browser',
     displayName: ${JSON.stringify(title)},
+    category: ${JSON.stringify(category)},
+    localizedDisplayName: { 'zh-CN': ${JSON.stringify(zhTitle)}, en: ${JSON.stringify(title)} },
+    localizedDescription: {
+      'zh-CN': ${JSON.stringify(zhDescription)},
+      en: ${JSON.stringify(enDescription)},
+    },
+    docsUrl: 'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/${slug}/README.md',
     defaultEnabled: true,
   },
   apply() {},
@@ -409,6 +426,7 @@ pnpm test plugins/${slug}/
   writeFile(pluginDir, 'README.en.md', enReadme, files)
 
   const hints = [
+    `Install: run pnpm install at the repository root to link the new workspace package and update pnpm-lock.yaml.`,
     `Assembly: register builtin:${slug} in packages/server/src/plugins/builtinAssembly.ts.`,
     `Index: add a sorted row to the plugin index tables in docs/development/plugins.md and docs/development/plugins.en.md.`,
     tier === 2

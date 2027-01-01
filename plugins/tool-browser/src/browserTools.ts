@@ -137,6 +137,18 @@ function defaultBrowserLocale(): string {
   return currentLocale() === 'en' ? 'en-US' : 'zh-CN'
 }
 
+function shapeLaunchErrorForDiagnostics(message: string): string {
+  const line = message.split(/\r?\n/)[0] ?? ''
+  return (
+    line
+      .replace(/https?:\/\/\S+/gi, '[url]')
+      .replace(/file:\/\/\S+/gi, '[path]')
+      .replace(/\b[A-Za-z]:[\\/][^\s"'<>|)]+/g, '[path]')
+      .replace(/\/(?:Users|home|root|tmp|var|opt|private|mnt)\/[^\s"'<>|)]+/gi, '[path]')
+      .slice(0, 200) || 'unknown error'
+  )
+}
+
 /**
  * Holds active browser sessions and lazily initializes Playwright (or a test driver).
  */
@@ -156,11 +168,7 @@ export class BrowserSessionStore {
 
   private recordLaunchError(error: unknown): void {
     const message = error instanceof Error ? error.message : String(error)
-    this.lastLaunchError =
-      message
-        .split(/\r?\n/)[0]
-        ?.replace(/https?:\/\/\S+/g, '[url]')
-        .slice(0, 200) || 'unknown error'
+    this.lastLaunchError = shapeLaunchErrorForDiagnostics(message)
   }
 
   async getDriver(): Promise<BrowserDriver> {

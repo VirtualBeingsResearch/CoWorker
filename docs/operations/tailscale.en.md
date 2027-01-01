@@ -77,8 +77,7 @@ revokes the extension contribution immediately; subsequent reads return an empty
   in the Tailscale admin console. The plugin publishes candidates; it does not issue certificates or
   grant access.
 - Probe failures never block startup: missing binary, timeout (1.5 seconds), non-zero exit, or JSON
-  parse errors quietly yield an empty candidate list; inspect configuration and existing runtime
-  logs for details.
+  parse errors quietly yield an empty candidate list without logging or persisting error details.
 - After changing the interval, check the plugin status in the admin console or restart the plugin
   to confirm the timer was rebuilt.
 

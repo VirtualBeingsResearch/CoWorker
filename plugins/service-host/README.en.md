@@ -40,7 +40,7 @@ The Hosted Services admin page provides open and copy actions for service addres
 
 ### Declarative Binding and Hot-Reload Mechanics
 
-- Config persists at `plugins.config['builtin:service-host']`: `declarativeConfig.binding` is `{ mode: 'plugin_config', pluginId: 'builtin:service-host' }` under `settingsGroup: 'network'`, `navId: 'service-host-config'` (`order: 90`), with `hotReload: true` on every field. Form labels come from inline `service_host.settings.*` `locales` in `src/plugin.ts`, while the admin management page uses `locales/{zh-CN,en}.json`.
+- Config persists at `plugins.config['builtin:service-host']`: `declarativeConfig.binding` is `{ mode: 'plugin_config', pluginId: 'builtin:service-host' }` under `settingsGroup: 'network'`, `navId: 'service-host-config'` (`order: 90`), with `hotReload: true` on every field. Form labels and admin management copy come from `plugins/service-host/locales/{zh-CN,en}.json` (including the `service_host.settings.*` bilingual entries).
 - Three declarative cards: `routing` (domains and subpaths), `accessSecurity` (access and security), and `limits` (resource ceilings).
 - `ctx.config.onUpdate` applies changes in place: closes active service connections (`connections.close()`), merges `runtimeConfig`, calls `supervisor.reconfigure` to update the port pool, and re-registers Host and subpath routes without restarting the plugin fiber.
 

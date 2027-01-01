@@ -164,6 +164,24 @@ test(
                   definesExtensionPoints: ['core:prompt.instructions'],
                 },
                 {
+                  id: 'local:unsafe-docs',
+                  version: '0.1.0',
+                  trustTier: 'local',
+                  displayName: 'Unsafe Docs',
+                  description: 'Plugin with an unsafe docsUrl payload',
+                  docsUrl: 'javascript:alert(1)',
+                  state: 'active',
+                  enabled: true,
+                  critical: false,
+                  parentId: null,
+                  children: [],
+                  requires: [],
+                  optionalRequires: [],
+                  cascadeDependents: [],
+                  providesServices: [],
+                  definesExtensionPoints: [],
+                },
+                {
                   id: 'local:broken-v1',
                   version: '0.0.0',
                   trustTier: 'local',
@@ -259,6 +277,7 @@ test(
         .getByText('Provides local IM node messaging and collaboration network management')
         .waitFor()
       await page.getByRole('link', { name: 'View documentation' }).waitFor()
+      assert.equal(await page.locator('a[href^="javascript:"]').count(), 0)
       assert.deepEqual(pageErrors, [])
     } finally {
       await browser.close()

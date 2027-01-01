@@ -44,6 +44,7 @@ export interface SecretStatus {
 const TOP_LEVEL_SECRET_PATHS = [
   'admin.token',
   'api.communication_token',
+  'desktop_updates.admin_token',
   'llm.anthropic_api_key',
   'llm.openai_api_key',
   'llm.deepseek_api_key',

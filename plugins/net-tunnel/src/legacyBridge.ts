@@ -5,6 +5,7 @@ export function createLegacyBridge() {
   return {
     pluginId: 'builtin:net-tunnel',
     triggers: ['tunnel'] as const,
+    hotReloadPaths: [] as const,
     map: (desired: Record<string, unknown>) => ({
       ...tunnelConfigFromSection(desired['tunnel']),
     }),

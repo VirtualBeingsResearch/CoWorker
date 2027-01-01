@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import {
   type ChannelAdapter,
@@ -78,14 +78,6 @@ const weixinConfigSchema: PluginConfigSchema<WeixinPluginRuntimeConfig> = {
   },
 }
 
-function hasExistingData(dir: string): boolean {
-  try {
-    return existsSync(dir) && readdirSync(dir).length > 0
-  } catch {
-    return false
-  }
-}
-
 export interface WeixinPluginOptions {
   /** Optional data root override (tests/embedders); defaults to hostEnv storage resolution. */
   readonly dataDir?: string
@@ -95,6 +87,56 @@ export interface WeixinPluginOptions {
   readonly workspaceRoot?: string
   /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
+}
+
+export interface WeixinStoragePaths {
+  readonly dataDir: string
+  readonly stateDir: string | undefined
+  readonly workspaceRoot: string | undefined
+  readonly legacy: boolean
+}
+
+export function resolveWeixinStoragePaths(
+  options: Pick<WeixinPluginOptions, 'dataDir' | 'stateDir' | 'workspaceRoot'>,
+  hostEnv:
+    | {
+        readonly dataDir: string
+        readonly pluginDataDir?: string
+        readonly workspaceRoot: string
+      }
+    | undefined,
+): WeixinStoragePaths {
+  if (options.dataDir !== undefined) {
+    return {
+      dataDir: options.dataDir,
+      stateDir: options.stateDir,
+      workspaceRoot: options.workspaceRoot,
+      legacy: false,
+    }
+  }
+  if (!hostEnv) {
+    return {
+      dataDir: process.cwd(),
+      stateDir: options.stateDir,
+      workspaceRoot: options.workspaceRoot,
+      legacy: false,
+    }
+  }
+  const legacyStateDir = options.stateDir ?? path.join(hostEnv.dataDir, 'memory')
+  const legacyStatePresent = ['weixin_connections.json', 'weixin_state.json'].some((file) =>
+    existsSync(path.join(legacyStateDir, file)),
+  )
+  const workspaceRoot = options.workspaceRoot ?? hostEnv.workspaceRoot
+  if (legacyStatePresent) {
+    return { dataDir: hostEnv.dataDir, stateDir: legacyStateDir, workspaceRoot, legacy: true }
+  }
+  const dataDir = hostEnv.pluginDataDir || hostEnv.dataDir
+  return {
+    dataDir,
+    stateDir: path.join(dataDir, 'memory'),
+    workspaceRoot,
+    legacy: false,
+  }
 }
 
 export const weixinDescriptor: ChannelDescriptor = {
@@ -155,32 +197,10 @@ export function createWeixinPlugin(
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const live = ctx.config.get()
       const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
-      let dataDir: string
-      let stateDir: string | undefined
-      let workspaceRoot: string | undefined
-      if (options.dataDir !== undefined) {
-        dataDir = options.dataDir
-        stateDir = options.stateDir
-        workspaceRoot = options.workspaceRoot
-      } else if (hostEnv) {
-        const legacyStateDir = options.stateDir ?? path.join(hostEnv.dataDir, 'memory')
-        const legacyStatePresent = ['weixin_connections.json', 'weixin_state.json'].some((file) =>
-          existsSync(path.join(legacyStateDir, file)),
-        )
-        const legacyAttachmentsPresent = hasExistingData(path.join(hostEnv.dataDir, 'attachments'))
-        workspaceRoot = options.workspaceRoot ?? hostEnv.workspaceRoot
-        if (legacyStatePresent || legacyAttachmentsPresent) {
-          dataDir = hostEnv.dataDir
-          stateDir = legacyStateDir
-          ctx.logger.info(`Weixin channel keeps legacy storage: data=${dataDir} state=${stateDir}`)
-        } else {
-          dataDir = hostEnv.pluginDataDir || hostEnv.dataDir
-          stateDir = path.join(dataDir, 'memory')
-        }
-      } else {
-        dataDir = process.cwd()
-        stateDir = options.stateDir
-        workspaceRoot = options.workspaceRoot
+      const paths = resolveWeixinStoragePaths(options, hostEnv)
+      const { dataDir, stateDir, workspaceRoot } = paths
+      if (paths.legacy) {
+        ctx.logger.info(`Weixin channel keeps legacy storage: data=${dataDir} state=${stateDir}`)
       }
       const manager: ChannelAdapter & {
         reconfigure(config: WeixinPluginRuntimeConfig): void

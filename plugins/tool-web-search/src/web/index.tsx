@@ -20,6 +20,16 @@ const plugin: CoworkerPlugin = {
     trustTier: 'builtin',
     target: 'browser',
     displayName: 'Web Search Tools',
+
+    category: 'tools',
+    localizedDisplayName: { 'zh-CN': '联网搜索工具', en: 'Web Search Tools' },
+    localizedDescription: {
+      'zh-CN':
+        '托管 search_web 与 fetch_url 两个网页搜索/抓取工具，提供多搜索引擎后端策略与独立设置面板。',
+      en: 'search_web / fetch_url backed by the configured web_search providers.',
+    },
+    docsUrl:
+      'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/tool-web-search/README.md',
     requires: [WEB_I18N_SERVICE.id, WEB_SLOTS_SERVICE.id],
     defaultEnabled: true,
   },

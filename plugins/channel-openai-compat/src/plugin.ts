@@ -117,6 +117,54 @@ export interface OpenAiCompatPluginOptions {
   readonly version?: string
 }
 
+export interface OpenAiCompatStoragePaths {
+  readonly detailsDir: string
+  readonly attachmentsDir: string
+  readonly legacy: boolean
+}
+
+export function resolveOpenAiCompatStoragePaths(
+  options: Pick<OpenAiCompatPluginOptions, 'dataDir' | 'stateDir'>,
+  hostEnv:
+    | {
+        readonly dataDir: string
+        readonly pluginDataDir?: string
+      }
+    | undefined,
+): OpenAiCompatStoragePaths {
+  if (options.dataDir !== undefined) {
+    const dataDir = options.dataDir
+    return {
+      detailsDir: path.join(options.stateDir ?? path.join(dataDir, 'memory'), 'openai_details'),
+      attachmentsDir: path.join(dataDir, 'attachments'),
+      legacy: false,
+    }
+  }
+  if (!hostEnv) {
+    const dataDir = process.cwd()
+    return {
+      detailsDir: path.join(options.stateDir ?? path.join(dataDir, 'memory'), 'openai_details'),
+      attachmentsDir: path.join(dataDir, 'attachments'),
+      legacy: false,
+    }
+  }
+  const legacyStateDir = options.stateDir ?? path.join(hostEnv.dataDir, 'memory')
+  const legacyDetailsDir = path.join(legacyStateDir, 'openai_details')
+  const legacyAttachmentsDir = path.join(hostEnv.dataDir, 'attachments')
+  const pluginDataDir = hostEnv.pluginDataDir || hostEnv.dataDir
+  const keepLegacyDetails = hasExistingData(legacyDetailsDir)
+  // The legacy attachments directory is shared across channels/core, so a
+  // non-empty folder there is not evidence of an older OpenAI-compat install.
+  const keepLegacyAttachments = keepLegacyDetails
+  return {
+    detailsDir: keepLegacyDetails ? legacyDetailsDir : path.join(pluginDataDir, 'openai_details'),
+    attachmentsDir: keepLegacyAttachments
+      ? legacyAttachmentsDir
+      : path.join(pluginDataDir, 'attachments'),
+    legacy: keepLegacyDetails || keepLegacyAttachments,
+  }
+}
+
 /**
  * OpenAI-compatible `/v1` endpoint plugin. It owns the `OpenAIChannel` that
  * serves both the HTTP API and the `call_client_tool` tool across the
@@ -165,44 +213,21 @@ export function createOpenAiCompatChannelPlugin(
       const live = ctx.config.get()
 
       const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
-      let detailsDir: string
-      let attachmentsDir: string
-      if (options.dataDir !== undefined) {
-        const dataDir = options.dataDir
-        detailsDir = path.join(options.stateDir ?? path.join(dataDir, 'memory'), 'openai_details')
-        attachmentsDir = path.join(dataDir, 'attachments')
-      } else if (hostEnv) {
-        const legacyStateDir = options.stateDir ?? path.join(hostEnv.dataDir, 'memory')
-        const legacyDetailsDir = path.join(legacyStateDir, 'openai_details')
-        const legacyAttachmentsDir = path.join(hostEnv.dataDir, 'attachments')
-        const pluginDataDir = hostEnv.pluginDataDir || hostEnv.dataDir
-        const keepLegacyDetails = hasExistingData(legacyDetailsDir)
-        const keepLegacyAttachments = hasExistingData(legacyAttachmentsDir)
-        detailsDir = keepLegacyDetails
-          ? legacyDetailsDir
-          : path.join(pluginDataDir, 'openai_details')
-        attachmentsDir = keepLegacyAttachments
-          ? legacyAttachmentsDir
-          : path.join(pluginDataDir, 'attachments')
-        if (keepLegacyDetails || keepLegacyAttachments) {
-          ctx.logger.info(
-            `OpenAI-compatible channel keeps legacy storage: details=${detailsDir} attachments=${attachmentsDir}`,
-          )
-        }
-      } else {
-        const dataDir = process.cwd()
-        detailsDir = path.join(options.stateDir ?? path.join(dataDir, 'memory'), 'openai_details')
-        attachmentsDir = path.join(dataDir, 'attachments')
+      const storage = resolveOpenAiCompatStoragePaths(options, hostEnv)
+      if (storage.legacy) {
+        ctx.logger.info(
+          `OpenAI-compatible channel keeps legacy storage: details=${storage.detailsDir} attachments=${storage.attachmentsDir}`,
+        )
       }
 
       const channel = new OpenAIChannel({
         timeoutMs: Math.max(1, live.timeoutSeconds) * 1000,
         toolResultFoldChars: live.toolResultFoldChars,
-        detailsDir,
+        detailsDir: storage.detailsDir,
       })
       // Images sent with a request are stored under the data directory, not
       // the system temporary directory.
-      channel.setAttachmentsDir(attachmentsDir)
+      channel.setAttachmentsDir(storage.attachmentsDir)
       const shortTerm = options.getShortTerm?.()
       if (shortTerm) channel.setShortTerm(shortTerm)
       channel.setPersonStore(options.getPersonStore?.() ?? null)

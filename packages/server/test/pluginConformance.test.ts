@@ -469,7 +469,7 @@ describe.each(scannedPluginSlugs())('builtin plugin conformance: %s', (slug) => 
     expect(manifest.target).toBe('node')
     expect(manifest.version).toBe(readPluginPackageVersion(slug))
     expect(manifest.displayName.trim()).not.toBe('')
-    expect(manifest.description?.trim()).not.toBe('')
+    expect(manifest.description?.trim()).toBeTruthy()
     expect(manifest.category).toMatch(/^[a-z][a-z0-9_-]*$/)
     expect(manifest.localizedDisplayName?.['zh-CN']?.trim()).toBeTruthy()
     expect(manifest.localizedDisplayName?.en?.trim()).toBeTruthy()

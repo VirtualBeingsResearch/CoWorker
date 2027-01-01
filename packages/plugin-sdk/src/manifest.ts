@@ -125,7 +125,7 @@ export interface PluginStatusSnapshot {
 const PLUGIN_ID_RE =
   /^(?:builtin:[a-z0-9][a-z0-9._/-]*|@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._/-]*|[a-z0-9][a-z0-9._:/-]*)$/
 
-function isSafeDocsUrl(value: string): boolean {
+export function isSafeDocsUrl(value: string): boolean {
   if (!value || value.trim() !== value) return false
   for (const char of value) {
     const code = char.charCodeAt(0)

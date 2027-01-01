@@ -8,6 +8,7 @@ export {
 } from './tokens.js'
 export {
   PLUGIN_API_VERSION,
+  isSafeDocsUrl,
   validatePluginManifest,
   type PluginLifecycleState,
   type PluginManifest,

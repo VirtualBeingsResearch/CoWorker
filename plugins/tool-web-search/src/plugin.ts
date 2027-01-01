@@ -184,6 +184,7 @@ export function createToolWebSearchPlugin(
           resolve: () => {
             const config = getSearchConfig()
             return {
+              done: true,
               strategy: config.strategy ?? 'auto',
               provider: config.provider ?? 'ddgs',
               ready_providers: configuredProviders(config),

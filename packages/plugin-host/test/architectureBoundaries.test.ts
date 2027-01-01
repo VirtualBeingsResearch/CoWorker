@@ -503,6 +503,8 @@ describe('Four-layer plugin architecture boundary guards', () => {
     const hardcodedBusinessPluginId = new RegExp(
       '\\bbuiltin:(?:' + builtinIdPrefixes.join('|') + ')(?:[-.:/\\s\'"`]|$)',
     )
+    expect(builtinIdPrefixes).toContain('service-host')
+    expect(hardcodedBusinessPluginId.test("'builtin:service-host'")).toBe(true)
 
     const files = collectSourceFiles(APPS_WEB_SRC_DIR, ['.ts', '.tsx', '.mts', '.mjs'])
     expect(files.length).toBeGreaterThan(0)

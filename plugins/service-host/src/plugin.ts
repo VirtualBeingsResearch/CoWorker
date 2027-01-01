@@ -806,6 +806,7 @@ export function createServiceHostPlugin(
               }
             }
             return {
+              done: true,
               total_services: services.length,
               by_mode: byMode,
               running_managed_processes: runningManagedProcesses,

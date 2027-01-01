@@ -19,6 +19,7 @@ const FIBER_STATE = {
 type FiberStateValue = (typeof FIBER_STATE)[keyof typeof FIBER_STATE]
 import {
   PluginHostError,
+  isSafeDocsUrl,
   validatePluginManifest,
   type ConfigApplyMode,
   type ConfigApplyResult,
@@ -2105,7 +2106,7 @@ export class CoworkerPluginHost {
       ...(copyLocalizedStrings(manifest?.localizedDescription)
         ? { localizedDescription: copyLocalizedStrings(manifest?.localizedDescription)! }
         : {}),
-      ...(typeof manifest?.docsUrl === 'string' && manifest.docsUrl
+      ...(typeof manifest?.docsUrl === 'string' && isSafeDocsUrl(manifest.docsUrl)
         ? { docsUrl: manifest.docsUrl }
         : {}),
       state: this.deriveState(record),

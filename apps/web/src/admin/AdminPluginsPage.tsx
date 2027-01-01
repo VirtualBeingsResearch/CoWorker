@@ -23,6 +23,26 @@ import type { UiManifestPluginEntry } from '@coworker/web-contracts'
 import { useWebPluginHost, useWebPluginHostSnapshot } from '../runtime/WebPluginHostContext'
 import { api, Loading, Panel, useLoad } from './primitives'
 
+function safeDocsUrl(raw: string | undefined): string | null {
+  if (!raw || raw.trim() !== raw) return null
+  for (const char of raw) {
+    const code = char.charCodeAt(0)
+    if (code <= 0x20 || code === 0x7f) return null
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) {
+    if (!/^https?:\/\//i.test(raw)) return null
+    try {
+      const parsed = new URL(raw)
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? raw : null
+    } catch {
+      return null
+    }
+  }
+  if (raw.startsWith('//') || raw.includes('\\')) return null
+  const pathPart = raw.split(/[?#]/, 1)[0] ?? ''
+  return pathPart.split('/').some((segment) => segment === '..') ? null : raw
+}
+
 function stateBadge(state: PluginLifecycleState): { label: string; tone: TagTone } {
   switch (state) {
     case 'active':
@@ -308,6 +328,7 @@ export function PluginsPage() {
 
   /** Meta facts as compact chips: identity, frontend mount state, lifecycle wiring, and impact hints. */
   function renderMeta(plugin: PluginStatusItem) {
+    const docsUrl = safeDocsUrl(plugin.docsUrl)
     const residualTasks = plugin.residualTasks ?? []
     const manifestEntries = webHostSnapshot.manifestPlugins.filter((item) => item.id === plugin.id)
     const runtimeRecord = webHostSnapshot.runtimeById.get(plugin.id)
@@ -418,10 +439,10 @@ export function PluginsPage() {
             </Tag>
           </span>
         )}
-        {plugin.docsUrl && (
+        {docsUrl && (
           <a
             className={ac('plugin-meta-item')}
-            href={plugin.docsUrl}
+            href={docsUrl}
             target="_blank"
             rel="noreferrer noopener"
           >

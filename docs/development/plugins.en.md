@@ -91,7 +91,7 @@ Run the generator from the repository root to create a compliant `plugins/<slug>
 pnpm plugin:new --slug <name> --tier <1|2> --category <category>
 ```
 
-The skeleton includes `package.json` (`build` / `typecheck` / `test`), `tsconfig`, `src/plugin.ts` with `target: 'node'` and bilingual metadata (plus `src/web/index.tsx` for Tier 2), paired `locales/{zh-CN,en}.json` and `locales/runtime.{zh-CN,en}.json`, a unit test, and bilingual READMEs. After generating it, follow the printed assembly checklist to register the plugin in `packages/server/src/plugins/builtinAssembly.ts` and add sorted rows to the index tables in this document and its Chinese companion.
+The skeleton includes `package.json` (`build` / `typecheck` / `test`), `tsconfig`, `src/plugin.ts` with `target: 'node'` and bilingual metadata (plus `src/web/index.tsx` for Tier 2), paired `locales/{zh-CN,en}.json` and `locales/runtime.{zh-CN,en}.json`, a unit test, and bilingual READMEs; the generated Node entry registers its runtime strings with `I18N_SERVICE`. After generating it, run `pnpm install` at the repository root to link the new workspace package and update `pnpm-lock.yaml`, then follow the printed assembly checklist to register the plugin in `packages/server/src/plugins/builtinAssembly.ts` and add sorted rows to the index tables in this document and its Chinese companion.
 
 ### Building & Testing External Full-Stack Plugins
 

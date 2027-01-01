@@ -167,6 +167,7 @@ export function createToolCodeExecPlugin(
               running_jobs: runner.runningJobCount(),
             }))
             return {
+              done: true,
               scopes,
               running_jobs_total: scopes.reduce((sum, scope) => sum + scope.running_jobs, 0),
             }

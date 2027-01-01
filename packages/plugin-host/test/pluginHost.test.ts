@@ -899,6 +899,19 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     await host.shutdown()
   })
 
+  it('omits unsafe docsUrl values from rejected plugin snapshots', async () => {
+    const host = createHost()
+    host.register(
+      makePlugin('local:unsafe-docs', () => undefined, { docsUrl: 'javascript:alert(1)' }),
+    )
+    await host.start()
+    const status = host.getStatus('local:unsafe-docs')
+    expect(status?.state).toBe('rejected')
+    expect(status?.docsUrl).toBeUndefined()
+    expect(JSON.stringify(host.listStatuses())).not.toContain('javascript:')
+    await host.shutdown()
+  })
+
   it('propagates category, localized text, and docsUrl metadata into status snapshots', async () => {
     const host = createHost()
     const metadata = {

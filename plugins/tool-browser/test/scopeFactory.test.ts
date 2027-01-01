@@ -158,6 +158,24 @@ describe('builtin:tool-browser scoped factory', () => {
     expect(closed.count).toBe(1)
   })
 
+  it('redacts URLs and local filesystem paths in diagnostics launch errors', async () => {
+    const store = new BrowserSessionStore({
+      screenshotsDir: path.join(tempRoot(), 'shots'),
+      driverFactory: async () => {
+        throw new Error(
+          'launch failed: C:\\Users\\alice\\AppData\\Chrome.exe /home/bob/.cache/ms-playwright https://secret.example/path?token=abc',
+        )
+      },
+    })
+    await expect(store.getDriver()).rejects.toThrow()
+    const diagnostic = store.diagnostics()
+    expect(diagnostic.last_launch_error).toContain('[path]')
+    expect(diagnostic.last_launch_error).toContain('[url]')
+    expect(diagnostic.last_launch_error).not.toContain('alice')
+    expect(diagnostic.last_launch_error).not.toContain('bob')
+    expect(diagnostic.last_launch_error).not.toContain('secret.example')
+  })
+
   it('awaits async browser.close() on scope disposal and runs LIFO tool teardown before store.stop()', async () => {
     const root = tempRoot()
     const events: string[] = []

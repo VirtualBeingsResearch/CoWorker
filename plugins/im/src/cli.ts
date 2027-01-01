@@ -1,6 +1,4 @@
-import { inspectPairingCode } from '@coworker/im-runtime'
-import { createImRuntime } from '@coworker/im-runtime'
-import type { ImDiagnoseContext } from '@coworker/im-runtime'
+import { createImRuntime, inspectPairingCode, type ImDiagnoseContext } from '@coworker/im-runtime'
 
 export interface ImCliCommandContext {
   /** Instance data root where `im/` lives. */
