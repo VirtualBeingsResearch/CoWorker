@@ -1,1 +1,18 @@
-{}
+{
+  "tool_result.client_tool.bound_conversation": "此泡泡只绑定了 conversation_id='{{conversation}}'，不能调用其他会话的客户端工具。",
+  "tool_result.client_tool.bound_invalid": "Bubble call_client_tool 参数与泡泡绑定对象不匹配：\n{{issues}}\n当前固定目标：participant_id='{{participant}}'{{conversation}}",
+  "tool_result.client_tool.bound_participant": "泡泡只能为其绑定对象 '{{participant}}' 调用客户端工具，不能改用其他 participant_id。",
+  "tool_result.client_tool.bound_target_conversation": ", conversation_id='{{conversation}}'",
+  "tool_result.client_tool.conversation_required": "当前有多个 OpenAI 窗口在等待，请传入 conversation_id。",
+  "tool_result.client_tool.dispatched": "已派发客户端工具 '{{name}}'（{{call_id}}）。结果会作为该窗口的后续入站消息到达；不要在同一轮 HTTP 上 communicate。",
+  "tool_result.client_tool.native_name": "'{{name}}' 是 Coworker 内置工具，请直接调用，不要走 call_client_tool。",
+  "tool_result.client_tool.needs_name": "call_client_tool 需要 name。",
+  "tool_result.client_tool.no_waiter": "没有等待中的 OpenAI 请求可以接收客户端工具。",
+  "tool_result.client_tool.not_openai": "call_client_tool 只能用于 OpenAI 信道地址，收到的是 '{{participant}}'。",
+  "tool_result.client_tool.unknown_name": "当前 OpenAI 请求没有名为 '{{name}}' 的客户端工具。",
+  "tool_schema.description.call_client_tool": "派发当前 OpenAI 兼容请求附带的客户端工具，不等待返回。name 必须是该请求目录中的函数名；participant_id 与 conversation_id 照抄入站 OpenAI 消息头。客户端结果稍后作为入站消息到达。",
+  "tool_schema.parameter.call_client_tool.arguments": "传给该客户端函数的参数对象。",
+  "tool_schema.parameter.call_client_tool.conversation_id": "该地址下的窗口 ID；照抄入站 OpenAI 消息头。",
+  "tool_schema.parameter.call_client_tool.name": "本请求目录中的客户端函数名。",
+  "tool_schema.parameter.call_client_tool.participant_id": "OpenAI 信道地址，如 openai:api。"
+}

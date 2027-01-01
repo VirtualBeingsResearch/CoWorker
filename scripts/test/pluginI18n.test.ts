@@ -125,8 +125,18 @@ describe('per-plugin i18n guardrails', () => {
     expect(offenders).toEqual([])
   })
 
-  it('registers migrated service-plugin runtime dictionaries through createPluginTranslator and I18N_SERVICE', () => {
-    for (const slug of ['im', 'service-host', 'net-tunnel', 'net-relay']) {
+  it('registers migrated service and tool plugin runtime dictionaries through createPluginTranslator and I18N_SERVICE', () => {
+    for (const slug of [
+      'im',
+      'service-host',
+      'net-tunnel',
+      'net-relay',
+      'tool-browser',
+      'tool-code-exec',
+      'tool-script',
+      'tool-web-search',
+      'channel-openai-compat',
+    ]) {
       const i18nSource = readFileSync(path.join(PLUGINS_DIR, slug, 'src', 'i18n.ts'), 'utf8')
       expect(i18nSource).toContain('createPluginTranslator')
       expect(i18nSource).toContain('runtime.zh-CN.json')

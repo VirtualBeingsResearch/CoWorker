@@ -1,4 +1,4 @@
-import { tr } from '@coworker/i18n'
+import { trWebSearch as tr } from '../src/i18n.js'
 import { describe, expect, it } from 'vitest'
 import { createWebTools, executeWebSearch, extractReadableMarkdown } from '../src/index.js'
 

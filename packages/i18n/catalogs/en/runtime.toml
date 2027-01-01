@@ -793,3 +793,9 @@ self_send = "A sprite cannot message itself; use main or a peer sprite address i
 control_forbidden = "A sprite may never use the host control channel {{participant}}."
 external_not_authorized = "Sprite {{sprite}} is not authorized to contact {{participant}} directly. Ask the main line through communicate(participant_id=\"{{main}}\", message=...), or have the main line or a human caretaker grant access."
 signature = "✨ Sprite {{name}}: "
+
+[tool_result.client_tool]
+bound_participant = "A bubble can call client tools only for its bound participant '{{participant}}'; participant_id cannot be changed."
+bound_conversation = "This bubble is bound to conversation_id='{{conversation}}' and cannot call client tools of another conversation."
+bound_target_conversation = ", conversation_id='{{conversation}}'"
+bound_invalid = "Bubble call_client_tool arguments do not match the bubble's binding:\n{{issues}}\nFixed target: participant_id='{{participant}}'{{conversation}}"

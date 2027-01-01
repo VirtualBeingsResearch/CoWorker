@@ -15,7 +15,8 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import type { Readable } from 'node:stream'
-import { tr } from '@coworker/i18n'
+import { tr as trCore } from '@coworker/i18n'
+import { localizeToolScriptTool, trToolScript as tr } from './i18n.js'
 import { resolvePython } from '@coworker/memory'
 import {
   UTF8_ENV,
@@ -1027,7 +1028,7 @@ export class ToolScriptBridge {
         })
         reject(name, 'rejected', rejected.content)
       } catch {
-        reject(name, 'rejected', tr('tools.framework.unknown', { name }))
+        reject(name, 'rejected', trCore('tools.framework.unknown', { name }))
       }
       return
     }
@@ -1598,7 +1599,7 @@ export function createToolScriptTool(options: ToolScriptToolOptions): Tool {
     PAGE_CHAR_MAX,
     Math.max(1, nonNegativeInt(options.defaultOutputLimit, DEFAULT_OUTPUT_LIMIT)),
   )
-  return {
+  return localizeToolScriptTool({
     definition: {
       name: 'tool_script',
       activityKind: 'explore',
@@ -1638,7 +1639,7 @@ export function createToolScriptTool(options: ToolScriptToolOptions): Tool {
     async execute(args, ctx = {}) {
       return bridge.execute(args, ctx)
     },
-  }
+  })
 }
 
 const JS_BOOTSTRAP = `

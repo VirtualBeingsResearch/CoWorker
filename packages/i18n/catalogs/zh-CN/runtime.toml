@@ -793,3 +793,9 @@ self_send = "不能把消息发送给自己；请改用 main 或同伴精灵地�
 control_forbidden = "精灵永远不能使用宿主控制通道 {{participant}}。"
 external_not_authorized = "精灵 {{sprite}} 未被授权直接联系 {{participant}}。请先调用 communicate(participant_id=\"{{main}}\", message=...) 请主线转达，或由主线/人类照看者授权。"
 signature = "✨ 精灵 {{name}}："
+
+[tool_result.client_tool]
+bound_participant = "泡泡只能为其绑定对象 '{{participant}}' 调用客户端工具，不能改用其他 participant_id。"
+bound_conversation = "此泡泡只绑定了 conversation_id='{{conversation}}'，不能调用其他会话的客户端工具。"
+bound_target_conversation = ", conversation_id='{{conversation}}'"
+bound_invalid = "Bubble call_client_tool 参数与泡泡绑定对象不匹配：\n{{issues}}\n当前固定目标：participant_id='{{participant}}'{{conversation}}"

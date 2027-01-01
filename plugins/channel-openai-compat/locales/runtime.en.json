@@ -1,1 +1,18 @@
-{}
+{
+  "tool_result.client_tool.bound_conversation": "This bubble is bound to conversation_id='{{conversation}}' and cannot call client tools of another conversation.",
+  "tool_result.client_tool.bound_invalid": "Bubble call_client_tool arguments do not match the bubble's binding:\n{{issues}}\nFixed target: participant_id='{{participant}}'{{conversation}}",
+  "tool_result.client_tool.bound_participant": "A bubble can call client tools only for its bound participant '{{participant}}'; participant_id cannot be changed.",
+  "tool_result.client_tool.bound_target_conversation": ", conversation_id='{{conversation}}'",
+  "tool_result.client_tool.conversation_required": "Several OpenAI windows are waiting; pass conversation_id.",
+  "tool_result.client_tool.dispatched": "Dispatched client tool '{{name}}' ({{call_id}}). The result will arrive as a later inbound message on this window; do not communicate on this same HTTP turn.",
+  "tool_result.client_tool.native_name": "'{{name}}' is a native Coworker tool; call it directly instead of call_client_tool.",
+  "tool_result.client_tool.needs_name": "call_client_tool requires name.",
+  "tool_result.client_tool.no_waiter": "No in-flight OpenAI request is waiting for a client tool.",
+  "tool_result.client_tool.not_openai": "call_client_tool only works on OpenAI-channel addresses; got '{{participant}}'.",
+  "tool_result.client_tool.unknown_name": "The current OpenAI request has no client tool named '{{name}}'.",
+  "tool_schema.description.call_client_tool": "Dispatch a function supplied by the current OpenAI-compatible HTTP caller without waiting. name must be in that request's catalog; copy participant_id and conversation_id from the inbound OpenAI message. The client result arrives later as an inbound message.",
+  "tool_schema.parameter.call_client_tool.arguments": "Arguments object passed to that client function.",
+  "tool_schema.parameter.call_client_tool.conversation_id": "Window ID under that address; copy it from the inbound OpenAI message.",
+  "tool_schema.parameter.call_client_tool.name": "Client-provided function name from this request's catalog.",
+  "tool_schema.parameter.call_client_tool.participant_id": "OpenAI channel address such as openai:api."
+}

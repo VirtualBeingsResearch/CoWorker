@@ -1,0 +1,1670 @@
+{
+  "definitions": {
+    "tool-browser": {
+      "zh-CN": [
+        {
+          "name": "browser_open",
+          "description": "启动浏览器并导航到指定 URL，返回 session_id。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "要打开的网页 URL。"
+              },
+              "headless": {
+                "type": "boolean",
+                "description": "是否使用无头模式，默认 true。",
+                "default": true
+              },
+              "viewport_width": {
+                "type": "integer",
+                "description": "浏览器窗口宽度（像素），默认 1280。",
+                "default": 1280
+              },
+              "viewport_height": {
+                "type": "integer",
+                "description": "浏览器窗口高度（像素），默认 720。",
+                "default": 720
+              },
+              "timeout_ms": {
+                "type": "integer",
+                "description": "页面加载超时毫秒数（默认 30000）",
+                "default": 30000
+              },
+              "locale": {
+                "type": "string",
+                "description": "浏览器语言区域，如 zh-CN 或 en-US；默认跟随运行时 locale。"
+              },
+              "timezone_id": {
+                "type": "string",
+                "description": "时区 ID，如 Asia/Shanghai 或 America/New_York。"
+              },
+              "user_agent": {
+                "type": "string",
+                "description": "自定义 User-Agent 字符串。"
+              },
+              "ignore_https_errors": {
+                "type": "boolean",
+                "description": "是否忽略 HTTPS 证书错误，默认 false。",
+                "default": false
+              },
+              "extra_http_headers": {
+                "type": "object",
+                "description": "附加到每个请求的 HTTP 头。"
+              },
+              "cookies": {
+                "type": "array",
+                "description": "预设 Cookie 列表；每项需包含 name、value，以及 domain 或 url。",
+                "items": {
+                  "type": "object"
+                }
+              }
+            },
+            "required": [
+              "url"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "browser_screenshot",
+          "description": "截取当前浏览器页面并返回 PNG 文件路径。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "description": "browser_open 返回的 session_id。"
+              },
+              "full_page": {
+                "type": "boolean",
+                "description": "是否截取整页；默认 false，仅截取可视区域。",
+                "default": false
+              },
+              "filename": {
+                "type": "string",
+                "description": "可选截图文件名"
+              }
+            },
+            "required": [
+              "session_id"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "browser_action",
+          "description": "在浏览器页面中执行点击、输入、选择或 JavaScript 操作。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "description": "browser_open 返回的 session_id。"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "click",
+                  "type",
+                  "fill",
+                  "select",
+                  "hover",
+                  "press_key",
+                  "navigate",
+                  "scroll",
+                  "wait",
+                  "evaluate"
+                ],
+                "description": "要执行的操作类型。"
+              },
+              "selector": {
+                "type": "string",
+                "description": "目标元素选择器；navigate 操作时填写 URL。"
+              },
+              "value": {
+                "type": "string",
+                "description": "type 时为输入文本，select 时为选项值，press_key 时为按键名。"
+              },
+              "url": {
+                "type": "string",
+                "description": "navigate 目标 URL"
+              },
+              "script": {
+                "type": "string",
+                "description": "evaluate 操作要执行的 JavaScript；请避免耗时过长的代码。"
+              },
+              "wait_ms": {
+                "type": "integer",
+                "description": "wait 等待毫秒数（默认 1000）",
+                "default": 1000
+              }
+            },
+            "required": [
+              "session_id",
+              "action"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "browser_get_content",
+          "description": "读取当前浏览器页面的文本或 HTML 内容。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "description": "browser_open 返回的 session_id。"
+              },
+              "fmt": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "html"
+                ],
+                "default": "text",
+                "description": "输出格式：text（默认，可见文本）或 html（原始 HTML）。"
+              },
+              "selector": {
+                "type": "string",
+                "description": "可选 CSS 选择器，用于限定提取范围；省略时提取整页。"
+              },
+              "start": {
+                "type": "integer",
+                "default": 0,
+                "description": "分页起始字符偏移量，默认 0。"
+              }
+            },
+            "required": [
+              "session_id"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "browser_close",
+          "description": "关闭指定浏览器会话。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "description": "要关闭的 session_id。"
+              }
+            },
+            "required": [
+              "session_id"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "browser_view",
+          "description": "查看当前浏览器页面的截图。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "description": "browser_open 返回的 session_id。"
+              },
+              "full_page": {
+                "type": "boolean",
+                "default": false,
+                "description": "是否截取整页；默认 false，仅截取可视区域。"
+              },
+              "full_resolution": {
+                "type": "boolean",
+                "default": false,
+                "description": "是否使用原始分辨率而不缩放，默认 false。"
+              }
+            },
+            "required": [
+              "session_id"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "browser_list_sessions",
+          "description": "列出所有活动浏览器会话。",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          },
+          "activityKind": "explore"
+        }
+      ],
+      "en": [
+        {
+          "name": "browser_open",
+          "description": "Launch a browser, navigate to a URL, and return a session_id.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "Webpage URL to open."
+              },
+              "headless": {
+                "type": "boolean",
+                "description": "Whether to use headless mode; defaults to true.",
+                "default": true
+              },
+              "viewport_width": {
+                "type": "integer",
+                "description": "Browser viewport width in pixels; defaults to 1280.",
+                "default": 1280
+              },
+              "viewport_height": {
+                "type": "integer",
+                "description": "Browser viewport height in pixels; defaults to 720.",
+                "default": 720
+              },
+              "timeout_ms": {
+                "type": "integer",
+                "description": "页面加载超时毫秒数（默认 30000）",
+                "default": 30000
+              },
+              "locale": {
+                "type": "string",
+                "description": "Browser locale such as zh-CN or en-US; defaults to the runtime locale."
+              },
+              "timezone_id": {
+                "type": "string",
+                "description": "Time-zone ID such as Asia/Shanghai or America/New_York."
+              },
+              "user_agent": {
+                "type": "string",
+                "description": "Custom User-Agent string."
+              },
+              "ignore_https_errors": {
+                "type": "boolean",
+                "description": "Whether to ignore HTTPS certificate errors; defaults to false.",
+                "default": false
+              },
+              "extra_http_headers": {
+                "type": "object",
+                "description": "HTTP headers to add to every request."
+              },
+              "cookies": {
+                "type": "array",
+                "description": "Initial cookies; each item needs name, value, and either domain or url.",
+                "items": {
+                  "type": "object"
+                }
+              }
+            },
+            "required": [
+              "url"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "browser_screenshot",
+          "description": "Capture the current browser page and return the PNG file path.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "description": "session_id returned by browser_open."
+              },
+              "full_page": {
+                "type": "boolean",
+                "description": "Whether to capture the full page; defaults to false for the visible viewport only.",
+                "default": false
+              },
+              "filename": {
+                "type": "string",
+                "description": "可选截图文件名"
+              }
+            },
+            "required": [
+              "session_id"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "browser_action",
+          "description": "Click, type, select, or run JavaScript in a browser page.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "description": "session_id returned by browser_open."
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "click",
+                  "type",
+                  "fill",
+                  "select",
+                  "hover",
+                  "press_key",
+                  "navigate",
+                  "scroll",
+                  "wait",
+                  "evaluate"
+                ],
+                "description": "Type of browser action to perform."
+              },
+              "selector": {
+                "type": "string",
+                "description": "Target element selector; for navigate, provide the URL here."
+              },
+              "value": {
+                "type": "string",
+                "description": "Input text for type, option value for select, or key name for press_key."
+              },
+              "url": {
+                "type": "string",
+                "description": "navigate 目标 URL"
+              },
+              "script": {
+                "type": "string",
+                "description": "JavaScript to run for evaluate; avoid long-running code."
+              },
+              "wait_ms": {
+                "type": "integer",
+                "description": "wait 等待毫秒数（默认 1000）",
+                "default": 1000
+              }
+            },
+            "required": [
+              "session_id",
+              "action"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "browser_get_content",
+          "description": "Read text or HTML from the current browser page.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "description": "session_id returned by browser_open."
+              },
+              "fmt": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "html"
+                ],
+                "default": "text",
+                "description": "Output format: text (visible text, default) or html (raw HTML)."
+              },
+              "selector": {
+                "type": "string",
+                "description": "Optional CSS selector that limits extraction; omit it for the full page."
+              },
+              "start": {
+                "type": "integer",
+                "default": 0,
+                "description": "Starting character offset for pagination; defaults to 0."
+              }
+            },
+            "required": [
+              "session_id"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "browser_close",
+          "description": "Close a browser session.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "description": "session_id to close."
+              }
+            },
+            "required": [
+              "session_id"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "browser_view",
+          "description": "View a screenshot of the current browser page.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "description": "session_id returned by browser_open."
+              },
+              "full_page": {
+                "type": "boolean",
+                "default": false,
+                "description": "Whether to capture the full page; defaults to false for the visible viewport only."
+              },
+              "full_resolution": {
+                "type": "boolean",
+                "default": false,
+                "description": "Whether to preserve original resolution without scaling; defaults to false."
+              }
+            },
+            "required": [
+              "session_id"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "browser_list_sessions",
+          "description": "List all active browser sessions.",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          },
+          "activityKind": "explore"
+        }
+      ]
+    },
+    "tool-code-exec": {
+      "zh-CN": [
+        {
+          "name": "execute_code",
+          "description": "在隔离子进程中执行代码，可同步等待或后台运行。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "language": {
+                "type": "string",
+                "enum": [
+                  "node",
+                  "shell",
+                  "python"
+                ],
+                "default": "node",
+                "description": "代码语言：node、shell 或 python；shell 在 Windows 上是 PowerShell，其他系统上是 /bin/sh，需要 cmd 语法时可用 cmd /c。"
+              },
+              "code": {
+                "type": "string",
+                "description": "要执行的代码。"
+              },
+              "timeout_seconds": {
+                "type": "number",
+                "description": "超时秒数；省略时使用系统硬超时。也可写作 timeout。"
+              },
+              "cwd": {
+                "type": "string",
+                "description": "执行目录；默认为当前工作目录。"
+              },
+              "output_limit": {
+                "type": "integer",
+                "default": 3000,
+                "description": "直接返回的输出字符上限；超出部分可用 get_code_result 分页查看。"
+              },
+              "block": {
+                "type": "boolean",
+                "description": "是否阻塞等待结束，默认 false；仅泡泡上下文会执行阻塞等待。"
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "get_code_result",
+          "description": "读取后台代码作业的状态与输出。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "job_id": {
+                "type": "string",
+                "description": "execute_code 返回的 job_id。"
+              },
+              "offset": {
+                "type": "integer",
+                "default": 0,
+                "description": "分页字符偏移量，从 0 开始，默认 0。"
+              },
+              "limit": {
+                "type": "integer",
+                "description": "最多返回的字符数；传 0 表示尽量多取一页，更多内容用 offset 翻页。"
+              }
+            },
+            "required": [
+              "job_id"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "kill_code_job",
+          "description": "终止后台代码作业。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "job_id": {
+                "type": "string",
+                "description": "execute_code 返回的 job_id。"
+              }
+            },
+            "required": [
+              "job_id"
+            ]
+          }
+        }
+      ],
+      "en": [
+        {
+          "name": "execute_code",
+          "description": "Run code in an isolated subprocess, either synchronously or in the background.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "language": {
+                "type": "string",
+                "enum": [
+                  "node",
+                  "shell",
+                  "python"
+                ],
+                "default": "node",
+                "description": "Language of the code: node, shell, or python. shell is PowerShell on Windows and /bin/sh elsewhere; use cmd /c when cmd syntax is needed."
+              },
+              "code": {
+                "type": "string",
+                "description": "Code to execute."
+              },
+              "timeout_seconds": {
+                "type": "number",
+                "description": "Timeout in seconds; the system hard timeout is used when omitted. Also accepted as timeout."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Execution directory; defaults to the current working directory."
+              },
+              "output_limit": {
+                "type": "integer",
+                "default": 3000,
+                "description": "Maximum output characters returned directly; use get_code_result to page through overflow."
+              },
+              "block": {
+                "type": "boolean",
+                "description": "Whether to block until completion; defaults to false and is honored only in bubble contexts."
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "get_code_result",
+          "description": "Read the state and output of a background code job.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "job_id": {
+                "type": "string",
+                "description": "job_id returned by execute_code."
+              },
+              "offset": {
+                "type": "integer",
+                "default": 0,
+                "description": "Character offset for pagination, starting at 0; defaults to 0."
+              },
+              "limit": {
+                "type": "integer",
+                "description": "Maximum characters to return; 0 requests the largest page, and offset retrieves later pages."
+              }
+            },
+            "required": [
+              "job_id"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "kill_code_job",
+          "description": "Terminate a background code job.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "job_id": {
+                "type": "string",
+                "description": "job_id returned by execute_code."
+              }
+            },
+            "required": [
+              "job_id"
+            ]
+          }
+        }
+      ]
+    },
+    "tool-script": {
+      "zh-CN": [
+        {
+          "name": "tool_script",
+          "description": "在单个脚本中程序化编排工具调用，适合批量网页调研、文件分析、记忆整理、任务处理与浏览器批量操控：用循环、条件与依赖顺序组合多步调用，用并发扇出加速，并在脚本内过滤、聚合中间大结果后再返回结论。JS（Node.js，默认权限）示例：const r = await tools.fetch_url({url: '...'}); const all = await Promise.all([...]); const names = await tools.list(); 用 return 返回结果，或用 console.log 输出。Python 示例：r = tools.fetch_url({\"url\": \"...\"}); all = tools.parallel([(\"fetch_url\", {\"url\": \"...\"}), ...]); names = tools.list(); 用 print(...) 输出，或设置 result 变量。每次子调用只接受一个对象参数，写作 tools.<name>({...}) 或 tools.call(name, {...})。tools 上只存在允许的工具名，因此可用 typeof tools.<name> === 'function' 可靠判断；tools.list()、tools.names 与 tools.has(name) 可查看可用工具。子调用失败默认抛出并中止脚本；设置 on_error='return' 可改为返回 {ok:false, is_error:true} 并继续执行。tools.require 始终抛出。被拒绝的调用（配额、禁用、未知）会计入摘要的 blocked=，并列入 [script_errors]。要输出可用工具名数组，JS 用 return await tools.list()，Python 用 result = tools.list()。仅调用 tools.list() 或将其赋给普通变量不会输出该值。JS 的 tools.list() 返回 Promise，需要 await。实际返回 [] 表示当前作用域经过可见性、拦截和禁用过滤后没有可调用工具。tools.names 与 tools.has(name) 反映脚本启动时的快照，tools.list() 查询实时作用域。支持代码作业、通信、泡泡编排和图片工具。只禁止自身递归及运行生命周期控制（restart_self、sleep、breathe、switch_model、clear_short_term_memory、bubble_done、bubble_wait_input）。调用保留作用域拦截、归属和原工具权限。所有作用域默认读写共用 200 次调用、并发 6、默认 60 秒且最长 300 秒；管理员可在插件设置中调整预算，maxCalls=0 表示不限调用次数，每次执行固定使用启动时预算。execute_code 作业在脚本结束后仍遵循原有后台生命周期，get_code_result 查询其状态和输出，kill_code_job 终止作业。call_client_tool 返回派发确认，不是客户端最终执行结果；除非原生调用方预先准备批次，派发会结束客户端当前 HTTP 轮次，因此同一会话后续派发需使用新轮次。子调用回复保留 content_blocks 供脚本检查。JS 用 await tools.emit(reply, [0])、Python 用 tools.emit(reply, [0]) 将选中的原生内容块转交所属模型，索引从 0 开始，省略索引表示选中该回复的全部块。直接返回回复对象不会隐式转交原生块。默认每次脚本最多转交 8 块、8388608 UTF-8 JSON 字节，管理员可配置，0 表示禁用转交。超预算时整次选择被拒绝，相同回复块重复选择会去重，已选择的块在后续脚本失败时仍保留。返回主体超过 output_limit 时，完整输出会按流拆分为时间戳短目录保存（含 meta.json 及按需生成的 result.json/result.txt、stdout.log、stderr.log、error.txt），截断提示中会给出目录路径与文件清单。主线上的超长批处理建议派泡泡执行，以免占用主线轮次。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "language": {
+                "type": "string",
+                "enum": [
+                  "js",
+                  "python"
+                ],
+                "default": "js",
+                "description": "脚本语言：js（Node.js）或 python；默认 js。"
+              },
+              "code": {
+                "type": "string",
+                "description": "要执行的脚本代码，不能为空。JS 用 await tools.<name>({...})、tools.call(name, args)、tools.require(name, args)、Promise.all、tools.list()，通过 return 或 console.log 输出；Python 用 tools.<name>(...)、tools.call、tools.require、tools.parallel([...])、tools.list()，通过 print 或 result 变量输出。每次子调用只接受一个具名参数对象。JS 用 await tools.emit(reply, [0])、Python 用 tools.emit(reply, [0]) 显式转交按从 0 开始的索引选择的原生块。"
+              },
+              "timeout_seconds": {
+                "type": "number",
+                "description": "脚本最长运行秒数，最小 1 秒。所有作用域默认 60 秒、最长 300 秒；管理员插件设置可覆盖默认值和上限，对下一次执行生效。"
+              },
+              "output_limit": {
+                "type": "integer",
+                "default": 8000,
+                "description": "主体输出最多保留的字符数，默认 8000，范围 1-10000；执行摘要始终附在工具回复末尾。超过上限的输出会按流完整保存到工作区时间戳短目录（含 meta.json 及各输出文件），截断提示中会给出路径与文件清单。"
+              },
+              "on_error": {
+                "type": "string",
+                "enum": [
+                  "throw",
+                  "return"
+                ],
+                "default": "throw",
+                "description": "子调用失败时的默认行为：抛出异常并中止脚本；设为 return 则返回 {ok:false, is_error:true}。tools.require 始终抛出。被拒绝的调用仍会计入摘要的 blocked=。"
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "activityKind": "explore"
+        }
+      ],
+      "en": [
+        {
+          "name": "tool_script",
+          "description": "Programmatically orchestrate tool calls inside one script: batch web research, file analysis, memory organization, task processing, and bulk browser control. Use loops, conditions, and dependency order to compose multi-step calls, fan out concurrently, and filter or aggregate large intermediate results before returning a conclusion. JS (Node.js, default permissions) example: const r = await tools.fetch_url({url: '...'}); const all = await Promise.all([...]); const names = await tools.list(); return a value or print with console.log. Python example: r = tools.fetch_url({\"url\": \"...\"}); all = tools.parallel([(\"fetch_url\", {\"url\": \"...\"}), ...]); names = tools.list(); print(...) or set a result variable. Every child call takes exactly one object, either tools.<name>({...}) or tools.call(name, {...}). Only allowed tool names exist on tools, so typeof tools.<name> === 'function' is a reliable check; tools.list(), tools.names, and tools.has(name) show what is available. A failed child call aborts the script by default; set on_error='return' to receive {ok:false, is_error:true} and keep going. tools.require always throws. Refused calls (quota, forbidden, unknown) are counted under blocked= and listed in [script_errors]. To output the available tool-name array, use return await tools.list() in JS or result = tools.list() in Python. Calling or assigning tools.list() alone does not output its value. JS tools.list() returns a Promise and needs await. An actual [] means this scope currently has no callable tools after visibility, interception, and forbidden-tool filtering. tools.names and tools.has(name) reflect the script-start snapshot; tools.list() queries the live scope. Code jobs, communication, bubble orchestration, and image tools are supported. Only self-recursion and runtime lifecycle controls (restart_self, sleep, breathe, switch_model, clear_short_term_memory, bubble_done, bubble_wait_input) are blocked. Calls retain scope interception, ownership, and native permissions. Defaults are 200 calls shared by reads and writes, concurrency 6, and 60 seconds with a 300-second maximum in every scope. Administrators can change these budgets in plugin settings and set maxCalls=0 for unlimited calls. Each invocation snapshots its budgets. execute_code jobs keep their native background lifetime after the script ends; get_code_result reads their status/output and kill_code_job cancels them. call_client_tool returns dispatch acknowledgment, not the client's eventual execution result; dispatch closes that client's current HTTP turn unless the native caller prepared a batch, so use separate turns for subsequent dispatches to the same conversation. Child replies preserve content_blocks for script inspection. Explicitly forward selected native blocks to the owning model with await tools.emit(reply, [0]) in JS or tools.emit(reply, [0]) in Python, using zero-based indices. Omit indices to forward all blocks in that reply. Returning a reply does not implicitly forward its native blocks. Default forwarding budgets are 8 blocks and 8388608 UTF-8 JSON bytes per script, administrator-configurable; 0 disables forwarding. Selection is atomic on budget overflow and repeated selection of the same reply block is deduplicated. Selected blocks remain available to the model after later script failures. If the returned body exceeds output_limit, the full output is saved to a timestamped run directory split by stream (meta.json plus non-empty result.json/result.txt, stdout.log, stderr.log, and error.txt), and the truncation notice lists its path and files. For very long batch work on the main line, prefer a bubble so it does not occupy main-line turns.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "language": {
+                "type": "string",
+                "enum": [
+                  "js",
+                  "python"
+                ],
+                "default": "js",
+                "description": "Script language: js (Node.js) or python; js by default."
+              },
+              "code": {
+                "type": "string",
+                "description": "The script code to run; must not be empty. JS uses await tools.<name>({...}), tools.call(name, args), tools.require(name, args), Promise.all, and tools.list(), returning a value or printing with console.log. Python uses tools.<name>(...), tools.call, tools.require, tools.parallel([...]), and tools.list(), printing or setting a result variable. Every child call takes exactly one object of named arguments. Use await tools.emit(reply, [0]) in JS or tools.emit(reply, [0]) in Python to explicitly forward native blocks selected by zero-based index."
+              },
+              "timeout_seconds": {
+                "type": "number",
+                "description": "Maximum script run time in seconds, minimum 1. Defaults to 60 with a 300-second maximum in all scopes. Administrator plugin settings override the default and maximum for the next invocation."
+              },
+              "output_limit": {
+                "type": "integer",
+                "default": 8000,
+                "description": "Maximum characters of body output to keep, default 8000, range 1-10000; the execution summary is always appended to the tool reply. Over-limit output is saved in full to a timestamped run directory split by stream (meta.json plus payload files), and the truncation notice lists its path and files."
+              },
+              "on_error": {
+                "type": "string",
+                "enum": [
+                  "throw",
+                  "return"
+                ],
+                "default": "throw",
+                "description": "What a failed child call does by default: throw and abort the script, or, with return, give it back as {ok:false, is_error:true}. tools.require always throws. Refused calls are still counted under blocked= in the summary."
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "activityKind": "explore"
+        }
+      ]
+    },
+    "tool-web-search": {
+      "zh-CN": [
+        {
+          "name": "search_web",
+          "description": "搜索互联网并返回结果摘要。可使用 DDGS、博查、智谱、智谱套餐、千帆、DeepSeek、LinkAI、AnySearch、Serply、Tavily、SearXNG 或 Keenable；未配置密钥时使用 DDGS。超过 1 秒仍未返回时转入后台，结果随后作为异步消息送达，不要重复发起同一搜索。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "搜索关键词。"
+              },
+              "max_results": {
+                "type": "integer",
+                "default": 5,
+                "description": "最多返回的结果数，默认 5。"
+              },
+              "freshness": {
+                "type": "string",
+                "default": "noLimit",
+                "description": "时间范围：noLimit（默认）、oneDay、oneWeek、oneMonth、oneYear，或 2025-01-01..2025-02-01。部分后端会忽略。"
+              },
+              "summary": {
+                "type": "boolean",
+                "default": false,
+                "description": "是否为每条结果附带更长摘要，默认 false。仅部分后端支持。"
+              }
+            },
+            "required": [
+              "query"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "fetch_url",
+          "description": "获取 URL 的正文内容。超过 1 秒仍未返回时转入后台，结果随后作为异步消息送达，不要重复抓取同一 URL。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "要获取的 URL。"
+              },
+              "fmt": {
+                "type": "string",
+                "enum": [
+                  "text_markdown",
+                  "text_plain",
+                  "text_rich",
+                  "text"
+                ],
+                "default": "text_markdown",
+                "description": "输出格式：text_markdown（默认）、text_plain、text_rich 或 text（原始 HTML）。"
+              },
+              "offset": {
+                "type": "integer",
+                "default": 0,
+                "description": "用于翻页读取长网页的字符偏移量，从 0 开始，默认 0。"
+              },
+              "limit": {
+                "type": "integer",
+                "description": "最多返回的字符数；更多内容用 offset 翻页。"
+              }
+            },
+            "required": [
+              "url"
+            ]
+          },
+          "activityKind": "explore"
+        }
+      ],
+      "en": [
+        {
+          "name": "search_web",
+          "description": "Search the internet and return summarized results. Backends are DDGS, Bocha, Zhipu, Zhipu Coding Plan, Qianfan, DeepSeek, LinkAI, AnySearch, Serply, Tavily, SearXNG, and Keenable; DDGS is used when no API key is configured. A search that takes longer than one second keeps running in the background and its result arrives later as an asynchronous message; do not repeat the same search.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Search keywords."
+              },
+              "max_results": {
+                "type": "integer",
+                "default": 5,
+                "description": "Maximum number of results; defaults to 5."
+              },
+              "freshness": {
+                "type": "string",
+                "default": "noLimit",
+                "description": "Time window: noLimit (default), oneDay, oneWeek, oneMonth, oneYear, or 2025-01-01..2025-02-01. Some backends ignore this."
+              },
+              "summary": {
+                "type": "boolean",
+                "default": false,
+                "description": "Whether to attach a longer summary to each result; defaults to false. Only some backends support it."
+              }
+            },
+            "required": [
+              "query"
+            ]
+          },
+          "activityKind": "explore"
+        },
+        {
+          "name": "fetch_url",
+          "description": "Fetch the main content of a URL. A fetch that takes longer than one second keeps running in the background and its result arrives later as an asynchronous message; do not fetch the same URL again.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "URL to fetch."
+              },
+              "fmt": {
+                "type": "string",
+                "enum": [
+                  "text_markdown",
+                  "text_plain",
+                  "text_rich",
+                  "text"
+                ],
+                "default": "text_markdown",
+                "description": "Output format: text_markdown (default), text_plain, text_rich, or text (raw HTML)."
+              },
+              "offset": {
+                "type": "integer",
+                "default": 0,
+                "description": "Character offset for paging through a long page, starting at 0; defaults to 0."
+              },
+              "limit": {
+                "type": "integer",
+                "description": "Maximum characters to return; use offset for later pages."
+              }
+            },
+            "required": [
+              "url"
+            ]
+          },
+          "activityKind": "explore"
+        }
+      ]
+    },
+    "channel-openai-compat": {
+      "zh-CN": [
+        {
+          "name": "call_client_tool",
+          "description": "派发当前 OpenAI 兼容请求附带的客户端工具，不等待返回。name 必须是该请求目录中的函数名；participant_id 与 conversation_id 照抄入站 OpenAI 消息头。客户端结果稍后作为入站消息到达。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "participant_id": {
+                "type": "string",
+                "description": "OpenAI 信道地址，如 openai:api。"
+              },
+              "conversation_id": {
+                "type": "string",
+                "description": "该地址下的窗口 ID；照抄入站 OpenAI 消息头。"
+              },
+              "name": {
+                "type": "string",
+                "description": "本请求目录中的客户端函数名。"
+              },
+              "arguments": {
+                "type": "object",
+                "description": "传给该客户端函数的参数对象。"
+              }
+            },
+            "required": [
+              "participant_id",
+              "name"
+            ]
+          }
+        }
+      ],
+      "en": [
+        {
+          "name": "call_client_tool",
+          "description": "Dispatch a function supplied by the current OpenAI-compatible HTTP caller without waiting. name must be in that request's catalog; copy participant_id and conversation_id from the inbound OpenAI message. The client result arrives later as an inbound message.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "participant_id": {
+                "type": "string",
+                "description": "OpenAI channel address such as openai:api."
+              },
+              "conversation_id": {
+                "type": "string",
+                "description": "Window ID under that address; copy it from the inbound OpenAI message."
+              },
+              "name": {
+                "type": "string",
+                "description": "Client-provided function name from this request's catalog."
+              },
+              "arguments": {
+                "type": "object",
+                "description": "Arguments object passed to that client function."
+              }
+            },
+            "required": [
+              "participant_id",
+              "name"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "catalogs": {
+    "tool-browser": {
+      "tool_result.browser.clicked": {
+        "zh-CN": "已点击 {{selector}}",
+        "en": "Clicked {{selector}}"
+      },
+      "tool_result.browser.closed": {
+        "zh-CN": "Session {{id}} 已关闭",
+        "en": "Session {{id}} closed"
+      },
+      "tool_result.browser.content_truncated": {
+        "zh-CN": "[内容已截断：共 {{total}} 字符，当前显示第 {{start}}~{{end}} 字符。如需继续，使用 start={{end}}]",
+        "en": "[content truncated: {{total}} characters total; showing {{start}}~{{end}}. Continue with start={{end}}]"
+      },
+      "tool_result.browser.foreign_session": {
+        "zh-CN": "Session {{id}} 由其他线程打开，当前线程不能操作它。请先调用 browser_open 打开自己的 session。",
+        "en": "Session {{id}} was opened by another thread and cannot be used from this one. Call browser_open to open a session of your own."
+      },
+      "tool_result.browser.hovered": {
+        "zh-CN": "已悬停在 {{selector}}",
+        "en": "Hovered over {{selector}}"
+      },
+      "tool_result.browser.navigated": {
+        "zh-CN": "已导航到 {{url}}",
+        "en": "Navigated to {{url}}"
+      },
+      "tool_result.browser.none": {
+        "zh-CN": "当前没有活跃的浏览器 session",
+        "en": "There are no active browser sessions"
+      },
+      "tool_result.browser.pages": {
+        "zh-CN": "会话页面：",
+        "en": "Session pages:"
+      },
+      "tool_result.browser.pressed": {
+        "zh-CN": "已在 {{selector}} 按下 {{value}}",
+        "en": "Pressed {{value}} in {{selector}}"
+      },
+      "tool_result.browser.screenshot_saved": {
+        "zh-CN": "截图已保存：{{path}}",
+        "en": "Screenshot saved: {{path}}"
+      },
+      "tool_result.browser.script_timeout": {
+        "zh-CN": "脚本执行超时",
+        "en": "Script execution timed out"
+      },
+      "tool_result.browser.selected": {
+        "zh-CN": "已选择 {{selector}} 的选项 {{value}}",
+        "en": "Selected {{value}} in {{selector}}"
+      },
+      "tool_result.browser.typed": {
+        "zh-CN": "已在 {{selector}} 输入文本",
+        "en": "Entered text in {{selector}}"
+      },
+      "tool_result.browser.view": {
+        "zh-CN": "浏览器截图 session={{id}} url={{url}}{{note}}",
+        "en": "Browser screenshot session={{id}} url={{url}}{{note}}"
+      },
+      "tool_schema.description.browser_action": {
+        "zh-CN": "在浏览器页面中执行点击、输入、选择或 JavaScript 操作。",
+        "en": "Click, type, select, or run JavaScript in a browser page."
+      },
+      "tool_schema.description.browser_close": {
+        "zh-CN": "关闭指定浏览器会话。",
+        "en": "Close a browser session."
+      },
+      "tool_schema.description.browser_get_content": {
+        "zh-CN": "读取当前浏览器页面的文本或 HTML 内容。",
+        "en": "Read text or HTML from the current browser page."
+      },
+      "tool_schema.description.browser_list_sessions": {
+        "zh-CN": "列出所有活动浏览器会话。",
+        "en": "List all active browser sessions."
+      },
+      "tool_schema.description.browser_open": {
+        "zh-CN": "启动浏览器并导航到指定 URL，返回 session_id。",
+        "en": "Launch a browser, navigate to a URL, and return a session_id."
+      },
+      "tool_schema.description.browser_screenshot": {
+        "zh-CN": "截取当前浏览器页面并返回 PNG 文件路径。",
+        "en": "Capture the current browser page and return the PNG file path."
+      },
+      "tool_schema.description.browser_view": {
+        "zh-CN": "查看当前浏览器页面的截图。",
+        "en": "View a screenshot of the current browser page."
+      },
+      "tool_schema.parameter.browser_action.action": {
+        "zh-CN": "要执行的操作类型。",
+        "en": "Type of browser action to perform."
+      },
+      "tool_schema.parameter.browser_action.script": {
+        "zh-CN": "evaluate 操作要执行的 JavaScript；请避免耗时过长的代码。",
+        "en": "JavaScript to run for evaluate; avoid long-running code."
+      },
+      "tool_schema.parameter.browser_action.selector": {
+        "zh-CN": "目标元素选择器；navigate 操作时填写 URL。",
+        "en": "Target element selector; for navigate, provide the URL here."
+      },
+      "tool_schema.parameter.browser_action.session_id": {
+        "zh-CN": "browser_open 返回的 session_id。",
+        "en": "session_id returned by browser_open."
+      },
+      "tool_schema.parameter.browser_action.value": {
+        "zh-CN": "type 时为输入文本，select 时为选项值，press_key 时为按键名。",
+        "en": "Input text for type, option value for select, or key name for press_key."
+      },
+      "tool_schema.parameter.browser_close.session_id": {
+        "zh-CN": "要关闭的 session_id。",
+        "en": "session_id to close."
+      },
+      "tool_schema.parameter.browser_get_content.fmt": {
+        "zh-CN": "输出格式：text（默认，可见文本）或 html（原始 HTML）。",
+        "en": "Output format: text (visible text, default) or html (raw HTML)."
+      },
+      "tool_schema.parameter.browser_get_content.selector": {
+        "zh-CN": "可选 CSS 选择器，用于限定提取范围；省略时提取整页。",
+        "en": "Optional CSS selector that limits extraction; omit it for the full page."
+      },
+      "tool_schema.parameter.browser_get_content.session_id": {
+        "zh-CN": "browser_open 返回的 session_id。",
+        "en": "session_id returned by browser_open."
+      },
+      "tool_schema.parameter.browser_get_content.start": {
+        "zh-CN": "分页起始字符偏移量，默认 0。",
+        "en": "Starting character offset for pagination; defaults to 0."
+      },
+      "tool_schema.parameter.browser_open.cookies": {
+        "zh-CN": "预设 Cookie 列表；每项需包含 name、value，以及 domain 或 url。",
+        "en": "Initial cookies; each item needs name, value, and either domain or url."
+      },
+      "tool_schema.parameter.browser_open.extra_http_headers": {
+        "zh-CN": "附加到每个请求的 HTTP 头。",
+        "en": "HTTP headers to add to every request."
+      },
+      "tool_schema.parameter.browser_open.headless": {
+        "zh-CN": "是否使用无头模式，默认 true。",
+        "en": "Whether to use headless mode; defaults to true."
+      },
+      "tool_schema.parameter.browser_open.ignore_https_errors": {
+        "zh-CN": "是否忽略 HTTPS 证书错误，默认 false。",
+        "en": "Whether to ignore HTTPS certificate errors; defaults to false."
+      },
+      "tool_schema.parameter.browser_open.locale": {
+        "zh-CN": "浏览器语言区域，如 zh-CN 或 en-US；默认跟随运行时 locale。",
+        "en": "Browser locale such as zh-CN or en-US; defaults to the runtime locale."
+      },
+      "tool_schema.parameter.browser_open.timezone_id": {
+        "zh-CN": "时区 ID，如 Asia/Shanghai 或 America/New_York。",
+        "en": "Time-zone ID such as Asia/Shanghai or America/New_York."
+      },
+      "tool_schema.parameter.browser_open.url": {
+        "zh-CN": "要打开的网页 URL。",
+        "en": "Webpage URL to open."
+      },
+      "tool_schema.parameter.browser_open.user_agent": {
+        "zh-CN": "自定义 User-Agent 字符串。",
+        "en": "Custom User-Agent string."
+      },
+      "tool_schema.parameter.browser_open.viewport_height": {
+        "zh-CN": "浏览器窗口高度（像素），默认 720。",
+        "en": "Browser viewport height in pixels; defaults to 720."
+      },
+      "tool_schema.parameter.browser_open.viewport_width": {
+        "zh-CN": "浏览器窗口宽度（像素），默认 1280。",
+        "en": "Browser viewport width in pixels; defaults to 1280."
+      },
+      "tool_schema.parameter.browser_screenshot.full_page": {
+        "zh-CN": "是否截取整页；默认 false，仅截取可视区域。",
+        "en": "Whether to capture the full page; defaults to false for the visible viewport only."
+      },
+      "tool_schema.parameter.browser_screenshot.session_id": {
+        "zh-CN": "browser_open 返回的 session_id。",
+        "en": "session_id returned by browser_open."
+      },
+      "tool_schema.parameter.browser_view.full_page": {
+        "zh-CN": "是否截取整页；默认 false，仅截取可视区域。",
+        "en": "Whether to capture the full page; defaults to false for the visible viewport only."
+      },
+      "tool_schema.parameter.browser_view.full_resolution": {
+        "zh-CN": "是否使用原始分辨率而不缩放，默认 false。",
+        "en": "Whether to preserve original resolution without scaling; defaults to false."
+      },
+      "tool_schema.parameter.browser_view.session_id": {
+        "zh-CN": "browser_open 返回的 session_id。",
+        "en": "session_id returned by browser_open."
+      }
+    },
+    "tool-code-exec": {
+      "tool_result.code.already": {
+        "zh-CN": "Job {{id}} is already {{status}}",
+        "en": "Job {{id}} is already {{status}}"
+      },
+      "tool_result.code.completed": {
+        "zh-CN": "[代码任务完成] job_id={{id}} [{{status}}] elapsed={{elapsed}}s",
+        "en": "[code job completed] job_id={{id}} [{{status}}] elapsed={{elapsed}}s"
+      },
+      "tool_result.code.kill_failed": {
+        "zh-CN": "Failed to kill: {{error}}",
+        "en": "Failed to kill: {{error}}"
+      },
+      "tool_result.code.killed": {
+        "zh-CN": "[killed] job_id={{id}} elapsed={{elapsed}}s",
+        "en": "[killed] job_id={{id}} elapsed={{elapsed}}s"
+      },
+      "tool_result.code.missing": {
+        "zh-CN": "Job {{id}} not found",
+        "en": "Job {{id}} not found"
+      },
+      "tool_result.code.missing_cwd": {
+        "zh-CN": "执行目录不存在: {{path}}",
+        "en": "Working directory does not exist: {{path}}"
+      },
+      "tool_result.code.more": {
+        "zh-CN": "使用 get_code_result('{{id}}', offset={{offset}}) 查看更多",
+        "en": "Use get_code_result('{{id}}', offset={{offset}}) to view more"
+      },
+      "tool_result.code.next": {
+        "zh-CN": "使用 get_code_result('{{id}}', offset={{offset}}) 查看后续内容",
+        "en": "Use get_code_result('{{id}}', offset={{offset}}) to view subsequent output"
+      },
+      "tool_result.code.no_output": {
+        "zh-CN": "(no output)",
+        "en": "(no output)"
+      },
+      "tool_result.code.poll_hint": {
+        "zh-CN": "任务仍在运行，完成时会自动推送 [代码任务完成] 通知，无需连续查询，可先处理其他事项",
+        "en": "Job is still running; a [code job completed] notice will be pushed automatically when it finishes — no need to keep polling, handle other work in the meantime."
+      },
+      "tool_result.code.poll_hint_no_notify": {
+        "zh-CN": "任务仍在运行；此处不会收到完成通知，可用 get_code_result 查询结果",
+        "en": "Job is still running; no completion notice arrives here, so check for the result with get_code_result."
+      },
+      "tool_result.code.running": {
+        "zh-CN": "[运行中] job_id={{id}} timeout={{timeout}}s  cwd={{cwd}}  {{environment}}\n使用 get_code_result('{{id}}') 查询结果，任务完成时会自动通知",
+        "en": "[running] job_id={{id}} timeout={{timeout}}s  cwd={{cwd}}  {{environment}}\nUse get_code_result('{{id}}') to check the result; completion will be reported automatically."
+      },
+      "tool_result.code.running_no_notify": {
+        "zh-CN": "[运行中] job_id={{id}} timeout={{timeout}}s  cwd={{cwd}}  {{environment}}\n使用 get_code_result('{{id}}') 轮询结果",
+        "en": "[running] job_id={{id}} timeout={{timeout}}s  cwd={{cwd}}  {{environment}}\nUse get_code_result('{{id}}') to poll for the result"
+      },
+      "tool_result.code.truncated": {
+        "zh-CN": "[输出截断] {{notice}}",
+        "en": "[output truncated] {{notice}}"
+      },
+      "tool_schema.description.execute_code": {
+        "zh-CN": "在隔离子进程中执行代码，可同步等待或后台运行。",
+        "en": "Run code in an isolated subprocess, either synchronously or in the background."
+      },
+      "tool_schema.description.get_code_result": {
+        "zh-CN": "读取后台代码作业的状态与输出。",
+        "en": "Read the state and output of a background code job."
+      },
+      "tool_schema.description.kill_code_job": {
+        "zh-CN": "终止后台代码作业。",
+        "en": "Terminate a background code job."
+      },
+      "tool_schema.parameter.execute_code.block": {
+        "zh-CN": "是否阻塞等待结束，默认 false；仅泡泡上下文会执行阻塞等待。",
+        "en": "Whether to block until completion; defaults to false and is honored only in bubble contexts."
+      },
+      "tool_schema.parameter.execute_code.code": {
+        "zh-CN": "要执行的代码。",
+        "en": "Code to execute."
+      },
+      "tool_schema.parameter.execute_code.cwd": {
+        "zh-CN": "执行目录；默认为当前工作目录。",
+        "en": "Execution directory; defaults to the current working directory."
+      },
+      "tool_schema.parameter.execute_code.language": {
+        "zh-CN": "代码语言：node、shell 或 python；shell 在 Windows 上是 PowerShell，其他系统上是 /bin/sh，需要 cmd 语法时可用 cmd /c。",
+        "en": "Language of the code: node, shell, or python. shell is PowerShell on Windows and /bin/sh elsewhere; use cmd /c when cmd syntax is needed."
+      },
+      "tool_schema.parameter.execute_code.output_limit": {
+        "zh-CN": "直接返回的输出字符上限；超出部分可用 get_code_result 分页查看。",
+        "en": "Maximum output characters returned directly; use get_code_result to page through overflow."
+      },
+      "tool_schema.parameter.execute_code.timeout": {
+        "zh-CN": "超时秒数；省略时使用系统硬超时。",
+        "en": "Timeout in seconds; the system hard timeout is used when omitted."
+      },
+      "tool_schema.parameter.execute_code.timeout_seconds": {
+        "zh-CN": "超时秒数；省略时使用系统硬超时。也可写作 timeout。",
+        "en": "Timeout in seconds; the system hard timeout is used when omitted. Also accepted as timeout."
+      },
+      "tool_schema.parameter.get_code_result.job_id": {
+        "zh-CN": "execute_code 返回的 job_id。",
+        "en": "job_id returned by execute_code."
+      },
+      "tool_schema.parameter.get_code_result.limit": {
+        "zh-CN": "最多返回的字符数；传 0 表示尽量多取一页，更多内容用 offset 翻页。",
+        "en": "Maximum characters to return; 0 requests the largest page, and offset retrieves later pages."
+      },
+      "tool_schema.parameter.get_code_result.offset": {
+        "zh-CN": "分页字符偏移量，从 0 开始，默认 0。",
+        "en": "Character offset for pagination, starting at 0; defaults to 0."
+      },
+      "tool_schema.parameter.kill_code_job.job_id": {
+        "zh-CN": "execute_code 返回的 job_id。",
+        "en": "job_id returned by execute_code."
+      }
+    },
+    "tool-script": {
+      "tool_result.tool_script.aborted": {
+        "zh-CN": "脚本执行已取消。",
+        "en": "Script execution was cancelled."
+      },
+      "tool_result.tool_script.args_serialization_failed": {
+        "zh-CN": "工具参数无法序列化为 JSON；请检查循环引用、BigInt 或其他不可序列化的值。",
+        "en": "Tool arguments could not be serialized as JSON; check for circular references, BigInt, or other non-serializable values."
+      },
+      "tool_result.tool_script.call_limit": {
+        "zh-CN": "本次脚本已达到工具调用上限（{{max}} 次）。",
+        "en": "This script reached its tool-call limit ({{max}})."
+      },
+      "tool_result.tool_script.circular_reference": {
+        "zh-CN": "[循环引用]",
+        "en": "[Circular]"
+      },
+      "tool_result.tool_script.code_required": {
+        "zh-CN": "code 不能为空。",
+        "en": "code must not be empty."
+      },
+      "tool_result.tool_script.config_integer": {
+        "zh-CN": "工具脚本配置字段 {{field}} 必须是 {{min}} 到 {{max}} 之间的整数。",
+        "en": "Tool script configuration field {{field}} must be an integer between {{min}} and {{max}}."
+      },
+      "tool_result.tool_script.config_object": {
+        "zh-CN": "工具脚本配置必须是对象。",
+        "en": "Tool script configuration must be an object."
+      },
+      "tool_result.tool_script.config_timeout": {
+        "zh-CN": "脚本默认超时不能超过最大超时。",
+        "en": "The default script timeout must not exceed the maximum timeout."
+      },
+      "tool_result.tool_script.config_unknown": {
+        "zh-CN": "未知的工具脚本配置字段 {{field}}。",
+        "en": "Unknown tool script configuration field {{field}}."
+      },
+      "tool_result.tool_script.emit_invalid": {
+        "zh-CN": "tools.emit 需要本次脚本的子工具回复，可选参数为有效的从 0 开始的内容块索引数组。",
+        "en": "tools.emit requires a child reply from this script and an optional array of valid zero-based block indices."
+      },
+      "tool_result.tool_script.emit_limit": {
+        "zh-CN": "超过结构化内容预算（最多 {{blocks}} 块、{{bytes}} UTF-8 JSON 字节），本次转交未添加任何内容块。",
+        "en": "Structured content budget exceeded (maximum {{blocks}} blocks and {{bytes}} UTF-8 JSON bytes). No blocks from this emission were added."
+      },
+      "tool_result.tool_script.emit_ok": {
+        "zh-CN": "已转交 {{count}} 个结构化内容块。",
+        "en": "Forwarded {{count}} structured content blocks."
+      },
+      "tool_result.tool_script.errors_header": {
+        "zh-CN": "[script_errors]",
+        "en": "[script_errors]"
+      },
+      "tool_result.tool_script.errors_more": {
+        "zh-CN": "……另有 {{count}} 次调用被拒绝",
+        "en": "... plus {{count}} more omitted"
+      },
+      "tool_result.tool_script.exited": {
+        "zh-CN": "脚本进程异常退出（退出码 {{code}}）。",
+        "en": "The script process exited unexpectedly (exit code {{code}})."
+      },
+      "tool_result.tool_script.failed": {
+        "zh-CN": "脚本执行失败。",
+        "en": "Script execution failed."
+      },
+      "tool_result.tool_script.invalid_args": {
+        "zh-CN": "工具 {{name}} 的参数必须是单个 JSON 对象，收到 {{type}}。请传入一个对象，例如 tools.{{name}}({ ... })。",
+        "en": "Tool {{name}} arguments must be a single JSON object; received {{type}}. Pass one object, for example tools.{{name}}({ ... })."
+      },
+      "tool_result.tool_script.invalid_name": {
+        "zh-CN": "工具名必须是非空字符串。",
+        "en": "The tool name must be a non-empty string."
+      },
+      "tool_result.tool_script.invalid_parallel": {
+        "zh-CN": "tools.parallel 需要 [(name, args), ...] 或 [{name, args}, ...] 形式的列表。",
+        "en": "tools.parallel expects a list of (name, args) pairs or {name, args} objects."
+      },
+      "tool_result.tool_script.no_init": {
+        "zh-CN": "脚本进程没有收到初始化消息。",
+        "en": "The script process did not receive its init message."
+      },
+      "tool_result.tool_script.no_output": {
+        "zh-CN": "（无输出）",
+        "en": "(no output)"
+      },
+      "tool_result.tool_script.output_truncated": {
+        "zh-CN": "...[输出截断]",
+        "en": "...[output truncated]"
+      },
+      "tool_result.tool_script.python_unavailable": {
+        "zh-CN": "无法启动 Python 解释器 {{python}}（可改用 language='js'）：{{error}}",
+        "en": "Could not start the Python interpreter {{python}} (try language='js' instead): {{error}}"
+      },
+      "tool_result.tool_script.refused_limit": {
+        "zh-CN": "脚本累计被拒绝 {{max}} 次工具调用，已中止。",
+        "en": "The script was aborted after {{max}} refused tool calls."
+      },
+      "tool_result.tool_script.serialization_failed": {
+        "zh-CN": "脚本返回值无法序列化。",
+        "en": "The script return value could not be serialized."
+      },
+      "tool_result.tool_script.spill_file_entry": {
+        "zh-CN": "- {{name}}: {{chars}} 字符，{{lines}} 行",
+        "en": "- {{name}}: {{chars}} chars, {{lines}} lines"
+      },
+      "tool_result.tool_script.spill_file_entry_json": {
+        "zh-CN": "- {{name}}: {{chars}} 字符，{{lines}} 行，JSON {{outline}}",
+        "en": "- {{name}}: {{chars}} chars, {{lines}} lines, JSON {{outline}}"
+      },
+      "tool_result.tool_script.spill_meta_entry": {
+        "zh-CN": "- meta.json: 执行摘要与文件索引",
+        "en": "- meta.json: execution summary and file index"
+      },
+      "tool_result.tool_script.start_failed": {
+        "zh-CN": "无法启动脚本进程：{{error}}",
+        "en": "Could not start the script process: {{error}}"
+      },
+      "tool_result.tool_script.timed_out": {
+        "zh-CN": "脚本执行超时（{{seconds}} 秒），已终止。",
+        "en": "Script execution timed out after {{seconds}} seconds and was terminated."
+      },
+      "tool_result.tool_script.tool_failed": {
+        "zh-CN": "工具 {{name}} 调用失败：{{content}}",
+        "en": "Tool {{name}} failed: {{content}}"
+      },
+      "tool_result.tool_script.tool_forbidden": {
+        "zh-CN": "工具 {{name}} 不能在 tool_script 脚本内调用。",
+        "en": "Tool {{name}} cannot be called from a tool_script."
+      },
+      "tool_result.tool_script.truncated": {
+        "zh-CN": "[输出已截断：显示 {{shown}} / {{total}} 字符]",
+        "en": "[output truncated: showing {{shown}} of {{total}} characters]"
+      },
+      "tool_result.tool_script.truncated_saved": {
+        "zh-CN": "[输出已截断：显示 {{shown}} / {{total}} 字符。完整输出已保存到 {{path}}（可用 read_file 读取，按行分页用 offset/limit，单行超长用 char_offset/char_limit；较大的 JSON 也可直接用 tool_script 读取过滤）：\n{{files}}]",
+        "en": "[output truncated: showing {{shown}} of {{total}} characters. Full output saved to {{path}} (read files with read_file using offset/limit by line or char_offset/char_limit for a single very long line; filter large JSON directly in tool_script if needed):\n{{files}}]"
+      },
+      "tool_result.tool_script.unknown_tool": {
+        "zh-CN": "未知工具 {{name}}；可调用 tools.list() 查看本脚本允许使用的工具。",
+        "en": "Unknown tool {{name}}; call tools.list() to see what this script may use."
+      },
+      "tool_result.tool_script.unsupported_language": {
+        "zh-CN": "不支持的脚本语言 {{language}}，仅支持 js 或 python。",
+        "en": "Unsupported script language {{language}}; only js or python is supported."
+      },
+      "tool_result.tool_script.unsupported_on_error": {
+        "zh-CN": "不支持的 on_error 取值 {{value}}；请使用 return 或 throw。",
+        "en": "Unsupported on_error value {{value}}; use return or throw."
+      },
+      "tool_result.tool_script.write_limit": {
+        "zh-CN": "本次脚本已达到写入类工具调用上限（{{max}} 次）。",
+        "en": "This script reached its write-tool call limit ({{max}})."
+      },
+      "tool_schema.description.tool_script": {
+        "zh-CN": "在单个脚本中程序化编排工具调用，适合批量网页调研、文件分析、记忆整理、任务处理与浏览器批量操控：用循环、条件与依赖顺序组合多步调用，用并发扇出加速，并在脚本内过滤、聚合中间大结果后再返回结论。JS（Node.js，默认权限）示例：const r = await tools.fetch_url({url: '...'}); const all = await Promise.all([...]); const names = await tools.list(); 用 return 返回结果，或用 console.log 输出。Python 示例：r = tools.fetch_url({\"url\": \"...\"}); all = tools.parallel([(\"fetch_url\", {\"url\": \"...\"}), ...]); names = tools.list(); 用 print(...) 输出，或设置 result 变量。每次子调用只接受一个对象参数，写作 tools.<name>({...}) 或 tools.call(name, {...})。tools 上只存在允许的工具名，因此可用 typeof tools.<name> === 'function' 可靠判断；tools.list()、tools.names 与 tools.has(name) 可查看可用工具。子调用失败默认抛出并中止脚本；设置 on_error='return' 可改为返回 {ok:false, is_error:true} 并继续执行。tools.require 始终抛出。被拒绝的调用（配额、禁用、未知）会计入摘要的 blocked=，并列入 [script_errors]。要输出可用工具名数组，JS 用 return await tools.list()，Python 用 result = tools.list()。仅调用 tools.list() 或将其赋给普通变量不会输出该值。JS 的 tools.list() 返回 Promise，需要 await。实际返回 [] 表示当前作用域经过可见性、拦截和禁用过滤后没有可调用工具。tools.names 与 tools.has(name) 反映脚本启动时的快照，tools.list() 查询实时作用域。支持代码作业、通信、泡泡编排和图片工具。只禁止自身递归及运行生命周期控制（restart_self、sleep、breathe、switch_model、clear_short_term_memory、bubble_done、bubble_wait_input）。调用保留作用域拦截、归属和原工具权限。所有作用域默认读写共用 200 次调用、并发 6、默认 60 秒且最长 300 秒；管理员可在插件设置中调整预算，maxCalls=0 表示不限调用次数，每次执行固定使用启动时预算。execute_code 作业在脚本结束后仍遵循原有后台生命周期，get_code_result 查询其状态和输出，kill_code_job 终止作业。call_client_tool 返回派发确认，不是客户端最终执行结果；除非原生调用方预先准备批次，派发会结束客户端当前 HTTP 轮次，因此同一会话后续派发需使用新轮次。子调用回复保留 content_blocks 供脚本检查。JS 用 await tools.emit(reply, [0])、Python 用 tools.emit(reply, [0]) 将选中的原生内容块转交所属模型，索引从 0 开始，省略索引表示选中该回复的全部块。直接返回回复对象不会隐式转交原生块。默认每次脚本最多转交 8 块、8388608 UTF-8 JSON 字节，管理员可配置，0 表示禁用转交。超预算时整次选择被拒绝，相同回复块重复选择会去重，已选择的块在后续脚本失败时仍保留。返回主体超过 output_limit 时，完整输出会按流拆分为时间戳短目录保存（含 meta.json 及按需生成的 result.json/result.txt、stdout.log、stderr.log、error.txt），截断提示中会给出目录路径与文件清单。主线上的超长批处理建议派泡泡执行，以免占用主线轮次。",
+        "en": "Programmatically orchestrate tool calls inside one script: batch web research, file analysis, memory organization, task processing, and bulk browser control. Use loops, conditions, and dependency order to compose multi-step calls, fan out concurrently, and filter or aggregate large intermediate results before returning a conclusion. JS (Node.js, default permissions) example: const r = await tools.fetch_url({url: '...'}); const all = await Promise.all([...]); const names = await tools.list(); return a value or print with console.log. Python example: r = tools.fetch_url({\"url\": \"...\"}); all = tools.parallel([(\"fetch_url\", {\"url\": \"...\"}), ...]); names = tools.list(); print(...) or set a result variable. Every child call takes exactly one object, either tools.<name>({...}) or tools.call(name, {...}). Only allowed tool names exist on tools, so typeof tools.<name> === 'function' is a reliable check; tools.list(), tools.names, and tools.has(name) show what is available. A failed child call aborts the script by default; set on_error='return' to receive {ok:false, is_error:true} and keep going. tools.require always throws. Refused calls (quota, forbidden, unknown) are counted under blocked= and listed in [script_errors]. To output the available tool-name array, use return await tools.list() in JS or result = tools.list() in Python. Calling or assigning tools.list() alone does not output its value. JS tools.list() returns a Promise and needs await. An actual [] means this scope currently has no callable tools after visibility, interception, and forbidden-tool filtering. tools.names and tools.has(name) reflect the script-start snapshot; tools.list() queries the live scope. Code jobs, communication, bubble orchestration, and image tools are supported. Only self-recursion and runtime lifecycle controls (restart_self, sleep, breathe, switch_model, clear_short_term_memory, bubble_done, bubble_wait_input) are blocked. Calls retain scope interception, ownership, and native permissions. Defaults are 200 calls shared by reads and writes, concurrency 6, and 60 seconds with a 300-second maximum in every scope. Administrators can change these budgets in plugin settings and set maxCalls=0 for unlimited calls. Each invocation snapshots its budgets. execute_code jobs keep their native background lifetime after the script ends; get_code_result reads their status/output and kill_code_job cancels them. call_client_tool returns dispatch acknowledgment, not the client's eventual execution result; dispatch closes that client's current HTTP turn unless the native caller prepared a batch, so use separate turns for subsequent dispatches to the same conversation. Child replies preserve content_blocks for script inspection. Explicitly forward selected native blocks to the owning model with await tools.emit(reply, [0]) in JS or tools.emit(reply, [0]) in Python, using zero-based indices. Omit indices to forward all blocks in that reply. Returning a reply does not implicitly forward its native blocks. Default forwarding budgets are 8 blocks and 8388608 UTF-8 JSON bytes per script, administrator-configurable; 0 disables forwarding. Selection is atomic on budget overflow and repeated selection of the same reply block is deduplicated. Selected blocks remain available to the model after later script failures. If the returned body exceeds output_limit, the full output is saved to a timestamped run directory split by stream (meta.json plus non-empty result.json/result.txt, stdout.log, stderr.log, and error.txt), and the truncation notice lists its path and files. For very long batch work on the main line, prefer a bubble so it does not occupy main-line turns."
+      },
+      "tool_schema.parameter.tool_script.code": {
+        "zh-CN": "要执行的脚本代码，不能为空。JS 用 await tools.<name>({...})、tools.call(name, args)、tools.require(name, args)、Promise.all、tools.list()，通过 return 或 console.log 输出；Python 用 tools.<name>(...)、tools.call、tools.require、tools.parallel([...])、tools.list()，通过 print 或 result 变量输出。每次子调用只接受一个具名参数对象。JS 用 await tools.emit(reply, [0])、Python 用 tools.emit(reply, [0]) 显式转交按从 0 开始的索引选择的原生块。",
+        "en": "The script code to run; must not be empty. JS uses await tools.<name>({...}), tools.call(name, args), tools.require(name, args), Promise.all, and tools.list(), returning a value or printing with console.log. Python uses tools.<name>(...), tools.call, tools.require, tools.parallel([...]), and tools.list(), printing or setting a result variable. Every child call takes exactly one object of named arguments. Use await tools.emit(reply, [0]) in JS or tools.emit(reply, [0]) in Python to explicitly forward native blocks selected by zero-based index."
+      },
+      "tool_schema.parameter.tool_script.language": {
+        "zh-CN": "脚本语言：js（Node.js）或 python；默认 js。",
+        "en": "Script language: js (Node.js) or python; js by default."
+      },
+      "tool_schema.parameter.tool_script.on_error": {
+        "zh-CN": "子调用失败时的默认行为：抛出异常并中止脚本；设为 return 则返回 {ok:false, is_error:true}。tools.require 始终抛出。被拒绝的调用仍会计入摘要的 blocked=。",
+        "en": "What a failed child call does by default: throw and abort the script, or, with return, give it back as {ok:false, is_error:true}. tools.require always throws. Refused calls are still counted under blocked= in the summary."
+      },
+      "tool_schema.parameter.tool_script.output_limit": {
+        "zh-CN": "主体输出最多保留的字符数，默认 8000，范围 1-10000；执行摘要始终附在工具回复末尾。超过上限的输出会按流完整保存到工作区时间戳短目录（含 meta.json 及各输出文件），截断提示中会给出路径与文件清单。",
+        "en": "Maximum characters of body output to keep, default 8000, range 1-10000; the execution summary is always appended to the tool reply. Over-limit output is saved in full to a timestamped run directory split by stream (meta.json plus payload files), and the truncation notice lists its path and files."
+      },
+      "tool_schema.parameter.tool_script.timeout_seconds": {
+        "zh-CN": "脚本最长运行秒数，最小 1 秒。所有作用域默认 60 秒、最长 300 秒；管理员插件设置可覆盖默认值和上限，对下一次执行生效。",
+        "en": "Maximum script run time in seconds, minimum 1. Defaults to 60 with a 300-second maximum in all scopes. Administrator plugin settings override the default and maximum for the next invocation."
+      }
+    },
+    "tool-web-search": {
+      "tool_result.web_async.completed": {
+        "zh-CN": "[{{tool}} 异步结果] 请求：{{request}}\n{{content}}",
+        "en": "[{{tool}} asynchronous result] Request: {{request}}\n{{content}}"
+      },
+      "tool_result.web_async.failed": {
+        "zh-CN": "[{{tool}} 异步结果] 请求：{{request}} 执行失败\n{{error}}",
+        "en": "[{{tool}} asynchronous result] Request: {{request}} failed\n{{error}}"
+      },
+      "tool_result.web_async.pending": {
+        "zh-CN": "[{{tool}} 后台运行中] 已等待 {{seconds}} 秒仍未返回，已转入后台继续执行；结果完成后会自动作为异步消息送达。可先继续其他工作，不要重复发起同一请求；若长时间没有收到该异步结果（例如服务重启），可以重新发起一次。\n请求：{{request}}",
+        "en": "[{{tool}} running in background] Still running after {{seconds}}s, so it continues in the background; the result will arrive later as an asynchronous message. Continue with other work and do not repeat the same request; if that asynchronous result never arrives (for example after a service restart), you may start it once more.\nRequest: {{request}}"
+      },
+      "tool_result.web_search.anysearch_anonymous_auth": {
+        "zh-CN": "AnySearch 匿名访问认证失败。",
+        "en": "AnySearch anonymous authentication failed."
+      },
+      "tool_result.web_search.anysearch_anonymous_quota": {
+        "zh-CN": "AnySearch 匿名额度已用尽。",
+        "en": "AnySearch anonymous quota is exhausted."
+      },
+      "tool_result.web_search.bocha_balance": {
+        "zh-CN": "Bocha 余额不足。",
+        "en": "Bocha balance is insufficient."
+      },
+      "tool_result.web_search.business": {
+        "zh-CN": "{{provider}} 返回错误：{{message}}",
+        "en": "{{provider}} returned an error: {{message}}"
+      },
+      "tool_result.web_search.connect": {
+        "zh-CN": "无法连接 {{provider}}。",
+        "en": "Could not connect to {{provider}}."
+      },
+      "tool_result.web_search.empty": {
+        "zh-CN": "没有找到结果。",
+        "en": "No results found."
+      },
+      "tool_result.web_search.failed": {
+        "zh-CN": "{{tool}} 在 {{attempts}} 次尝试后失败：{{error}}",
+        "en": "{{tool}} failed after {{attempts}} attempts: {{error}}"
+      },
+      "tool_result.web_search.fetch_empty": {
+        "zh-CN": "未能从该网页提取到正文。",
+        "en": "No content could be extracted from the page."
+      },
+      "tool_result.web_search.forbidden": {
+        "zh-CN": "{{provider}} 拒绝了这次搜索。",
+        "en": "{{provider}} rejected this search."
+      },
+      "tool_result.web_search.header": {
+        "zh-CN": "provider: {{provider}}",
+        "en": "provider: {{provider}}"
+      },
+      "tool_result.web_search.http": {
+        "zh-CN": "{{provider}} 返回 HTTP {{status}}。",
+        "en": "{{provider}} returned HTTP {{status}}."
+      },
+      "tool_result.web_search.invalid_key": {
+        "zh-CN": "{{provider}} API Key 无效。",
+        "en": "{{provider}} API key is invalid."
+      },
+      "tool_result.web_search.keenable_rate_limit": {
+        "zh-CN": "Keenable 触发了速率限制。配置 API Key 可以提高限额。",
+        "en": "Keenable rate limit reached. Configure an API key to raise the limit."
+      },
+      "tool_result.web_search.malformed": {
+        "zh-CN": "{{provider}} 返回了无法解析的响应。",
+        "en": "{{provider}} returned a response that could not be parsed."
+      },
+      "tool_result.web_search.no_usable": {
+        "zh-CN": "{{provider}} 没有返回可用的搜索结果。",
+        "en": "{{provider}} returned no usable search results."
+      },
+      "tool_result.web_search.none_available": {
+        "zh-CN": "没有可用的搜索后端。请启用至少一个已配置的后端。",
+        "en": "No search backend is available. Enable at least one configured backend."
+      },
+      "tool_result.web_search.query_required": {
+        "zh-CN": "search_web 需要 query。",
+        "en": "search_web requires query."
+      },
+      "tool_result.web_search.quota": {
+        "zh-CN": "{{provider}} 额度已用尽。",
+        "en": "{{provider}} quota is exhausted."
+      },
+      "tool_result.web_search.rate_limit": {
+        "zh-CN": "{{provider}} 触发了速率限制。",
+        "en": "{{provider}} rate limit reached."
+      },
+      "tool_result.web_search.searxng_auth": {
+        "zh-CN": "SearXNG 实例需要认证。",
+        "en": "SearXNG instance requires authentication."
+      },
+      "tool_result.web_search.searxng_forbidden": {
+        "zh-CN": "SearXNG 实例拒绝访问。",
+        "en": "SearXNG instance refused access."
+      },
+      "tool_result.web_search.searxng_missing": {
+        "zh-CN": "SearXNG 实例地址未配置。",
+        "en": "SearXNG instance URL is not configured."
+      },
+      "tool_result.web_search.timeout": {
+        "zh-CN": "{{provider}} 搜索超时（{{seconds}} 秒）。",
+        "en": "{{provider}} search timed out after {{seconds}} seconds."
+      },
+      "tool_result.web_search.unknown": {
+        "zh-CN": "未知搜索后端：{{provider}}",
+        "en": "Unknown search backend: {{provider}}"
+      },
+      "tool_result.web_search.url_invalid": {
+        "zh-CN": "无效的网址: {{url}}",
+        "en": "Invalid URL: {{url}}"
+      },
+      "tool_result.web_search.url_required": {
+        "zh-CN": "fetch_url 需要 url。",
+        "en": "fetch_url requires a url."
+      },
+      "tool_result.web_search.with_request_id": {
+        "zh-CN": "{{message}}（request_id: {{request_id}}）",
+        "en": "{{message}} (request_id: {{request_id}})"
+      },
+      "tool_schema.description.fetch_url": {
+        "zh-CN": "获取 URL 的正文内容。超过 1 秒仍未返回时转入后台，结果随后作为异步消息送达，不要重复抓取同一 URL。",
+        "en": "Fetch the main content of a URL. A fetch that takes longer than one second keeps running in the background and its result arrives later as an asynchronous message; do not fetch the same URL again."
+      },
+      "tool_schema.description.search_web": {
+        "zh-CN": "搜索互联网并返回结果摘要。可使用 DDGS、博查、智谱、智谱套餐、千帆、DeepSeek、LinkAI、AnySearch、Serply、Tavily、SearXNG 或 Keenable；未配置密钥时使用 DDGS。超过 1 秒仍未返回时转入后台，结果随后作为异步消息送达，不要重复发起同一搜索。",
+        "en": "Search the internet and return summarized results. Backends are DDGS, Bocha, Zhipu, Zhipu Coding Plan, Qianfan, DeepSeek, LinkAI, AnySearch, Serply, Tavily, SearXNG, and Keenable; DDGS is used when no API key is configured. A search that takes longer than one second keeps running in the background and its result arrives later as an asynchronous message; do not repeat the same search."
+      },
+      "tool_schema.parameter.fetch_url.fmt": {
+        "zh-CN": "输出格式：text_markdown（默认）、text_plain、text_rich 或 text（原始 HTML）。",
+        "en": "Output format: text_markdown (default), text_plain, text_rich, or text (raw HTML)."
+      },
+      "tool_schema.parameter.fetch_url.limit": {
+        "zh-CN": "最多返回的字符数；更多内容用 offset 翻页。",
+        "en": "Maximum characters to return; use offset for later pages."
+      },
+      "tool_schema.parameter.fetch_url.offset": {
+        "zh-CN": "用于翻页读取长网页的字符偏移量，从 0 开始，默认 0。",
+        "en": "Character offset for paging through a long page, starting at 0; defaults to 0."
+      },
+      "tool_schema.parameter.fetch_url.url": {
+        "zh-CN": "要获取的 URL。",
+        "en": "URL to fetch."
+      },
+      "tool_schema.parameter.search_web.freshness": {
+        "zh-CN": "时间范围：noLimit（默认）、oneDay、oneWeek、oneMonth、oneYear，或 2025-01-01..2025-02-01。部分后端会忽略。",
+        "en": "Time window: noLimit (default), oneDay, oneWeek, oneMonth, oneYear, or 2025-01-01..2025-02-01. Some backends ignore this."
+      },
+      "tool_schema.parameter.search_web.max_results": {
+        "zh-CN": "最多返回的结果数，默认 5。",
+        "en": "Maximum number of results; defaults to 5."
+      },
+      "tool_schema.parameter.search_web.provider": {
+        "zh-CN": "可选的搜索后端。仅在自动模式且配置了多个后端时生效。",
+        "en": "Optional search backend. Used only in auto mode when more than one backend is configured."
+      },
+      "tool_schema.parameter.search_web.query": {
+        "zh-CN": "搜索关键词。",
+        "en": "Search keywords."
+      },
+      "tool_schema.parameter.search_web.summary": {
+        "zh-CN": "是否为每条结果附带更长摘要，默认 false。仅部分后端支持。",
+        "en": "Whether to attach a longer summary to each result; defaults to false. Only some backends support it."
+      }
+    },
+    "channel-openai-compat": {
+      "tool_result.client_tool.bound_conversation": {
+        "zh-CN": "此泡泡只绑定了 conversation_id='{{conversation}}'，不能调用其他会话的客户端工具。",
+        "en": "This bubble is bound to conversation_id='{{conversation}}' and cannot call client tools of another conversation."
+      },
+      "tool_result.client_tool.bound_invalid": {
+        "zh-CN": "Bubble call_client_tool 参数与泡泡绑定对象不匹配：\n{{issues}}\n当前固定目标：participant_id='{{participant}}'{{conversation}}",
+        "en": "Bubble call_client_tool arguments do not match the bubble's binding:\n{{issues}}\nFixed target: participant_id='{{participant}}'{{conversation}}"
+      },
+      "tool_result.client_tool.bound_participant": {
+        "zh-CN": "泡泡只能为其绑定对象 '{{participant}}' 调用客户端工具，不能改用其他 participant_id。",
+        "en": "A bubble can call client tools only for its bound participant '{{participant}}'; participant_id cannot be changed."
+      },
+      "tool_result.client_tool.bound_target_conversation": {
+        "zh-CN": ", conversation_id='{{conversation}}'",
+        "en": ", conversation_id='{{conversation}}'"
+      },
+      "tool_result.client_tool.conversation_required": {
+        "zh-CN": "当前有多个 OpenAI 窗口在等待，请传入 conversation_id。",
+        "en": "Several OpenAI windows are waiting; pass conversation_id."
+      },
+      "tool_result.client_tool.dispatched": {
+        "zh-CN": "已派发客户端工具 '{{name}}'（{{call_id}}）。结果会作为该窗口的后续入站消息到达；不要在同一轮 HTTP 上 communicate。",
+        "en": "Dispatched client tool '{{name}}' ({{call_id}}). The result will arrive as a later inbound message on this window; do not communicate on this same HTTP turn."
+      },
+      "tool_result.client_tool.native_name": {
+        "zh-CN": "'{{name}}' 是 Coworker 内置工具，请直接调用，不要走 call_client_tool。",
+        "en": "'{{name}}' is a native Coworker tool; call it directly instead of call_client_tool."
+      },
+      "tool_result.client_tool.needs_name": {
+        "zh-CN": "call_client_tool 需要 name。",
+        "en": "call_client_tool requires name."
+      },
+      "tool_result.client_tool.no_waiter": {
+        "zh-CN": "没有等待中的 OpenAI 请求可以接收客户端工具。",
+        "en": "No in-flight OpenAI request is waiting for a client tool."
+      },
+      "tool_result.client_tool.not_openai": {
+        "zh-CN": "call_client_tool 只能用于 OpenAI 信道地址，收到的是 '{{participant}}'。",
+        "en": "call_client_tool only works on OpenAI-channel addresses; got '{{participant}}'."
+      },
+      "tool_result.client_tool.unknown_name": {
+        "zh-CN": "当前 OpenAI 请求没有名为 '{{name}}' 的客户端工具。",
+        "en": "The current OpenAI request has no client tool named '{{name}}'."
+      },
+      "tool_schema.description.call_client_tool": {
+        "zh-CN": "派发当前 OpenAI 兼容请求附带的客户端工具，不等待返回。name 必须是该请求目录中的函数名；participant_id 与 conversation_id 照抄入站 OpenAI 消息头。客户端结果稍后作为入站消息到达。",
+        "en": "Dispatch a function supplied by the current OpenAI-compatible HTTP caller without waiting. name must be in that request's catalog; copy participant_id and conversation_id from the inbound OpenAI message. The client result arrives later as an inbound message."
+      },
+      "tool_schema.parameter.call_client_tool.arguments": {
+        "zh-CN": "传给该客户端函数的参数对象。",
+        "en": "Arguments object passed to that client function."
+      },
+      "tool_schema.parameter.call_client_tool.conversation_id": {
+        "zh-CN": "该地址下的窗口 ID；照抄入站 OpenAI 消息头。",
+        "en": "Window ID under that address; copy it from the inbound OpenAI message."
+      },
+      "tool_schema.parameter.call_client_tool.name": {
+        "zh-CN": "本请求目录中的客户端函数名。",
+        "en": "Client-provided function name from this request's catalog."
+      },
+      "tool_schema.parameter.call_client_tool.participant_id": {
+        "zh-CN": "OpenAI 信道地址，如 openai:api。",
+        "en": "OpenAI channel address such as openai:api."
+      }
+    }
+  }
+}

@@ -89,22 +89,6 @@ test = "[触发器测试] {{id}}（{{kind}}）：{{message}}"
 breathe = "🌬️ 呼吸。刚才做了什么？接下来想做什么？继续。"
 unknown_action = "未知 action: {{action}}"
 
-[tool_result.browser]
-screenshot_saved = "截图已保存：{{path}}"
-navigated = "已导航到 {{url}}"
-clicked = "已点击 {{selector}}"
-typed = "已在 {{selector}} 输入文本"
-selected = "已选择 {{selector}} 的选项 {{value}}"
-hovered = "已悬停在 {{selector}}"
-pressed = "已在 {{selector}} 按下 {{value}}"
-script_timeout = "脚本执行超时"
-content_truncated = "[内容已截断：共 {{total}} 字符，当前显示第 {{start}}~{{end}} 字符。如需继续，使用 start={{end}}]"
-closed = "Session {{id}} 已关闭"
-foreign_session = "Session {{id}} 由其他线程打开，当前线程不能操作它。请先调用 browser_open 打开自己的 session。"
-pages = "会话页面："
-view = "浏览器截图 session={{id}} url={{url}}{{note}}"
-none = "当前没有活跃的浏览器 session"
-
 [tool_result.file]
 read_truncated = "（内容已截断，共 {{total}} 行，已显示前 ~{{shown}} 行。请使用 offset/limit 参数分段读取。）"
 read_chars = "[字符 {{start}}-{{end}}，共 {{total}}]"
@@ -503,64 +487,6 @@ invalid_prefix = "非法 patch 行前缀: {{op}}"
 count_mismatch = "hunk 行数不匹配: old {{old_seen}}/{{old_count}}, new {{new_seen}}/{{new_count}}"
 no_hunk = "patch 未包含任何 hunk"
 
-[tool_result.code]
-running = '''[运行中] job_id={{id}} timeout={{timeout}}s  cwd={{cwd}}  {{environment}}
-使用 get_code_result('{{id}}') 查询结果，任务完成时会自动通知'''
-no_output = "(no output)"
-next = "使用 get_code_result('{{id}}', offset={{offset}}) 查看后续内容"
-more = "使用 get_code_result('{{id}}', offset={{offset}}) 查看更多"
-truncated = "[输出截断] {{notice}}"
-completed = "[代码任务完成] job_id={{id}} [{{status}}] elapsed={{elapsed}}s"
-poll_hint = "任务仍在运行，完成时会自动推送 [代码任务完成] 通知，无需连续查询，可先处理其他事项"
-poll_hint_no_notify = "任务仍在运行；此处不会收到完成通知，可用 get_code_result 查询结果"
-missing = "Job {{id}} not found"
-already = "Job {{id}} is already {{status}}"
-kill_failed = "Failed to kill: {{error}}"
-killed = "[killed] job_id={{id}} elapsed={{elapsed}}s"
-running_no_notify = '''[运行中] job_id={{id}} timeout={{timeout}}s  cwd={{cwd}}  {{environment}}
-使用 get_code_result('{{id}}') 轮询结果'''
-missing_cwd = "执行目录不存在: {{path}}"
-
-[tool_result.tool_script]
-emit_invalid = "tools.emit 需要本次脚本的子工具回复，可选参数为有效的从 0 开始的内容块索引数组。"
-emit_limit = "超过结构化内容预算（最多 {{blocks}} 块、{{bytes}} UTF-8 JSON 字节），本次转交未添加任何内容块。"
-emit_ok = "已转交 {{count}} 个结构化内容块。"
-config_object = "工具脚本配置必须是对象。"
-config_unknown = "未知的工具脚本配置字段 {{field}}。"
-config_integer = "工具脚本配置字段 {{field}} 必须是 {{min}} 到 {{max}} 之间的整数。"
-config_timeout = "脚本默认超时不能超过最大超时。"
-code_required = "code 不能为空。"
-unsupported_language = "不支持的脚本语言 {{language}}，仅支持 js 或 python。"
-invalid_name = "工具名必须是非空字符串。"
-invalid_args = "工具 {{name}} 的参数必须是单个 JSON 对象，收到 {{type}}。请传入一个对象，例如 tools.{{name}}({ ... })。"
-tool_forbidden = "工具 {{name}} 不能在 tool_script 脚本内调用。"
-call_limit = "本次脚本已达到工具调用上限（{{max}} 次）。"
-write_limit = "本次脚本已达到写入类工具调用上限（{{max}} 次）。"
-refused_limit = "脚本累计被拒绝 {{max}} 次工具调用，已中止。"
-timed_out = "脚本执行超时（{{seconds}} 秒），已终止。"
-aborted = "脚本执行已取消。"
-python_unavailable = "无法启动 Python 解释器 {{python}}（可改用 language='js'）：{{error}}"
-start_failed = "无法启动脚本进程：{{error}}"
-exited = "脚本进程异常退出（退出码 {{code}}）。"
-failed = "脚本执行失败。"
-no_output = "（无输出）"
-truncated = "[输出已截断：显示 {{shown}} / {{total}} 字符]"
-truncated_saved = "[输出已截断：显示 {{shown}} / {{total}} 字符。完整输出已保存到 {{path}}（可用 read_file 读取，按行分页用 offset/limit，单行超长用 char_offset/char_limit；较大的 JSON 也可直接用 tool_script 读取过滤）：\n{{files}}]"
-spill_file_entry = "- {{name}}: {{chars}} 字符，{{lines}} 行"
-spill_file_entry_json = "- {{name}}: {{chars}} 字符，{{lines}} 行，JSON {{outline}}"
-spill_meta_entry = "- meta.json: 执行摘要与文件索引"
-output_truncated = "...[输出截断]"
-circular_reference = "[循环引用]"
-invalid_parallel = "tools.parallel 需要 [(name, args), ...] 或 [{name, args}, ...] 形式的列表。"
-no_init = "脚本进程没有收到初始化消息。"
-serialization_failed = "脚本返回值无法序列化。"
-unsupported_on_error = "不支持的 on_error 取值 {{value}}；请使用 return 或 throw。"
-tool_failed = "工具 {{name}} 调用失败：{{content}}"
-unknown_tool = "未知工具 {{name}}；可调用 tools.list() 查看本脚本允许使用的工具。"
-args_serialization_failed = "工具参数无法序列化为 JSON；请检查循环引用、BigInt 或其他不可序列化的值。"
-errors_header = "[script_errors]"
-errors_more = "……另有 {{count}} 次调用被拒绝"
-
 [tool_result.persona]
 bind_needs_participant = "bind 操作需要提供 participant_id"
 person_missing = "人物 {{person_id}} 不存在"
@@ -583,58 +509,6 @@ merge_needs_both = "merge 操作需要提供 keep_person_id 与 drop_person_id"
 merge_invalid = "合并失败：人物不存在，或不能把人物并入自身"
 merge_done = "已将 {{drop_name}} ({{drop_id}}) 并入 {{keep_name}} ({{keep_id}})"
 control_not_bindable = "openai:control 不是人，不要绑定。"
-
-[tool_result.web_search]
-query_required = "search_web 需要 query。"
-empty = "没有找到结果。"
-header = "provider: {{provider}}"
-failed = "{{tool}} 在 {{attempts}} 次尝试后失败：{{error}}"
-timeout = "{{provider}} 搜索超时（{{seconds}} 秒）。"
-connect = "无法连接 {{provider}}。"
-invalid_key = "{{provider}} API Key 无效。"
-forbidden = "{{provider}} 拒绝了这次搜索。"
-rate_limit = "{{provider}} 触发了速率限制。"
-quota = "{{provider}} 额度已用尽。"
-http = "{{provider}} 返回 HTTP {{status}}。"
-business = "{{provider}} 返回错误：{{message}}"
-malformed = "{{provider}} 返回了无法解析的响应。"
-unknown = "未知搜索后端：{{provider}}"
-none_available = "没有可用的搜索后端。请启用至少一个已配置的后端。"
-no_usable = "{{provider}} 没有返回可用的搜索结果。"
-with_request_id = "{{message}}（request_id: {{request_id}}）"
-bocha_balance = "Bocha 余额不足。"
-anysearch_anonymous_auth = "AnySearch 匿名访问认证失败。"
-anysearch_anonymous_quota = "AnySearch 匿名额度已用尽。"
-keenable_rate_limit = "Keenable 触发了速率限制。配置 API Key 可以提高限额。"
-searxng_missing = "SearXNG 实例地址未配置。"
-searxng_auth = "SearXNG 实例需要认证。"
-searxng_forbidden = "SearXNG 实例拒绝访问。"
-url_required = "fetch_url 需要 url。"
-url_invalid = "无效的网址: {{url}}"
-fetch_empty = "未能从该网页提取到正文。"
-
-[tool_result.web_async]
-pending = '''[{{tool}} 后台运行中] 已等待 {{seconds}} 秒仍未返回，已转入后台继续执行；结果完成后会自动作为异步消息送达。可先继续其他工作，不要重复发起同一请求；若长时间没有收到该异步结果（例如服务重启），可以重新发起一次。
-请求：{{request}}'''
-completed = '''[{{tool}} 异步结果] 请求：{{request}}
-{{content}}'''
-failed = '''[{{tool}} 异步结果] 请求：{{request}} 执行失败
-{{error}}'''
-
-[tool_result.client_tool]
-needs_name = "call_client_tool 需要 name。"
-not_openai = "call_client_tool 只能用于 OpenAI 信道地址，收到的是 '{{participant}}'。"
-conversation_required = "当前有多个 OpenAI 窗口在等待，请传入 conversation_id。"
-no_waiter = "没有等待中的 OpenAI 请求可以接收客户端工具。"
-native_name = "'{{name}}' 是 Coworker 内置工具，请直接调用，不要走 call_client_tool。"
-unknown_name = "当前 OpenAI 请求没有名为 '{{name}}' 的客户端工具。"
-dispatched = "已派发客户端工具 '{{name}}'（{{call_id}}）。结果会作为该窗口的后续入站消息到达；不要在同一轮 HTTP 上 communicate。"
-bound_participant = "泡泡只能为其绑定对象 '{{participant}}' 调用客户端工具，不能改用其他 participant_id。"
-bound_conversation = "此泡泡只绑定了 conversation_id='{{conversation}}'，不能调用其他会话的客户端工具。"
-bound_target_conversation = ", conversation_id='{{conversation}}'"
-bound_invalid = '''Bubble call_client_tool 参数与泡泡绑定对象不匹配：
-{{issues}}
-当前固定目标：participant_id='{{participant}}'{{conversation}}'''
 
 [tool_result.sprite]
 sprite_id_required = "需要提供 sprite_id。"

@@ -3,7 +3,8 @@ import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { SupportedLocale } from '@coworker/contracts'
-import { currentLocale, tr, withLocale } from '@coworker/i18n'
+import { currentLocale, withLocale } from '@coworker/i18n'
+import { localizeCodeExecTool, trCodeExec as tr } from './i18n.js'
 import { resolvePython } from '@coworker/memory'
 import {
   getLogger,
@@ -705,5 +706,5 @@ export function createCodeTools(
     },
   }
 
-  return [executeCode, getCodeResult, killCodeJob]
+  return [executeCode, getCodeResult, killCodeJob].map(localizeCodeExecTool)
 }

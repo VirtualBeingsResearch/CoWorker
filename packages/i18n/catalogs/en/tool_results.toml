@@ -89,22 +89,6 @@ test = "[trigger test] {{id}} ({{kind}}): {{message}}"
 breathe = "🌬️ Breathe. What just happened? What comes next? Continue."
 unknown_action = "Unknown action: {{action}}"
 
-[tool_result.browser]
-screenshot_saved = "Screenshot saved: {{path}}"
-navigated = "Navigated to {{url}}"
-clicked = "Clicked {{selector}}"
-typed = "Entered text in {{selector}}"
-selected = "Selected {{value}} in {{selector}}"
-hovered = "Hovered over {{selector}}"
-pressed = "Pressed {{value}} in {{selector}}"
-script_timeout = "Script execution timed out"
-content_truncated = "[content truncated: {{total}} characters total; showing {{start}}~{{end}}. Continue with start={{end}}]"
-closed = "Session {{id}} closed"
-foreign_session = "Session {{id}} was opened by another thread and cannot be used from this one. Call browser_open to open a session of your own."
-pages = "Session pages:"
-view = "Browser screenshot session={{id}} url={{url}}{{note}}"
-none = "There are no active browser sessions"
-
 [tool_result.file]
 read_truncated = "(content truncated: {{total}} lines total; showing approximately the first {{shown}} lines. Use offset/limit to continue.)"
 read_chars = "[characters {{start}}-{{end}} of {{total}}]"
@@ -503,64 +487,6 @@ invalid_prefix = "Invalid patch line prefix: {{op}}"
 count_mismatch = "Hunk line count mismatch: old {{old_seen}}/{{old_count}}, new {{new_seen}}/{{new_count}}"
 no_hunk = "Patch contains no hunks"
 
-[tool_result.code]
-running = '''[running] job_id={{id}} timeout={{timeout}}s  cwd={{cwd}}  {{environment}}
-Use get_code_result('{{id}}') to check the result; completion will be reported automatically.'''
-no_output = "(no output)"
-next = "Use get_code_result('{{id}}', offset={{offset}}) to view subsequent output"
-more = "Use get_code_result('{{id}}', offset={{offset}}) to view more"
-truncated = "[output truncated] {{notice}}"
-completed = "[code job completed] job_id={{id}} [{{status}}] elapsed={{elapsed}}s"
-poll_hint = "Job is still running; a [code job completed] notice will be pushed automatically when it finishes — no need to keep polling, handle other work in the meantime."
-poll_hint_no_notify = "Job is still running; no completion notice arrives here, so check for the result with get_code_result."
-missing = "Job {{id}} not found"
-already = "Job {{id}} is already {{status}}"
-kill_failed = "Failed to kill: {{error}}"
-killed = "[killed] job_id={{id}} elapsed={{elapsed}}s"
-running_no_notify = '''[running] job_id={{id}} timeout={{timeout}}s  cwd={{cwd}}  {{environment}}
-Use get_code_result('{{id}}') to poll for the result'''
-missing_cwd = "Working directory does not exist: {{path}}"
-
-[tool_result.tool_script]
-emit_invalid = "tools.emit requires a child reply from this script and an optional array of valid zero-based block indices."
-emit_limit = "Structured content budget exceeded (maximum {{blocks}} blocks and {{bytes}} UTF-8 JSON bytes). No blocks from this emission were added."
-emit_ok = "Forwarded {{count}} structured content blocks."
-config_object = "Tool script configuration must be an object."
-config_unknown = "Unknown tool script configuration field {{field}}."
-config_integer = "Tool script configuration field {{field}} must be an integer between {{min}} and {{max}}."
-config_timeout = "The default script timeout must not exceed the maximum timeout."
-code_required = "code must not be empty."
-unsupported_language = "Unsupported script language {{language}}; only js or python is supported."
-invalid_name = "The tool name must be a non-empty string."
-invalid_args = "Tool {{name}} arguments must be a single JSON object; received {{type}}. Pass one object, for example tools.{{name}}({ ... })."
-tool_forbidden = "Tool {{name}} cannot be called from a tool_script."
-call_limit = "This script reached its tool-call limit ({{max}})."
-write_limit = "This script reached its write-tool call limit ({{max}})."
-refused_limit = "The script was aborted after {{max}} refused tool calls."
-timed_out = "Script execution timed out after {{seconds}} seconds and was terminated."
-aborted = "Script execution was cancelled."
-python_unavailable = "Could not start the Python interpreter {{python}} (try language='js' instead): {{error}}"
-start_failed = "Could not start the script process: {{error}}"
-exited = "The script process exited unexpectedly (exit code {{code}})."
-failed = "Script execution failed."
-no_output = "(no output)"
-truncated = "[output truncated: showing {{shown}} of {{total}} characters]"
-truncated_saved = "[output truncated: showing {{shown}} of {{total}} characters. Full output saved to {{path}} (read files with read_file using offset/limit by line or char_offset/char_limit for a single very long line; filter large JSON directly in tool_script if needed):\n{{files}}]"
-spill_file_entry = "- {{name}}: {{chars}} chars, {{lines}} lines"
-spill_file_entry_json = "- {{name}}: {{chars}} chars, {{lines}} lines, JSON {{outline}}"
-spill_meta_entry = "- meta.json: execution summary and file index"
-output_truncated = "...[output truncated]"
-circular_reference = "[Circular]"
-invalid_parallel = "tools.parallel expects a list of (name, args) pairs or {name, args} objects."
-no_init = "The script process did not receive its init message."
-serialization_failed = "The script return value could not be serialized."
-unsupported_on_error = "Unsupported on_error value {{value}}; use return or throw."
-tool_failed = "Tool {{name}} failed: {{content}}"
-unknown_tool = "Unknown tool {{name}}; call tools.list() to see what this script may use."
-args_serialization_failed = "Tool arguments could not be serialized as JSON; check for circular references, BigInt, or other non-serializable values."
-errors_header = "[script_errors]"
-errors_more = "... plus {{count}} more omitted"
-
 [tool_result.persona]
 bind_needs_participant = "The bind action requires participant_id"
 person_missing = "Person {{person_id}} does not exist"
@@ -583,58 +509,6 @@ merge_needs_both = "The merge action requires keep_person_id and drop_person_id"
 merge_invalid = "Merge failed: a person is missing, or you cannot merge a person into itself"
 merge_done = "Merged {{drop_name}} ({{drop_id}}) into {{keep_name}} ({{keep_id}})"
 control_not_bindable = "openai:control is not a person; do not bind it."
-
-[tool_result.web_search]
-query_required = "search_web requires query."
-empty = "No results found."
-header = "provider: {{provider}}"
-failed = "{{tool}} failed after {{attempts}} attempts: {{error}}"
-timeout = "{{provider}} search timed out after {{seconds}} seconds."
-connect = "Could not connect to {{provider}}."
-invalid_key = "{{provider}} API key is invalid."
-forbidden = "{{provider}} rejected this search."
-rate_limit = "{{provider}} rate limit reached."
-quota = "{{provider}} quota is exhausted."
-http = "{{provider}} returned HTTP {{status}}."
-business = "{{provider}} returned an error: {{message}}"
-malformed = "{{provider}} returned a response that could not be parsed."
-unknown = "Unknown search backend: {{provider}}"
-none_available = "No search backend is available. Enable at least one configured backend."
-no_usable = "{{provider}} returned no usable search results."
-with_request_id = "{{message}} (request_id: {{request_id}})"
-bocha_balance = "Bocha balance is insufficient."
-anysearch_anonymous_auth = "AnySearch anonymous authentication failed."
-anysearch_anonymous_quota = "AnySearch anonymous quota is exhausted."
-keenable_rate_limit = "Keenable rate limit reached. Configure an API key to raise the limit."
-searxng_missing = "SearXNG instance URL is not configured."
-searxng_auth = "SearXNG instance requires authentication."
-searxng_forbidden = "SearXNG instance refused access."
-url_required = "fetch_url requires a url."
-url_invalid = "Invalid URL: {{url}}"
-fetch_empty = "No content could be extracted from the page."
-
-[tool_result.web_async]
-pending = '''[{{tool}} running in background] Still running after {{seconds}}s, so it continues in the background; the result will arrive later as an asynchronous message. Continue with other work and do not repeat the same request; if that asynchronous result never arrives (for example after a service restart), you may start it once more.
-Request: {{request}}'''
-completed = '''[{{tool}} asynchronous result] Request: {{request}}
-{{content}}'''
-failed = '''[{{tool}} asynchronous result] Request: {{request}} failed
-{{error}}'''
-
-[tool_result.client_tool]
-needs_name = "call_client_tool requires name."
-not_openai = "call_client_tool only works on OpenAI-channel addresses; got '{{participant}}'."
-conversation_required = "Several OpenAI windows are waiting; pass conversation_id."
-no_waiter = "No in-flight OpenAI request is waiting for a client tool."
-native_name = "'{{name}}' is a native Coworker tool; call it directly instead of call_client_tool."
-unknown_name = "The current OpenAI request has no client tool named '{{name}}'."
-dispatched = "Dispatched client tool '{{name}}' ({{call_id}}). The result will arrive as a later inbound message on this window; do not communicate on this same HTTP turn."
-bound_participant = "A bubble can call client tools only for its bound participant '{{participant}}'; participant_id cannot be changed."
-bound_conversation = "This bubble is bound to conversation_id='{{conversation}}' and cannot call client tools of another conversation."
-bound_target_conversation = ", conversation_id='{{conversation}}'"
-bound_invalid = '''Bubble call_client_tool arguments do not match the bubble's binding:
-{{issues}}
-Fixed target: participant_id='{{participant}}'{{conversation}}'''
 
 [tool_result.sprite]
 sprite_id_required = "A sprite_id is required."

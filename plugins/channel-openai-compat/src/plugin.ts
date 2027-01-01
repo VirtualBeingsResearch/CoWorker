@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { type ChannelDescriptor, CHANNEL_SERVICE } from '@coworker/channel-contracts'
-import { tr } from '@coworker/i18n'
+import { I18N_SERVICE, tr } from '@coworker/i18n'
 import {
   TOOL_SERVICE,
   type AgentRuntime,
@@ -27,6 +27,7 @@ import {
 import { OpenAIChannel, createClientTool } from './openai/openai.js'
 import type { ExtraTokenStore } from './openai/openaiTokens.js'
 import { createOpenAICompatService } from './openaiCompat.js'
+import { OPENAI_COMPAT_I18N_NAMESPACE, OPENAI_COMPAT_RUNTIME_LOCALES } from './i18n.js'
 
 export { OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS, openaiCompatConfigFromApiSection } from './config.js'
 export type { OpenAiCompatPluginRuntimeConfig } from './config.js'
@@ -142,11 +143,13 @@ export function createOpenAiCompatChannelPlugin(
         // Setup-mode gating of the public `/v1` routes; a bare test host
         // without the runtime-info service never gates.
         SERVER_RUNTIME_INFO_SERVICE.id,
+        I18N_SERVICE.id,
       ],
       defaultEnabled: true,
     },
     configSchema: openaiCompatConfigSchema,
     async apply(ctx) {
+      ctx.i18n?.register(OPENAI_COMPAT_I18N_NAMESPACE, OPENAI_COMPAT_RUNTIME_LOCALES)
       const channels = ctx.services.require(CHANNEL_SERVICE)
       const tools = ctx.services.require(TOOL_SERVICE)
       const publicHttp = ctx.services.require(PUBLIC_HTTP_SERVICE)

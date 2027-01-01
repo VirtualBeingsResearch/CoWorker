@@ -1,7 +1,8 @@
 import { Readability } from '@mozilla/readability'
 import { parseHTML } from 'linkedom'
 import TurndownService from 'turndown'
-import { currentLocale, tr, withLocale } from '@coworker/i18n'
+import { currentLocale, withLocale } from '@coworker/i18n'
+import { localizeWebSearchTool, trWebSearch as tr } from './i18n.js'
 import {
   getLogger,
   type InboxWatcher,
@@ -1454,7 +1455,7 @@ export function createWebTools(
     },
   }
 
-  return [searchWebTool, fetchUrlTool]
+  return [localizeWebSearchTool(searchWebTool), localizeWebSearchTool(fetchUrlTool)]
 }
 
 function intArg(value: unknown): number | undefined {

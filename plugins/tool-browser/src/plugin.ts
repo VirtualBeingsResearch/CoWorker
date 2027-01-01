@@ -6,9 +6,11 @@ import {
   type ScopedToolFactory,
   type ToolScopeContext,
 } from '@coworker/core'
+import { I18N_SERVICE } from '@coworker/i18n'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { NODE_HOST_ENV_SERVICE, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { BrowserSessionStore, createBrowserTools, type BrowserDriver } from './browserTools.js'
+import { TOOL_BROWSER_I18N_NAMESPACE, TOOL_BROWSER_RUNTIME_LOCALES } from './i18n.js'
 
 export const TOOL_BROWSER_PLUGIN_ID = 'builtin:tool-browser'
 
@@ -124,10 +126,11 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
       docsUrl:
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/tool-browser/README.md',
       requires: [TOOL_SERVICE.id],
-      optionalRequires: [NODE_HOST_ENV_SERVICE.id],
+      optionalRequires: [NODE_HOST_ENV_SERVICE.id, I18N_SERVICE.id],
       defaultEnabled: true,
     },
     apply(ctx) {
+      ctx.i18n?.register(TOOL_BROWSER_I18N_NAMESPACE, TOOL_BROWSER_RUNTIME_LOCALES)
       const tools = ctx.services.require(TOOL_SERVICE)
       if (!tools.registerScopedFactory) {
         throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')

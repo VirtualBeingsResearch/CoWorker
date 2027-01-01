@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { TOOL_SERVICE, type ScopedToolFactory, type Tool } from '@coworker/core'
+import { I18N_SERVICE } from '@coworker/i18n'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import {
@@ -8,6 +9,7 @@ import {
   toolScriptConfigSchema,
   type ToolScriptConfig,
 } from './config.js'
+import { TOOL_SCRIPT_I18N_NAMESPACE, TOOL_SCRIPT_RUNTIME_LOCALES } from './i18n.js'
 import { createToolScriptTool } from './toolScriptTools.js'
 
 export const TOOL_SCRIPT_PLUGIN_ID = 'builtin:tool-script'
@@ -93,9 +95,11 @@ export function createToolScriptPlugin(): CoworkerPlugin<ToolScriptConfig> {
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/tool-script/README.md',
       requires: [TOOL_SERVICE.id],
       defaultEnabled: true,
+      optionalRequires: [I18N_SERVICE.id],
     },
     configSchema: toolScriptConfigSchema,
     apply(ctx) {
+      ctx.i18n?.register(TOOL_SCRIPT_I18N_NAMESPACE, TOOL_SCRIPT_RUNTIME_LOCALES)
       const tools = ctx.services.require(TOOL_SERVICE)
       if (!tools.registerScopedFactory)
         throw new Error('Script tools require scoped factory support')

@@ -5,9 +5,11 @@ import {
   type ScopedToolFactory,
   type ToolScopeContext,
 } from '@coworker/core'
+import { I18N_SERVICE } from '@coworker/i18n'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { CodeJobRunner, createCodeTools } from './codeTools.js'
+import { CODE_EXEC_RUNTIME_LOCALES, TOOL_CODE_EXEC_I18N_NAMESPACE } from './i18n.js'
 
 export const TOOL_CODE_EXEC_PLUGIN_ID = 'builtin:tool-code-exec'
 
@@ -91,9 +93,11 @@ export function createToolCodeExecPlugin(options: ToolCodeExecPluginOptions = {}
       docsUrl:
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/tool-code-exec/README.md',
       requires: [TOOL_SERVICE.id],
+      optionalRequires: [I18N_SERVICE.id],
       defaultEnabled: true,
     },
     apply(ctx) {
+      ctx.i18n?.register(TOOL_CODE_EXEC_I18N_NAMESPACE, CODE_EXEC_RUNTIME_LOCALES)
       const tools = ctx.services.require(TOOL_SERVICE)
       if (!tools.registerScopedFactory) {
         throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')

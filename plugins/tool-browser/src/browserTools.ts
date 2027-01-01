@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import type { ContentBlock } from '@coworker/contracts'
 import { currentLocale, tr } from '@coworker/i18n'
+import { localizeBrowserTool, trBrowser } from './i18n.js'
 import {
   DEFAULT_IMAGE_MAX_DIMENSION,
   resizeImage,
@@ -373,7 +374,7 @@ export function createBrowserTools(
   const ownSession = (sessionId: string, ctx: ToolContext): BrowserSession | undefined => {
     const session = store.get(sessionId)
     if (session && session.owner !== ownerOf(ctx)) {
-      throw new Error(tr('tool_result.browser.foreign_session', { id: sessionId }))
+      throw new Error(trBrowser('tool_result.browser.foreign_session', { id: sessionId }))
     }
     return session
   }
@@ -493,7 +494,7 @@ export function createBrowserTools(
         path: outPath,
         fullPage: Boolean(args['full_page']),
       })
-      return tr('tool_result.browser.screenshot_saved', { path: outPath })
+      return trBrowser('tool_result.browser.screenshot_saved', { path: outPath })
     },
   }
 
@@ -551,27 +552,27 @@ export function createBrowserTools(
       if (action === 'navigate') {
         await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 })
         session.url = page.url || targetUrl
-        return tr('tool_result.browser.navigated', { url: session.url })
+        return trBrowser('tool_result.browser.navigated', { url: session.url })
       }
       if (action === 'click') {
         await page.locator(selector).click({ timeout: 10_000 })
-        return tr('tool_result.browser.clicked', { selector })
+        return trBrowser('tool_result.browser.clicked', { selector })
       }
       if (action === 'type' || action === 'fill') {
         await page.locator(selector).fill(value, { timeout: 10_000 })
-        return tr('tool_result.browser.typed', { selector })
+        return trBrowser('tool_result.browser.typed', { selector })
       }
       if (action === 'select') {
         await page.locator(selector).selectOption(value, { timeout: 10_000 })
-        return tr('tool_result.browser.selected', { selector, value })
+        return trBrowser('tool_result.browser.selected', { selector, value })
       }
       if (action === 'hover') {
         await page.locator(selector).hover({ timeout: 10_000 })
-        return tr('tool_result.browser.hovered', { selector })
+        return trBrowser('tool_result.browser.hovered', { selector })
       }
       if (action === 'press_key') {
         await page.locator(selector).press(value, { timeout: 10_000 })
-        return tr('tool_result.browser.pressed', { selector, value })
+        return trBrowser('tool_result.browser.pressed', { selector, value })
       }
       if (action === 'scroll') {
         const deltaY = Number.isFinite(Number(value)) && value !== '' ? Number(value) : 500
@@ -594,7 +595,7 @@ export function createBrowserTools(
         const result = await runWithTimeout(
           page.evaluate(script),
           10_000,
-          () => new Error(tr('tool_result.browser.script_timeout')),
+          () => new Error(trBrowser('tool_result.browser.script_timeout')),
         )
         return typeof result === 'string' ? result : JSON.stringify(result)
       }
@@ -642,7 +643,7 @@ export function createBrowserTools(
       const end = Math.min(total, start + GET_CONTENT_MAX_CHARS)
       let chunk = fullContent.slice(start, end)
       if (end < total) {
-        chunk += `\n\n${tr('tool_result.browser.content_truncated', { total, start, end })}`
+        chunk += `\n\n${trBrowser('tool_result.browser.content_truncated', { total, start, end })}`
       }
       return chunk
     },
@@ -679,9 +680,9 @@ export function createBrowserTools(
       const summary = pages
         .map(([title, url], idx) => `${idx + 1}. title=${title}\n   url=${url}`)
         .join('\n')
-      let content = tr('tool_result.browser.closed', { id: sessionId })
+      let content = trBrowser('tool_result.browser.closed', { id: sessionId })
       if (summary) {
-        content += `\n${tr('tool_result.browser.pages')}\n${summary}`
+        content += `\n${trBrowser('tool_result.browser.pages')}\n${summary}`
       }
       return content
     },
@@ -721,7 +722,7 @@ export function createBrowserTools(
         args['full_resolution'] === true
           ? { data: raw, mediaType: 'image/png', note: '' }
           : await resizeImage(raw, 'image/png', imageMaxDimension)
-      const desc = tr('tool_result.browser.view', {
+      const desc = trBrowser('tool_result.browser.view', {
         id: sessionId,
         url: session.url,
         // isVisionNoteSupported adds the parentheses around a non-empty note.
@@ -753,7 +754,7 @@ export function createBrowserTools(
       // Only the calling thread's sessions: another thread's are not its business.
       const sessions = store.all().filter((session) => session.owner === ownerOf(ctx))
       if (sessions.length === 0) {
-        return tr('tool_result.browser.none')
+        return trBrowser('tool_result.browser.none')
       }
       return sessions.map((s) => `session_id=${s.session_id}  url=${s.url}`).join('\n')
     },
@@ -767,5 +768,5 @@ export function createBrowserTools(
     browserCloseTool,
     browserViewTool,
     browserListSessionsTool,
-  ]
+  ].map(localizeBrowserTool)
 }

@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { I18N_SERVICE } from '@coworker/i18n'
 import { TOOL_SERVICE, type ScopedToolFactory, type ToolScopeContext } from '@coworker/core'
 import {
   PLUGIN_API_VERSION,
@@ -6,6 +7,7 @@ import {
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
 import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
+import { TOOL_WEB_SEARCH_I18N_NAMESPACE, WEB_SEARCH_RUNTIME_LOCALES } from './i18n.js'
 import { createWebTools, type WebSearchProviderConfig } from './webTools.js'
 
 export const TOOL_WEB_SEARCH_PLUGIN_ID = 'builtin:tool-web-search'
@@ -146,9 +148,11 @@ export function createToolWebSearchPlugin(
       requires: [TOOL_SERVICE.id],
       secretConfigPaths: [...WEB_SEARCH_SECRET_PATHS],
       defaultEnabled: true,
+      optionalRequires: [I18N_SERVICE.id],
     },
     configSchema: webSearchPluginConfigSchema,
     apply(ctx) {
+      ctx.i18n?.register(TOOL_WEB_SEARCH_I18N_NAMESPACE, WEB_SEARCH_RUNTIME_LOCALES)
       const tools = ctx.services.require(TOOL_SERVICE)
       if (!tools.registerScopedFactory) {
         throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')

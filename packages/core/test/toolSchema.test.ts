@@ -28,6 +28,7 @@ import {
 } from '../src/index.js'
 import { BrowserSessionStore, createBrowserTools } from '../../../plugins/tool-browser/src/index.js'
 import { CodeJobRunner, createCodeTools } from '../../../plugins/tool-code-exec/src/index.js'
+import { trCodeExec } from '../../../plugins/tool-code-exec/src/i18n.js'
 import { createWebTools } from '../../../plugins/tool-web-search/src/index.js'
 import type { Tool, ToolDefinition } from '../src/tools/registry.js'
 import { localizeToolDefinition } from '../src/tools/schema.js'
@@ -138,7 +139,7 @@ describe('tool schema localization from the tool_schema catalog (I1)', () => {
       withLocale('en', () => tr('tool_schema.parameter.communicate.attachments.item.type')),
     )
     expect(props(find(definitions('zh-CN'), 'get_code_result'))['limit']?.description).toBe(
-      withLocale('zh-CN', () => tr('tool_schema.parameter.get_code_result.limit')),
+      withLocale('zh-CN', () => trCodeExec('tool_schema.parameter.get_code_result.limit')),
     )
   })
 
