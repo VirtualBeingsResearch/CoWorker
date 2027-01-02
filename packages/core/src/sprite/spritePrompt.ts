@@ -9,6 +9,7 @@ import { MAIN_PARTICIPANT_ID, spriteParticipantId } from './spriteMessaging.js'
 import {
   createPromptTemplateToolkit,
   type PromptTemplateToolkit,
+  type ResolvedPromptInstructionEntry,
   SystemPromptBuilder,
 } from '../context/systemPrompt.js'
 
@@ -117,6 +118,9 @@ export interface SpriteSystemPromptBuilderOptions {
   palaces?: MarkdownAssetLoader | null
   /** The channels' stable instructions, the same the main line's prompt carries. */
   channelInstructions?: string[] | (() => string[])
+  /** Structured `[CHANNELS]` entries with stable keys and labels for prefix diffing. */
+  promptInstructionEntries?:
+    readonly ResolvedPromptInstructionEntry[] | (() => readonly ResolvedPromptInstructionEntry[])
   locale?: SupportedLocale
   gitCommit?: string | null
   build?: RunningBuildDescription | null
@@ -135,6 +139,7 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
   private spriteCachedSections: Record<string, string> | null = null
   private spriteCachedTemplate: string | null = null
   private spriteCachedChannelInstructionsKey: string | null = null
+  private spriteCachedChannelProgressEnabled: boolean | null = null
 
   constructor(options: SpriteSystemPromptBuilderOptions) {
     super({
@@ -146,6 +151,10 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
       build: options.build ?? null,
       locale: options.locale ?? currentLocale(),
       workingDirectory: options.workspacePath,
+      channelInstructions: options.channelInstructions ?? [],
+      ...(options.promptInstructionEntries !== undefined
+        ? { promptInstructionEntries: options.promptInstructionEntries }
+        : {}),
     })
     const locale = options.locale ?? currentLocale()
     this.spriteOptions = { ...options, locale }
@@ -160,7 +169,16 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
       locale,
       workingDirectory: options.workspacePath,
       channelInstructions: options.channelInstructions ?? [],
+      ...(options.promptInstructionEntries !== undefined
+        ? { promptInstructionEntries: options.promptInstructionEntries }
+        : {}),
     })
+  }
+
+  override setChannelProgressEnabled(enabled: boolean): void {
+    super.setChannelProgressEnabled(enabled)
+    this.baseBuilder.setChannelProgressEnabled(enabled)
+    this.spriteCachedPrompt = null
   }
 
   override refresh(): void {
@@ -170,6 +188,7 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
     this.spriteCachedSections = null
     this.spriteCachedTemplate = null
     this.spriteCachedChannelInstructionsKey = null
+    this.spriteCachedChannelProgressEnabled = null
   }
 
   /** Replaces the manifest source and drops the cached prompt, e.g. after an authorization change. */
@@ -200,16 +219,29 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
   override build(): string {
     const locale = this.spriteOptions.locale ?? currentLocale()
     return withLocale(locale, () => {
-      const channelInstructions =
-        typeof this.spriteOptions.channelInstructions === 'function'
-          ? this.spriteOptions.channelInstructions()
-          : (this.spriteOptions.channelInstructions ?? [])
+      const channelInstructions = this.resolvePromptInstructionEntries().map((entry) => entry.text)
       const channelInstructionsKey = channelInstructions.join('\0')
       if (
         this.spriteCachedPrompt !== null &&
-        this.spriteCachedChannelInstructionsKey === channelInstructionsKey
+        this.spriteCachedChannelInstructionsKey === channelInstructionsKey &&
+        this.spriteCachedChannelProgressEnabled === this.isChannelProgressEnabled
       ) {
         return this.spriteCachedPrompt
+      }
+      if (this.spriteCachedSections !== null && this.spriteCachedTemplate !== null) {
+        // Only `[CHANNELS]` or `channelProgressEnabled` drifted: update `CHANNELS`
+        // in place without re-reading frozen THINKING, SKILLS, PALACES, or timezone.
+        const base = this.baseBuilder.buildSections()
+        const nextSections: Record<string, string> = {
+          ...this.spriteCachedSections,
+          CHANNELS: base['CHANNELS'] ?? '',
+        }
+        const prompt = SPRITE_PROMPT_TOOLKIT.render(this.spriteCachedTemplate, nextSections)
+        this.spriteCachedSections = nextSections
+        this.spriteCachedPrompt = prompt
+        this.spriteCachedChannelInstructionsKey = channelInstructionsKey
+        this.spriteCachedChannelProgressEnabled = this.isChannelProgressEnabled
+        return prompt
       }
       const template = this.resolveTemplate()
       // A custom layout that leaves no room for the overlay still keeps it:
@@ -221,6 +253,7 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
       this.spriteCachedSections = sections
       this.spriteCachedPrompt = prompt
       this.spriteCachedChannelInstructionsKey = channelInstructionsKey
+      this.spriteCachedChannelProgressEnabled = this.isChannelProgressEnabled
       return prompt
     })
   }

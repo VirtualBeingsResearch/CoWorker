@@ -10,7 +10,26 @@ import type { AttentionControl } from './attention/control.js'
 import type { MailboxMessage, MailboxStore } from './attention/mailbox.js'
 import type { AttentionRouter } from './attention/router.js'
 import { coworkerVersion } from './runtime/version.js'
-import type { ScopedToolFactory, Tool, ToolRegistry, ToolScopeRegistry } from './tools/registry.js'
+import type {
+  ScopedToolFactory,
+  Tool,
+  ToolRegistrationMetadata,
+  ToolRegistry,
+  ToolScopeRegistry,
+} from './tools/registry.js'
+
+export type PromptInstructionDeltaKind = 'added' | 'removed' | 're_enabled' | 'updated'
+
+export interface PromptInstructionDelta {
+  readonly kind: PromptInstructionDeltaKind
+  readonly pluginId: string
+  readonly key: string
+  readonly id: string
+  readonly label: string
+  readonly nextText: string
+  readonly frozenText: string | null
+  readonly alreadyDelivered: boolean
+}
 
 /**
  * Declarative contribution to the `[CHANNELS]` capability instructions block
@@ -24,11 +43,19 @@ import type { ScopedToolFactory, Tool, ToolRegistry, ToolScopeRegistry } from '.
 export interface PromptInstructionContribution {
   /** Stable identifier used for diagnostics and validation. */
   readonly id: string
+  /** Optional human-readable label (or localized thunk) used in capability delta notices. */
+  readonly label?: string | (() => string)
   /**
    * Produces one or more instruction blocks (or `null`/`undefined`/empty string
    * to omit). Invoked inside the active prompt locale.
    */
   resolve(): string | readonly string[] | null | undefined
+  /**
+   * Optional hook allowing a plugin to customize the tail notice emitted when
+   * this instruction changes mid-epoch. Returning `null` or `undefined` falls
+   * back to the standard Core delta notice template.
+   */
+  formatDeltaNotice?(delta: PromptInstructionDelta): string | null | undefined
 }
 
 export interface ToolService {
@@ -83,27 +110,50 @@ export interface CoreProviderOptions extends CoreServicesProviderDeps {
   readonly version?: string
 }
 
-function resolveToolService(deps: CoreServicesProviderDeps): ToolService | undefined {
+interface CallerAwareToolService extends ToolService {
+  registerForCaller?(items: readonly Tool[], meta: ToolRegistrationMetadata): Dispose
+  registerScopedFactoryForCaller?(
+    factory: ScopedToolFactory,
+    meta: ToolRegistrationMetadata,
+  ): Dispose
+}
+
+function resolveToolService(deps: CoreServicesProviderDeps): CallerAwareToolService | undefined {
   if (deps.tools) return deps.tools
   if (!deps.toolRegistry && !deps.toolScopes) return undefined
   const registry = deps.toolRegistry
   const scopes = deps.toolScopes
+  const registerImpl = (items: readonly Tool[], meta?: ToolRegistrationMetadata): Dispose => {
+    if (!registry) {
+      throw new Error('Core toolRegistry is not configured for flat tool registration')
+    }
+    const names = items.map((tool) => tool.definition.name)
+    registry.registerMany(items, meta)
+    return () => {
+      registry.unregister(names)
+    }
+  }
   return {
-    register: (items) => {
-      if (!registry) {
-        throw new Error('Core toolRegistry is not configured for flat tool registration')
-      }
-      const names = items.map((tool) => tool.definition.name)
-      registry.registerMany(items)
-      return () => {
-        registry.unregister(names)
-      }
-    },
+    register: (items) => registerImpl(items),
+    registerForCaller: (items, meta) => registerImpl(items, meta),
     ...(scopes
       ? {
           registerScopedFactory: (factory: ScopedToolFactory) => scopes.registerFactory(factory),
+          registerScopedFactoryForCaller: (
+            factory: ScopedToolFactory,
+            meta: ToolRegistrationMetadata,
+          ) => scopes.registerFactory(factory, meta),
         }
       : {}),
+  }
+}
+
+function callerToolMetadata(callerCtx: PluginHostContext): ToolRegistrationMetadata {
+  const trustTier =
+    callerCtx.trustTier ?? (callerCtx.pluginId.startsWith('builtin:') ? 'builtin' : 'local')
+  return {
+    tier: trustTier === 'builtin' ? 1 : 2,
+    ownerId: callerCtx.pluginId,
   }
 }
 
@@ -125,29 +175,42 @@ export function provideCoreServices(
         item &&
         typeof item.id === 'string' &&
         item.id.trim().length > 0 &&
-        typeof item.resolve === 'function',
+        typeof item.resolve === 'function' &&
+        (item.label === undefined ||
+          typeof item.label === 'string' ||
+          typeof item.label === 'function') &&
+        (item.formatDeltaNotice === undefined || typeof item.formatDeltaNotice === 'function'),
       ),
   })
   const tools = resolveToolService(deps)
   if (tools) {
     ctx.services.provideBound(
       TOOL_SERVICE,
-      (callerCtx) => ({
-        register: (items) =>
-          callerCtx.effect(
-            () => tools.register(items),
-            `tools:${items.map((t) => t.definition.name).join(',')}`,
-          ),
-        ...(tools.registerScopedFactory
-          ? {
-              registerScopedFactory: (factory: ScopedToolFactory) =>
-                callerCtx.effect(
-                  () => tools.registerScopedFactory!(factory),
-                  `tools:scoped-factory`,
-                ),
-            }
-          : {}),
-      }),
+      (callerCtx) => {
+        const meta = callerToolMetadata(callerCtx)
+        return {
+          register: (items) =>
+            callerCtx.effect(
+              () =>
+                tools.registerForCaller
+                  ? tools.registerForCaller(items, meta)
+                  : tools.register(items),
+              `tools:${items.map((t) => t.definition.name).join(',')}`,
+            ),
+          ...(tools.registerScopedFactory
+            ? {
+                registerScopedFactory: (factory: ScopedToolFactory) =>
+                  callerCtx.effect(
+                    () =>
+                      tools.registerScopedFactoryForCaller
+                        ? tools.registerScopedFactoryForCaller(factory, meta)
+                        : tools.registerScopedFactory!(factory),
+                    `tools:scoped-factory`,
+                  ),
+              }
+            : {}),
+        }
+      },
       { shortcut: CORE_TOOLS_SHORTCUT },
     )
     provided.push(TOOL_SERVICE.id)

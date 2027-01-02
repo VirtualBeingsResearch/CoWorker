@@ -5,8 +5,18 @@ import type { SupportedLocale } from '@coworker/contracts'
 import { currentLocale, tr, withLocale } from '@coworker/i18n'
 import type { MarkdownAssetLoader } from '../runtime/assets.js'
 import type { RunningBuildDescription } from '../runtime/envSnapshot.js'
+import type { PromptInstructionDelta } from '../pluginContracts.js'
 import type { Identity } from './identity.js'
 import { estimateTextTokens } from './tokenUtils.js'
+
+export interface ResolvedPromptInstructionEntry {
+  readonly pluginId: string
+  readonly key: string
+  readonly id: string
+  readonly label: string
+  readonly text: string
+  readonly formatDeltaNotice?: (delta: PromptInstructionDelta) => string | null | undefined
+}
 
 export const TICK_TAG = 'heartbeat'
 
@@ -168,6 +178,9 @@ export interface SystemPromptBuilderOptions {
   skills?: MarkdownAssetLoader | null
   palaces?: MarkdownAssetLoader | null
   channelInstructions?: string[] | (() => string[])
+  /** Structured `[CHANNELS]` entries with stable keys and labels for prefix diffing. */
+  promptInstructionEntries?:
+    readonly ResolvedPromptInstructionEntry[] | (() => readonly ResolvedPromptInstructionEntry[])
   thinkingPath?: string
   gitCommit?: string | null
   /** How the running build relates to the workspace sources (`describeRunningBuild`). */
@@ -188,6 +201,10 @@ export class SystemPromptBuilder {
   private readonly skills: MarkdownAssetLoader | null
   private readonly palaces: MarkdownAssetLoader | null
   private readonly channelInstructionsSource: string[] | (() => string[])
+  private readonly promptInstructionEntriesSource:
+    | readonly ResolvedPromptInstructionEntry[]
+    | (() => readonly ResolvedPromptInstructionEntry[])
+    | null
   private readonly thinkingPath: string
   private readonly gitCommit: string | null
   // Not `build`: that name is the method below.
@@ -199,12 +216,14 @@ export class SystemPromptBuilder {
   private cachedPrompt: string | null = null
   private cachedSections: Record<string, string> | null = null
   private cachedChannelInstructionsKey: string | null = null
+  private cachedChannelProgressEnabled: boolean | null = null
 
   constructor(options: SystemPromptBuilderOptions) {
     this.identity = options.identity
     this.skills = options.skills ?? null
     this.palaces = options.palaces ?? null
     this.channelInstructionsSource = options.channelInstructions ?? []
+    this.promptInstructionEntriesSource = options.promptInstructionEntries ?? null
     this.thinkingPath = options.thinkingPath ?? path.join('data', 'thinking.md')
     this.gitCommit = options.gitCommit ?? null
     this.runningBuild = options.build ?? null
@@ -214,6 +233,10 @@ export class SystemPromptBuilder {
     this.channelProgressEnabled = options.channelProgressEnabled ?? false
   }
 
+  get promptLocale(): SupportedLocale {
+    return this.locale
+  }
+
   get isChannelProgressEnabled(): boolean {
     return this.channelProgressEnabled
   }
@@ -221,9 +244,9 @@ export class SystemPromptBuilder {
   setChannelProgressEnabled(enabled: boolean): void {
     if (this.channelProgressEnabled === enabled) return
     this.channelProgressEnabled = enabled
+    // Drop only the assembled prompt; `build()` updates just `CHANNELS` in place
+    // so frozen THINKING / SKILLS / PALACES / timezone stay untouched.
     this.cachedPrompt = null
-    this.cachedSections = null
-    this.cachedChannelInstructionsKey = null
   }
 
   get activeTemplate(): string {
@@ -239,12 +262,72 @@ export class SystemPromptBuilder {
     this.cachedPrompt = null
     this.cachedSections = null
     this.cachedChannelInstructionsKey = null
+    this.cachedChannelProgressEnabled = null
+  }
+
+  /**
+   * Resolves structured `[CHANNELS]` instruction entries inside this builder's
+   * prompt locale. Falls back to synthesizing indexed entries from legacy
+   * string-only `channelInstructions`.
+   */
+  resolvePromptInstructionEntries(): ResolvedPromptInstructionEntry[] {
+    return withLocale(this.locale, () => {
+      if (this.promptInstructionEntriesSource !== null) {
+        const raw =
+          typeof this.promptInstructionEntriesSource === 'function'
+            ? this.promptInstructionEntriesSource()
+            : this.promptInstructionEntriesSource
+        const normalized: ResolvedPromptInstructionEntry[] = []
+        for (const entry of raw) {
+          const text = entry.text.trim()
+          if (!text) continue
+          normalized.push({
+            ...entry,
+            text,
+            label: entry.label.trim() || entry.id || entry.key,
+          })
+        }
+        return normalized
+      }
+      const rawStrings =
+        typeof this.channelInstructionsSource === 'function'
+          ? this.channelInstructionsSource()
+          : this.channelInstructionsSource
+      const normalized: ResolvedPromptInstructionEntry[] = []
+      let idx = 0
+      for (const item of rawStrings) {
+        const text = item.trim()
+        if (!text) continue
+        const key = `channel:${idx}`
+        normalized.push({
+          pluginId: 'channel',
+          key,
+          id: key,
+          label: key,
+          text,
+        })
+        idx += 1
+      }
+      return normalized
+    })
   }
 
   private resolveChannelInstructions(): string[] {
+    if (this.promptInstructionEntriesSource !== null) {
+      return this.resolvePromptInstructionEntries().map((entry) => entry.text)
+    }
     return typeof this.channelInstructionsSource === 'function'
       ? this.channelInstructionsSource()
       : this.channelInstructionsSource
+  }
+
+  private renderChannelsSection(channelInstructions: readonly string[]): string {
+    if (channelInstructions.length === 0) return ''
+    let channelsBlock = `[CHANNELS]\n${tr('prompt.channels_intro')}\n\n${channelInstructions.join('\n\n')}`
+    if (this.channelProgressEnabled) {
+      channelsBlock = `${channelsBlock}\n\n${tr('prompt.channel.progress')}`
+    }
+    return channelsBlock
   }
 
   thinkingTokens(): number {
@@ -264,8 +347,25 @@ export class SystemPromptBuilder {
       const channelInstructionsKey = channelInstructions.join('\0')
       if (
         this.cachedPrompt !== null &&
-        this.cachedChannelInstructionsKey === channelInstructionsKey
+        this.cachedChannelInstructionsKey === channelInstructionsKey &&
+        this.cachedChannelProgressEnabled === this.channelProgressEnabled
       ) {
+        return this.cachedPrompt
+      }
+      if (this.cachedSections !== null) {
+        // Only `[CHANNELS]` or `channelProgressEnabled` changed: update `CHANNELS`
+        // in place without re-reading frozen THINKING, SKILLS, PALACES, or timezone.
+        const nextSections: Record<string, string> = {
+          ...this.cachedSections,
+          CHANNELS: this.renderChannelsSection(channelInstructions),
+        }
+        this.cachedSections = nextSections
+        this.cachedChannelInstructionsKey = channelInstructionsKey
+        this.cachedChannelProgressEnabled = this.channelProgressEnabled
+        this.cachedPrompt = renderSystemPromptTemplate(
+          this.template,
+          buildSystemPromptVariableValues(nextSections),
+        )
         return this.cachedPrompt
       }
       const envLines = [
@@ -318,13 +418,7 @@ export class SystemPromptBuilder {
         ? readFileSync(this.thinkingPath, 'utf8').trim()
         : ''
 
-      let channelsBlock = ''
-      if (channelInstructions.length > 0) {
-        channelsBlock = `[CHANNELS]\n${tr('prompt.channels_intro')}\n\n${channelInstructions.join('\n\n')}`
-        if (this.channelProgressEnabled) {
-          channelsBlock = `${channelsBlock}\n\n${tr('prompt.channel.progress')}`
-        }
-      }
+      const channelsBlock = this.renderChannelsSection(channelInstructions)
 
       const skillList = this.skills ? this.skills.loadAll(this.locale) : []
       const skillsText =
@@ -351,6 +445,7 @@ export class SystemPromptBuilder {
       }
 
       this.cachedChannelInstructionsKey = channelInstructionsKey
+      this.cachedChannelProgressEnabled = this.channelProgressEnabled
       this.cachedSections = sections
       this.cachedPrompt = renderSystemPromptTemplate(
         this.template,

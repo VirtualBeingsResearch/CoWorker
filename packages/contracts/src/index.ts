@@ -34,6 +34,37 @@ export const ToolCallSchema = z.object({
 })
 export type ToolCall = z.infer<typeof ToolCallSchema>
 
+export const CapabilityDeltaToolSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  parameters: z.record(z.string(), z.unknown()),
+})
+export type CapabilityDeltaTool = z.infer<typeof CapabilityDeltaToolSchema>
+
+export const CapabilityDeltaSchema = z.object({
+  /** Full definitions of tools newly added in this prefix epoch. */
+  added_tools: z.array(CapabilityDeltaToolSchema).optional(),
+  /** Full updated definitions of tools whose schema changed mid-epoch without a state hook. */
+  updated_tools: z.array(CapabilityDeltaToolSchema).optional(),
+  /** Tool names disabled/unregistered within this prefix epoch. */
+  removed_tools: z.array(z.string()).optional(),
+  /** Tool names re-enabled within this prefix epoch (restored from frozen/earlier definitions). */
+  re_enabled_tools: z.array(z.string()).optional(),
+  /**
+   * Compact supplement text for native `changes` wire modes: omits redundant JSON
+   * tool schemas already emitted via native tool changes while retaining config
+   * updates and instruction deltas. Empty string when no extra text is needed.
+   */
+  native_supplement_text: z.string().optional(),
+  /**
+   * Compact supplement text for additive-only wire modes (`additions` / `deferred_refs`)
+   * that intentionally omit native tool removals: omits redundant JSON for newly added
+   * tools while retaining disable/re-enable/update/instruction notices.
+   */
+  additive_supplement_text: z.string().optional(),
+})
+export type CapabilityDelta = z.infer<typeof CapabilityDeltaSchema>
+
 export const MessageSchema = z.object({
   role: MessageRoleSchema,
   content: z.union([z.string(), z.array(ContentBlockSchema)]),
@@ -48,6 +79,8 @@ export const MessageSchema = z.object({
   person_id: z.string().nullable().optional(),
   usage: z.record(z.string(), z.number().int()).optional(),
   duration_ms: z.number().int().nullable().optional(),
+  prefix_epoch_id: z.string().optional(),
+  capability_delta: CapabilityDeltaSchema.optional(),
 })
 export type WireMessage = z.infer<typeof MessageSchema>
 

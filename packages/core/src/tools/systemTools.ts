@@ -279,6 +279,14 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
   }
 
   const switchModelTool: Tool = {
+    prefixHooks: {
+      describeRuntimeState: () => {
+        const providers = brain.listProviders()
+        return tr('prefix.switch_model_state', {
+          providers: providers.length > 0 ? providers.join(', ') : tr('prefix.none'),
+        })
+      },
+    },
     // A getter keeps the provider list current: providers can be registered after startup.
     get definition(): ToolDefinition {
       const providers = brain.listProviders()

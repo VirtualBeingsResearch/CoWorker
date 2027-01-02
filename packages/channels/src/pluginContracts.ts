@@ -1,4 +1,4 @@
-import { coworkerVersion, PROMPT_INSTRUCTIONS_EXTENSION_POINT } from '@coworker/core'
+import { coworkerVersion, currentLocale, PROMPT_INSTRUCTIONS_EXTENSION_POINT } from '@coworker/core'
 import {
   CHANNEL_SERVICE,
   CHANNEL_SERVICE_SHORTCUT,
@@ -46,9 +46,16 @@ export interface ChannelProviderOptions {
    */
   readonly promptInstructions?: readonly {
     readonly id: string
+    readonly label?: string | (() => string)
     readonly resolve: () => string | readonly string[] | null | undefined
     readonly priority?: number
   }[]
+}
+
+function resolveChannelLabel(displayName: ChannelDescriptor['displayName']): string {
+  if (typeof displayName === 'string') return displayName
+  const locale = currentLocale()
+  return displayName[locale] || displayName.en || displayName['zh-CN']
 }
 
 interface CallerAwareChannelService extends ChannelServiceContract {
@@ -150,7 +157,11 @@ export function provideChannelService(
         const disposePrompt = prompt
           ? callerCtx.extensionPoints.contribute(
               PROMPT_INSTRUCTIONS_EXTENSION_POINT,
-              { id: 'channel:' + descriptor.id, resolve: prompt },
+              {
+                id: 'channel:' + descriptor.id,
+                label: () => resolveChannelLabel(descriptor.displayName),
+                resolve: prompt,
+              },
               { key: 'channel:' + descriptor.id, priority: options?.promptPriority ?? 0 },
             )
           : undefined
@@ -220,7 +231,11 @@ export function createChannelProvider(options: ChannelProviderOptions): Coworker
       for (const instruction of options.promptInstructions ?? []) {
         ctx.extensionPoints.contribute(
           PROMPT_INSTRUCTIONS_EXTENSION_POINT,
-          { id: instruction.id, resolve: instruction.resolve },
+          {
+            id: instruction.id,
+            ...(instruction.label !== undefined ? { label: instruction.label } : {}),
+            resolve: instruction.resolve,
+          },
           { key: instruction.id, priority: instruction.priority ?? 0 },
         )
       }
