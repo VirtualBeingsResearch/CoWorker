@@ -42,6 +42,8 @@ export interface LLMCompleteRequest {
   model?: string
   maxTokens?: number
   thinkingEffort?: string | null
+  /** Active PromptPrefixGate epoch UUID; only matching `capability_delta` messages compile natively. */
+  prefixEpochId?: string
   signal?: AbortSignal
 }
 
@@ -659,6 +661,8 @@ export interface ThinkOptions {
   /** `false` keeps the call running across explicit model switches. */
   interruptible?: boolean
   maxTokens?: number
+  /** Active PromptPrefixGate epoch UUID forwarded to the provider for native tool deltas. */
+  prefixEpochId?: string
   usageMeta?: { contextHint?: string; label?: string }
 }
 
@@ -1534,6 +1538,7 @@ export class Brain implements MemoryFactExtractor {
       tools?: LLMToolSpec[]
       thinkingEffort: string | null
       maxTokens: number
+      prefixEpochId?: string
       signal?: AbortSignal
       interruptible: boolean
       mainOwned: boolean
@@ -1568,6 +1573,7 @@ export class Brain implements MemoryFactExtractor {
           model,
           maxTokens: ctx.maxTokens,
           thinkingEffort: ctx.thinkingEffort,
+          ...(ctx.prefixEpochId ? { prefixEpochId: ctx.prefixEpochId } : {}),
           signal: combined,
         })
         return { response, startedAt }
@@ -1677,6 +1683,7 @@ export class Brain implements MemoryFactExtractor {
               tools,
               thinkingEffort: effort,
               maxTokens: options.maxTokens ?? this.maxTokens,
+              ...(options.prefixEpochId ? { prefixEpochId: options.prefixEpochId } : {}),
               signal,
               interruptible,
               mainOwned,
