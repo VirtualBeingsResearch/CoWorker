@@ -5,6 +5,7 @@ export {
   ServerPluginDispatchers,
   createServerProvider,
   resolvePluginDataDir,
+  resolvePromptInstructionEntries,
   resolvePromptInstructions,
   type ServerPluginDispatchersOptions,
   type ServerProviderOptions,

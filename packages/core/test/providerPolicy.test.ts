@@ -432,3 +432,454 @@ describe('remote model listing', () => {
     expect(urls).toEqual(['https://router.example.test/v1/models'])
   })
 })
+
+function anthropicSse(model: string): Response {
+  const frames = [
+    `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model, content: [], stop_reason: null, usage: { input_tokens: 10, output_tokens: 1 } } })}\n\n`,
+    `event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}\n\n`,
+    `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } })}\n\n`,
+    `event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}\n\n`,
+    `event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } })}\n\n`,
+    `event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`,
+  ]
+  return new Response(new TextEncoder().encode(frames.join('')), {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' },
+  })
+}
+
+function responsesSse(model: string): Response {
+  const frames = [
+    `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { id: 'resp_1', status: 'completed', model, output: [{ type: 'message', id: 'm1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'ok' }] }], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } } })}\n\n`,
+  ]
+  return new Response(new TextEncoder().encode(frames.join('')), {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' },
+  })
+}
+
+function captureWire(spec: {
+  name: string
+  type: string
+  defaultModel: string
+  baseUrl?: string
+  sseKind: 'chat' | 'anthropic' | 'responses'
+}) {
+  const bodies: Array<Record<string, unknown>> = []
+  const urls: string[] = []
+  const provider = createLLMProvider({
+    name: spec.name,
+    type: spec.type,
+    defaultModel: spec.defaultModel,
+    baseUrl: spec.baseUrl,
+    apiKey: 'sk-test-key',
+    fetchImpl: async (input, init) => {
+      urls.push(
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
+      )
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      bodies.push(body)
+      const model = String(body['model'] ?? spec.defaultModel)
+      if (spec.sseKind === 'anthropic') return anthropicSse(model)
+      if (spec.sseKind === 'responses') return responsesSse(model)
+      return chatSse(model)
+    },
+  })
+  return { provider, bodies, urls }
+}
+
+describe('4-tier capability_delta wire compilation', () => {
+  const baseTool = {
+    name: 'base_tool',
+    description: 'Frozen base tool',
+    parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+  }
+  const newTool = {
+    name: 'dynamic_tool',
+    description: 'Newly enabled mid-epoch tool',
+    parameters: { type: 'object', properties: { x: { type: 'integer' } }, required: ['x'] },
+  }
+  const epochId = '11111111-1111-4111-8111-111111111111'
+
+  it('compiles DeepSeek deepseek-flash (/anthropic) via deferred_refs with Anthropic thinking policy and downgrades deepseek-v4-pro to text_fallback', async () => {
+    const { provider, bodies, urls } = captureWire({
+      name: 'deepseek',
+      type: 'deepseek',
+      defaultModel: 'deepseek-flash',
+      baseUrl: 'https://api.deepseek.com/anthropic',
+      sseKind: 'anthropic',
+    })
+
+    await provider.complete({
+      systemPrompt: 'SYS',
+      tools: [baseTool],
+      prefixEpochId: epochId,
+      thinkingEffort: 'medium',
+      messages: [
+        { role: 'user', content: 'turn 1' },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'tc1',
+              type: 'function',
+              function: { name: 'base_tool', arguments: '{"q":"a"}' },
+            },
+          ],
+        },
+        { role: 'tool', tool_call_id: 'tc1', content: 'res1' },
+        {
+          role: 'user',
+          content: '[Capability Update]\n- Enabled tools: dynamic_tool\n{"name":"dynamic_tool"}',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: {
+            added_tools: [newTool],
+            native_supplement_text: '',
+            additive_supplement_text: '',
+          },
+        },
+        { role: 'user', content: 'turn 2' },
+        {
+          role: 'user',
+          content: '[Capability Update]\n- Disabled tools: base_tool',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: {
+            removed_tools: ['base_tool'],
+            native_supplement_text: '',
+            additive_supplement_text: '[Capability Update]\n- Disabled tools: base_tool',
+          },
+        },
+      ],
+    })
+
+    expect(urls[0]).toContain('/anthropic/v1/messages')
+    const body = bodies[0]!
+    // Anthropic thinking policy applied; zero OpenAI `reasoning_effort`.
+    expect(body).not.toHaveProperty('reasoning_effort')
+    expect(body['thinking']).toEqual({ type: 'adaptive' })
+    expect(body['output_config']).toEqual({ effort: 'high' })
+
+    // Top-level tools: base_tool untouched first, dynamic_tool appended with `defer_loading: true`.
+    const wireTools = body['tools'] as Array<Record<string, unknown>>
+    expect(wireTools).toHaveLength(2)
+    expect(wireTools[0]).toMatchObject({ name: 'base_tool' })
+    expect(wireTools[0]).not.toHaveProperty('defer_loading')
+    expect(wireTools[1]).toEqual({
+      name: 'dynamic_tool',
+      description: newTool.description,
+      input_schema: newTool.parameters,
+      defer_loading: true,
+    })
+
+    // Message-level top-level `role: "system"` with `tool_addition(tool_reference)`, NEVER inside `role: "user"`.
+    const wireMessages = body['messages'] as Array<Record<string, unknown>>
+    const sysDeltaMsgs = wireMessages.filter((m) => m['role'] === 'system')
+    expect(sysDeltaMsgs).toEqual([
+      {
+        role: 'system',
+        content: [
+          { type: 'tool_addition', tool: { type: 'tool_reference', name: 'dynamic_tool' } },
+        ],
+      },
+    ])
+    // `removed_tools` intentionally emits NO `tool_removal` on DeepSeek; supplement stays a `user` message.
+    expect(JSON.stringify(wireMessages)).not.toContain('tool_removal')
+    expect(
+      wireMessages.some(
+        (m) =>
+          m['role'] === 'user' &&
+          JSON.stringify(m['content']).includes('Disabled tools: base_tool'),
+      ),
+    ).toBe(true)
+
+    // `deepseek-v4-pro` on `/anthropic` must downgrade to `text_fallback` (no `defer_loading` or `tool_reference`).
+    await provider.complete({
+      model: 'deepseek-v4-pro',
+      systemPrompt: 'SYS',
+      tools: [baseTool],
+      prefixEpochId: epochId,
+      thinkingEffort: 'none',
+      messages: [
+        { role: 'user', content: 'hi' },
+        {
+          role: 'user',
+          content: '[Capability Update]\n- Enabled tools: dynamic_tool\n{"name":"dynamic_tool"}',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: {
+            added_tools: [newTool],
+            native_supplement_text: '',
+            additive_supplement_text: '',
+          },
+        },
+      ],
+    })
+    const proBody = bodies[1]!
+    expect(proBody['thinking']).toEqual({ type: 'disabled' })
+    expect(proBody).not.toHaveProperty('output_config')
+    expect(proBody).not.toHaveProperty('reasoning_effort')
+    expect(proBody['tools']).toHaveLength(1)
+    expect(JSON.stringify(proBody['messages'])).not.toContain('tool_addition')
+    expect(JSON.stringify(proBody['messages'])).toContain('dynamic_tool')
+  })
+
+  it('compiles Anthropic changes tier with tool_addition, tool_removal, and definition re-emission on re_enabled_tools', async () => {
+    const { provider, bodies } = captureWire({
+      name: 'anthropic',
+      type: 'anthropic',
+      defaultModel: 'claude-opus-4-8',
+      sseKind: 'anthropic',
+    })
+
+    await provider.complete({
+      systemPrompt: 'SYS',
+      tools: [baseTool],
+      prefixEpochId: epochId,
+      messages: [
+        { role: 'user', content: 'u1' },
+        {
+          role: 'user',
+          content: 'fallback text for add',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: {
+            added_tools: [newTool],
+            native_supplement_text: '',
+            additive_supplement_text: '',
+          },
+        },
+        { role: 'assistant', content: 'a1' },
+        {
+          role: 'user',
+          content: 'fallback text for remove',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: {
+            removed_tools: ['base_tool'],
+            native_supplement_text: '',
+            additive_supplement_text: 'disabled base_tool',
+          },
+        },
+        { role: 'assistant', content: 'a2' },
+        {
+          role: 'user',
+          content: 'fallback text for re-enable',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: {
+            re_enabled_tools: ['base_tool'],
+            native_supplement_text: '',
+            additive_supplement_text: 're-enabled base_tool',
+          },
+        },
+        { role: 'user', content: 'u2' },
+      ],
+    })
+
+    const body = bodies[0]!
+    // Top-level tools stay frozen (base_tool + pi-ai deferred placeholder).
+    const topTools = body['tools'] as Array<Record<string, unknown>>
+    expect(topTools[0]).toMatchObject({ name: 'base_tool' })
+    expect(topTools.some((t) => t['defer_loading'] === true)).toBe(true)
+
+    // System messages contain: add dynamic_tool, remove base_tool, AND re-add base_tool with full definition!
+    const serialized = JSON.stringify(body['messages'])
+    expect(serialized).toContain('"type":"tool_addition"')
+    expect(serialized).toContain('"name":"dynamic_tool"')
+    expect(serialized).toContain('"type":"tool_removal"')
+    const systemBlocks = (body['messages'] as Array<Record<string, unknown>>)
+      .filter((m) => m['role'] === 'system')
+      .flatMap((m) =>
+        Array.isArray(m['content']) ? (m['content'] as Array<Record<string, unknown>>) : [],
+      )
+    const reAddedBase = systemBlocks.find(
+      (b) =>
+        b['type'] === 'tool_addition' &&
+        ((b['tool'] as Record<string, unknown>)?.['definition'] as Record<string, unknown>)?.[
+          'name'
+        ] === 'base_tool',
+    )
+    expect(reAddedBase).toBeDefined()
+    // Fallback user text was NOT duplicated into Anthropic messages.
+    expect(serialized).not.toContain('fallback text for add')
+  })
+
+  it('compiles OpenAI Responses changes tier via additional_tools with stable prompt_cache_key', async () => {
+    const { provider, bodies } = captureWire({
+      name: 'openai',
+      type: 'openai',
+      defaultModel: 'gpt-5.6-sol',
+      sseKind: 'responses',
+    })
+
+    await provider.complete({
+      systemPrompt: 'SYS',
+      tools: [baseTool],
+      prefixEpochId: epochId,
+      messages: [
+        { role: 'user', content: 'u1' },
+        {
+          role: 'user',
+          content: 'fallback add',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: {
+            added_tools: [newTool],
+            native_supplement_text: '',
+            additive_supplement_text: '',
+          },
+        },
+        { role: 'user', content: 'u2' },
+      ],
+    })
+
+    const body = bodies[0]!
+    expect(body['prompt_cache_key']).toBe(
+      stablePromptCacheKey({
+        provider: 'openai',
+        model: 'gpt-5.6-sol',
+        systemPrompt: 'SYS',
+        tools: [baseTool],
+      }),
+    )
+    const input = body['input'] as Array<Record<string, unknown>>
+    const additionalToolItems = input.filter((item) => item['type'] === 'additional_tools')
+    expect(additionalToolItems.length).toBeGreaterThanOrEqual(2)
+    expect(JSON.stringify(additionalToolItems[0])).toContain('base_tool')
+    expect(JSON.stringify(additionalToolItems[1])).toContain('dynamic_tool')
+  })
+
+  it('compiles Kimi K3 additions tier without prefix-folding on removals or duplicate names', async () => {
+    const { provider, bodies } = captureWire({
+      name: 'moonshotai-cn',
+      type: 'moonshotai-cn',
+      defaultModel: 'kimi-k3',
+      sseKind: 'chat',
+    })
+
+    await provider.complete({
+      systemPrompt: 'SYS',
+      tools: [baseTool],
+      prefixEpochId: epochId,
+      messages: [
+        { role: 'user', content: 'u1' },
+        {
+          role: 'user',
+          content: 'fallback add',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: {
+            added_tools: [newTool],
+            native_supplement_text: '',
+            additive_supplement_text: '',
+          },
+        },
+        { role: 'assistant', content: 'a1' },
+        {
+          role: 'user',
+          content: 'fallback remove + duplicate',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: {
+            // Even if a duplicate or removal is present, additions mode MUST NOT fold top-level tools!
+            added_tools: [newTool],
+            removed_tools: ['base_tool'],
+            native_supplement_text: '',
+            additive_supplement_text: '[Capability Update]\n- Disabled tools: base_tool',
+          },
+        },
+      ],
+    })
+
+    const body = bodies[0]!
+    // Top-level `tools` stayed strictly frozen to `[base_tool]` (never folded!).
+    const topTools = body['tools'] as Array<Record<string, unknown>>
+    expect(topTools).toHaveLength(1)
+    expect((topTools[0]!['function'] as Record<string, unknown>)['name']).toBe('base_tool')
+    // Mid-conversation `{ role: 'system', tools: [...] }` emitted exactly once for `dynamic_tool`.
+    const wireMessages = body['messages'] as Array<Record<string, unknown>>
+    const midToolMessages = wireMessages.filter(
+      (m) => m['role'] === 'system' && Array.isArray(m['tools']),
+    )
+    expect(midToolMessages).toHaveLength(1)
+    expect(JSON.stringify(midToolMessages[0])).toContain('dynamic_tool')
+  })
+
+  it('falls back safely to text on empty initial tools, mismatched cross-restart UUID epoch, and generic providers', async () => {
+    const deepseek = captureWire({
+      name: 'deepseek',
+      type: 'deepseek',
+      defaultModel: 'deepseek-flash',
+      baseUrl: 'https://api.deepseek.com/anthropic',
+      sseKind: 'anthropic',
+    })
+
+    // 1. Empty top-level tools -> text_fallback (never all-deferred tools[]).
+    await deepseek.provider.complete({
+      systemPrompt: 'SYS',
+      tools: [],
+      prefixEpochId: epochId,
+      messages: [
+        {
+          role: 'user',
+          content: '[Capability Update]\n- Enabled tools: dynamic_tool',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: { added_tools: [newTool] },
+        },
+      ],
+    })
+    expect(deepseek.bodies[0]!['tools']).toBeUndefined()
+    expect(JSON.stringify(deepseek.bodies[0]!['messages'])).not.toContain('tool_addition')
+
+    // 2. Mismatched UUID (e.g. historical message from before restart or prior compression) -> plain user text only.
+    await deepseek.provider.complete({
+      systemPrompt: 'SYS',
+      tools: [baseTool],
+      prefixEpochId: '22222222-2222-4222-8222-222222222222',
+      messages: [
+        {
+          role: 'user',
+          content: '[Capability Update]\n- Enabled tools: dynamic_tool',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: { added_tools: [newTool] },
+        },
+      ],
+    })
+    expect(deepseek.bodies[1]!['tools']).toHaveLength(1)
+    expect(JSON.stringify(deepseek.bodies[1]!['messages'])).not.toContain('tool_addition')
+
+    // 3. Generic OpenAI-compatible provider -> text_fallback, zero mid-convo system messages.
+    const generic = captureWire({
+      name: 'custom',
+      type: 'openai_compatible',
+      defaultModel: 'vendor-chat',
+      baseUrl: 'https://vendor.example.test/v1',
+      sseKind: 'chat',
+    })
+    await generic.provider.complete({
+      systemPrompt: 'SYS',
+      tools: [baseTool],
+      prefixEpochId: epochId,
+      messages: [
+        {
+          role: 'user',
+          content: '[Capability Update]\n- Enabled tools: dynamic_tool\n{"name":"dynamic_tool"}',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: { added_tools: [newTool] },
+        },
+      ],
+    })
+    const genTools = generic.bodies[0]!['tools'] as Array<Record<string, unknown>>
+    expect(genTools).toHaveLength(1)
+    const genMsgs = generic.bodies[0]!['messages'] as Array<Record<string, unknown>>
+    // Only the leading system prompt has role 'system'.
+    expect(genMsgs.filter((m) => m['role'] === 'system')).toHaveLength(1)
+    expect(String(genMsgs[1]!['content'])).toContain('{"name":"dynamic_tool"}')
+  })
+})

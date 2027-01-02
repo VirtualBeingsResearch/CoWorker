@@ -183,9 +183,11 @@ v1 插件清单与 v2 不兼容，宿主会在 `apply()` 执行前拒载 `apiVer
 
 ## 模型可见改动说明
 
-- **`core:prompt.instructions` 确定性拼装**：主线与精灵的 `[CHANNELS]` 段落按 `priority` 降序 → `pluginId` 升序 → `key` 码点升序稳定输出，插件乱序启停或重载后不破坏 Prompt Cache 前缀。
-- **动态工具集可见性**：`browser_*`、`execute_code`/`get_code_result`/`kill_code_job`、`search_web`/`fetch_url`、`call_client_tool`、`tool_script`、`hosted_service` 与 IM 工具随对应插件启停在主线、精灵与泡泡作用域实时增删；停用插件不会移除纯进程原语，也不会破坏 `CommandProbeTriggerSource`。
-- **泡泡客户端工具停用提示**：当泡泡运行期间 `builtin:channel-openai-compat` 被停用导致继承的 `call_client_tool` 不可用时，模型会收到双语提示 `bubble.client_tool_unavailable`（`packages/i18n/catalogs/{zh-CN,en}/runtime.toml`）。
+- **分层确定性工具排序与 `core:prompt.instructions` 排序**：`ToolRegistry` 按 `(tier, ownerId, name)` 码点升序确定性输出工具声明（Core 内置工具 `tier=0` → 内置插件 `tier=1` → 外部本地插件 `tier=2`），`scoped()` 替换继承父槽位；`[CHANNELS]` 指令按 `priority` 降序 → `pluginId` 升序 → `key` 码点升序稳定输出。异步启动乱序、精灵启动恢复与运行时新建、以及插件启停重载均产出字节一致的声明顺序。
+- **单一前缀闸门（`PromptPrefixGate`）与零破缓存动态变更**：主线与各精灵各自持有独立 `PromptPrefixGate`，在当前前缀纪元（全局唯一 UUID `prefix_epoch_id`）内锁定发往模型的 `(systemPrompt, tools[])` 字节不变（`enable` / `disable` / `reload` / 热配置均为 0 破缓存，仅在压缩、记忆树回填/重平衡、清空/恢复、显式手动 `switch_model` 或手动刷新时打开新纪元并记录 `(epoch, toolsHash, promptHash)` 日志）。纪元内变更统一合并为双态自洽的 `source: 'capability_change'` 尾部消息（含结构化 `capability_delta`、纪元内投递去重与无损紧凑 JSON Schema），且每轮先经 `CoworkerPluginHost.waitForSettled()` 落稳；停用但仍驻留在冻结前缀中的工具调用会被安全拦截并返回双语停用提示。
+- **插件前缀稳定契约钩子**：工具可通过 `Tool.prefixHooks`（`describeRuntimeState` / `disabledMessage`）汇报动态运行时配置变更（`switch_model`、`search_web`、`tool_script` 已接入）与自定义停用提示；提示词指令贡献可通过 `PromptInstructionContribution.label` 与 `formatDeltaNotice` 提供本地化标题与自定义增量说明（渠道提供者与 `service-host` 已接入）。
+- **四档原生协议适配（含 DeepSeek Deferred Tool Loading）**：`PiAIProvider` 按当前模型与顶层初始工具自动分流编译 `capability_delta`：`changes`（Anthropic Claude 4.8/5.x 原生 `tool_addition`/`tool_removal` 及停用后重启用补发、OpenAI Responses `additional_tools`）、`deferred_refs`（DeepSeek `deepseek-flash` `/anthropic` 顶层 `defer_loading: true` + 消息级 `role: "system"` `tool_addition(tool_reference)`）、`additions`（Kimi K3 / OpenAI `tool_search` 仅首次新增原生追加，避免非增量折叠破缓存）以及 `text_fallback`（其余模型与空初始工具表的无损紧凑 JSON 文本兜底）。
+- **动态工具集与泡泡前缀继承**：`browser_*`、`execute_code`/`get_code_result`/`kill_code_job`、`search_web`/`fetch_url`、`call_client_tool`、`tool_script`、`hosted_service` 与 IM 工具随对应插件启停在实时层立即生效与回收；新建 `full` 模式泡泡继承父级冻结 `(systemPrompt, tools[], prefixEpochId)` 以命中父级 KV 缓存，续跑、`participant`/`fresh`、潜意识及内部压缩/换模型后的泡泡自动切换独立新 UUID 纪元；泡泡内 `call_client_tool` 失效时继续返回双语提示 `bubble.client_tool_unavailable`（`packages/i18n/catalogs/{zh-CN,en}/runtime.toml`）。
 
 ## 外部本地插件安全边界
 

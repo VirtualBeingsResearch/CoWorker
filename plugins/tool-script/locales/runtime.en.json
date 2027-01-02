@@ -42,5 +42,7 @@
   "tool_schema.parameter.tool_script.language": "Script language: js (Node.js) or python; js by default.",
   "tool_schema.parameter.tool_script.on_error": "What a failed child call does by default: throw and abort the script, or, with return, give it back as {ok:false, is_error:true}. tools.require always throws. Refused calls are still counted under blocked= in the summary.",
   "tool_schema.parameter.tool_script.output_limit": "Maximum characters of body output to keep, default 8000, range 1-10000; the execution summary is always appended to the tool reply. Over-limit output is saved in full to a timestamped run directory split by stream (meta.json plus payload files), and the truncation notice lists its path and files.",
-  "tool_schema.parameter.tool_script.timeout_seconds": "Maximum script run time in seconds, minimum 1. Defaults to 60 with a 300-second maximum in all scopes. Administrator plugin settings override the default and maximum for the next invocation."
+  "tool_schema.parameter.tool_script.timeout_seconds": "Maximum script run time in seconds, minimum 1. Defaults to 60 with a 300-second maximum in all scopes. Administrator plugin settings override the default and maximum for the next invocation.",
+  "tool_state.tool_script.runtime": "default output_limit={{default_output_limit}} chars, default timeout={{default_timeout_seconds}}s, max timeout={{max_timeout_seconds}}s, maxCalls={{max_calls}}",
+  "tool_state.tool_script.unlimited": "unlimited"
 }

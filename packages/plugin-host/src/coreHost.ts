@@ -434,6 +434,7 @@ export class CoworkerPluginHost {
   private nextInstanceId = 1
   private started = false
   private operationChain: Promise<void> = Promise.resolve()
+  private readonly inFlightMutations = new Set<Promise<void>>()
 
   constructor(options: CoworkerPluginHostOptions = {}) {
     this.target = options.target
@@ -813,7 +814,58 @@ export class CoworkerPluginHost {
     })
   }
 
+  /**
+   * Waits for any in-flight lifecycle mutations (`start`, `shutdown`, `enable`,
+   * `disable`, `reload`, `updateConfig`) to settle, bounded by `timeoutMs`
+   * (default 5000ms) and an optional `AbortSignal`. Returns immediately when no
+   * mutation is in progress.
+   */
+  async waitForSettled(options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<void> {
+    if (this.inFlightMutations.size === 0) return
+    const signal = options.signal
+    if (signal?.aborted) return
+    const timeoutMs = options.timeoutMs ?? 5_000
+
+    const drain = async (): Promise<void> => {
+      while (this.inFlightMutations.size > 0) {
+        await Promise.all([...this.inFlightMutations])
+      }
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let onAbort: (() => void) | undefined
+    const racers: Array<Promise<void>> = [drain()]
+    if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
+      racers.push(
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs)
+        }),
+      )
+    }
+    if (signal) {
+      racers.push(
+        new Promise<void>((resolve) => {
+          onAbort = () => resolve()
+          signal.addEventListener('abort', onAbort, { once: true })
+        }),
+      )
+    }
+    try {
+      await Promise.race(racers)
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort)
+    }
+  }
+
   async updateConfig(
+    pluginId: string,
+    nextConfig: Record<string, unknown>,
+  ): Promise<ConfigApplyResult> {
+    return this.trackMutation(() => this.updateConfigInternal(pluginId, nextConfig))
+  }
+
+  private async updateConfigInternal(
     pluginId: string,
     nextConfig: Record<string, unknown>,
   ): Promise<ConfigApplyResult> {
@@ -1250,13 +1302,28 @@ export class CoworkerPluginHost {
     }
   }
 
-  private serialized<T>(task: () => Promise<T>): Promise<T> {
-    const next = this.operationChain.then(task, task)
-    this.operationChain = next.then(
+  private trackMutation<T>(task: () => Promise<T>): Promise<T> {
+    const pending = Promise.resolve().then(task)
+    const settled = pending.then(
       () => undefined,
       () => undefined,
     )
-    return next
+    this.inFlightMutations.add(settled)
+    void settled.finally(() => {
+      this.inFlightMutations.delete(settled)
+    })
+    return pending
+  }
+
+  private serialized<T>(task: () => Promise<T>): Promise<T> {
+    return this.trackMutation(() => {
+      const next = this.operationChain.then(task, task)
+      this.operationChain = next.then(
+        () => undefined,
+        () => undefined,
+      )
+      return next
+    })
   }
 
   private async persistToggleState(): Promise<void> {

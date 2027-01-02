@@ -30,6 +30,7 @@ import type { InboundInterceptor } from './runtime/inboxWatcher.js'
 import type { BubbleManager } from './subconscious/subconscious.js'
 import type { SubconsciousScheduler } from './subconscious/subconsciousScheduler.js'
 import { TICK_TAG, type SystemPromptBuilder } from './context/systemPrompt.js'
+import { PromptPrefixGate, type PrefixRefreshReason } from './context/promptPrefixGate.js'
 import type { TaskChangeEvent, TaskRecord, TaskStore } from './runtime/taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
 import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
@@ -99,6 +100,7 @@ const INTERNAL_EVENT_SOURCES = new Set([
   'auto_recall',
   'concurrency_hint',
   'sleep_interrupt',
+  'capability_change',
 ])
 
 function isExternalUserParticipant(participantId: string, source?: string): boolean {
@@ -268,6 +270,10 @@ export interface AgentRuntimeOptions {
   startupReason?: 'start' | 'restart' | 'bootstrap'
   onRestartRequested?: () => void
   onUserErrorNotice?: (notice: UserErrorNotice) => Promise<void> | void
+  /** Optional bounded barrier awaiting in-flight plugin host mutations before turn prefix prep. */
+  waitForPluginSettled?: (options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>
+  /** Optional label included in PromptPrefixGate structured hash logs (e.g. `'main'` or `'sprite:id'`). */
+  prefixScopeLabel?: string
 }
 
 export class AgentRuntime {
@@ -275,6 +281,7 @@ export class AgentRuntime {
   readonly memory: MemoryAccess
   readonly tools: ToolRegistry
   readonly systemPromptBuilder: SystemPromptBuilder | null
+  readonly prefixGate: PromptPrefixGate | null
   readonly shortTerm: ShortTermMemory
   readonly inboxWatcher: InboxWatcher
   readonly identity: { name: string }
@@ -352,6 +359,10 @@ export class AgentRuntime {
   private errorBackoffResolvers = new Set<() => void>()
   private unsubscribeBrainUsage: (() => void) | null = null
   private unsubscribeBrainModelChange: (() => void) | null = null
+  private unsubscribeContextReset: (() => void) | null = null
+  private pendingPrefixRefreshReason: Exclude<PrefixRefreshReason, 'init'> | null = null
+  private readonly waitForPluginSettledFn:
+    ((options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>) | null
   private onRestartRequestedCallback: (() => void) | null = null
   private onUserErrorNoticeCallback: ((notice: UserErrorNotice) => Promise<void> | void) | null =
     null
@@ -377,6 +388,16 @@ export class AgentRuntime {
     this.memory = options.memory
     this.tools = options.tools ?? new ToolRegistry()
     this.systemPromptBuilder = options.systemPromptBuilder ?? null
+    this.waitForPluginSettledFn = options.waitForPluginSettled ?? null
+    this.prefixGate = this.systemPromptBuilder
+      ? new PromptPrefixGate({
+          promptBuilder: this.systemPromptBuilder,
+          tools: this.tools,
+          scopeLabel:
+            options.prefixScopeLabel ??
+            (options.identityName ? `runtime:${options.identityName}` : 'main'),
+        })
+      : null
     this.shortTerm = new ShortTermMemory(options.shortTermDbPath, {
       maxTokens: options.shortTermMaxTokens,
       compressRatio: options.compressRatio,
@@ -501,6 +522,9 @@ export class AgentRuntime {
     // (`application.py`: `short_term.unpin("codex_registry")`).
     this.shortTerm.unpin(LEGACY_STARTUP_PIN_ID)
     this.lastCompressGeneration = this.shortTerm.compressGeneration
+    this.unsubscribeContextReset = this.shortTerm.onContextReset(() => {
+      this.pendingPrefixRefreshReason = 'clear'
+    })
     this.onRestartRequestedCallback = options.onRestartRequested ?? null
     this.tasks = options.tasks ?? null
     this.unsubscribeTaskChanges =
@@ -842,7 +866,11 @@ export class AgentRuntime {
   }
 
   refreshSystemPrompt(): void {
-    this.systemPromptBuilder?.refresh()
+    if (this.prefixGate) {
+      this.prefixGate.allowRefresh('manual')
+    } else {
+      this.systemPromptBuilder?.refresh()
+    }
   }
 
   updateHotConfig(patch: {
@@ -1243,13 +1271,13 @@ export class AgentRuntime {
    * (`loop.py:438-466`). The wording separates a failure fallback from the
    * automatic switch-back and from a manual `switch_model`.
    */
-  private announceModelSwitch(): void {
+  private announceModelSwitch(): { switched: boolean; manual: boolean } {
     const current = { provider: this.brain.currentProvider, model: this.brain.currentModel }
     if (
       current.provider === this.announcedModel.provider &&
       current.model === this.announcedModel.model
     ) {
-      return
+      return { switched: false, manual: false }
     }
     this.announcedModel = current
     this.state.current_provider = current.provider
@@ -1266,6 +1294,7 @@ export class AgentRuntime {
       content: tr(noticeKey, { provider: current.provider, model: current.model }),
       source: 'model_switch',
     })
+    return { switched: true, manual: cause === null }
   }
 
   private injectPersonaCards(batch: IncomingEvent[]): void {
@@ -1566,11 +1595,43 @@ export class AgentRuntime {
       this.taskReminderInjectedSinceSuccess = true
     }
 
+    if (this.waitForPluginSettledFn) {
+      await this.waitForPluginSettledFn({ signal })
+    }
+
+    // Check model switch BEFORE preparing the turn prefix so an explicit manual
+    // `switch_model` opens a fresh prefix epoch (recomputing vision tools) on
+    // the very turn the new model starts, whereas automatic temporary fallback
+    // and recovery keep the primary model's warm prefix frozen.
+    const modelSwitch = this.announceModelSwitch()
+
+    let refreshReason: Exclude<PrefixRefreshReason, 'init'> | null = modelSwitch.manual
+      ? 'model_switch'
+      : null
     if (this.shortTerm.compressGeneration !== this.lastCompressGeneration) {
       this.lastCompressGeneration = this.shortTerm.compressGeneration
-      this.systemPromptBuilder?.refresh()
+      if (refreshReason === null) refreshReason = 'compression'
     }
-    const systemPrompt = this.systemPromptBuilder?.build() ?? ''
+    if (this.pendingPrefixRefreshReason !== null) {
+      if (refreshReason === null) refreshReason = this.pendingPrefixRefreshReason
+      this.pendingPrefixRefreshReason = null
+    }
+    if (refreshReason !== null) {
+      if (this.prefixGate) {
+        this.prefixGate.allowRefresh(refreshReason)
+      } else {
+        this.systemPromptBuilder?.refresh()
+      }
+    }
+
+    const preparedPrefix = this.prefixGate
+      ? this.prefixGate.prepareTurnPrefix({ modelHasVision: this.brain.currentModelHasVision })
+      : null
+    const systemPrompt = preparedPrefix?.systemPrompt ?? this.systemPromptBuilder?.build() ?? ''
+    const toolDefs =
+      preparedPrefix?.toolDefs ??
+      this.tools.definitions({ modelHasVision: this.brain.currentModelHasVision })
+    const prefixEpochId = preparedPrefix?.epochId
     this.contextBudget?.onCycle()
     // Skills that failed to load are still listed nowhere, but the model may
     // remember them from earlier cycles; say so once instead of letting it
@@ -1609,15 +1670,17 @@ export class AgentRuntime {
       this.interactionLog?.logMessageTick(`<${TICK_TAG}>`)
     }
 
+    if (preparedPrefix?.deltaMessage) {
+      this.shortTerm.append(preparedPrefix.deltaMessage)
+    }
+
     if (systemPrompt) {
       this.interactionLog?.logSystemPrompt(systemPrompt)
     }
 
-    const toolDefs = this.tools.definitions({ modelHasVision: this.brain.currentModelHasVision })
     const hasCommunicateTool = toolDefs.some((d) => d.name === 'communicate')
     const enforceToolRequired =
       this.enforceToolRequiredOption ?? (hasCommunicateTool || continuousMode)
-    this.announceModelSwitch()
 
     const brainSnap = this.brain.modelConfigSnapshot()
     const thinkingEffort = brainSnap.thinking_effort
@@ -1636,6 +1699,7 @@ export class AgentRuntime {
         signal,
         toolDefs.length > 0 ? toolDefs : undefined,
         'main',
+        prefixEpochId ? { prefixEpochId } : {},
       )
     } catch (err) {
       this.onActivityInterruptedCallback?.({ kind: 'thinking' })
@@ -1704,11 +1768,17 @@ export class AgentRuntime {
             })
             isError = true
           } else {
-            const result = await this.tools.invoke(tc.id, tc.name, tc.arguments, { signal })
-            resultContent = result.content
-            resultBlocks = result.content_blocks
-            isError = result.is_error
-            recalledMemoryIds = result.recalled_memory_ids
+            const disabledReason = this.prefixGate?.resolveFrozenDisabledTool(tc.name) ?? null
+            if (disabledReason !== null) {
+              resultContent = disabledReason
+              isError = true
+            } else {
+              const result = await this.tools.invoke(tc.id, tc.name, tc.arguments, { signal })
+              resultContent = result.content
+              resultBlocks = result.content_blocks
+              isError = result.is_error
+              recalledMemoryIds = result.recalled_memory_ids
+            }
           }
         } catch (err) {
           this.onActivityInterruptedCallback?.({ kind: 'tool_call', id: tc.id, name: tc.name })
@@ -2089,7 +2159,8 @@ export class AgentRuntime {
     }
     this.overflowRecoveryAttempts += 1
     this.recordErrorState(classified, this.overflowRecoveryAttempts, 0, 'compressing')
-    const systemPrompt = this.systemPromptBuilder?.build() ?? ''
+    const systemPrompt =
+      this.prefixGate?.currentFrozenSystemPrompt() ?? this.systemPromptBuilder?.build() ?? ''
     try {
       let compressed = await this.shortTerm.compressMessages(this.brain, {
         trigger: 'automatic',
@@ -2337,6 +2408,8 @@ export class AgentRuntime {
     this.unsubscribeBrainModelChange = null
     this.unsubscribeTaskChanges?.()
     this.unsubscribeTaskChanges = null
+    this.unsubscribeContextReset?.()
+    this.unsubscribeContextReset = null
     this.wakeErrorBackoff(false)
     this.inboxWatcher.stop()
     this.triggerEngine?.stop()

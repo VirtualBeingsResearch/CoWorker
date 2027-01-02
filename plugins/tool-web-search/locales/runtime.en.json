@@ -42,5 +42,8 @@
   "tool_schema.parameter.search_web.max_results": "Maximum number of results; defaults to 5.",
   "tool_schema.parameter.search_web.provider": "Optional search backend. Used only in auto mode when more than one backend is configured.",
   "tool_schema.parameter.search_web.query": "Search keywords.",
-  "tool_schema.parameter.search_web.summary": "Whether to attach a longer summary to each result; defaults to false. Only some backends support it."
+  "tool_schema.parameter.search_web.summary": "Whether to attach a longer summary to each result; defaults to false. Only some backends support it.",
+  "tool_state.web_search.auto": "strategy=auto, available backends (by priority): {{providers}}",
+  "tool_state.web_search.fixed": "strategy=fixed (pinned {{provider}}), available backends: {{providers}}",
+  "tool_state.web_search.none": "none"
 }

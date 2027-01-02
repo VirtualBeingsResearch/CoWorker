@@ -42,5 +42,8 @@
   "tool_schema.parameter.search_web.max_results": "最多返回的结果数，默认 5。",
   "tool_schema.parameter.search_web.provider": "可选的搜索后端。仅在自动模式且配置了多个后端时生效。",
   "tool_schema.parameter.search_web.query": "搜索关键词。",
-  "tool_schema.parameter.search_web.summary": "是否为每条结果附带更长摘要，默认 false。仅部分后端支持。"
+  "tool_schema.parameter.search_web.summary": "是否为每条结果附带更长摘要，默认 false。仅部分后端支持。",
+  "tool_state.web_search.auto": "策略=auto，可用后端（按优先级）：{{providers}}",
+  "tool_state.web_search.fixed": "策略=fixed（固定 {{provider}}），可用后端：{{providers}}",
+  "tool_state.web_search.none": "无"
 }

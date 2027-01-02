@@ -37,6 +37,7 @@ import {
   parseBubbleParticipantId,
 } from '../sprite/spriteMessaging.js'
 import type { SystemPromptBuilder } from '../context/systemPrompt.js'
+import type { PromptPrefixGate } from '../context/promptPrefixGate.js'
 import type { UsageStatsStore } from '../runtime/usageStats.js'
 import { RootResolver } from './builtin.js'
 import type { Tool, ToolRegistry, ToolScopeRegistry } from './registry.js'
@@ -654,6 +655,10 @@ export interface BubbleToolsOptions {
    * memory and workspace, and only its descendants may be waited on or
    * cancelled.
    */
+  /** Parent runtime's PromptPrefixGate threaded into spawned and resumed bubbles. */
+  prefixGate?: PromptPrefixGate | null
+  /** Optional bounded barrier awaiting in-flight plugin host mutations before each bubble turn. */
+  waitForPluginSettled?: (options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>
   scope?: BubbleToolsScope
 }
 
@@ -704,6 +709,9 @@ export function startBubbleMiniLoop(
     nestedTools?: BubbleNestedToolsFactory | null
     /** Internal address the bubbles report to; defaults to `main`. */
     ownerAddress?: string
+    prefixGate?: PromptPrefixGate | null
+    waitForPluginSettled?: (options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>
+    inheritParentEpoch?: boolean
   },
 ): void {
   if (!bubble.brain) {
@@ -713,7 +721,8 @@ export function startBubbleMiniLoop(
     bubble,
     brain: bubble.brain,
     toolRegistry: options.fullRegistry,
-    systemPrompt: options.systemPromptBuilder.build(),
+    systemPrompt:
+      options.prefixGate?.currentFrozenSystemPrompt() ?? options.systemPromptBuilder.build(),
     bubbleStore: options.store,
     inboxWatcher: options.inbox,
     logsDir: options.logsDir,
@@ -730,6 +739,11 @@ export function startBubbleMiniLoop(
     toolResultFoldChars: options.toolResultFoldChars,
     nestedTools: options.nestedTools,
     ownerAddress: options.ownerAddress,
+    prefixGate: options.prefixGate ?? null,
+    waitForPluginSettled: options.waitForPluginSettled,
+    ...(options.inheritParentEpoch !== undefined
+      ? { inheritParentEpoch: options.inheritParentEpoch }
+      : {}),
   })
   bubble.promise = miniLoop.run()
 }
@@ -790,6 +804,8 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     shortTermOptions,
     toolResultFoldChars,
     ownerAddress,
+    prefixGate,
+    waitForPluginSettled,
   } = options
   const bubbleShortTermOptions = shortTermOptions ?? bubbleShortTermOptionsFrom(shortTerm)
   const handoffMatcher = options.handoffMatcher ?? new DefaultHandoffMatcher()
@@ -1107,6 +1123,9 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             toolResultFoldChars,
             nestedTools: nestedToolsFactory,
             ownerAddress,
+            prefixGate,
+            waitForPluginSettled,
+            inheritParentEpoch: false,
           })
         } catch (err) {
           resumed.status = 'error'
@@ -1364,6 +1383,8 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         toolResultFoldChars,
         nestedTools: nestedToolsFactory,
         ownerAddress,
+        prefixGate,
+        waitForPluginSettled,
       })
 
       const contextDesc =

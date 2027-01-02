@@ -35,6 +35,7 @@
   "service_host.error.store_malformed": "托管服务 {{slug}} 格式错误。",
   "service_host.error.upstream_timeout": "上游响应超时。",
   "service_host.prompt.guide": "可通过 hosted_service 工具管理托管服务：action=\"deploy\" 创建或更新服务，action=\"list\" 列出服务，action=\"logs\" 查看受管进程日志，action=\"start\"/\"stop\"/\"restart\"/\"delete\"/\"set_access\" 控制服务。将项目放在工作区的 services/<slug> 下。受管进程会收到 HOST=127.0.0.1 和分配的 PORT。前端优先使用相对资源路径或 COWORKER_BASE_PATH。管理员启用公开访问前不能匿名访问。发布前请检查文件与接口。",
+  "service_host.prompt.label": "托管服务",
   "tool_schema.description.hosted_service": "管理托管服务：部署静态站点、受管本机进程或外部 HTTP 代理（deploy），列出服务（list），查看受管进程日志（logs），以及启动、停止、重启、删除服务或修改访问级别（start/stop/restart/delete/set_access）。",
   "tool_schema.parameter.hosted_service.access": "deploy：访问级别，默认 authenticated；set_access：必填的目标访问级别。public（匿名公开）需要管理员启用。",
   "tool_schema.parameter.hosted_service.action": "操作类型：deploy 创建或更新服务；list 列出服务；logs 读取受管进程日志；start、stop、restart 启动、停止或重启服务；delete 删除服务；set_access 修改访问级别。",

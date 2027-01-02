@@ -1404,6 +1404,24 @@ export function createWebTools(
 
   const searchWebTool: Tool = {
     concurrencySafe: true,
+    prefixHooks: {
+      describeRuntimeState: () => {
+        const cfg = resolveConfig()
+        const strategy = cfg.strategy ?? 'auto'
+        const available = configuredProviders(cfg)
+        const providersText =
+          available.length > 0 ? available.join(', ') : tr('tool_state.web_search.none')
+        if (strategy === 'fixed') {
+          const pinned = cfg.provider?.trim().toLowerCase() || ''
+          const active = pinned && available.includes(pinned) ? pinned : (available[0] ?? '')
+          return tr('tool_state.web_search.fixed', {
+            provider: active || tr('tool_state.web_search.none'),
+            providers: providersText,
+          })
+        }
+        return tr('tool_state.web_search.auto', { providers: providersText })
+      },
+    },
     // A getter keeps the provider choices in step with the live configuration.
     get definition(): ToolDefinition {
       const choices = providerChoices(resolveConfig())

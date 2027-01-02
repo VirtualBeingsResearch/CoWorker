@@ -35,6 +35,7 @@
   "service_host.error.store_malformed": "Hosted service {{slug}} is malformed.",
   "service_host.error.upstream_timeout": "Upstream response timed out.",
   "service_host.prompt.guide": "Hosted services are managed through the hosted_service tool: action=\"deploy\" creates or updates a service, action=\"list\" lists services, action=\"logs\" reads managed-process logs, and action=\"start\"/\"stop\"/\"restart\"/\"delete\"/\"set_access\" controls a service. Put projects under services/<slug> in the workspace. Managed processes receive HOST=127.0.0.1 and an allocated PORT. Prefer relative asset paths or COWORKER_BASE_PATH. Public access is unavailable until an administrator enables it. Review files and endpoints before publishing.",
+  "service_host.prompt.label": "Hosted Services",
   "tool_schema.description.hosted_service": "Manage hosted services: deploy static sites, managed local processes, or external HTTP proxies (deploy); list services (list); read managed process logs (logs); and start, stop, restart, delete, or change the access level of a service (start/stop/restart/delete/set_access).",
   "tool_schema.parameter.hosted_service.access": "deploy: access level (defaults to authenticated); set_access: required target access level. public requires administrator enablement.",
   "tool_schema.parameter.hosted_service.action": "Action to perform: deploy creates or updates a service; list lists services; logs reads managed-process logs; start, stop, and restart control a service; delete removes a service; set_access changes its access level.",

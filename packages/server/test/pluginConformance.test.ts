@@ -55,7 +55,11 @@ import {
   createToolWebSearchPlugin,
   TOOL_WEB_SEARCH_PLUGIN_ID,
 } from '@coworker/plugin-tool-web-search'
-import { createServerProvider, ServerPluginDispatchers } from '../src/plugins/index.js'
+import {
+  createServerProvider,
+  resolvePromptInstructionEntries,
+  ServerPluginDispatchers,
+} from '../src/plugins/index.js'
 import { createStreamChannelPlugin } from '../src/plugins/streamChannelPlugin.js'
 import type { StreamChannelAdapter } from '../src/streamHub.js'
 
@@ -281,11 +285,12 @@ function contributionSnapshot(fixture: {
   toolRegistry: ToolRegistry
 }): Record<string, unknown> {
   const { host, dispatchers, channels, toolRegistry } = fixture
-  const extensionEntries = (token: ExtensionPointToken<unknown>) =>
-    host.extensionPoints
+  const extensionEntries = (token: ExtensionPointToken<unknown>, keepOrder = false) => {
+    const items = host.extensionPoints
       .listEntries(token)
       .map((entry) => `${entry.pluginId}:${entry.key}`)
-      .sort()
+    return keepOrder ? items : items.sort()
+  }
   return {
     publicRoutes: dispatchers.publicHttp
       .listRoutes()
@@ -298,15 +303,13 @@ function contributionSnapshot(fixture: {
     upgradeRoutes: dispatchers.upgrades.size,
     hostHttpRoutes: dispatchers.hostHttp.size,
     hostUpgradeRoutes: dispatchers.hostUpgrades.size,
-    tools: toolRegistry
-      .definitions()
-      .map((definition) => definition.name)
-      .sort(),
+    // Keep exact runtime order (no `.sort()`) to guard prompt-cache prefix determinism.
+    tools: toolRegistry.definitions().map((definition) => definition.name),
     channels: channels
       .listChannelDescriptors()
       .map((descriptor) => descriptor.id)
       .sort(),
-    promptInstructions: extensionEntries(PROMPT_INSTRUCTIONS_EXTENSION_POINT),
+    promptInstructions: extensionEntries(PROMPT_INSTRUCTIONS_EXTENSION_POINT, true),
     webUi: extensionEntries(WEB_UI_EXTENSION_POINT),
     runtimeDiagnostics: extensionEntries(RUNTIME_DIAGNOSTICS_EXTENSION_POINT),
     networkCandidates: extensionEntries(NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT),
@@ -502,6 +505,27 @@ describe.each(scannedPluginSlugs())('builtin plugin conformance: %s', (slug) => 
     expect(enabled.cleanupTimedOut).toBe(false)
     const active = contributionSnapshot({ host, dispatchers, channels, toolRegistry })
     expect(active).not.toEqual(baseline)
+
+    // Static two-tick idempotency guard: tool schemas and prompt instructions must
+    // stay byte-identical across turns without runtime mutations.
+    const firstTickSnapshot = JSON.stringify({
+      tools: toolRegistry.definitions(),
+      instructions: resolvePromptInstructionEntries(host).map(({ key, label, text }) => ({
+        key,
+        label,
+        text,
+      })),
+    })
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    const secondTickSnapshot = JSON.stringify({
+      tools: toolRegistry.definitions(),
+      instructions: resolvePromptInstructionEntries(host).map(({ key, label, text }) => ({
+        key,
+        label,
+        text,
+      })),
+    })
+    expect(secondTickSnapshot).toBe(firstTickSnapshot)
 
     // Config validation and secret redaction on snapshots.
     if (manifest.secretConfigPaths && manifest.secretConfigPaths.length > 0) {

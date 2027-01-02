@@ -72,13 +72,20 @@ function loadRuntime(slug: string, locale: 'zh-CN' | 'en'): Record<string, strin
 
 describe('tool plugin bilingual i18n baseline', () => {
   it('keeps rendered tool definitions byte-identical to the pre-migration baseline', () => {
+    const byName = (items: readonly unknown[] | undefined) =>
+      [...(items ?? [])].sort((a, b) => {
+        const an = String((a as { name?: string })?.name ?? '')
+        const bn = String((b as { name?: string })?.name ?? '')
+        return an === bn ? 0 : an < bn ? -1 : 1
+      })
     const definitions = buildDefinitions()
     for (const [slug, localized] of Object.entries(definitions)) {
       for (const locale of ['zh-CN', 'en'] as const) {
+        // ToolRegistry emits definitions in deterministic code-point `name` order.
         expect(
           JSON.parse(JSON.stringify(localized[locale])),
           `${slug} ${locale} tool definitions drifted`,
-        ).toEqual(baseline.definitions[slug]?.[locale])
+        ).toEqual(byName(baseline.definitions[slug]?.[locale]))
       }
     }
   })

@@ -1101,6 +1101,7 @@ export function createServiceHostPlugin(
         PROMPT_INSTRUCTIONS_EXTENSION_POINT,
         {
           id: 'service-host-guide',
+          label: () => tr('service_host.prompt.label'),
           resolve: () => tr('service_host.prompt.guide'),
         },
         { key: 'service-host:guide', priority: 0 },

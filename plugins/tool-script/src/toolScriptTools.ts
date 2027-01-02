@@ -24,6 +24,7 @@ import {
   PAGE_CHAR_MAX,
   type Tool,
   type ToolContext,
+  type ToolDefinition,
   type ToolOutputObject,
   type ScopedToolInvoker,
 } from '@coworker/core'
@@ -1593,48 +1594,76 @@ export class ToolScriptBridge {
   }
 }
 
-export function createToolScriptTool(options: ToolScriptToolOptions): Tool {
-  const bridge = new ToolScriptBridge(options)
+export function buildToolScriptDefinition(rawDefaultOutputLimit?: number): ToolDefinition {
+  const defaultOutputLimit = Math.min(
+    PAGE_CHAR_MAX,
+    Math.max(1, nonNegativeInt(rawDefaultOutputLimit, DEFAULT_OUTPUT_LIMIT)),
+  )
+  return {
+    name: 'tool_script',
+    activityKind: 'explore',
+    description: tr('tool_schema.description.tool_script'),
+    parameters: {
+      type: 'object',
+      properties: {
+        language: {
+          type: 'string',
+          enum: ['js', 'python'],
+          default: 'js',
+          description: tr('tool_schema.parameter.tool_script.language'),
+        },
+        code: {
+          type: 'string',
+          description: tr('tool_schema.parameter.tool_script.code'),
+        },
+        timeout_seconds: {
+          type: 'number',
+          description: tr('tool_schema.parameter.tool_script.timeout_seconds'),
+        },
+        output_limit: {
+          type: 'integer',
+          default: defaultOutputLimit,
+          description: tr('tool_schema.parameter.tool_script.output_limit'),
+        },
+        on_error: {
+          type: 'string',
+          enum: ['throw', 'return'],
+          default: 'throw',
+          description: tr('tool_schema.parameter.tool_script.on_error'),
+        },
+      },
+      required: ['code'],
+    },
+  }
+}
+
+export function describeToolScriptRuntimeState(options: {
+  defaultOutputLimit?: number
+  defaultTimeoutSeconds?: number
+  maxTimeoutSeconds?: number
+  maxCalls?: number
+}): string {
   const defaultOutputLimit = Math.min(
     PAGE_CHAR_MAX,
     Math.max(1, nonNegativeInt(options.defaultOutputLimit, DEFAULT_OUTPUT_LIMIT)),
   )
+  const maxTimeout = Math.max(1, nonNegativeInt(options.maxTimeoutSeconds, 300))
+  const defaultTimeout = Math.min(positiveInt(options.defaultTimeoutSeconds, 60), maxTimeout)
+  const maxCalls = nonNegativeInt(options.maxCalls, DEFAULT_MAX_CALLS)
+  return tr('tool_state.tool_script.runtime', {
+    default_output_limit: defaultOutputLimit,
+    default_timeout_seconds: defaultTimeout,
+    max_timeout_seconds: maxTimeout,
+    max_calls: maxCalls === 0 ? tr('tool_state.tool_script.unlimited') : String(maxCalls),
+  })
+}
+
+export function createToolScriptTool(options: ToolScriptToolOptions): Tool {
+  const bridge = new ToolScriptBridge(options)
   return localizeToolScriptTool({
-    definition: {
-      name: 'tool_script',
-      activityKind: 'explore',
-      description: tr('tool_schema.description.tool_script'),
-      parameters: {
-        type: 'object',
-        properties: {
-          language: {
-            type: 'string',
-            enum: ['js', 'python'],
-            default: 'js',
-            description: tr('tool_schema.parameter.tool_script.language'),
-          },
-          code: {
-            type: 'string',
-            description: tr('tool_schema.parameter.tool_script.code'),
-          },
-          timeout_seconds: {
-            type: 'number',
-            description: tr('tool_schema.parameter.tool_script.timeout_seconds'),
-          },
-          output_limit: {
-            type: 'integer',
-            default: defaultOutputLimit,
-            description: tr('tool_schema.parameter.tool_script.output_limit'),
-          },
-          on_error: {
-            type: 'string',
-            enum: ['throw', 'return'],
-            default: 'throw',
-            description: tr('tool_schema.parameter.tool_script.on_error'),
-          },
-        },
-        required: ['code'],
-      },
+    definition: buildToolScriptDefinition(options.defaultOutputLimit),
+    prefixHooks: {
+      describeRuntimeState: () => describeToolScriptRuntimeState(options),
     },
     async execute(args, ctx = {}) {
       return bridge.execute(args, ctx)
