@@ -1,4 +1,8 @@
-import { webSearchConfigFromSection, webSearchInheritedSection } from './config.js'
+import {
+  WEB_SEARCH_PLUGIN_SECRET_PATHS,
+  webSearchConfigFromSection,
+  webSearchInheritedSection,
+} from './config.js'
 
 const WEB_SEARCH_LEGACY_SECRET_PATHS = [
   'web_search.bocha_api_key',
@@ -31,6 +35,7 @@ export function createWebSearchLegacyBridge() {
       web_search: webSearchInheritedSection(env),
     }),
     secretRelPaths: WEB_SEARCH_LEGACY_SECRET_PATHS,
+    pluginSecretRelPaths: WEB_SEARCH_PLUGIN_SECRET_PATHS,
     managedSections: ['web_search'] as const,
   }
 }

@@ -304,7 +304,16 @@ describe('Four-layer plugin architecture boundary guards', () => {
       'src/plugins/builtinAssembly.ts',
       'src/plugins/channelConfigBridges.ts',
     ])
+    // Non-assembly server modules must not reach assembly modules transitively
+    // either (for example `app.ts` importing `./plugins/channelConfigBridges.js`).
     const serverDir = path.join(PACKAGES_DIR, 'server')
+    const resolveServerAssemblyTarget = (fromFile: string, spec: string): string | null => {
+      if (!spec.startsWith('.')) return null
+      const resolved = path.resolve(path.dirname(fromFile), spec)
+      const rel = path.relative(serverDir, resolved).replaceAll('\\', '/')
+      const normalized = rel.replace(/\.js$/, '.ts')
+      return serverAssemblyAllowlist.has(normalized) ? normalized : null
+    }
     for (const file of collectSourceFiles(path.join(serverDir, 'src'), ['.ts', '.tsx', '.mts'])) {
       const rel = path.relative(serverDir, file).replaceAll('\\', '/')
       const isAssembly = serverAssemblyAllowlist.has(rel)
@@ -314,6 +323,13 @@ describe('Four-layer plugin architecture boundary guards', () => {
             isConcretePluginSpec(spec),
             `${path.relative(REPO_ROOT, file)} must not import concrete plugin ${spec}`,
           ).toBe(false)
+          if (rel !== 'src/index.ts') {
+            const assemblyTarget = resolveServerAssemblyTarget(file, spec)
+            expect(
+              assemblyTarget,
+              `${path.relative(REPO_ROOT, file)} must not import assembly module ${spec} (transitively pulls concrete plugins)`,
+            ).toBeNull()
+          }
         }
         expect(
           spec.startsWith('@virtualbeings/'),

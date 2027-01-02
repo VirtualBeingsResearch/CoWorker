@@ -70,6 +70,8 @@ describe('plugin runtime diagnostics contributions', () => {
       channels: booted.channels,
       pluginHost: booted.pluginHost,
       pluginDispatchers: booted.pluginDispatchers,
+      pluginSectionBridges: booted.pluginSectionBridges,
+      legacyManagedConfigGroups: booted.legacyManagedConfigGroups,
       adminToken: ADMIN_TOKEN,
     })
 

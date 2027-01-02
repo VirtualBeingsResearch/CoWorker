@@ -73,7 +73,6 @@ import {
 import { adminTokenMatches } from './routes/admin/helpers.js'
 import type { AdminAuditStore } from './auditLog.js'
 import type { PluginSectionBridge } from './adminConfigSnapshot.js'
-import { createLegacyConfigBridgeSet } from './plugins/channelConfigBridges.js'
 import {
   listAllBackupEntries,
   memoryDbDirOf,
@@ -374,13 +373,8 @@ function setupRequestAllowed(
 }
 
 export function createApp(options: ServerAppOptions): Hono {
-  const bridgeDefaults =
-    options.pluginSectionBridges === undefined || options.legacyManagedConfigGroups === undefined
-      ? createLegacyConfigBridgeSet()
-      : undefined
-  const pluginSectionBridges = options.pluginSectionBridges ?? bridgeDefaults?.bridges
-  const legacyManagedConfigGroups =
-    options.legacyManagedConfigGroups ?? bridgeDefaults?.managedGroups ?? []
+  const pluginSectionBridges = options.pluginSectionBridges
+  const legacyManagedConfigGroups = options.legacyManagedConfigGroups ?? []
   const { config, runtime, tokens } = options
   const streamHub =
     options.streamHub ??

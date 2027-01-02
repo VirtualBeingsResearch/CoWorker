@@ -56,6 +56,8 @@ import {
   TOOL_WEB_SEARCH_PLUGIN_ID,
 } from '@coworker/plugin-tool-web-search'
 import { createServerProvider, ServerPluginDispatchers } from '../src/plugins/index.js'
+import { createStreamChannelPlugin } from '../src/plugins/streamChannelPlugin.js'
+import type { StreamChannelAdapter } from '../src/streamHub.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, '../../..')
@@ -422,10 +424,11 @@ function createFixture(slug: string): ConformanceFixture {
 }
 
 describe('builtin plugin conformance fixtures', () => {
-  it('keeps all four Layer 3 core providers metadata-complete', () => {
+  it('keeps all five Layer 3 core providers metadata-complete', () => {
     const providers: CoworkerPlugin<unknown>[] = [
       createCoreProvider({ toolRegistry: new ToolRegistry(), toolScopes: new ToolScopeRegistry() }),
       createChannelProvider({ registry: new ChannelRegistry() }),
+      createStreamChannelPlugin({ adapter: {} as StreamChannelAdapter }),
       createI18nProvider(),
       createServerProvider({
         dispatchers: new ServerPluginDispatchers(),
@@ -440,6 +443,7 @@ describe('builtin plugin conformance fixtures', () => {
       }),
     ]
     for (const provider of providers) {
+      expect(provider.manifest.target).toBe('node')
       expect(provider.manifest.category).toBe('core')
       expect(provider.manifest.localizedDisplayName?.['zh-CN']?.trim()).toBeTruthy()
       expect(provider.manifest.localizedDisplayName?.en?.trim()).toBeTruthy()

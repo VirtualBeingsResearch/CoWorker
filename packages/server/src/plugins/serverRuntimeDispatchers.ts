@@ -205,6 +205,7 @@ export function createServerProvider(options: ServerProviderOptions): CoworkerPl
       version: coworkerVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'CoWorker Server Services',
       description:
         'Provides caller-bound Server HTTP, Admin HTTP, Upgrade, Node host environment, and runtime info services',

@@ -188,6 +188,7 @@ export function createCoreProvider(options: CoreProviderOptions = {}): CoworkerP
       version: options.version ?? coworkerVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'CoWorker Core Services',
       description: 'Provides Core tool, attention, and prompt contracts',
       category: 'core',

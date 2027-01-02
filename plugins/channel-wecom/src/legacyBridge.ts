@@ -17,6 +17,7 @@ export function createWeComLegacyBridge() {
     }),
     atomicMapPaths: ['wecom.bots'] as const,
     secretRelPaths: ['wecom.secret', 'wecom.bots.*.secret'] as const,
+    pluginSecretRelPaths: ['bots.*.secret'] as const,
     layerReconciler: { section: 'wecom', reconcile: reconcileWecomLayers },
     managedSections: ['wecom'] as const,
   }

@@ -34,6 +34,7 @@ import {
   type MemoryStore,
 } from '@coworker/memory'
 import { createApp } from '../../src/app.js'
+import { createLegacyConfigBridgeSet } from '../../src/plugins/channelConfigBridges.js'
 import { StreamChannelAdapter, StreamHub } from '../../src/streamHub.js'
 import { streamChannelDescriptor } from '../../src/plugins/streamChannelPlugin.js'
 import { tr } from '@coworker/core'
@@ -219,6 +220,7 @@ export function mountApp(
       })
       return dispatchers
     })()
+  const defaultBridges = createLegacyConfigBridgeSet()
   return createApp({
     config: harness.config,
     runtime: harness.runtime,
@@ -229,6 +231,8 @@ export function mountApp(
     pluginDispatchers,
     adminToken: harness.adminToken,
     ...rest,
+    pluginSectionBridges: rest.pluginSectionBridges ?? defaultBridges.bridges,
+    legacyManagedConfigGroups: rest.legacyManagedConfigGroups ?? defaultBridges.managedGroups,
   })
 }
 

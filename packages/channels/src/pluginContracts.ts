@@ -195,6 +195,7 @@ export function createChannelProvider(options: ChannelProviderOptions): Coworker
       version: options.version ?? coworkerVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'CoWorker Channel Services',
       description: 'Provides caller-bound channel registration and lifecycle management',
       category: 'core',

@@ -17,6 +17,7 @@ export function createTelegramLegacyBridge() {
     }),
     atomicMapPaths: ['telegram.bots'] as const,
     secretRelPaths: ['telegram.bots.*.bot_token'] as const,
+    pluginSecretRelPaths: ['bots.*.bot_token'] as const,
     managedSections: ['telegram'] as const,
   }
 }

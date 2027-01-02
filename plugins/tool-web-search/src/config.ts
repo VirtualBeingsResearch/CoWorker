@@ -44,6 +44,21 @@ export interface WebSearchProviderConfig {
   llmDeepseekApiKey?: string
 }
 
+export const WEB_SEARCH_PLUGIN_SECRET_PATHS = [
+  'bochaApiKey',
+  'zhipuApiKey',
+  'zhipuPrimeApiKey',
+  'deepseekApiKey',
+  'qianfanApiKey',
+  'linkaiApiKey',
+  'anysearchApiKey',
+  'serplyApiKey',
+  'tavilyApiKey',
+  'keenableApiKey',
+  'llmZhipuApiKey',
+  'llmDeepseekApiKey',
+] as const
+
 export const WEB_SEARCH_PROVIDER_ORDER = [
   'bocha',
   'qianfan',

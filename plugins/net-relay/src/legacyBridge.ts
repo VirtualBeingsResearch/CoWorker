@@ -13,6 +13,7 @@ export function createLegacyBridge() {
       relay: relayInheritedSection(env),
     }),
     secretRelPaths: ['relay.instance_private_key'] as const,
+    pluginSecretRelPaths: ['instance_private_key'] as const,
     managedSections: ['relay'] as const,
   }
 }

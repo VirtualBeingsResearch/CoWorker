@@ -172,7 +172,10 @@ export function createNetTunnelPlugin(
           .filter(Boolean)
       }
       syncTunnelConfig(ctx.config.get())
-      ctx.config.onUpdate(syncTunnelConfig)
+      ctx.config.onUpdate((next, _prev, controls) => {
+        syncTunnelConfig(next)
+        controls.requestRestart()
+      })
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
       const dataDir =
@@ -239,6 +242,42 @@ export function createNetTunnelPlugin(
           delete current['token']
         }
         overrides['tunnel'] = current
+        const pluginsSec =
+          overrides['plugins'] &&
+          typeof overrides['plugins'] === 'object' &&
+          !Array.isArray(overrides['plugins'])
+            ? ({ ...(overrides['plugins'] as Record<string, unknown>) } as Record<string, unknown>)
+            : null
+        const pluginConfigs =
+          pluginsSec?.['config'] &&
+          typeof pluginsSec['config'] === 'object' &&
+          !Array.isArray(pluginsSec['config'])
+            ? ({ ...(pluginsSec['config'] as Record<string, unknown>) } as Record<string, unknown>)
+            : null
+        const existingPluginCfg =
+          pluginConfigs?.[NET_TUNNEL_PLUGIN_ID] &&
+          typeof pluginConfigs[NET_TUNNEL_PLUGIN_ID] === 'object' &&
+          !Array.isArray(pluginConfigs[NET_TUNNEL_PLUGIN_ID])
+            ? ({
+                ...(pluginConfigs[NET_TUNNEL_PLUGIN_ID] as Record<string, unknown>),
+              } as Record<string, unknown>)
+            : null
+        if (pluginsSec && pluginConfigs && existingPluginCfg) {
+          existingPluginCfg['mode'] = opts.mode
+          existingPluginCfg['quick_allowed_emails'] = emails
+          if (opts.mode === 'named') {
+            existingPluginCfg['public_url'] = current['public_url']
+            if (opts.token?.trim()) {
+              existingPluginCfg['token'] = opts.token.trim()
+            }
+          } else {
+            existingPluginCfg['public_url'] = ''
+            delete existingPluginCfg['token']
+          }
+          pluginConfigs[NET_TUNNEL_PLUGIN_ID] = existingPluginCfg
+          pluginsSec['config'] = pluginConfigs
+          overrides['plugins'] = pluginsSec
+        }
         saveAdminOverrides(options.config.admin.configFile, overrides)
         options.config.tunnel.mode = opts.mode
         options.config.tunnel.publicUrl = String(current['public_url'] ?? '')

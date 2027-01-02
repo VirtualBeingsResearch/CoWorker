@@ -79,6 +79,7 @@ describe('new plugin scaffold', () => {
       expect.arrayContaining([
         'package.json',
         'tsconfig.json',
+        'src/i18n.ts',
         'src/plugin.ts',
         'src/index.ts',
         'locales/zh-CN.json',
@@ -98,6 +99,12 @@ describe('new plugin scaffold', () => {
     expect(scripts.typecheck).toBeTruthy()
     expect(scripts.test).toContain('plugins/demo-tool/test')
 
+    const i18nTs = readFileSync(path.join(result.pluginDir, 'src/i18n.ts'), 'utf8')
+    expect(i18nTs).toContain('createPluginTranslator')
+    expect(i18nTs).toContain('runtime.zh-CN.json')
+    expect(i18nTs).toContain('runtime.en.json')
+    assertValidTypeScript(path.join(result.pluginDir, 'src/i18n.ts'))
+
     const pluginTs = readFileSync(path.join(result.pluginDir, 'src/plugin.ts'), 'utf8')
     expect(pluginTs).toContain("target: 'node'")
     expect(pluginTs).toContain("'zh-CN'")
@@ -105,8 +112,7 @@ describe('new plugin scaffold', () => {
     expect(pluginTs).toContain("mode: 'plugin_config'")
     expect(pluginTs).toContain('I18N_SERVICE')
     expect(pluginTs).toContain('ctx.i18n?.register(')
-    expect(pluginTs).toContain('runtime.zh-CN.json')
-    expect(pluginTs).toContain('runtime.en.json')
+    expect(pluginTs).toContain('Unknown demo-tool plugin configuration field')
     expect(pluginTs).not.toMatch(/locales\s*:\s*\{\s*['"]zh-CN['"]\s*:\s*\{/)
     expect((pkg.dependencies as Record<string, string>)['@coworker/i18n']).toBe('workspace:*')
     assertValidTypeScript(path.join(result.pluginDir, 'src/plugin.ts'))
@@ -130,8 +136,10 @@ describe('new plugin scaffold', () => {
 
     const versionCheck = checkVersions({ root, env: {} })
     expect(versionCheck.ok, versionCheck.errors.join('\n')).toBe(true)
+    expect(result.hints.join('\n')).toContain('packages/server/package.json')
     expect(result.hints.join('\n')).toContain('pnpm install')
     expect(result.hints.join('\n')).toContain('builtinAssembly.ts')
+    expect(result.hints.join('\n')).toContain('pluginConformance.test.ts')
     expect(result.hints.join('\n')).toContain('docs/development/plugins.md')
   })
 
@@ -153,6 +161,7 @@ describe('new plugin scaffold', () => {
     const web = readFileSync(path.join(result.pluginDir, 'src/web/index.tsx'), 'utf8')
     expect(web).toContain("target: 'browser'")
     expect(web).toContain(`version: '${REPO_VERSION}'`)
+    expect(web).toContain('description:')
     expect(web).toContain('category: "tools"')
     expect(web).toContain('localizedDisplayName')
     expect(web).toContain('docsUrl')
@@ -160,6 +169,12 @@ describe('new plugin scaffold', () => {
     expect(web).toContain('ADMIN_SETTINGS_PANEL_EP')
     expect(web).toContain('../../locales/zh-CN.json')
     expect(web).not.toContain('runtime.')
+    const nodeTsConfig = readJson(path.join(result.pluginDir, 'tsconfig.json'))
+    expect(nodeTsConfig.exclude).toEqual(['src/web/**'])
+    const tier2PluginTs = readFileSync(path.join(result.pluginDir, 'src/plugin.ts'), 'utf8')
+    expect(tier2PluginTs).not.toContain('UI_LOCALES')
+    expect(result.hints.join('\n')).toContain('builtinWebPluginsConformance.test.ts')
+    assertValidTypeScript(path.join(result.pluginDir, 'src/i18n.ts'))
     assertValidTypeScript(path.join(result.pluginDir, 'src/plugin.ts'))
     assertValidTypeScript(path.join(result.pluginDir, 'src/index.ts'))
     assertValidTypeScript(path.join(result.pluginDir, 'src/web/index.tsx'))

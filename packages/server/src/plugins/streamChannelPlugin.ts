@@ -43,8 +43,17 @@ export function createStreamChannelPlugin(options: StreamChannelPluginOptions): 
       version: options.version ?? coworkerVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Desktop / Stream Channel',
       description: 'Protected system channel for the WebSocket, SSE, Desktop, and REST transports',
+      category: 'core',
+      localizedDisplayName: { 'zh-CN': '桌面 / Stream 频道', en: 'Desktop / Stream Channel' },
+      localizedDescription: {
+        'zh-CN': '受保护的系统内置频道，承载 WebSocket、SSE、桌面端与 REST 传输。',
+        en: 'Protected system channel for the WebSocket, SSE, Desktop, and REST transports.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/docs/development/plugins.md',
       requires: [CHANNEL_SERVICE.id],
       critical: true,
       defaultEnabled: true,

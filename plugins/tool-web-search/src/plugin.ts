@@ -12,7 +12,7 @@ import {
   resolvePluginWebBundle,
 } from '@coworker/server-contracts'
 import { TOOL_WEB_SEARCH_I18N_NAMESPACE, WEB_SEARCH_RUNTIME_LOCALES } from './i18n.js'
-import type { WebSearchProviderConfig } from './config.js'
+import { WEB_SEARCH_PLUGIN_SECRET_PATHS, type WebSearchProviderConfig } from './config.js'
 import { configuredProviders, createWebTools } from './webTools.js'
 
 export const TOOL_WEB_SEARCH_PLUGIN_ID = 'builtin:tool-web-search'
@@ -23,21 +23,6 @@ function webSearchPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
 }
-
-const WEB_SEARCH_SECRET_PATHS = [
-  'bochaApiKey',
-  'zhipuApiKey',
-  'zhipuPrimeApiKey',
-  'deepseekApiKey',
-  'qianfanApiKey',
-  'linkaiApiKey',
-  'anysearchApiKey',
-  'serplyApiKey',
-  'tavilyApiKey',
-  'keenableApiKey',
-  'llmZhipuApiKey',
-  'llmDeepseekApiKey',
-] as const
 
 const webSearchPluginConfigSchema: PluginConfigSchema<WebSearchProviderConfig> = {
   validate(raw: unknown) {
@@ -151,7 +136,7 @@ export function createToolWebSearchPlugin(
       docsUrl:
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/tool-web-search/README.md',
       requires: [TOOL_SERVICE.id],
-      secretConfigPaths: [...WEB_SEARCH_SECRET_PATHS],
+      secretConfigPaths: [...WEB_SEARCH_PLUGIN_SECRET_PATHS],
       defaultEnabled: true,
       optionalRequires: [I18N_SERVICE.id],
     },

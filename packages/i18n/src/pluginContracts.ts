@@ -83,6 +83,7 @@ export function createI18nProvider(options: I18nProviderOptions = {}): CoworkerP
       version: options.version ?? i18nPackageVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'CoWorker I18n Services',
       description: 'Provides caller-bound plugin localization catalog registration and translation',
       category: 'core',

@@ -608,10 +608,34 @@ export function buildAdminConfigSnapshot(
     }
   }
 
+  // Project legacy-bridged effective values into the read-only `config.plugins.config`
+  // view using the same `{ ...legacySeed, ...explicitPluginConfig }` merge rule as
+  // startup (`cli.ts`) and hot-PATCH (`patchAdminConfig`), so Tier 1 `plugin_config`
+  // forms display inherited/legacy values accurately while `overrides` stays sparse.
+  const bridges = options?.pluginSectionBridges ?? []
+  if (bridges.length > 0) {
+    if (!isRecord(merged['plugins'])) merged['plugins'] = {}
+    const mergedPlugins = merged['plugins'] as JsonObject
+    if (!isRecord(mergedPlugins['config'])) mergedPlugins['config'] = {}
+    const mergedPluginConfigs = mergedPlugins['config'] as JsonObject
+    for (const bridge of bridges) {
+      const legacySeed = bridge.map(merged)
+      const explicit = mergedPluginConfigs[bridge.pluginId]
+      mergedPluginConfigs[bridge.pluginId] = {
+        ...(isRecord(legacySeed) ? deepClone(legacySeed) : {}),
+        ...(isRecord(explicit) ? explicit : {}),
+      }
+    }
+  }
+
   // Mask plugin-declared secrets by exact pluginId key (supporting `*` wildcard
   // segments such as `bots.*.bot_token`) in both `config` and `overrides`.
-  redactPluginSecretsInRoot(merged, options?.pluginSecretDescriptors, statuses)
-  redactPluginSecretsInRoot(redactedOverrides, options?.pluginSecretDescriptors)
+  const effectivePluginSecretDescriptors = mergePluginSecretDescriptors(
+    options?.pluginSecretDescriptors,
+    options?.pluginSectionBridges,
+  )
+  redactPluginSecretsInRoot(merged, effectivePluginSecretDescriptors, statuses)
+  redactPluginSecretsInRoot(redactedOverrides, effectivePluginSecretDescriptors)
   redactLegacySecrets(merged, legacySecretPaths, statuses)
   redactStandardSecretsInOverrides(redactedOverrides, legacySecretPaths)
 
@@ -744,6 +768,13 @@ export interface PluginSectionBridge {
    * from overrides when an edit submits a masked-empty value.
    */
   readonly secretRelPaths?: readonly string[]
+  /**
+   * Plugin-relative secret paths inside `plugins.config.<pluginId>` (e.g.
+   * `bots.*.secret`, `token`) mirrored when legacy values are projected into
+   * the effective `plugins.config` view, ensuring redaction even when a host
+   * instance is not attached.
+   */
+  readonly pluginSecretRelPaths?: readonly string[]
   /** Legacy section reconciler run when the override layer touched `section`. */
   readonly layerReconciler?: ConfigLayerReconciler
   /** Top-level config groups this bridge manages (for `managed_config_groups`). */
@@ -899,6 +930,28 @@ function bridgeSecretPaths(bridges?: readonly PluginSectionBridge[]): string[] {
   const out: string[] = []
   for (const bridge of bridges ?? []) {
     for (const p of bridge.secretRelPaths ?? []) out.push(p)
+  }
+  return out
+}
+
+/** Merges host-declared plugin secret descriptors with bridge-declared ones. */
+function mergePluginSecretDescriptors(
+  descriptors?: ReadonlyArray<{ pluginId: string; relPath: string }>,
+  bridges?: readonly PluginSectionBridge[],
+): Array<{ pluginId: string; relPath: string }> {
+  const out: Array<{ pluginId: string; relPath: string }> = []
+  const seen = new Set<string>()
+  const add = (pluginId: string, relPath: string) => {
+    const key = `${pluginId}\0${relPath}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({ pluginId, relPath })
+  }
+  for (const d of descriptors ?? []) add(d.pluginId, d.relPath)
+  for (const bridge of bridges ?? []) {
+    for (const relPath of bridge.pluginSecretRelPaths ?? []) {
+      add(bridge.pluginId, relPath)
+    }
   }
   return out
 }

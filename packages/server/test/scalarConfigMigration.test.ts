@@ -348,4 +348,148 @@ describe('scalar config migration into plugins.config', () => {
       .node_id
     expect(liveAfter).toBe(liveBefore)
   })
+
+  it('projects legacy/env values into GET /api/admin/config plugins.config view while redacting bridged secrets', async () => {
+    const { config, booted } = await bootWithOverrides(
+      {
+        admin: { token: ADMIN_TOKEN },
+        agent: { code_hard_timeout: 120 },
+        api: { compat_timeout_seconds: 66, compat_tool_result_fold_chars: 1600 },
+        tunnel: { mode: 'off', token: 'cf-secret-token-9876', public_url: 'https://t.example' },
+      },
+      {},
+    )
+    const app = createApp({
+      config,
+      inheritedConfig: booted.inheritedConfig,
+      runtime: booted.runtime,
+      tokens: booted.tokens,
+      streamHub: booted.streamHub,
+      channels: booted.channels,
+      pluginHost: booted.pluginHost,
+      pluginDispatchers: booted.pluginDispatchers,
+      pluginSectionBridges: booted.pluginSectionBridges,
+      legacyManagedConfigGroups: booted.legacyManagedConfigGroups,
+      adminToken: ADMIN_TOKEN,
+    })
+
+    const res = await app.request('/api/admin/config', { headers: ADMIN_HEADERS })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      config: { plugins?: { config?: Record<string, Record<string, unknown>> } }
+      overrides: { plugins?: { config?: Record<string, unknown> } }
+      secret_status: Record<string, { configured: boolean; last4: string }>
+    }
+    expect(JSON.stringify(body)).not.toContain('cf-secret-token-9876')
+    expect(body.config.plugins?.config?.[TOOL_CODE_EXEC_PLUGIN_ID]).toEqual({
+      codeHardTimeout: 120,
+    })
+    expect(body.config.plugins?.config?.[OPENAI_COMPAT_PLUGIN_ID]).toMatchObject({
+      timeoutSeconds: 66,
+      toolResultFoldChars: 1600,
+    })
+    expect(body.config.plugins?.config?.[NET_TUNNEL_PLUGIN_ID]?.['token']).toBe('')
+    expect(body.secret_status['tunnel.token']).toEqual({ configured: true, last4: '9876' })
+    expect(body.secret_status[`plugins.config.${NET_TUNNEL_PLUGIN_ID}.token`]).toEqual({
+      configured: true,
+      last4: '9876',
+    })
+    // Projection is read-only and never pollutes sparse overrides.
+    expect(body.overrides.plugins?.config?.[TOOL_CODE_EXEC_PLUGIN_ID]).toBeUndefined()
+  })
+
+  it('restarts relay/tunnel plugins on plugins.config PATCH and keeps disconnect synced across restarts', async () => {
+    const { config, booted } = await bootWithOverrides({
+      admin: { token: ADMIN_TOKEN },
+      plugins: {
+        config: {
+          [NET_RELAY_PLUGIN_ID]: {
+            enabled: false,
+            url: 'https://relay-old.example',
+            instance_id: 'inst-1',
+            auth_epoch: 2,
+          },
+          [NET_TUNNEL_PLUGIN_ID]: {
+            mode: 'off',
+            public_url: 'https://tunnel-old.example',
+            token: 'cf-old-token-1111',
+            protocol: 'quic',
+          },
+        },
+      },
+    })
+    const app = createApp({
+      config,
+      inheritedConfig: booted.inheritedConfig,
+      runtime: booted.runtime,
+      tokens: booted.tokens,
+      streamHub: booted.streamHub,
+      channels: booted.channels,
+      pluginHost: booted.pluginHost,
+      pluginDispatchers: booted.pluginDispatchers,
+      pluginSectionBridges: booted.pluginSectionBridges,
+      legacyManagedConfigGroups: booted.legacyManagedConfigGroups,
+      adminToken: ADMIN_TOKEN,
+    })
+
+    // Updating plugins.config for relay/tunnel restarts the plugin fiber rather
+    // than silently mutating config without restarting the manager.
+    const patchRes = await app.request('/api/admin/config', {
+      method: 'PATCH',
+      headers: ADMIN_HEADERS,
+      body: JSON.stringify({
+        changes: {
+          plugins: {
+            config: {
+              [NET_RELAY_PLUGIN_ID]: { url: 'https://relay-new.example', enabled: false },
+              [NET_TUNNEL_PLUGIN_ID]: { public_url: 'not-a-valid-url', mode: 'off' },
+            },
+          },
+        },
+      }),
+    })
+    expect(patchRes.status).toBe(200)
+    const patchBody = (await patchRes.json()) as {
+      plugin_results?: Record<string, { mode?: string; status?: string }>
+    }
+    expect(patchBody.plugin_results?.[NET_RELAY_PLUGIN_ID]).toMatchObject({
+      mode: 'restart',
+      status: 'applied_now',
+    })
+    expect(patchBody.plugin_results?.[NET_TUNNEL_PLUGIN_ID]).toMatchObject({
+      mode: 'restart',
+      status: 'applied_now',
+    })
+    // Invalid tunnel.public_url must not crash getReservedPrimaryHosts().
+    expect(booted.pluginDispatchers.getReservedPrimaryHosts()).toContain('localhost')
+
+    // Disconnecting via admin routes must keep plugins.config in sync so a
+    // restart does not resurrect stale tunnel/relay settings.
+    const delRelay = await app.request('/api/admin/relay', {
+      method: 'DELETE',
+      headers: ADMIN_HEADERS,
+    })
+    expect(delRelay.status).toBe(204)
+    const delTunnel = await app.request('/api/admin/tunnel', {
+      method: 'DELETE',
+      headers: ADMIN_HEADERS,
+    })
+    expect(delTunnel.status).toBe(204)
+
+    await booted.close()
+    const restarted = await createRuntimeFromConfig(config)
+    cleanupCallbacks.push(async () => {
+      await restarted.close()
+    })
+    expect(restarted.pluginHost.getStatus(NET_RELAY_PLUGIN_ID)?.appliedConfig).toMatchObject({
+      enabled: false,
+      url: '',
+      instance_id: '',
+    })
+    expect(restarted.pluginHost.getStatus(NET_TUNNEL_PLUGIN_ID)?.appliedConfig).toMatchObject({
+      mode: 'off',
+      public_url: '',
+      protocol: 'quic',
+    })
+  })
 })

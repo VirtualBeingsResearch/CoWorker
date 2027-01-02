@@ -873,19 +873,44 @@ export class RelayClient {
       return
     }
     const overrides = loadAdminOverrides(this.config.admin.configFile)
-    const merged = deepMerge(overrides, {
-      relay: {
-        enabled: this.config.relay.enabled,
-        url: this.config.relay.url,
-        instance_id: this.config.relay.instanceId,
-        instance_private_key: this.config.relay.instancePrivateKey,
-        relay_public_key: this.config.relay.relayPublicKey,
-        auth_epoch: this.config.relay.authEpoch,
-      },
+    const relaySection = {
+      enabled: this.config.relay.enabled,
+      url: this.config.relay.url,
+      instance_id: this.config.relay.instanceId,
+      instance_private_key: this.config.relay.instancePrivateKey,
+      relay_public_key: this.config.relay.relayPublicKey,
+      auth_epoch: this.config.relay.authEpoch,
+    }
+    const patch: Record<string, unknown> = {
+      relay: relaySection,
       api: {
         communication_token: this.config.api.communicationToken,
       },
-    })
+    }
+    const existingPlugins =
+      overrides['plugins'] &&
+      typeof overrides['plugins'] === 'object' &&
+      !Array.isArray(overrides['plugins'])
+        ? (overrides['plugins'] as Record<string, unknown>)
+        : null
+    const existingPluginConfigs =
+      existingPlugins?.['config'] &&
+      typeof existingPlugins['config'] === 'object' &&
+      !Array.isArray(existingPlugins['config'])
+        ? (existingPlugins['config'] as Record<string, unknown>)
+        : null
+    if (
+      existingPluginConfigs?.['builtin:net-relay'] &&
+      typeof existingPluginConfigs['builtin:net-relay'] === 'object' &&
+      !Array.isArray(existingPluginConfigs['builtin:net-relay'])
+    ) {
+      patch['plugins'] = {
+        config: {
+          'builtin:net-relay': { ...relaySection },
+        },
+      }
+    }
+    const merged = deepMerge(overrides, patch)
     writeAdminOverrides(this.config.admin.configFile, merged)
   }
 

@@ -159,6 +159,7 @@ export function generatePluginScaffold(options: NewPluginOptions): NewPluginResu
         extends: '../../tsconfig.base.json',
         compilerOptions: { rootDir: 'src', outDir: 'dist' },
         include: ['src/**/*.ts'],
+        ...(tier === 2 ? { exclude: ['src/web/**'] } : {}),
       },
       null,
       2,
@@ -192,6 +193,31 @@ export function generatePluginScaffold(options: NewPluginOptions): NewPluginResu
     )
   }
 
+  const slugUpper = slug.replace(/-/g, '_').toUpperCase()
+  const pascalName = title.replace(/\s+/g, '')
+  const i18nTs = `import { createRequire } from 'node:module'
+import {
+  createPluginTranslator,
+  type PluginLocaleDictionaries,
+  type PluginTranslator,
+} from '@coworker/i18n'
+
+export const ${slugUpper}_I18N_NAMESPACE = '${pluginId}'
+
+const require = createRequire(import.meta.url)
+
+const zhCN = require('../locales/runtime.zh-CN.json') as Record<string, string>
+const en = require('../locales/runtime.en.json') as Record<string, string>
+
+export const ${slugUpper}_RUNTIME_LOCALES: PluginLocaleDictionaries = { 'zh-CN': zhCN, en }
+
+export const tr${pascalName}: PluginTranslator = createPluginTranslator(
+  ${slugUpper}_I18N_NAMESPACE,
+  ${slugUpper}_RUNTIME_LOCALES,
+)
+`
+  writeFile(pluginDir, 'src/i18n.ts', i18nTs, files)
+
   const pluginTs = `import { createRequire } from 'node:module'
 import { I18N_SERVICE } from '@coworker/i18n'
 import {
@@ -202,23 +228,22 @@ import {
 import {
   ${tier === 2 ? 'WEB_UI_EXTENSION_POINT,\n  resolvePluginWebBundle,' : 'WEB_UI_EXTENSION_POINT,'}
 } from '@coworker/server-contracts'
+import { ${slugUpper}_I18N_NAMESPACE, ${slugUpper}_RUNTIME_LOCALES } from './i18n.js'
 
-export const ${slug.replace(/-/g, '_').toUpperCase()}_PLUGIN_ID = '${pluginId}'
+export const ${slugUpper}_PLUGIN_ID = '${pluginId}'
 
 const require = createRequire(import.meta.url)
-const UI_LOCALES = {
+${
+  tier === 1
+    ? `const UI_LOCALES = {
   'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
   en: require('../locales/en.json') as Record<string, string>,
 }
-function pluginVersion(): string {
+`
+    : ''
+}function pluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
-}
-
-const RUNTIME_I18N_NAMESPACE = '${pluginId}'
-const RUNTIME_LOCALES = {
-  'zh-CN': require('../locales/runtime.zh-CN.json') as Record<string, string>,
-  en: require('../locales/runtime.en.json') as Record<string, string>,
 }
 
 const configSchema: PluginConfigSchema<Record<string, unknown>> = {
@@ -227,14 +252,18 @@ const configSchema: PluginConfigSchema<Record<string, unknown>> = {
     if (typeof raw !== 'object' || Array.isArray(raw)) {
       return { ok: false, reason: '${slug} plugin configuration must be an object' }
     }
-    return { ok: true, value: { ...(raw as Record<string, unknown>) } }
+    const unknown = Object.keys(raw as Record<string, unknown>)
+    if (unknown.length > 0) {
+      return { ok: false, reason: \`Unknown ${slug} plugin configuration field "\${unknown[0]}"\` }
+    }
+    return { ok: true, value: {} }
   },
 }
 
-export function create${title.replace(/\s+/g, '')}Plugin(): CoworkerPlugin<Record<string, unknown>> {
+export function create${pascalName}Plugin(): CoworkerPlugin<Record<string, unknown>> {
   return {
     manifest: {
-      id: ${slug.replace(/-/g, '_').toUpperCase()}_PLUGIN_ID,
+      id: ${slugUpper}_PLUGIN_ID,
       version: pluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
@@ -253,7 +282,7 @@ export function create${title.replace(/\s+/g, '')}Plugin(): CoworkerPlugin<Recor
     },
     configSchema,
     apply(ctx) {
-      ctx.i18n?.register(RUNTIME_I18N_NAMESPACE, RUNTIME_LOCALES)
+      ctx.i18n?.register(${slugUpper}_I18N_NAMESPACE, ${slugUpper}_RUNTIME_LOCALES)
       ctx.extensionPoints.contribute(
         WEB_UI_EXTENSION_POINT,
         {
@@ -263,7 +292,7 @@ export function create${title.replace(/\s+/g, '')}Plugin(): CoworkerPlugin<Recor
             tier === 2
               ? `clientBundle: resolvePluginWebBundle(import.meta.url, {\n            devEntry: 'plugins/${slug}/src/web/index.tsx',\n          }),`
               : `declarativeConfig: {
-            binding: { mode: 'plugin_config', pluginId: ${slug.replace(/-/g, '_').toUpperCase()}_PLUGIN_ID },
+            binding: { mode: 'plugin_config', pluginId: ${slugUpper}_PLUGIN_ID },
             settingsGroup: 'plugins',
             navId: '${slug}',
             titleKey: 'title',
@@ -277,9 +306,9 @@ export function create${title.replace(/\s+/g, '')}Plugin(): CoworkerPlugin<Recor
                 fields: [],
               },
             ],
-          },`
+          },
+          locales: UI_LOCALES,`
           }
-          locales: UI_LOCALES,
         },
         { key: 'settings' },
       )
@@ -291,7 +320,7 @@ export function create${title.replace(/\s+/g, '')}Plugin(): CoworkerPlugin<Recor
   writeFile(
     pluginDir,
     'src/index.ts',
-    `export {\n  create${title.replace(/\s+/g, '')}Plugin,\n  ${slug.replace(/-/g, '_').toUpperCase()}_PLUGIN_ID,\n} from './plugin.js'\n`,
+    `export {\n  create${pascalName}Plugin,\n  ${slugUpper}_PLUGIN_ID,\n} from './plugin.js'\n`,
     files,
   )
 
@@ -326,6 +355,7 @@ const plugin: CoworkerPlugin = {
     trustTier: 'builtin',
     target: 'browser',
     displayName: ${JSON.stringify(title)},
+    description: ${JSON.stringify(enDescription)},
     category: ${JSON.stringify(category)},
     localizedDisplayName: { 'zh-CN': ${JSON.stringify(zhTitle)}, en: ${JSON.stringify(title)} },
     localizedDescription: {
@@ -467,8 +497,9 @@ pnpm test plugins/${slug}/
   writeFile(pluginDir, 'README.en.md', enReadme, files)
 
   const hints = [
-    `Install: run pnpm install at the repository root to link the new workspace package and update pnpm-lock.yaml.`,
+    `Install: add "${packageName}": "workspace:*" to packages/server/package.json, then run pnpm install at the repository root to link the new workspace package and update pnpm-lock.yaml.`,
     `Assembly: register builtin:${slug} in packages/server/src/plugins/builtinAssembly.ts.`,
+    `Conformance: register '${slug}' in PLUGIN_FACTORIES and INVALID_CONFIGS in packages/server/test/pluginConformance.test.ts${tier === 2 ? `, and in WEB_PLUGIN_LOADERS in packages/web-testing/test/builtinWebPluginsConformance.test.ts` : ''}.`,
     `Index: add a sorted row to the plugin index tables in docs/development/plugins.md and docs/development/plugins.en.md.`,
     tier === 2
       ? `Web: build the browser bundle with pnpm --filter ${packageName} run build.`

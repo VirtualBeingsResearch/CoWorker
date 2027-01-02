@@ -13,6 +13,7 @@ export function createLegacyBridge() {
       tunnel: tunnelInheritedSection(env),
     }),
     secretRelPaths: ['tunnel.token'] as const,
+    pluginSecretRelPaths: ['token'] as const,
     managedSections: ['tunnel'] as const,
   }
 }

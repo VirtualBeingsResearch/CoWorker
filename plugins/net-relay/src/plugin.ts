@@ -162,7 +162,10 @@ export function createNetRelayPlugin(
         options.config.relay.authEpoch = next.auth_epoch
       }
       syncRelayConfig(ctx.config.get())
-      ctx.config.onUpdate(syncRelayConfig)
+      ctx.config.onUpdate((next, _prev, controls) => {
+        syncRelayConfig(next)
+        controls.requestRestart()
+      })
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const relayClient =
         options.createRelayClient?.({ config: options.config }) ??
