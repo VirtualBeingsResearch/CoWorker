@@ -83,6 +83,21 @@ _(All built-in business plugins live in top-level `plugins/<slug>` workspace pac
 - **Real channel status**: `webEvents.onChannelStatusChanged()` + `webApi.request('/api/admin/channels')` (or the contract-provided `useChannelHealth()` hook) drive the channel workbench cards with live health and metrics; audit/memory/chat display names resolve through `useChannelDisplayNameMap()` (descriptor `displayName` → `channelMeta` label), and neither the base nor the web app hard-codes channel names.
 - **Render fault isolation**: plugin routes, settings panels, channel cards, and public cards are wrapped in `<PluginErrorBoundary>` so one plugin crash never brings down navigation or other core views.
 
+### Scaffolding a Built-in Plugin
+
+Run the generator from the repository root to create a compliant `plugins/<slug>` workspace (supporting Tier 1 declarative forms and Tier 2 dynamic ESM frontends):
+
+```bash
+pnpm plugin:new --slug <name> --tier <1|2> --category <category>
+```
+
+- `--category` sets `manifest.category`, which drives grouping in the Admin **Plugins** view. It must match `/^[a-z][a-z0-9_-]*$/` (lowercase identifier starting with a letter):
+  - **Built-in categories** (rendered in this order with localized headings): `channels` (Messaging channels), `network` (Network access), `im` (Messaging & collaboration), `tools` (Domain tools), `other` (Other extensions).
+  - **Custom categories**: any other valid lowercase identifier (such as `integrations`) is accepted; the console places custom groups alphabetically after the built-in groups using the raw identifier as the heading.
+  - **Reserved convention**: `core` is reserved for protected `critical: true` system providers and system channels; regular business plugins should not use it.
+
+The skeleton includes `package.json` (`build` / `typecheck` / `test`), `tsconfig`, `src/plugin.ts` with `target: 'node'` and bilingual metadata (plus `src/web/index.tsx` for Tier 2), `src/i18n.ts`, paired `locales/{zh-CN,en}.json` and `locales/runtime.{zh-CN,en}.json`, a unit test, and bilingual READMEs; the generated Node entry registers its runtime strings with `I18N_SERVICE`. After generating it, run `pnpm install` at the repository root to link the new workspace package and update `pnpm-lock.yaml`, then follow the printed assembly checklist to register the plugin in `packages/server/src/plugins/builtinAssembly.ts` and add sorted rows to the index tables in this document and its Chinese companion.
+
 ### Building & Testing External Full-Stack Plugins
 
 See the copyable reference template at [`examples/fullstack-plugin/`](../../examples/fullstack-plugin/README.en.md), which demonstrates Tier 1 declarative config, Tier 2 dual-surface ESM, and a Tier 3 standalone page:
@@ -102,6 +117,13 @@ pnpm run test
 - Conventions: plugin stylesheets must use `.module.css` with `--cw-*` semantic tokens (no `:global(`, no color literals); locale dictionaries live at `locales/{zh-CN,en}.json` with 100% aligned keys; `coworker-plugin-build` fails immediately if `react`, `react-dom`, or `@coworker/ui` L1 modules leak into the bundle and writes `dist/web/THIRD_PARTY_NOTICES.md` from the actual metafile.
 - Isolated unit tests: use `createMockWebHost()` from `@coworker/web-testing` to exercise slot registration, locale switching, config patches, dirty guards, and unload cleanup under `vitest` with zero `apps/web` dependency.
 - Mounting: enable `COWORKER_ALLOW_EXTERNAL_PLUGINS=1` and list `dist/index.js` in `PLUGINS__EXTERNAL` (see [External Local Plugin Security Boundary](#external-local-plugin-security-boundary)) to run on `/`, `/admin`, and `/p/fullstack-example` without editing `apps/web`.
+
+### Per-Plugin i18n and Locale Layout
+
+- **Core vs. plugin text ownership**: cross-plugin core domain copy stays in the TOML catalogs under `packages/i18n/catalogs/<locale>/` and is read with `tr("catalog.key", ...)`. Plugin-owned copy lives inside the plugin package and never enters the central catalogs or the frontend bundle.
+- **File layout**: `plugins/<slug>/locales/{zh-CN,en}.json` holds UI strings only (Tier 1 declarative settings and Tier 2 browser UI); `plugins/<slug>/locales/runtime.{zh-CN,en}.json` holds Node runtime strings only (API errors, diagnostics/notices, model-facing tool schemas and tool results). Every plugin ships both pairs, with identical `zh-CN` / `en` key sets and identical `{{placeholder}}` sets per key; `plugins/*/src/web/**` must never import `runtime.*.json`.
+- **Node lookup and lifecycle**: plugins build a translator with `createPluginTranslator(namespace, fallbackDictionaries)` (following `currentLocale()` / `withLocale()`) and register their dictionaries through `ctx.i18n?.register(namespace, dictionaries)` in `apply()`, declaring `I18N_SERVICE.id` in `manifest.optionalRequires`; the host effect revokes the registration on disable or reload. Pure unit tests without a mounted host fall back to the bundled dictionaries.
+- **Declarative settings and browser UI**: `src/plugin.ts` loads `locales` statically from `locales/{zh-CN,en}.json` instead of inline literal blocks; `src/web/` imports the same UI locale pair.
 
 ## Three-Domain Tool Scopes and Heavy Tool Plugins
 
@@ -177,7 +199,7 @@ External plugins must declare `apiVersion: 2` and `trustTier: 'local'`, and cann
 ## Verification Commands
 
 ```bash
-pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/ scripts/test/pluginDocs.test.ts
+pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/ scripts/test/pluginDocs.test.ts scripts/test/pluginI18n.test.ts
 pnpm run build:clean
 pnpm run verify:ci
 pnpm run server:check

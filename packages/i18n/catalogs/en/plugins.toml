@@ -2,3 +2,5 @@
 unavailable = "Plugin host is not enabled"
 not_found = "Plugin not found: {{id}}"
 action_failed = "Plugin action failed: {{error}}"
+docs_unavailable = "This plugin has no documentation available in the app"
+docs_not_found = "Documentation file not found for this plugin"

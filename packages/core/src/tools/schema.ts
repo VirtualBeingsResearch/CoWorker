@@ -76,5 +76,6 @@ export function localizeToolDefinition(definition: ToolDefinition): ToolDefiniti
     name: definition.name,
     description: localizedToolDescription(definition.name, definition.description),
     parameters: localizeSchemaNode(definition.parameters, definition.name, []),
+    ...(definition.activityKind ? { activityKind: definition.activityKind } : {}),
   }
 }

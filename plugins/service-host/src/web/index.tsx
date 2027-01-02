@@ -35,6 +35,15 @@ const plugin: CoworkerPlugin = {
     trustTier: 'builtin',
     target: 'browser',
     displayName: 'Hosted Services',
+
+    category: 'tools',
+    localizedDisplayName: { 'zh-CN': '托管服务', en: 'Hosted Services' },
+    localizedDescription: {
+      'zh-CN': '通过 hosted_service 工具部署和管理静态站点、受管本机进程与获准的外部 HTTP 上游。',
+      en: 'Publishes static sites and local services behind controlled host routes with the hosted_service tool.',
+    },
+    docsUrl:
+      'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/service-host/README.md',
     requires: [
       WEB_I18N_SERVICE.id,
       WEB_SLOTS_SERVICE.id,

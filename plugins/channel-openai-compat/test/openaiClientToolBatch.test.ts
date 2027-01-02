@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { ToolRegistry, tr } from '@coworker/core'
+import { ToolRegistry } from '@coworker/core'
+import { trOpenAiCompat as tr } from '../src/i18n.js'
 import { OpenAIChannel, createClientTool, prepareToolBatch } from '../src/index.js'
 
 const CATALOG = new Map([

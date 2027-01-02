@@ -1,4 +1,4 @@
-import { tr } from '@coworker/i18n'
+import { trToolScript as tr } from './i18n.js'
 import type { PluginConfigSchema } from '@coworker/plugin-sdk'
 
 export const TOOL_SCRIPT_DEFAULT_CONFIG = {

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { tr, type IncomingAttachment } from '@coworker/core'
+import { tr as trCore, type IncomingAttachment } from '@coworker/core'
 import {
   BusyError,
   OpenAIChannel,
@@ -14,6 +14,7 @@ import {
   fingerprintOpenAIConversation,
   headLines,
   openAIConversationFingerprint,
+  trOpenAiCompat as tr,
   type OpenAIMessageLike,
   type OpenAIShortTermLike,
   type OpenAITurn,
@@ -128,10 +129,10 @@ describe('OpenAI-compatible channel: images', () => {
     const five = Array.from({ length: 5 }, () => imageBlock(pngDataUrl))
     expect(extractTurnUserImages([user(five)])).toHaveLength(5)
     expect(() => extractTurnUserImages([user([...five, imageBlock(pngDataUrl)])])).toThrow(
-      tr('api.attachment.count_exceeded', { limit: 5 }),
+      trCore('api.attachment.count_exceeded', { limit: 5 }),
     )
     expect(() => extractTurnUserImages([user(five.slice(0, 3)), user(five.slice(0, 3))])).toThrow(
-      tr('api.attachment.count_exceeded', { limit: 5 }),
+      trCore('api.attachment.count_exceeded', { limit: 5 }),
     )
 
     // Type and payload shape: only the four image types parse as image data URLs.
@@ -159,7 +160,7 @@ describe('OpenAI-compatible channel: images', () => {
     // An image over 20 MiB is refused.
     const oversized = Buffer.alloc(20 * 1024 * 1024 + 1).toString('base64')
     expect(() => dataUrlAttachment(`data:image/png;base64,${oversized}`)).toThrow(
-      tr('api.attachment.too_large', {
+      trCore('api.attachment.too_large', {
         name: 'image-1',
         size: 20 * 1024 * 1024 + 1,
         limit: 20 * 1024 * 1024,

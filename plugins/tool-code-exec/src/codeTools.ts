@@ -3,7 +3,8 @@ import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { SupportedLocale } from '@coworker/contracts'
-import { currentLocale, tr, withLocale } from '@coworker/i18n'
+import { currentLocale, withLocale } from '@coworker/i18n'
+import { localizeCodeExecTool, trCodeExec as tr } from './i18n.js'
 import { resolvePython } from '@coworker/memory'
 import {
   getLogger,
@@ -119,6 +120,14 @@ export class CodeJobRunner {
 
   get isDisposed(): boolean {
     return this.disposed
+  }
+
+  runningJobCount(): number {
+    let count = 0
+    for (const job of this.jobs.values()) {
+      if (job.status === 'running') count += 1
+    }
+    return count
   }
 
   /** Interpreter Python jobs run with, chosen as in `resolvePython`. */
@@ -543,6 +552,7 @@ export function createCodeTools(
   const executeCode: Tool = {
     definition: {
       name: 'execute_code',
+      activityKind: 'explore',
       description: 'Execute a short command or script (node, shell, or python).',
       parameters: {
         type: 'object',
@@ -633,6 +643,7 @@ export function createCodeTools(
   const getCodeResult: Tool = {
     definition: {
       name: 'get_code_result',
+      activityKind: 'explore',
       description: 'Inspect status and output of a background code job.',
       parameters: {
         type: 'object',
@@ -703,5 +714,5 @@ export function createCodeTools(
     },
   }
 
-  return [executeCode, getCodeResult, killCodeJob]
+  return [executeCode, getCodeResult, killCodeJob].map(localizeCodeExecTool)
 }

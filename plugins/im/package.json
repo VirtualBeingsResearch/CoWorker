@@ -11,7 +11,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node ../../packages/plugin-build/dist/cli.js",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run --root ../.. --config vitest.config.ts plugins/im/test"
   },
   "coworker": {
     "web": {
@@ -33,7 +34,7 @@
     "@coworker/web-contracts": "workspace:*",
     "@coworker/web-testing": "workspace:*",
     "@types/react": "^19.3.4",
-    "lucide-react": "^1.92.0",
+    "lucide-react": "^1.98.0",
     "react": "^19.3.1"
   }
 }

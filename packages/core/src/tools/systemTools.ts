@@ -205,6 +205,7 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
   const sleepTool: Tool = {
     definition: {
       name: 'sleep',
+      activityKind: 'sleep',
       description:
         '进入休眠并声明当前休眠态（必填 state：idle 表示忙完空闲待命，waiting 表示等待异步工具/泡泡/回复的间隙）。传 seconds>0 时休眠指定秒数；passive 模式下传 0 表示等待下一次可唤醒事件。',
       parameters: {
@@ -349,6 +350,7 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
   const getContextTool: Tool = {
     definition: {
       name: 'get_context',
+      activityKind: 'explore',
       description: '获取当前运行上下文：当前时间、运行周期数、使用的模型、当前消息数。',
       parameters: { type: 'object', properties: {}, required: [] },
     },

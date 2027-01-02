@@ -4,7 +4,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { catalogKeys, configureLocale, tr, withLocale } from '../src/index.js'
+import {
+  catalogKeys,
+  configureLocale,
+  createPluginTranslator,
+  registerPluginCatalog,
+  tr,
+  withLocale,
+} from '../src/index.js'
 
 const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const catalogsDir = path.join(pkgDir, 'catalogs')
@@ -112,10 +119,21 @@ describe('@coworker/i18n (packages/i18n/catalogs)', () => {
 
   it.each(['zh-CN', 'en'] as const)('renders IM messages and receipts in %s', (locale) => {
     configureLocale(locale, catalogsDir)
+    const imRoot = path.resolve(pkgDir, '../../plugins/im/locales')
+    const imTranslate = createPluginTranslator('test:plugin-im-runtime', {
+      'zh-CN': JSON.parse(readFileSync(path.join(imRoot, 'runtime.zh-CN.json'), 'utf8')) as Record<
+        string,
+        string
+      >,
+      en: JSON.parse(readFileSync(path.join(imRoot, 'runtime.en.json'), 'utf8')) as Record<
+        string,
+        string
+      >,
+    })
     const chinese = locale === 'zh-CN'
     const room = '接口讨论'
     const content = 'Keep {{node_id}} and #24 verbatim.'
-    const message = tr('im.room_inbound', {
+    const message = imTranslate('im.room_inbound', {
       kind: 'group',
       room,
       time: '12-06 15:20',
@@ -123,15 +141,15 @@ describe('@coworker/i18n (packages/i18n/catalogs)', () => {
       content,
     })
     expect(message).toBe(`[group ${room} | 12-06 15:20] Ana${chinese ? '：' : ': '}${content}`)
-    expect(tr('im.room_quote_recalled', { target_seq: 142 })).toBe(
+    expect(imTranslate('im.room_quote_recalled', { target_seq: 142 })).toBe(
       chinese ? '[引用 #142：[被撤回消息]]' : '[Quote #142: [recalled message]]',
     )
-    expect(tr('im.help_room')).toBe(chinese ? '房间操作' : 'Room actions')
-    expect(tr('im.help_space')).toBe(chinese ? '空间操作' : 'Space actions')
-    expect(tr('im.help_control')).toBe(chinese ? 'IM 节点操作' : 'IM node actions')
-    expect(tr('im.online')).toBe(chinese ? '在线' : 'online')
-    expect(tr('im.offline')).toBe(chinese ? '离线' : 'offline')
-    expect(tr('im.post_ack', { channel_id: 'room:core@im_ab', seq: 14 })).toBe(
+    expect(imTranslate('im.help_room')).toBe(chinese ? '房间操作' : 'Room actions')
+    expect(imTranslate('im.help_space')).toBe(chinese ? '空间操作' : 'Space actions')
+    expect(imTranslate('im.help_control')).toBe(chinese ? 'IM 节点操作' : 'IM node actions')
+    expect(imTranslate('im.online')).toBe(chinese ? '在线' : 'online')
+    expect(imTranslate('im.offline')).toBe(chinese ? '离线' : 'offline')
+    expect(imTranslate('im.post_ack', { channel_id: 'room:core@im_ab', seq: 14 })).toBe(
       chinese ? '已送达 room:core@im_ab (seq=14)。' : 'Delivered to room:core@im_ab (seq=14).',
     )
     for (const receipt of [
@@ -141,7 +159,7 @@ describe('@coworker/i18n (packages/i18n/catalogs)', () => {
       'query_timeout',
       'dm_queued',
     ]) {
-      const result = tr(`im.${receipt}`, {
+      const result = imTranslate(`im.${receipt}`, {
         timeout: '125ms',
         id: 'request-42',
         expires_local: '12-13 15:20',
@@ -153,6 +171,35 @@ describe('@coworker/i18n (packages/i18n/catalogs)', () => {
       if (receipt === 'query_timeout') expect(result).toContain('error=upstream_unreachable')
       else expect(result).toContain('request-42')
     }
+  })
+
+  it('prefers the registered I18N_SERVICE catalog and falls back to bundled plugin dictionaries', () => {
+    configureLocale('zh-CN', catalogsDir)
+    const namespace = 'test:plugin-translator'
+    const translate = createPluginTranslator(namespace, {
+      'zh-CN': { greet: '你好 {{name}}' },
+      en: { greet: 'Hello {{name}}' },
+    })
+    expect(translate('greet', { name: 'A' })).toBe('你好 A')
+    expect(withLocale('en', () => translate('greet', { name: 'A' }))).toBe('Hello A')
+    expect(translate('missing')).toBe('missing')
+
+    const unregister = registerPluginCatalog(namespace, {
+      'zh-CN': { greet: '已注册 {{name}}' },
+      en: { greet: 'Registered {{name}}' },
+    })
+    expect(translate('greet', { name: 'B' })).toBe('已注册 B')
+    expect(withLocale('en', () => translate('greet', { name: 'B' }))).toBe('Registered B')
+    const unregisterNewer = registerPluginCatalog(namespace, {
+      'zh-CN': { greet: '新注册 {{name}}' },
+      en: { greet: 'Newer {{name}}' },
+    })
+    // A stale disposer from an earlier registration must not wipe out a newer entry.
+    unregister()
+    expect(translate('greet', { name: 'B' })).toBe('新注册 B')
+    expect(withLocale('en', () => translate('greet', { name: 'B' }))).toBe('Newer B')
+    unregisterNewer()
+    expect(translate('greet', { name: 'B' })).toBe('你好 B')
   })
 
   it('switches locale cleanly via AsyncLocalStorage without leaking', () => {

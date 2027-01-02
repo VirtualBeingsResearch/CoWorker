@@ -18,8 +18,9 @@ This documentation covers operation, configuration, communication surfaces, prod
 | Configure models and providers | [Configuration and models](operations/configuration.en.md) |
 | Integrate through HTTP, WebSocket, or files | [API and communication channels](channels/api-and-channels.en.md) |
 | Look up API fields, authentication, and errors | [API Reference](channels/api-reference.en.md) |
-| Connect one or more Telegram Bots | [Telegram](channels/telegram.en.md) |
+| Connect Telegram, WeCom, or Weixin Claw | [Telegram](channels/telegram.en.md) · [WeCom](channels/wecom.en.md) · [Weixin Claw](channels/weixin-claw.en.md) |
 | Deploy, upgrade, or recover a long-running instance | [Deployment](operations/deployment.en.md) · [Upgrade](operations/upgrading.en.md) · [Backup](operations/backup-and-restore.en.md) |
+| Access from the public internet or host local services | [Tailscale](operations/tailscale.en.md) · [Service Host](operations/service-host.en.md) |
 | Diagnose startup, model, or connection failures | [Troubleshooting](operations/troubleshooting.en.md) |
 | Understand local storage and outbound data | [Data and trust boundaries](architecture/data-boundaries.en.md) |
 | Understand why the project pursues virtual life | [Virtual-Life Philosophy and Life Architecture](architecture/lifeform-philosophy.en.md) |
@@ -59,6 +60,7 @@ External surfaces including REST, SSE, WebSocket, files, WeCom, Weixin Claw, and
 - [API and communication channels](channels/api-and-channels.en.md)
 - [API Reference](channels/api-reference.en.md)
 - [Telegram](channels/telegram.en.md)
+- [WeCom](channels/wecom.en.md)
 - [Weixin Claw](channels/weixin-claw.en.md)
 
 ### [Configuration and operations](operations/README.en.md)
@@ -74,6 +76,8 @@ Runtime configuration, model providers, multi-instance setup, and operational gu
 - [Troubleshooting](operations/troubleshooting.en.md)
 - [Self-hosted Relay](operations/relay.en.md)
 - [Public access (Cloudflare Tunnel)](operations/tunnel.en.md)
+- [Tailscale endpoint discovery](operations/tailscale.en.md)
+- [Hosted Services (Service Host)](operations/service-host.en.md)
 - [Relay v1 protocol](operations/relay-protocol.en.md)
 
 ### [Development and collaboration](development/README.en.md)

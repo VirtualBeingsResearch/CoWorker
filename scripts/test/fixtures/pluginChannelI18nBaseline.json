@@ -1,0 +1,882 @@
+{
+  "catalogs": {
+    "channel-telegram": {
+      "channel.telegram.animation": {
+        "zh-CN": "[动画]",
+        "en": "[animation]"
+      },
+      "channel.telegram.attachment_missing": {
+        "zh-CN": "Telegram 附件不存在：{{path}}",
+        "en": "Telegram attachment does not exist: {{path}}"
+      },
+      "channel.telegram.attachment_skipped": {
+        "zh-CN": "[Telegram 附件因过大而未下载：{{filename}}]",
+        "en": "[Telegram attachment omitted because it is too large: {{filename}}]"
+      },
+      "channel.telegram.attachment_too_large": {
+        "zh-CN": "Telegram 附件 {{filename}}（{{size}} 字节）超过 {{limit}} 字节上传上限",
+        "en": "Telegram attachment {{filename}} ({{size}} bytes) exceeds the {{limit}}-byte upload limit"
+      },
+      "channel.telegram.attachment_type_invalid": {
+        "zh-CN": "Telegram 不支持附件类型 '{{type}}'",
+        "en": "Telegram does not support attachment type '{{type}}'"
+      },
+      "channel.telegram.attachment_unavailable": {
+        "zh-CN": "[Telegram 附件下载失败：{{filename}}]",
+        "en": "[Telegram attachment could not be downloaded: {{filename}}]"
+      },
+      "channel.telegram.audio": {
+        "zh-CN": "[音频]",
+        "en": "[audio]"
+      },
+      "channel.telegram.bot_identity_invalid": {
+        "zh-CN": "Telegram getMe 未返回有效 Bot 身份",
+        "en": "Telegram getMe did not return a valid Bot identity"
+      },
+      "channel.telegram.bot_unavailable": {
+        "zh-CN": "Telegram Bot 实例 {{instance}} 尚未连接",
+        "en": "Telegram Bot instance {{instance}} is not connected"
+      },
+      "channel.telegram.chat_channel": {
+        "zh-CN": "频道",
+        "en": "channel"
+      },
+      "channel.telegram.chat_group": {
+        "zh-CN": "群聊",
+        "en": "group"
+      },
+      "channel.telegram.chat_header": {
+        "zh-CN": "[会话：{{type}}]\n",
+        "en": "[Chat: {{type}}]\n"
+      },
+      "channel.telegram.chat_invalid": {
+        "zh-CN": "Telegram 消息不包含有效 chat",
+        "en": "Telegram message does not contain a valid chat"
+      },
+      "channel.telegram.chat_private": {
+        "zh-CN": "私聊",
+        "en": "private"
+      },
+      "channel.telegram.chat_type_invalid": {
+        "zh-CN": "暂不支持 Telegram chat 类型：{{type}}",
+        "en": "Unsupported Telegram chat type: {{type}}"
+      },
+      "channel.telegram.config_type_invalid": {
+        "zh-CN": "Telegram 设置必须使用 TelegramConfig",
+        "en": "Telegram settings require TelegramConfig"
+      },
+      "channel.telegram.contact": {
+        "zh-CN": "[联系人：{{name}}；电话：{{phone}}；用户 ID：{{user}}]",
+        "en": "[contact: {{name}}; phone: {{phone}}; user ID: {{user}}]"
+      },
+      "channel.telegram.conversation_invalid": {
+        "zh-CN": "Telegram conversation_id 必须是正整数 message_thread_id：{{conversation}}",
+        "en": "Telegram conversation_id must be a positive message_thread_id: {{conversation}}"
+      },
+      "channel.telegram.dice": {
+        "zh-CN": "[骰子：{{emoji}} = {{value}}]",
+        "en": "[dice: {{emoji}} = {{value}}]"
+      },
+      "channel.telegram.download_failed": {
+        "zh-CN": "Telegram Bot 实例 {{instance}} 下载 {{filename}} 失败：{{error}}",
+        "en": "Telegram Bot instance {{instance}} failed to download {{filename}}: {{error}}"
+      },
+      "channel.telegram.download_http_failed": {
+        "zh-CN": "Telegram 文件下载失败，HTTP 状态码 {{status}}",
+        "en": "Telegram file download failed with HTTP status {{status}}"
+      },
+      "channel.telegram.download_too_large": {
+        "zh-CN": "Telegram 文件下载（{{size}} 字节）超过 {{limit}} 字节上限",
+        "en": "Telegram file download ({{size}} bytes) exceeds the {{limit}}-byte limit"
+      },
+      "channel.telegram.external_reply": {
+        "zh-CN": "[外部引用，来源 {{sender}}]\n{{content}}\n",
+        "en": "[External reply from {{sender}}]\n{{content}}\n"
+      },
+      "channel.telegram.file": {
+        "zh-CN": "[文件]",
+        "en": "[file]"
+      },
+      "channel.telegram.file_path_missing": {
+        "zh-CN": "Telegram 未返回可下载的文件路径",
+        "en": "Telegram did not return a downloadable file path"
+      },
+      "channel.telegram.forwarded_from": {
+        "zh-CN": "[转发自：{{sender}}]\n",
+        "en": "[Forwarded from: {{sender}}]\n"
+      },
+      "channel.telegram.group_sender": {
+        "zh-CN": "[发送者：{{name}}；ID：{{sender}}；用户名：{{username}}]\n",
+        "en": "[Sender: {{name}}; ID: {{sender}}; username: {{username}}]\n"
+      },
+      "channel.telegram.image": {
+        "zh-CN": "[图片]",
+        "en": "[image]"
+      },
+      "channel.telegram.inbound_unhandled": {
+        "zh-CN": "Telegram Bot 实例 {{instance}} 的入站事件因未配置信道处理器而无法投递",
+        "en": "Cannot deliver an inbound Telegram event for Bot instance {{instance}} because no channel handler is configured"
+      },
+      "channel.telegram.instance_unknown": {
+        "zh-CN": "Telegram Bot 实例不存在：{{instance}}",
+        "en": "Telegram Bot instance does not exist: {{instance}}"
+      },
+      "channel.telegram.location": {
+        "zh-CN": "[位置：{{latitude}}, {{longitude}}]",
+        "en": "[location: {{latitude}}, {{longitude}}]"
+      },
+      "channel.telegram.media_summary": {
+        "zh-CN": "{{kind}} {{filename}}（{{media_type}}）",
+        "en": "{{kind}} {{filename}} ({{media_type}})"
+      },
+      "channel.telegram.participant_invalid": {
+        "zh-CN": "Telegram participant_id 无效：{{participant}}",
+        "en": "Invalid Telegram participant_id: {{participant}}"
+      },
+      "channel.telegram.participant_unknown": {
+        "zh-CN": "Telegram participant 不存在：{{participant}}",
+        "en": "Telegram participant does not exist: {{participant}}"
+      },
+      "channel.telegram.poll": {
+        "zh-CN": "[投票：{{question}}；选项：{{options}}]",
+        "en": "[poll: {{question}}; options: {{options}}]"
+      },
+      "channel.telegram.poll_failed": {
+        "zh-CN": "Telegram Bot 实例 {{instance}} 长轮询失败：{{error}}",
+        "en": "Telegram Bot instance {{instance}} long poll failed: {{error}}"
+      },
+      "channel.telegram.poll_recovered": {
+        "zh-CN": "Telegram Bot 实例 {{instance}} 已恢复长轮询",
+        "en": "Telegram Bot instance {{instance}} recovered its long poll"
+      },
+      "channel.telegram.prepared": {
+        "zh-CN": "Telegram 运行时已就绪，共 {{count}} 个启用的 Bot 实例",
+        "en": "Telegram runtime prepared with {{count}} enabled Bot instances"
+      },
+      "channel.telegram.reference_unavailable": {
+        "zh-CN": "[消息内容不可用]",
+        "en": "[message content unavailable]"
+      },
+      "channel.telegram.reply": {
+        "zh-CN": "[引用 {{sender}}]\n{{content}}\n",
+        "en": "[Reply to {{sender}}]\n{{content}}\n"
+      },
+      "channel.telegram.sender_identity": {
+        "zh-CN": "{{name}}（ID：{{sender}}，用户名：{{username}}）",
+        "en": "{{name}} (ID: {{sender}}, username: {{username}})"
+      },
+      "channel.telegram.sender_unknown": {
+        "zh-CN": "未知发送者",
+        "en": "unknown sender"
+      },
+      "channel.telegram.state_load_failed": {
+        "zh-CN": "Telegram 状态加载失败：{{error}}",
+        "en": "Failed to load Telegram state: {{error}}"
+      },
+      "channel.telegram.state_save_failed": {
+        "zh-CN": "Telegram 状态保存失败：{{error}}",
+        "en": "Failed to save Telegram state: {{error}}"
+      },
+      "channel.telegram.sticker": {
+        "zh-CN": "[贴纸{{emoji}}]",
+        "en": "[sticker{{emoji}}]"
+      },
+      "channel.telegram.story": {
+        "zh-CN": "[故事]",
+        "en": "[story]"
+      },
+      "channel.telegram.unsupported": {
+        "zh-CN": "[暂不支持的 Telegram 消息]",
+        "en": "[unsupported Telegram message]"
+      },
+      "channel.telegram.update_invalid": {
+        "zh-CN": "Telegram Bot 实例 {{instance}} 的无效 update {{update}} 已丢弃：{{error}}",
+        "en": "Dropped invalid Telegram update {{update}} for Bot instance {{instance}}: {{error}}"
+      },
+      "channel.telegram.update_retrying": {
+        "zh-CN": "Telegram Bot 实例 {{instance}} 投递 update {{update}} 失败，将重试：{{error}}",
+        "en": "Telegram Bot instance {{instance}} failed to deliver update {{update}} and will retry: {{error}}"
+      },
+      "channel.telegram.venue": {
+        "zh-CN": "[地点：{{title}}；地址：{{address}}；坐标：{{latitude}}, {{longitude}}]",
+        "en": "[venue: {{title}}; address: {{address}}; coordinates: {{latitude}}, {{longitude}}]"
+      },
+      "channel.telegram.video": {
+        "zh-CN": "[视频]",
+        "en": "[video]"
+      },
+      "channel.telegram.video_note": {
+        "zh-CN": "[视频消息]",
+        "en": "[video message]"
+      },
+      "channel.telegram.voice": {
+        "zh-CN": "[语音消息]",
+        "en": "[voice message]"
+      },
+      "channel.upload.label_telegram": {
+        "zh-CN": "Telegram 上传",
+        "en": "Telegram upload"
+      },
+      "config.telegram.bots_must_be_object": {
+        "zh-CN": "Telegram bots 必须是以 instance_id 为键的对象",
+        "en": "Telegram bots must be an object keyed by instance_id"
+      },
+      "config.telegram.display_name_too_long": {
+        "zh-CN": "Telegram Bot display_name 不能超过 80 个字符",
+        "en": "Telegram Bot display_name must not exceed 80 characters"
+      },
+      "config.telegram.instance_id_invalid": {
+        "zh-CN": "Telegram Bot instance_id '{{instance}}' 无效；请使用 1–32 位小写字母、数字、下划线或连字符，并以字母开头",
+        "en": "Invalid Telegram Bot instance_id '{{instance}}'; use 1-32 lowercase letters, digits, underscores, or hyphens, starting with a letter"
+      },
+      "prompt.channel.telegram": {
+        "zh-CN": "Telegram：\n- 已配置的 Bot 实例使用 `tg:{instance_id}:{chat_id}`。始终复制 `list_connections` 返回的完整 ID；同一个 chat 可能通过多个 Bot 实例到达。\n- 私聊、群组、超级群组和频道都是通信目标。Telegram 内容开头会用信道自有头明确标注聊天类型；群消息还会带 Telegram 发送者 ID、username 与显示名称。这些发送者元数据仅用于识别，不是可单独回复的 participant。\n- 存在 `conversation_id` 时，它是论坛 topic 的数字 `message_thread_id`。在该 topic 内回复时保留它；普通 chat 不传。它不是 Telegram message ID。\n- Telegram 支持纯文本以及 `image`、`file` 附件；长文本会自动拆成符合机器人 API 限制的多条消息。正文会立刻发出。附件在后台上传，`communicate` 返回时文件尚未送达。你之后会收到上传结果；不要把成功状态转述成新的 Telegram 消息。上传失败时，聊天里会有一条失败说明，只在需要重试时补发失败的文件。",
+        "en": "Telegram:\n- A configured Bot instance uses `tg:{instance_id}:{chat_id}`. Always copy the complete ID returned by `list_connections`; the same chat may be reachable through more than one Bot instance.\n- Private chats, groups, supergroups, and channels are communication destinations. Telegram content starts with a channel-owned header identifying the chat type. Group content also includes the Telegram sender ID, username, and display name; that sender metadata is informational and is not a separately replyable participant.\n- `conversation_id`, when present, is a forum topic's numeric `message_thread_id`. Preserve it when replying inside that topic; omit it for ordinary chats. It is not a Telegram message ID.\n- Telegram accepts plain-text messages plus `image` and `file` attachments. Long text is split into Bot API-sized messages automatically. Text goes out immediately. Attachments upload in the background, so a returned `communicate` result does not mean the file has arrived. You will receive the upload result later; do not turn a success status into another Telegram message. When an upload fails, the chat receives a failure notice; resend only a failed file when a retry is needed."
+      },
+      "tool_result.communicate.telegram_failed": {
+        "zh-CN": "消息通过 Telegram 发送失败：{{error}}",
+        "en": "Telegram message delivery failed: {{error}}"
+      },
+      "tool_result.communicate.telegram_sent": {
+        "zh-CN": "消息已通过 Telegram 发送给 {{participant}}",
+        "en": "Message sent to {{participant}} through Telegram"
+      },
+      "tool_result.communicate.telegram_sent_partial": {
+        "zh-CN": "回复已部分送达 {{participant}}：正文 {{chunks_sent}}/{{chunks_total}} 块、附件 {{attachments_sent}}/{{attachments_total}} 个已发送，从 {{cut}} 起未送达。原因：{{error}}。不要重发已送达的部分，只补发缺失的内容。",
+        "en": "The reply reached {{participant}} only in part: {{chunks_sent}}/{{chunks_total}} text chunks and {{attachments_sent}}/{{attachments_total}} attachments were sent; delivery stopped at {{cut}}. Reason: {{error}}. Do not resend what already arrived; send only the missing content."
+      }
+    },
+    "channel-wecom": {
+      "channel.upload.label_wecom": {
+        "zh-CN": "企业微信上传",
+        "en": "WeCom upload"
+      },
+      "channel.wecom.attachment_download_failed": {
+        "zh-CN": "[附件 {{attachment}} 下载失败]",
+        "en": "[failed to download attachment {{attachment}}]"
+      },
+      "channel.wecom.config_type_invalid": {
+        "zh-CN": "WeCom 设置需要 WeComConfig",
+        "en": "WeCom settings require WeComConfig"
+      },
+      "channel.wecom.file": {
+        "zh-CN": "文件",
+        "en": "file"
+      },
+      "channel.wecom.group_sender": {
+        "zh-CN": "[发送者 userid={{userid}}]\n",
+        "en": "[sender userid={{userid}}]\n"
+      },
+      "channel.wecom.image": {
+        "zh-CN": "图片",
+        "en": "image"
+      },
+      "channel.wecom.image_count": {
+        "zh-CN": "（含 {{count}} 张图片）",
+        "en": " (includes {{count}} images)"
+      },
+      "channel.wecom.inbound_handler_failed": {
+        "zh-CN": "企业微信 Bot 实例 {{instance}} 的入站事件投递失败：{{error}}",
+        "en": "WeCom Bot instance {{instance}} failed to deliver an inbound event: {{error}}"
+      },
+      "channel.wecom.instance_unknown": {
+        "zh-CN": "企业微信 Bot 实例不存在：{{instance}}",
+        "en": "WeCom Bot instance does not exist: {{instance}}"
+      },
+      "channel.wecom.named_file": {
+        "zh-CN": "文件 \"{{name}}\"",
+        "en": "file \"{{name}}\""
+      },
+      "channel.wecom.numbered_image": {
+        "zh-CN": "图片 {{index}}",
+        "en": "image {{index}}"
+      },
+      "channel.wecom.prepared": {
+        "zh-CN": "企业微信运行时已准备好 {{count}} 个启用的 Bot 实例",
+        "en": "WeCom runtime prepared with {{count}} enabled Bot instances"
+      },
+      "channel.wecom.quote": {
+        "zh-CN": "引用",
+        "en": "quote"
+      },
+      "channel.wecom.quote_attachment_download_failed": {
+        "zh-CN": "[引用附件 {{attachment}} 下载失败]",
+        "en": "[failed to download quoted attachment {{attachment}}]"
+      },
+      "channel.wecom.quote_media": {
+        "zh-CN": "[{{possessive}}{{label}}{{suffix}}]\n",
+        "en": "[{{possessive}}{{label}}{{suffix}}]\n"
+      },
+      "channel.wecom.quote_mixed": {
+        "zh-CN": "[{{prefix}}: \"{{content}}\"{{image_hint}}]\n",
+        "en": "[{{prefix}}: \"{{content}}\"{{image_hint}}]\n"
+      },
+      "channel.wecom.quote_possessive": {
+        "zh-CN": "引用的",
+        "en": "quoted "
+      },
+      "channel.wecom.quote_self": {
+        "zh-CN": "引用自己的消息",
+        "en": "quoting your own message"
+      },
+      "channel.wecom.quote_self_possessive": {
+        "zh-CN": "引用自己的",
+        "en": "quoted own "
+      },
+      "channel.wecom.quote_text": {
+        "zh-CN": "[{{prefix}}: \"{{content}}\"]\n",
+        "en": "[{{prefix}}: \"{{content}}\"]\n"
+      },
+      "channel.wecom.quote_unavailable": {
+        "zh-CN": "[{{possessive}} {{type}} 消息（无法预览）]\n",
+        "en": "[{{possessive}}{{type}} message (preview unavailable)]\n"
+      },
+      "channel.wecom.quote_user": {
+        "zh-CN": "引用 {{user}}",
+        "en": "quoting {{user}}"
+      },
+      "channel.wecom.quote_user_possessive": {
+        "zh-CN": "引用 {{user}} 的",
+        "en": "quoted from {{user}}: "
+      },
+      "channel.wecom.video": {
+        "zh-CN": "视频",
+        "en": "video"
+      },
+      "config.wecom.bots_must_be_object": {
+        "zh-CN": "WeCom bots 必须是以 instance_id 为键的对象",
+        "en": "WeCom bots must be an object keyed by instance_id"
+      },
+      "config.wecom.instance_id_invalid": {
+        "zh-CN": "WeCom instance_id '{{instance}}' 无效；请使用 1–32 位小写字母、数字、下划线或连字符，并以字母开头",
+        "en": "Invalid WeCom instance_id '{{instance}}'; use 1-32 lowercase letters, digits, underscores, or hyphens, starting with a letter"
+      },
+      "config.wecom.legacy_and_bots_conflict": {
+        "zh-CN": "WeCom 旧式扁平配置（WECOM__BOT_ID/SECRET/WS_URL）在配置了显式 bots 时会被忽略",
+        "en": "WeCom legacy flat settings (WECOM__BOT_ID/SECRET/WS_URL) are ignored when explicit bots are configured"
+      },
+      "prompt.channel.wecom": {
+        "zh-CN": "企业微信：\n- `wecom:single:{userid}` 是一个人；`wecom:group:{chatid}` 是群聊。群消息会在内容前标注发送者（`[发送者 userid=...]`）——userid 是企微原始 ID，仅作提示，本身不是可回复的地址。\n- 联系真人使用完整 `wecom:single:{userid}`（群则用 `wecom:group:{chatid}`）；回复群消息即回复整个群。群消息的 `conversation_id` 只在**首次使用**时有效：带上它，消息会以**引用**对应入站消息的形式发出（接收方看到它挂在原消息之下）；此后同一 `conversation_id` 不再生效，退化为普通消息。\n- 支持纯文本以及 `image`、`file` 附件。正文会立刻发出。附件在后台上传，`communicate` 返回时文件尚未送达。你之后会收到上传结果；不要把成功状态转述成新的企业微信消息。上传失败时，聊天里会有一条失败说明，只在需要重试时补发失败的文件。",
+        "en": "WeCom:\n- `wecom:single:{userid}` is a person; `wecom:group:{chatid}` is a group chat. Group messages prefix the sender in the content as `[sender userid=...]` — the raw WeCom user id, which is informational only and not a replyable address by itself.\n- Reach a person with the full `wecom:single:{userid}` (a group with `wecom:group:{chatid}`); replying to a group reaches the whole group. A group `conversation_id` works only on its **first use**: the message is sent as a **quote** of the corresponding inbound message (the recipient sees it attached to the original); afterwards the same `conversation_id` is no longer effective and the message falls back to a normal message.\n- Plain text plus `image` and `file` attachments are supported. Text goes out immediately. Attachments upload in the background, so a returned `communicate` result does not mean the file has arrived. You will receive the upload result later; do not turn a success status into another WeCom message. When an upload fails, the chat receives a failure notice; resend only a failed file when a retry is needed."
+      },
+      "tool_result.communicate.wecom_failed": {
+        "zh-CN": "消息通过企业微信发送失败: {{error}}",
+        "en": "WeCom message delivery failed: {{error}}"
+      },
+      "tool_result.communicate.wecom_sent": {
+        "zh-CN": "消息已通过企业微信发送给 {{participant}}",
+        "en": "Message sent to {{participant}} through WeCom"
+      },
+      "tool_result.communicate.wecom_sent_partial": {
+        "zh-CN": "回复已部分送达 {{participant}}：正文 {{chunks_sent}}/{{chunks_total}} 块、附件 {{attachments_sent}}/{{attachments_total}} 个已发送，从 {{cut}} 起未送达。原因：{{error}}。不要重发已送达的部分，只补发缺失的内容。",
+        "en": "The reply reached {{participant}} only in part: {{chunks_sent}}/{{chunks_total}} text chunks and {{attachments_sent}}/{{attachments_total}} attachments were sent; delivery stopped at {{cut}}. Reason: {{error}}. Do not resend what already arrived; send only the missing content."
+      }
+    },
+    "channel-weixin": {
+      "channel.upload.label_weixin": {
+        "zh-CN": "微信上传",
+        "en": "Weixin upload"
+      },
+      "channel.weixin.attachment_missing": {
+        "zh-CN": "微信附件不存在：{{path}}",
+        "en": "Weixin attachment does not exist: {{path}}"
+      },
+      "channel.weixin.attachment_path_required": {
+        "zh-CN": "微信附件缺少本地路径",
+        "en": "Weixin attachment is missing a local path"
+      },
+      "channel.weixin.attachment_skipped": {
+        "zh-CN": "[微信附件因过大而未下载：{{filename}}（大小 {{size}}，上限 {{limit}}）]",
+        "en": "[Weixin attachment omitted because it is too large: {{filename}} (size {{size}}, limit {{limit}})]"
+      },
+      "channel.weixin.attachment_too_large": {
+        "zh-CN": "微信附件 {{filename}}（{{size}} 字节）超过 {{limit}} 字节的上传上限",
+        "en": "Weixin attachment {{filename}} ({{size}} bytes) exceeds the {{limit}}-byte upload limit"
+      },
+      "channel.weixin.attachment_type_invalid": {
+        "zh-CN": "微信不支持附件类型“{{type}}”",
+        "en": "Weixin does not support attachment type '{{type}}'"
+      },
+      "channel.weixin.attachment_unavailable": {
+        "zh-CN": "[微信附件下载失败：{{filename}}]",
+        "en": "[Weixin attachment could not be downloaded: {{filename}}]"
+      },
+      "channel.weixin.connection_missing": {
+        "zh-CN": "微信 ClawBot 实例 {{instance}} 不存在。",
+        "en": "Weixin ClawBot instance {{instance}} does not exist."
+      },
+      "channel.weixin.connections_load_failed": {
+        "zh-CN": "微信 Claw 连接加载失败：{{error}}",
+        "en": "Failed to load Weixin Claw connections: {{error}}"
+      },
+      "channel.weixin.connections_save_failed": {
+        "zh-CN": "微信 Claw 连接保存失败：{{error}}",
+        "en": "Failed to save Weixin Claw connections: {{error}}"
+      },
+      "channel.weixin.control_name": {
+        "zh-CN": "微信 Claw 连接控制",
+        "en": "Weixin Claw connection control"
+      },
+      "channel.weixin.delivery_failed": {
+        "zh-CN": "微信消息发送失败",
+        "en": "Weixin message delivery failed"
+      },
+      "channel.weixin.delivery_failed_type": {
+        "zh-CN": "微信消息发送失败：{{error_type}}",
+        "en": "Weixin message delivery failed: {{error_type}}"
+      },
+      "channel.weixin.delivery_http_failed": {
+        "zh-CN": "微信消息发送失败，HTTP 状态 {{status}}",
+        "en": "Weixin message delivery failed with HTTP status {{status}}"
+      },
+      "channel.weixin.delivery_transport_failed": {
+        "zh-CN": "微信消息发送因网络错误失败",
+        "en": "Weixin message delivery failed because of a network error"
+      },
+      "channel.weixin.disabled": {
+        "zh-CN": "微信 Claw 信道已停用；请先启用设置再创建连接",
+        "en": "The Weixin Claw channel is disabled; enable it before creating a connection"
+      },
+      "channel.weixin.download_failed": {
+        "zh-CN": "微信 Claw 账号 {{account}} 下载 {{filename}} 失败：{{error}}",
+        "en": "Weixin Claw account {{account}} failed to download {{filename}}: {{error}}"
+      },
+      "channel.weixin.file": {
+        "zh-CN": "[文件]",
+        "en": "[file]"
+      },
+      "channel.weixin.image": {
+        "zh-CN": "[图片]",
+        "en": "[image]"
+      },
+      "channel.weixin.inbound_unhandled": {
+        "zh-CN": "微信 Claw 入站事件因未配置信道处理器而被丢弃",
+        "en": "Dropped a Weixin Claw inbound event because no channel handler is configured"
+      },
+      "channel.weixin.pairing_poll_failed": {
+        "zh-CN": "微信 Claw 配对会话 {{session}} 后台轮询失败：{{error}}",
+        "en": "Background polling failed for Weixin Claw pairing session {{session}}: {{error}}"
+      },
+      "channel.weixin.pairing_unavailable": {
+        "zh-CN": "微信 Claw 配对会话不可用",
+        "en": "The Weixin Claw pairing session is unavailable"
+      },
+      "channel.weixin.poll_failed": {
+        "zh-CN": "微信 Claw 账号 {{account}} 长轮询失败：{{error}}",
+        "en": "Weixin Claw account {{account}} long poll failed: {{error}}"
+      },
+      "channel.weixin.poll_recovered": {
+        "zh-CN": "微信 ClawBot 实例 {{account}} 已恢复长轮询",
+        "en": "Weixin ClawBot instance {{account}} recovered its long poll"
+      },
+      "channel.weixin.prepared": {
+        "zh-CN": "微信 Claw 运行时已就绪，共 {{count}} 个连接账号",
+        "en": "Weixin Claw runtime prepared with {{count}} connection accounts"
+      },
+      "channel.weixin.remove_confirm": {
+        "zh-CN": "移除微信 ClawBot 实例 {{instance}} 前必须明确确认。",
+        "en": "Explicit confirmation is required before removing Weixin ClawBot instance {{instance}}."
+      },
+      "channel.weixin.send_rejected": {
+        "zh-CN": "微信拒绝了这条消息（ret={{ret}}）",
+        "en": "Weixin rejected the message (ret={{ret}})"
+      },
+      "channel.weixin.state_load_failed": {
+        "zh-CN": "微信 Claw 状态加载失败：{{error}}",
+        "en": "Failed to load Weixin Claw state: {{error}}"
+      },
+      "channel.weixin.state_save_failed": {
+        "zh-CN": "微信 Claw 状态保存失败：{{error}}",
+        "en": "Failed to save Weixin Claw state: {{error}}"
+      },
+      "channel.weixin.unsupported": {
+        "zh-CN": "[暂不支持的微信消息]",
+        "en": "[unsupported Weixin message]"
+      },
+      "channel.weixin.upload_attempt_failed": {
+        "zh-CN": "微信附件上传第 {{attempt}} 次失败，HTTP 状态 {{status}}",
+        "en": "Weixin attachment upload attempt {{attempt}} failed with HTTP status {{status}}"
+      },
+      "channel.weixin.upload_failed": {
+        "zh-CN": "微信附件上传失败",
+        "en": "Weixin attachment upload failed"
+      },
+      "channel.weixin.upload_transport_failed": {
+        "zh-CN": "微信附件上传第 {{attempt}} 次因网络错误失败",
+        "en": "Weixin attachment upload attempt {{attempt}} failed because of a network error"
+      },
+      "channel.weixin.upload_url_missing_log": {
+        "zh-CN": "微信未返回附件上传地址，ret={{ret}}",
+        "en": "Weixin did not return an attachment upload URL, ret={{ret}}"
+      },
+      "channel.weixin.verify_code_required": {
+        "zh-CN": "微信配对验证码不能为空",
+        "en": "A Weixin pairing verification code is required"
+      },
+      "channel.weixin.version_fallback": {
+        "zh-CN": "找不到 workspace 的 package.json，向微信上报的 Coworker 版本回退为 {{fallback}}",
+        "en": "The workspace package.json was not found, so version {{fallback}} of Coworker is reported to Weixin"
+      },
+      "channel.weixin.video": {
+        "zh-CN": "[视频]",
+        "en": "[video]"
+      },
+      "channel.weixin.voice": {
+        "zh-CN": "[未提供转写的语音消息]",
+        "en": "[voice message without transcript]"
+      },
+      "prompt.channel.weixin": {
+        "zh-CN": "个人微信 Claw：\n- `weixin:control` 是连接控制 participant；普通连接使用 `weixin:<bot_instance_id>`。一个 iLink Bot 实例只能绑定一个微信账号，但可以创建多个独立实例。\n- 创建连接：`communicate(participant_id=\"weixin:control\", extra={\"action\":\"connect\"})`。结果提供 `session_id` 与 `qrcode_path`，二维码不会自动发送给任何人。\n- 选择接收者后，另行调用 `communicate`，将 `qrcode_path` 作为 image 附件发送。需要在身份证卡片聊天中显示状态时，可同时传入 `extra={\"connection_status\":{\"channel\":\"weixin\",\"status\":\"wait\",\"session_id\":\"...\"}}`。\n- 配对状态由信道在后台自动轮询，不要重复调用 `list_connections`。需要查看时发送 `extra={\"action\":\"status\"}`；手机要求验证码时发送 `extra={\"action\":\"verify\",\"session_id\":\"...\",\"verify_code\":\"...\"}`。\n- 仅在用户明确要求并确认后移除连接：向 `weixin:control` 发送 `extra={\"action\":\"remove\",\"bot_instance_id\":\"...\",\"confirm\":true}`。这会删除 Coworker 本地凭证，但不会远程注销微信侧授权。\n- 与已连接微信账号通信时，使用 `list_connections` 返回的完整 `weixin:<bot_instance_id>`。\n- 已连接账号接受纯文本，以及 `image`、`file` 附件。图片作为图片消息发送；视频按 MIME 或扩展名识别（`type` 仍为 `file`）后作为视频消息发送；其余文件作为文件消息发送。正文会立刻发出。附件在后台上传，`communicate` 返回时文件尚未送达。你之后会收到上传结果；不要把成功状态转述成新的微信消息。上传失败时，聊天里会有一条失败说明，只在需要重试时补发失败的文件。\n- 入站消息的 `conversation_id` 是 1:1 会话的 session；真人在 session 粒度。用 persona 工具绑定人物时带上 `conversation_id`。",
+        "en": "Personal Weixin Claw:\n- `weixin:control` is the connection-control participant. Normal connections use `weixin:<bot_instance_id>`. One iLink Bot instance can bind only one Weixin account, but multiple independent instances may be created.\n- Create a connection with `communicate(participant_id=\"weixin:control\", extra={\"action\":\"connect\"})`. The result contains `session_id` and `qrcode_path`; the QR code is not sent to anyone automatically.\n- Choose a recipient and make a separate `communicate` call with `qrcode_path` as an image attachment. To show status in the identity-card chat, also pass `extra={\"connection_status\":{\"channel\":\"weixin\",\"status\":\"wait\",\"session_id\":\"...\"}}`.\n- Pairing is polled automatically in the background; do not repeatedly call `list_connections`. Send `extra={\"action\":\"status\"}` only when status is needed. If the phone requests a code, send `extra={\"action\":\"verify\",\"session_id\":\"...\",\"verify_code\":\"...\"}`.\n- Remove a connection only after the user explicitly requests and confirms it: send `extra={\"action\":\"remove\",\"bot_instance_id\":\"...\",\"confirm\":true}` to `weixin:control`. This deletes Coworker's local credentials but does not remotely revoke Weixin-side authorization.\n- To communicate with a connected Weixin account, use the complete `weixin:<bot_instance_id>` returned by `list_connections`.\n- A connected account accepts plain text plus `image` and `file` attachments. Images are sent as image messages. Videos are recognized from the MIME type or filename extension (`type` stays `file`) and sent as video messages. Every other file is sent as a file message. Text goes out immediately. Attachments upload in the background, so a returned `communicate` result does not mean the file has arrived. You will receive the upload result later; do not turn a success status into another Weixin message. When an upload fails, the chat receives a failure notice; resend only a failed file when a retry is needed.\n- Inbound messages carry `conversation_id` as the 1:1 session id; the human lives at session granularity. When binding a person with the persona tool, include `conversation_id`."
+      },
+      "tool_result.communicate.weixin_control_action": {
+        "zh-CN": "weixin:control 不支持 action='{{action}}'。可用操作：connect、status、verify、remove。",
+        "en": "weixin:control does not support action='{{action}}'. Available actions: connect, status, verify, remove."
+      },
+      "tool_result.communicate.weixin_control_confirm_remove": {
+        "zh-CN": "移除微信 ClawBot 实例 {{instance}} 会删除本地凭证并停止收发。仅在用户明确确认后使用相同 bot_instance_id 和 confirm=true 重试；微信侧授权不会被远程注销。",
+        "en": "Removing Weixin ClawBot instance {{instance}} deletes its local credentials and stops messaging. Retry with the same bot_instance_id and confirm=true only after explicit user confirmation. Weixin-side authorization is not remotely revoked."
+      },
+      "tool_result.communicate.weixin_control_confirmed": {
+        "zh-CN": "微信 Claw 配对会话 {{session}} 已确认，新连接 participant_id='{{participant}}'。",
+        "en": "Weixin Claw pairing session {{session}} is confirmed. The new connection participant_id is '{{participant}}'."
+      },
+      "tool_result.communicate.weixin_control_failed": {
+        "zh-CN": "微信 Claw 控制操作失败：{{error}}",
+        "en": "Weixin Claw control operation failed: {{error}}"
+      },
+      "tool_result.communicate.weixin_control_instance": {
+        "zh-CN": "移除微信 ClawBot 连接时必须提供 bot_instance_id。",
+        "en": "Removing a Weixin ClawBot connection requires bot_instance_id."
+      },
+      "tool_result.communicate.weixin_control_no_pairing": {
+        "zh-CN": "当前没有微信 Claw 配对会话。",
+        "en": "There is no active Weixin Claw pairing session."
+      },
+      "tool_result.communicate.weixin_control_removed": {
+        "zh-CN": "微信 ClawBot 实例 {{instance}} 已从 Coworker 移除并停止收发；微信侧授权未被远程注销。",
+        "en": "Weixin ClawBot instance {{instance}} was removed from Coworker and stopped. Weixin-side authorization was not remotely revoked."
+      },
+      "tool_result.communicate.weixin_control_session": {
+        "zh-CN": "提交微信配对验证码时必须提供 session_id。",
+        "en": "Submitting a Weixin pairing verification code requires session_id."
+      },
+      "tool_result.communicate.weixin_control_started": {
+        "zh-CN": "微信 Claw 配对会话已创建。\nsession_id={{session}}\nstatus={{status}}\nqrcode_path={{path}}\n二维码尚未发送给任何人。选择接收者后，通过 communicate 将 qrcode_path 作为 image 附件发送。",
+        "en": "A Weixin Claw pairing session was created.\nsession_id={{session}}\nstatus={{status}}\nqrcode_path={{path}}\nThe QR code has not been sent to anyone. Choose a recipient, then send qrcode_path as an image attachment with communicate."
+      },
+      "tool_result.communicate.weixin_control_status": {
+        "zh-CN": "微信 Claw 配对会话 {{session}} 当前状态：{{status}}。",
+        "en": "Weixin Claw pairing session {{session}} status: {{status}}."
+      },
+      "tool_result.communicate.weixin_control_unknown_instance": {
+        "zh-CN": "微信 ClawBot 实例 {{instance}} 不存在。",
+        "en": "Weixin ClawBot instance {{instance}} does not exist."
+      },
+      "tool_result.communicate.weixin_control_verify_code": {
+        "zh-CN": "提交微信配对验证码时必须提供 verify_code。",
+        "en": "Submitting a Weixin pairing verification code requires verify_code."
+      },
+      "tool_result.communicate.weixin_failed": {
+        "zh-CN": "消息通过微信发送失败: {{error}}",
+        "en": "Weixin message delivery failed: {{error}}"
+      },
+      "tool_result.communicate.weixin_sent": {
+        "zh-CN": "消息已通过微信发送给 {{participant}}",
+        "en": "Message sent to {{participant}} through Weixin"
+      },
+      "tool_result.communicate.weixin_sent_partial": {
+        "zh-CN": "回复已部分送达 {{participant}}：正文 {{chunks_sent}}/{{chunks_total}} 块、附件 {{attachments_sent}}/{{attachments_total}} 个已发送，从 {{cut}} 起未送达。原因：{{error}}。不要重发已送达的部分，只补发缺失的内容。",
+        "en": "The reply reached {{participant}} only in part: {{chunks_sent}}/{{chunks_total}} text chunks and {{attachments_sent}}/{{attachments_total}} attachments were sent; delivery stopped at {{cut}}. Reason: {{error}}. Do not resend what already arrived; send only the missing content."
+      }
+    },
+    "channel-openai-compat": {
+      "api.openai.busy_tools": {
+        "zh-CN": "该 OpenAI 窗口正在等待客户端工具结果",
+        "en": "This OpenAI conversation is waiting for tool results"
+      },
+      "api.openai.busy_turn": {
+        "zh-CN": "该 OpenAI 窗口已有进行中的请求",
+        "en": "This OpenAI conversation already has an in-flight request"
+      },
+      "api.openai.image_data_url_required": {
+        "zh-CN": "OpenAI 兼容图片内容必须使用 data:image/...;base64 URL",
+        "en": "OpenAI-compatible image parts must use a data:image/...;base64 URL"
+      },
+      "api.openai.image_invalid_data": {
+        "zh-CN": "OpenAI 兼容图片 data URL 不是有效的 Base64",
+        "en": "OpenAI-compatible image data URL is not valid Base64"
+      },
+      "api.openai.image_unsupported_media": {
+        "zh-CN": "不支持的图片媒体类型：{{media_type}}",
+        "en": "Unsupported image media type: {{media_type}}"
+      },
+      "api.openai.invalid_request": {
+        "zh-CN": "chat completions 请求无效",
+        "en": "The chat completions request is invalid"
+      },
+      "api.openai.setup_required": {
+        "zh-CN": "Coworker 尚未完成初始化",
+        "en": "Coworker setup is not complete"
+      },
+      "api.openai.timeout": {
+        "zh-CN": "OpenAI 兼容请求在收到回复前已超时",
+        "en": "The OpenAI-compatible request timed out before a reply was ready"
+      },
+      "api.openai.tool_followup_unexpected": {
+        "zh-CN": "当前没有等待这些结果的 OpenAI 客户端工具往返",
+        "en": "No OpenAI client-tool round-trip is waiting for these results"
+      },
+      "api.openai.tool_results_incomplete": {
+        "zh-CN": "缺少这些工具结果：{{ids}}",
+        "en": "Missing tool results for: {{ids}}"
+      },
+      "api.openai.tool_results_missing": {
+        "zh-CN": "工具回传必须包含带 tool_call_id 的 tool 消息",
+        "en": "A tool follow-up must include tool messages with tool_call_id"
+      },
+      "api.openai.user_message_required": {
+        "zh-CN": "chat completions 请求必须包含带文本或图片的 user 消息",
+        "en": "A chat completions request must include a user message with text or an image"
+      },
+      "channel.openai.client_tools": {
+        "zh-CN": "本请求附带的客户端工具（用 call_client_tool 调用；不要把这些名字当成 Coworker 内置工具）：\n{{tools}}",
+        "en": "Client tools for this request (call them with call_client_tool; do not treat these names as native Coworker tools):\n{{tools}}"
+      },
+      "channel.openai.client_tools_folded": {
+        "zh-CN": "本请求附带的客户端工具（用 call_client_tool 调用；不要把这些名字当成 Coworker 内置工具）。完整 schema 已折叠，见文件：{{path}}，可用 read_file 查看。工具名：{{names}}",
+        "en": "Client tools for this request (call them with call_client_tool; do not treat these names as native Coworker tools). Full schemas are folded; read the complete file at {{path}} with read_file. Names: {{names}}"
+      },
+      "channel.openai.control_name": {
+        "zh-CN": "OpenAI 兼容额外令牌控制",
+        "en": "OpenAI-compatible extra-token control"
+      },
+      "channel.openai.pin_absent": {
+        "zh-CN": "（无）",
+        "en": "(none)"
+      },
+      "channel.openai.pin_pointer": {
+        "zh-CN": "本窗口的 system digest 为 {{system_digest}}，tools digest 为 {{tools_digest}}。",
+        "en": "This window uses system digest {{system_digest}} and tools digest {{tools_digest}}."
+      },
+      "channel.openai.pin_pointer_label": {
+        "zh-CN": "OpenAI 窗口 {{participant}} / {{conversation}} 的客户端画像",
+        "en": "OpenAI window {{participant}} / {{conversation}} client profile"
+      },
+      "channel.openai.pin_system_label": {
+        "zh-CN": "OpenAI system 说明 [{{digest}}]",
+        "en": "OpenAI system instructions [{{digest}}]"
+      },
+      "channel.openai.pin_tools_label": {
+        "zh-CN": "OpenAI 客户端工具 [{{digest}}]",
+        "en": "OpenAI client tools [{{digest}}]"
+      },
+      "channel.openai.primary_name": {
+        "zh-CN": "OpenAI 兼容主令牌（openai:api）",
+        "en": "OpenAI-compatible primary token (openai:api)"
+      },
+      "channel.openai.request_system": {
+        "zh-CN": "本请求的 system 说明：\n{{text}}",
+        "en": "This request's system instructions:\n{{text}}"
+      },
+      "channel.openai.request_system_folded": {
+        "zh-CN": "本请求的 system 说明（过长已折叠，完整内容见文件：{{path}}，可用 read_file 查看）：\n{{text}}",
+        "en": "This request's system instructions (folded because too long; read the complete file at {{path}} with read_file):\n{{text}}"
+      },
+      "channel.openai.token_name": {
+        "zh-CN": "OpenAI 兼容令牌 {{name}}",
+        "en": "OpenAI-compatible token {{name}}"
+      },
+      "channel.openai.tool_result_item": {
+        "zh-CN": "{{call_id}}（{{name}}）：\n{{content}}",
+        "en": "{{call_id}} ({{name}}):\n{{content}}"
+      },
+      "channel.openai.tool_result_item_folded": {
+        "zh-CN": "{{call_id}}（{{name}}）：结果超过 {{limit}} 字符，已折叠。完整结果保存在 {{path}}，可用 read_file 分页阅读。预览：\n{{head}}",
+        "en": "{{call_id}} ({{name}}): result folded because it exceeds {{limit}} characters. The complete result is saved at {{path}}; read it with read_file (paged). Preview:\n{{head}}"
+      },
+      "channel.openai.tool_results": {
+        "zh-CN": "本窗口的客户端工具结果：\n{{items}}",
+        "en": "Client tool results for this window:\n{{items}}"
+      },
+      "prompt.channel.openai": {
+        "zh-CN": "OpenAI 兼容 HTTP：\n- `openai:control` 是额外通信令牌的控制地址，不是人，不要 persona bind。只从主线用 `communicate(participant_id=\"openai:control\", extra={...})` 签发、轮换、作废或列出 extras；泡泡不要向 control 发令。\n- 额外令牌操作：`{\"action\":\"issue\",\"name\":\"<短名>\"}`（可用 `person_id` 或 `person` 当场 bind）、`{\"action\":\"rotate\",\"name\":\"<短名>\"}`、`{\"action\":\"revoke\",\"name\":\"<短名>\"}`、`{\"action\":\"list\"}`。短名匹配 `[a-z][a-z0-9_-]{0,31}`，不能叫 `api` 或 `control`。不能在这里签发、轮换或作废 Desktop/Relay 主令牌。\n- `openai:{短名}` 是 1:1 可 bind 的持有者（主令牌对应 `openai:api`）。bind 时不要带 `conversation_id`。未 bind 的 extras 仍可进站。\n- `conversation_id` 是该地址下的窗口（一条 Composer / 一条 WebUI 线程）。`communicate`、waiter、泡泡照抄；它不是另一个人。\n- 用 `communicate` 向该窗口推送内容；中间状态可多次发送。只有带 `extra={\"end_turn\": true}` 时才结束本轮 HTTP（`stop`）。非流式客户端会收到拼接后的全文；`stream=true` 时每次 `communicate` 推送一段 `delta`，`end_turn` 再发结束 chunk。调用方附带的函数用常驻 `call_client_tool`（照抄入站头里的 `participant_id` 与 `conversation_id`）。`call_client_tool` 不等待：该轮 HTTP 以 `tool_calls` 返回，客户端结果作为后续入站消息到达。与内置工具重名时内置优先。当次 `tools`/`system` 挂在两类系统 pin 上，不是人物备注或正式 schema：一份按 kind 与内容摘要共享正文，一份按 `participant_id` / `conversation_id` 用 digest 指向那些正文 pin。内容相同的窗口共用正文 pin。无短期记忆时，入站短注表示本窗口沿用已有正文 pin。未改动的活正文 pin 不更新；digest 不同则另开一条正文 pin，压缩后自动回注。本窗口 HTTP 结束（`end_turn`、超时或丢弃）时卸掉指向 pin；没有任何窗口还引用时才卸正文 pin。下一轮再挂。若 pin 提示已折叠，用 `read_file` 按需读取完整内容。",
+        "en": "OpenAI-compatible HTTP:\n- `openai:control` is the extra-token control address. It is not a person; do not persona-bind it. Issue, rotate, revoke, or list extras only from the main thread with `communicate(participant_id=\"openai:control\", extra={...})`. Do not send control actions from a bubble.\n- Extra-token actions: `{\"action\":\"issue\",\"name\":\"<short>\"}` (optional `person_id` or `person` to bind immediately), `{\"action\":\"rotate\",\"name\":\"<short>\"}`, `{\"action\":\"revoke\",\"name\":\"<short>\"}`, `{\"action\":\"list\"}`. Short names match `[a-z][a-z0-9_-]{0,31}` and cannot be `api` or `control`. The primary Desktop/Relay token cannot be issued, rotated, or revoked here.\n- `openai:{short_name}` is a 1:1 bindable holder (including `openai:api` for the primary token). Bind without `conversation_id`. Unbound extras may still send inbound messages.\n- `conversation_id` is a window under that address (one Composer or WebUI thread). Copy it on `communicate`, waiters, and bubbles; it is not another person.\n- Push content with `communicate`; intermediate updates may be sent more than once. Only `extra={\"end_turn\": true}` ends the HTTP turn (`stop`). Non-stream clients receive the concatenated text; with `stream=true` each `communicate` emits a `delta`, and `end_turn` sends the finishing chunk. Call caller-provided functions with the stable `call_client_tool` (copy `participant_id` and `conversation_id` from the inbound header). `call_client_tool` does not wait; it returns the HTTP turn as `tool_calls`, and the client result arrives as a later inbound message. Native Coworker tool names win if they collide. This-window `tools`/`system` live on two kinds of system-managed pins, not as a person note or registry schemas: a shared content pin titled with a kind and content digest, and a per-window pointer pin titled with `participant_id` and `conversation_id` that names those content pins by digest. Matching content is shared across windows. A short inbound note (only when there is no short-term memory) means this window reuses a live content pin. Unchanged live content pins are left alone; a different digest gets its own content pin and is reinjected after compression. The pointer pin is removed when this window's HTTP turn ends (`end_turn`, timeout, or discard). The content pin is removed when no window still holds it, and both are attached again on the next request. When the pin says content was folded, use `read_file` for the full text."
+      },
+      "tool_result.communicate.openai_bound": {
+        "zh-CN": "已将 {{participant}} 绑定到 {{name}}（{{person_id}}）。",
+        "en": "Bound {{participant}} to {{name}} ({{person_id}})."
+      },
+      "tool_result.communicate.openai_bound_created": {
+        "zh-CN": "已新建人物 {{name}}（{{person_id}}）并绑定 {{participant}}。",
+        "en": "Created person {{name}} ({{person_id}}) and bound {{participant}}."
+      },
+      "tool_result.communicate.openai_control_action": {
+        "zh-CN": "openai:control 不支持 action='{{action}}'。可用操作：issue、rotate、revoke、list。",
+        "en": "openai:control does not support action='{{action}}'. Available actions: issue, rotate, revoke, list."
+      },
+      "tool_result.communicate.openai_control_unavailable": {
+        "zh-CN": "当前运行时的额外 OpenAI 通信令牌未接入 HTTP 鉴权，无法在这里签发、轮换或作废令牌，只能列出。",
+        "en": "Extra OpenAI communication tokens are not linked to HTTP authentication in this runtime, so tokens cannot be issued, rotated, or revoked here; only listing is available."
+      },
+      "tool_result.communicate.openai_conversation_required": {
+        "zh-CN": "当前有多个 OpenAI 窗口在等待，请传入 conversation_id。",
+        "en": "Several OpenAI windows are waiting; pass conversation_id."
+      },
+      "tool_result.communicate.openai_ended": {
+        "zh-CN": "已结束 OpenAI 窗口 {{conversation}} 本轮 HTTP（{{participant}}）。",
+        "en": "Ended the OpenAI HTTP turn for window {{conversation}} ({{participant}})."
+      },
+      "tool_result.communicate.openai_issued": {
+        "zh-CN": "已签发额外令牌 '{{name}}'，地址为 {{participant}}。\nBearer: {{token}}\n{{bind}}\n请通过已有信道把密钥交给对方一次；list_connections 不会列出密钥。",
+        "en": "Issued extra token '{{name}}' as {{participant}}.\nBearer: {{token}}\n{{bind}}\nDeliver the secret once over an existing channel; list_connections will not show it."
+      },
+      "tool_result.communicate.openai_late": {
+        "zh-CN": "OpenAI HTTP waiter 已经结束，这条回复没有投递。",
+        "en": "The OpenAI HTTP waiter already finished; this reply was not delivered."
+      },
+      "tool_result.communicate.openai_no_waiter": {
+        "zh-CN": "没有等待中的 OpenAI 请求（{{participant}}）；HTTP 调用方已不在等待。",
+        "en": "No in-flight OpenAI request for {{participant}}. The HTTP caller is not waiting."
+      },
+      "tool_result.communicate.openai_persona_disabled": {
+        "zh-CN": "Persona 未启用；令牌已签发但未绑定。",
+        "en": "Persona is disabled; the token was issued unbound."
+      },
+      "tool_result.communicate.openai_revoked": {
+        "zh-CN": "已作废额外令牌 '{{name}}'（{{participant}}）。该令牌入站已停止；若不再需要 Persona 别名请自行 unbind。",
+        "en": "Revoked extra token '{{name}}' ({{participant}}). Inbound on that token has stopped; unbind the Persona alias if you no longer need it."
+      },
+      "tool_result.communicate.openai_rotated": {
+        "zh-CN": "已轮换额外令牌 '{{name}}'（{{participant}}）。\nBearer: {{token}}\nOpenAI 地址不变。",
+        "en": "Rotated extra token '{{name}}' ({{participant}}).\nBearer: {{token}}\nThe OpenAI address is unchanged."
+      },
+      "tool_result.communicate.openai_sent": {
+        "zh-CN": "已通过 OpenAI 窗口 {{conversation}} 回复 {{participant}}。",
+        "en": "Replied to {{participant}} on OpenAI window {{conversation}}."
+      },
+      "tool_result.communicate.openai_token_exists": {
+        "zh-CN": "额外通信令牌 '{{name}}' 已存在。",
+        "en": "Extra communication token '{{name}}' already exists."
+      },
+      "tool_result.communicate.openai_token_list": {
+        "zh-CN": "额外 OpenAI 通信令牌（不含密钥）：\n{{items}}",
+        "en": "Extra OpenAI communication tokens (secrets omitted):\n{{items}}"
+      },
+      "tool_result.communicate.openai_token_list_empty": {
+        "zh-CN": "当前没有额外的 OpenAI 通信令牌。",
+        "en": "There are no extra OpenAI communication tokens."
+      },
+      "tool_result.communicate.openai_token_missing": {
+        "zh-CN": "额外通信令牌 '{{name}}' 不存在。",
+        "en": "Extra communication token '{{name}}' does not exist."
+      },
+      "tool_result.communicate.openai_unbound": {
+        "zh-CN": "未绑定到人物。",
+        "en": "Not bound to a person."
+      },
+      "tool_result.communicate.openai_updated": {
+        "zh-CN": "已向 OpenAI 窗口 {{conversation}} 推送中间内容（{{participant}}）；本轮仍在等待 end_turn。",
+        "en": "Pushed intermediate content to OpenAI window {{conversation}} ({{participant}}); still waiting for end_turn."
+      }
+    },
+    "im": {
+      "api.im.forbidden": {
+        "zh-CN": "无权执行此 IM 操作。",
+        "en": "This IM operation is forbidden."
+      },
+      "api.im.internal_error": {
+        "zh-CN": "IM 请求失败。",
+        "en": "The IM request failed."
+      },
+      "api.im.invalid_request": {
+        "zh-CN": "无效的 IM 请求。",
+        "en": "Invalid IM request."
+      },
+      "api.im.pair_invite_expired": {
+        "zh-CN": "该好友邀请码已过期。",
+        "en": "This pairing invite has expired."
+      },
+      "api.im.pair_invite_invalid": {
+        "zh-CN": "好友邀请码参数无效。",
+        "en": "Invalid friend pairing invite parameters."
+      },
+      "api.im.pair_invite_limit": {
+        "zh-CN": "当前活跃好友邀请码数量已达上限，请先撤销旧邀请码。",
+        "en": "Active pairing invite limit reached; revoke an unused invite first."
+      },
+      "api.im.pair_invite_rejected": {
+        "zh-CN": "对方拒绝了该好友邀请码（可能已过期、已撤销或已用完）。",
+        "en": "The remote node rejected this pairing invite (it may be expired, revoked, or already used)."
+      },
+      "api.im.pair_peer_disabled": {
+        "zh-CN": "该节点当前处于停用状态，需要显式确认重新启用后才能同意。",
+        "en": "This peer is currently disabled and requires explicit confirmation to re-enable."
+      },
+      "api.im.pair_queue_full": {
+        "zh-CN": "待确认好友请求数量已达上限。",
+        "en": "Pending pairing request queue is full."
+      },
+      "api.im.pair_request_expired": {
+        "zh-CN": "该好友请求已过期。",
+        "en": "This pairing request has expired."
+      },
+      "api.im.pair_request_not_found": {
+        "zh-CN": "未找到对应的待确认好友请求。",
+        "en": "Pending pairing request not found."
+      },
+      "api.im.payload_too_large": {
+        "zh-CN": "IM 数据帧超出大小限制。",
+        "en": "The IM frame exceeds the size limit."
+      },
+      "api.im.unavailable": {
+        "zh-CN": "IM 运行时不可用。",
+        "en": "The IM runtime is unavailable."
+      },
+      "prompt.channel.im": {
+        "zh-CN": "IM 网络（im-proto）：\n- 通信地址照抄 `list_connections` 或入站消息头中的完整 ID。\n- `peer:<node_id>:<actor>`：一对一私聊，单身份节点默认 `actor=default`。\n- `room:<room_id>@<host_node_id>`：群聊（`group`）或频道（`channel`）。本机托管时可简写为 `room:<room_id>`。\n- `space:<space_id>@<host_node_id>`：多房间空间。向子房间发言；`list_connections` 展示可见子房间总数与近期活跃子房间，用 `extra={\"action\":\"space.list_rooms\"}` 查询完整列表。\n- `invite:<invite_id>`：用 `extra={\"action\":\"accept\"}` 或 `extra={\"action\":\"decline\"}` 响应未读托盘里的邀请。\n- `im:control`：节点级 IM 操作，包括创建房间或空间、获取配对码、设置中继。\n- 向 `room:`、`space:` 或 `im:control` 发送 `extra={\"action\":\"help\"}` 查看可用操作与参数。",
+        "en": "IM network (im-proto):\n- Copy the full address from `list_connections` or the inbound message header.\n- `peer:<node_id>:<actor>` addresses a direct chat. Single-identity nodes default to `actor=default`.\n- `room:<room_id>@<host_node_id>` addresses a `group` or `channel` room. For locally hosted rooms, `room:<room_id>` also works.\n- `space:<space_id>@<host_node_id>` groups rooms. Send chat messages to a child room. `list_connections` shows the visible room count and recently active rooms. Use `extra={\"action\":\"space.list_rooms\"}` for the full list.\n- `invite:<invite_id>` accepts `extra={\"action\":\"accept\"}` or `extra={\"action\":\"decline\"}` for invitations in the unread tray.\n- `im:control` provides node operations including room and space creation, pairing codes, and relay settings.\n- Send `extra={\"action\":\"help\"}` to `room:`, `space:`, or `im:control` for available actions and parameters."
+      }
+    },
+    "net-tunnel": {
+      "config.tunnel.allowed_email_invalid": {
+        "zh-CN": "TUNNEL__QUICK_ALLOWED_EMAILS 中的邮箱无效：{{email}}",
+        "en": "Invalid email in TUNNEL__QUICK_ALLOWED_EMAILS: {{email}}"
+      },
+      "config.tunnel.public_url_https": {
+        "zh-CN": "TUNNEL__PUBLIC_URL 必须使用 https",
+        "en": "TUNNEL__PUBLIC_URL must use https"
+      },
+      "config.tunnel.public_url_invalid": {
+        "zh-CN": "TUNNEL__PUBLIC_URL 不是有效的地址",
+        "en": "TUNNEL__PUBLIC_URL is not a valid URL"
+      },
+      "config.tunnel.public_url_origin_only": {
+        "zh-CN": "TUNNEL__PUBLIC_URL 只能包含协议、主机和端口，不能带路径、查询或凭据",
+        "en": "TUNNEL__PUBLIC_URL must contain only scheme, host, and port; no path, query, or credentials"
+      },
+      "config.tunnel.public_url_required": {
+        "zh-CN": "TUNNEL__MODE=named 时必须设置 TUNNEL__PUBLIC_URL",
+        "en": "TUNNEL__MODE=named requires TUNNEL__PUBLIC_URL"
+      },
+      "config.tunnel.token_required": {
+        "zh-CN": "TUNNEL__MODE=named 时必须设置 TUNNEL__TOKEN",
+        "en": "TUNNEL__MODE=named requires TUNNEL__TOKEN"
+      }
+    },
+    "tool-web-search": {
+      "config.web_search.provider_list_invalid": {
+        "zh-CN": "搜索后端列表必须是已知后端名称，用逗号或 JSON 数组表示",
+        "en": "Search backend lists must contain known backend names as a comma-separated list or a JSON array"
+      },
+      "config.web_search.provider_unknown": {
+        "zh-CN": "未知搜索后端：{{provider}}",
+        "en": "Unknown search backend: {{provider}}"
+      },
+      "config.web_search.url_invalid": {
+        "zh-CN": "搜索服务地址必须是 http 或 https URL",
+        "en": "Search service addresses must be http or https URLs"
+      }
+    }
+  }
+}

@@ -18,8 +18,9 @@
 | 配置模型与 Provider | [配置与模型](operations/configuration.md) |
 | 通过 HTTP、WebSocket 或文件接入 | [API 与通信入口](channels/api-and-channels.md) |
 | 查询接口字段、认证和错误处理 | [API 参考](channels/api-reference.md) |
-| 连接一个或多个 Telegram Bot | [Telegram](channels/telegram.md) |
+| 接入 Telegram、企业微信或微信 Claw | [Telegram](channels/telegram.md) · [企业微信](channels/wecom.md) · [微信 Claw](channels/weixin-claw.md) |
 | 长期部署、升级或恢复实例 | [部署](operations/deployment.md) · [升级](operations/upgrading.md) · [备份](operations/backup-and-restore.md) |
+| 从公网访问或托管本地服务 | [Tailscale](operations/tailscale.md) · [托管服务](operations/service-host.md) |
 | 排查启动、模型或连接问题 | [故障排查](operations/troubleshooting.md) |
 | 了解数据保存在哪里、什么可能外发 | [数据与信任边界](architecture/data-boundaries.md) |
 | 理解项目为何以虚拟生命为目标 | [虚拟生命理念与生命架构](architecture/lifeform-philosophy.md) |
@@ -59,6 +60,7 @@ REST、SSE、WebSocket、文件、企业微信、微信 Claw 与 Telegram 等外
 - [API 与通信入口](channels/api-and-channels.md)
 - [API 参考](channels/api-reference.md)
 - [Telegram](channels/telegram.md)
+- [企业微信](channels/wecom.md)
 - [微信 Claw](channels/weixin-claw.md)
 
 ### [配置与运维](operations/README.md)
@@ -74,6 +76,8 @@ REST、SSE、WebSocket、文件、企业微信、微信 Claw 与 Telegram 等外
 - [故障排查](operations/troubleshooting.md)
 - [自托管中继（Relay）](operations/relay.md)
 - [公网访问（Cloudflare Tunnel）](operations/tunnel.md)
+- [Tailscale 远程访问端点发现](operations/tailscale.md)
+- [托管服务（Service Host）](operations/service-host.md)
 - [Relay v1 协议](operations/relay-protocol.md)
 
 ### [开发与协作](development/README.md)

@@ -35,7 +35,7 @@
 - 每次子调用只接受一个对象参数，写作 `tools.<name>({...})` 或 `tools.call(name, {...})`（Python 同样支持位置对象字典）。
 - `tools` 上只暴露当前允许的工具名，可用 `typeof tools.<name> === 'function'` 判断。
 - `tools.list()` 查询实时可用工具，`tools.names` 与 `tools.has(name)` 读取脚本启动时的快照；`tools.require` 调用不存在或不可用的工具时始终抛出。
-- 工具描述与返回提示分别来自 `packages/i18n/catalogs/{zh-CN,en}/tool_schema.toml` 的 `tool_script` 条目和 `packages/i18n/catalogs/{zh-CN,en}/` 下 `tool_result.tool_script.*` 键；描述中包含当前预算、禁用名单与转交规则。
+- 工具描述与返回提示来自 `plugins/tool-script/locales/runtime.{zh-CN,en}.json` 中迁移后的 `tool_script` 与 `tool_result.tool_script.*` 词条；描述中包含当前预算、禁用名单与转交规则。
 
 ## 嵌套工具编排
 

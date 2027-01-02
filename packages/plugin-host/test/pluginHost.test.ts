@@ -899,6 +899,40 @@ describe('CoworkerPluginHost (Cordis 4.0.0-rc.16 native-first)', () => {
     await host.shutdown()
   })
 
+  it('omits unsafe docsUrl values from rejected plugin snapshots', async () => {
+    const host = createHost()
+    host.register(
+      makePlugin('local:unsafe-docs', () => undefined, { docsUrl: 'javascript:alert(1)' }),
+    )
+    await host.start()
+    const status = host.getStatus('local:unsafe-docs')
+    expect(status?.state).toBe('rejected')
+    expect(status?.docsUrl).toBeUndefined()
+    expect(JSON.stringify(host.listStatuses())).not.toContain('javascript:')
+    await host.shutdown()
+  })
+
+  it('propagates category, localized text, and docsUrl metadata into status snapshots', async () => {
+    const host = createHost()
+    const metadata = {
+      category: 'tools',
+      localizedDisplayName: { 'zh-CN': '示例工具', en: 'Sample Tools' },
+      localizedDescription: { 'zh-CN': '示例描述', en: 'Sample description' },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/sample/README.md',
+    }
+    host.register(makePlugin('builtin:meta-snapshot', () => undefined, metadata))
+    await host.start()
+
+    for (const snap of [
+      host.getStatus('builtin:meta-snapshot'),
+      host.listStatuses().find((item) => item.id === 'builtin:meta-snapshot'),
+    ]) {
+      expect(snap).toMatchObject(metadata)
+    }
+    await host.shutdown()
+  })
+
   it('lists atomic config map paths declared via manifest.atomicConfigPaths', async () => {
     const host = createHost()
     host.register(makePlugin('com.acme.atomic', () => undefined, { atomicConfigPaths: ['bots'] }))

@@ -40,13 +40,13 @@
 | `maxUploadMb` | `max_upload_mb` | `200` | ≥ 1 的有限数；单文件上传上限（MB） |
 | `uploadTimeoutSeconds` | `upload_timeout_seconds` | `300` | ≥ 1 的有限数；上传超时（秒） |
 
-- **桥接与持久化**：`weixinConfigFromSection` 将顶层 `weixin` 段的 snake_case 键映射为 camelCase 插件配置。启动时 `packages/server/src/cli.ts` 以 `weixinEnvRuntimeConfig()` 与 `weixin` 段生成种子，再叠加 `plugins.config['builtin:channel-weixin']`（显式字段优先）；运行期 `PATCH /api/admin/config` 修改 `weixin` 段经 `channelConfigBridges.ts` 推送 `pluginHost.updateConfig`。
+- **桥接与持久化**：`weixinConfigFromSection` 将顶层 `weixin` 段的 snake_case 键映射为 camelCase 插件配置。启动时 `packages/server/src/cli.ts` 以 `weixinEnvRuntimeConfig()`（定义在插件 `src/config.ts`）与 `weixin` 段生成种子，再叠加 `plugins.config['builtin:channel-weixin']`（显式字段优先）；运行期 `PATCH /api/admin/config` 修改 `weixin` 段经插件 `src/legacyBridge.ts` 导出的 `createWeixinLegacyBridge()`（由服务端 `channelConfigBridges.ts` 纯聚合）推送 `pluginHost.updateConfig`。
 - **环境变量**：`WEIXIN__ENABLED`（默认 `true`）、`WEIXIN__MAX_DOWNLOAD_MB`（默认 `200`，1–10000）、`WEIXIN__MAX_UPLOAD_MB`（默认 `200`，1–10000）、`WEIXIN__UPLOAD_TIMEOUT_SECONDS`（默认 `300`，1–3600）。
 - **热更新**：`ctx.config.onUpdate` 调用 `manager.reconfigure(next)` 就地更新开关与传输上限，不重启插件 Fiber。配对与连接管理操作走上述 `/management/:command` 路由，不依赖配置热重载。
 
 ## 安全与运行边界
 
-- **凭据与状态存储**：连接令牌与账号状态写入信道状态目录（`channelStateDir(dataDir, stateDir)`，未指定 `stateDir` 时为 `<dataDir>/memory`），配对二维码图片以 `weixin-pairing-` 前缀保存在状态文件旁。管理路由位于 `/api/admin` Bearer 鉴权与 `/channels/weixin` 保留前缀保护之下。
+- **凭据与状态存储**：连接令牌与账号状态通过 `NODE_HOST_ENV_SERVICE` 解析，空白新实例写入 `<pluginDataDir>/memory`，附件写入 `<pluginDataDir>/attachments`；升级老实例仅当旧 `<dataDir>/memory` 已存在 `weixin_connections.json` / `weixin_state.json` 时沿用原路径并在日志说明（共享 `<dataDir>/attachments` 不作为老实例判据）。配对二维码图片以 `weixin-pairing-` 前缀保存在状态文件旁；`workspaceRoot` 默认取 `hostEnv.workspaceRoot`，测试可用 `options.dataDir` 显式覆盖。管理路由位于 `/api/admin` Bearer 鉴权与 `/channels/weixin` 保留前缀保护之下。
 - **轮询与取消清理**：长轮询循环绑定在信道运行上下文的 `AbortSignal` 上（`context.signal`），各账号轮询、配对任务与上传跟踪器受各自 `AbortController` 管理。`channels.register` 的调用方绑定 `ctx.effect` 在插件停用或重载时撤销信道注册并触发 `manager.stop()`：取消配对会话、中止所有账号轮询 `AbortController`、取消上传跟踪器并等待在途轮询与配对 Promise 收尾；重新启用时创建全新连接状态。
 
 ## 相关文档

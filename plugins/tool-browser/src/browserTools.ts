@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import type { ContentBlock } from '@coworker/contracts'
 import { currentLocale, tr } from '@coworker/i18n'
+import { localizeBrowserTool, trBrowser } from './i18n.js'
 import {
   DEFAULT_IMAGE_MAX_DIMENSION,
   resizeImage,
@@ -136,6 +137,18 @@ function defaultBrowserLocale(): string {
   return currentLocale() === 'en' ? 'en-US' : 'zh-CN'
 }
 
+function shapeLaunchErrorForDiagnostics(message: string): string {
+  const line = message.split(/\r?\n/)[0] ?? ''
+  return (
+    line
+      .replace(/https?:\/\/\S+/gi, '[url]')
+      .replace(/file:\/\/\S+/gi, '[path]')
+      .replace(/\b[A-Za-z]:[\\/][^\s"'<>|)]+/g, '[path]')
+      .replace(/\/(?:Users|home|root|tmp|var|opt|private|mnt)\/[^\s"'<>|)]+/gi, '[path]')
+      .slice(0, 200) || 'unknown error'
+  )
+}
+
 /**
  * Holds active browser sessions and lazily initializes Playwright (or a test driver).
  */
@@ -144,6 +157,7 @@ export class BrowserSessionStore {
   private readonly sessions = new Map<string, BrowserSession>()
   private driver: BrowserDriver | null
   private stopped = false
+  private lastLaunchError: string | null = null
   private readonly driverFactory: () => Promise<BrowserDriver>
 
   constructor(options: BrowserSessionStoreOptions = {}) {
@@ -152,9 +166,19 @@ export class BrowserSessionStore {
     this.driverFactory = options.driverFactory ?? defaultLoadPlaywrightDriver
   }
 
+  private recordLaunchError(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error)
+    this.lastLaunchError = shapeLaunchErrorForDiagnostics(message)
+  }
+
   async getDriver(): Promise<BrowserDriver> {
     if (!this.driver) {
-      this.driver = await this.driverFactory()
+      try {
+        this.driver = await this.driverFactory()
+      } catch (error) {
+        this.recordLaunchError(error)
+        throw error
+      }
     }
     return this.driver
   }
@@ -203,7 +227,13 @@ export class BrowserSessionStore {
       if (isAborted()) {
         throw new Error('Browser session was closed before launch completed')
       }
-      browser = await driver.launch({ headless: options.headless ?? true })
+      try {
+        browser = await driver.launch({ headless: options.headless ?? true })
+        this.lastLaunchError = null
+      } catch (error) {
+        this.recordLaunchError(error)
+        throw error
+      }
       if (isAborted()) {
         throw new Error('Browser session was closed during launch')
       }
@@ -264,6 +294,23 @@ export class BrowserSessionStore {
 
   all(): BrowserSession[] {
     return [...this.sessions.values()]
+  }
+
+  /** Safe runtime diagnostics: counts only, plus the latest launch error text. */
+  diagnostics(): {
+    active_sessions: number
+    open_pages: number
+    last_launch_error: string | null
+  } {
+    let openPages = 0
+    for (const session of this.sessions.values()) {
+      if (session.page) openPages += 1
+    }
+    return {
+      active_sessions: this.sessions.size,
+      open_pages: openPages,
+      last_launch_error: this.lastLaunchError,
+    }
   }
 
   /**
@@ -373,7 +420,7 @@ export function createBrowserTools(
   const ownSession = (sessionId: string, ctx: ToolContext): BrowserSession | undefined => {
     const session = store.get(sessionId)
     if (session && session.owner !== ownerOf(ctx)) {
-      throw new Error(tr('tool_result.browser.foreign_session', { id: sessionId }))
+      throw new Error(trBrowser('tool_result.browser.foreign_session', { id: sessionId }))
     }
     return session
   }
@@ -381,6 +428,7 @@ export function createBrowserTools(
   const browserOpenTool: Tool = {
     definition: {
       name: 'browser_open',
+      activityKind: 'explore',
       description: '启动浏览器并导航到指定 URL，返回 session_id 供后续工具使用',
       parameters: {
         type: 'object',
@@ -462,6 +510,7 @@ export function createBrowserTools(
   const browserScreenshotTool: Tool = {
     definition: {
       name: 'browser_screenshot',
+      activityKind: 'explore',
       description: '对当前浏览器页面截图，保存为 PNG 文件并返回文件路径',
       parameters: {
         type: 'object',
@@ -491,13 +540,14 @@ export function createBrowserTools(
         path: outPath,
         fullPage: Boolean(args['full_page']),
       })
-      return tr('tool_result.browser.screenshot_saved', { path: outPath })
+      return trBrowser('tool_result.browser.screenshot_saved', { path: outPath })
     },
   }
 
   const browserActionTool: Tool = {
     definition: {
       name: 'browser_action',
+      activityKind: 'explore',
       description:
         '在浏览器页面执行交互操作。action 支持 click、type、fill、select、hover、press_key、navigate、scroll、wait、evaluate。',
       parameters: {
@@ -548,27 +598,27 @@ export function createBrowserTools(
       if (action === 'navigate') {
         await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 })
         session.url = page.url || targetUrl
-        return tr('tool_result.browser.navigated', { url: session.url })
+        return trBrowser('tool_result.browser.navigated', { url: session.url })
       }
       if (action === 'click') {
         await page.locator(selector).click({ timeout: 10_000 })
-        return tr('tool_result.browser.clicked', { selector })
+        return trBrowser('tool_result.browser.clicked', { selector })
       }
       if (action === 'type' || action === 'fill') {
         await page.locator(selector).fill(value, { timeout: 10_000 })
-        return tr('tool_result.browser.typed', { selector })
+        return trBrowser('tool_result.browser.typed', { selector })
       }
       if (action === 'select') {
         await page.locator(selector).selectOption(value, { timeout: 10_000 })
-        return tr('tool_result.browser.selected', { selector, value })
+        return trBrowser('tool_result.browser.selected', { selector, value })
       }
       if (action === 'hover') {
         await page.locator(selector).hover({ timeout: 10_000 })
-        return tr('tool_result.browser.hovered', { selector })
+        return trBrowser('tool_result.browser.hovered', { selector })
       }
       if (action === 'press_key') {
         await page.locator(selector).press(value, { timeout: 10_000 })
-        return tr('tool_result.browser.pressed', { selector, value })
+        return trBrowser('tool_result.browser.pressed', { selector, value })
       }
       if (action === 'scroll') {
         const deltaY = Number.isFinite(Number(value)) && value !== '' ? Number(value) : 500
@@ -591,7 +641,7 @@ export function createBrowserTools(
         const result = await runWithTimeout(
           page.evaluate(script),
           10_000,
-          () => new Error(tr('tool_result.browser.script_timeout')),
+          () => new Error(trBrowser('tool_result.browser.script_timeout')),
         )
         return typeof result === 'string' ? result : JSON.stringify(result)
       }
@@ -602,6 +652,7 @@ export function createBrowserTools(
   const browserGetContentTool: Tool = {
     definition: {
       name: 'browser_get_content',
+      activityKind: 'explore',
       description: `获取当前浏览器页面的内容（文本或 HTML）。每次最多返回 ${GET_CONTENT_MAX_CHARS} 字符；若内容被截断，可通过 start 参数分页获取后续内容。`,
       parameters: {
         type: 'object',
@@ -638,7 +689,7 @@ export function createBrowserTools(
       const end = Math.min(total, start + GET_CONTENT_MAX_CHARS)
       let chunk = fullContent.slice(start, end)
       if (end < total) {
-        chunk += `\n\n${tr('tool_result.browser.content_truncated', { total, start, end })}`
+        chunk += `\n\n${trBrowser('tool_result.browser.content_truncated', { total, start, end })}`
       }
       return chunk
     },
@@ -647,6 +698,7 @@ export function createBrowserTools(
   const browserCloseTool: Tool = {
     definition: {
       name: 'browser_close',
+      activityKind: 'explore',
       description: '关闭指定浏览器 session，并返回其中所有页面的标题和链接',
       parameters: {
         type: 'object',
@@ -674,9 +726,9 @@ export function createBrowserTools(
       const summary = pages
         .map(([title, url], idx) => `${idx + 1}. title=${title}\n   url=${url}`)
         .join('\n')
-      let content = tr('tool_result.browser.closed', { id: sessionId })
+      let content = trBrowser('tool_result.browser.closed', { id: sessionId })
       if (summary) {
-        content += `\n${tr('tool_result.browser.pages')}\n${summary}`
+        content += `\n${trBrowser('tool_result.browser.pages')}\n${summary}`
       }
       return content
     },
@@ -686,6 +738,7 @@ export function createBrowserTools(
     visionModelOnly: true,
     definition: {
       name: 'browser_view',
+      activityKind: 'explore',
       description: '对当前浏览器页面截图，直接返回图片供视觉模型查看',
       parameters: {
         type: 'object',
@@ -715,7 +768,7 @@ export function createBrowserTools(
         args['full_resolution'] === true
           ? { data: raw, mediaType: 'image/png', note: '' }
           : await resizeImage(raw, 'image/png', imageMaxDimension)
-      const desc = tr('tool_result.browser.view', {
+      const desc = trBrowser('tool_result.browser.view', {
         id: sessionId,
         url: session.url,
         // isVisionNoteSupported adds the parentheses around a non-empty note.
@@ -739,6 +792,7 @@ export function createBrowserTools(
   const browserListSessionsTool: Tool = {
     definition: {
       name: 'browser_list_sessions',
+      activityKind: 'explore',
       description: '列出当前所有活跃的浏览器 session 及其 URL',
       parameters: { type: 'object', properties: {} },
     },
@@ -746,7 +800,7 @@ export function createBrowserTools(
       // Only the calling thread's sessions: another thread's are not its business.
       const sessions = store.all().filter((session) => session.owner === ownerOf(ctx))
       if (sessions.length === 0) {
-        return tr('tool_result.browser.none')
+        return trBrowser('tool_result.browser.none')
       }
       return sessions.map((s) => `session_id=${s.session_id}  url=${s.url}`).join('\n')
     },
@@ -760,5 +814,5 @@ export function createBrowserTools(
     browserCloseTool,
     browserViewTool,
     browserListSessionsTool,
-  ]
+  ].map(localizeBrowserTool)
 }

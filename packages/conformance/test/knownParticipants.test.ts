@@ -16,16 +16,18 @@ import {
 import {
   TelegramChannel,
   TelegramChannelManager,
+  trTelegram,
   type TelegramBotLike,
 } from '@coworker/plugin-channel-telegram'
 import {
   WeComChannel,
   WeComChannelManager,
+  trWeCom,
   type WeComSdkClientLike,
   type WeComWebSocketLike,
 } from '@coworker/plugin-channel-wecom'
-import { OpenAIChannel } from '@coworker/plugin-channel-openai-compat'
-import { WeixinChannel, WeixinChannelManager } from '@coworker/plugin-channel-weixin'
+import { OpenAIChannel, trOpenAiCompat } from '@coworker/plugin-channel-openai-compat'
+import { WeixinChannel, WeixinChannelManager, trWeixin } from '@coworker/plugin-channel-weixin'
 
 const tmpDirs: string[] = []
 
@@ -252,7 +254,9 @@ describe('Telegram: known chats, shorthands, and no fallback to another Bot', ()
     await hear('alpha', 4242)
     expect(
       await registry.dispatch({ participant_id: 'tg:alpha:4242', message: 'hello' }),
-    ).toContain(tr('tool_result.communicate.telegram_sent', { participant: 'tg:alpha:4242' }))
+    ).toContain(
+      trTelegram('tool_result.communicate.telegram_sent', { participant: 'tg:alpha:4242' }),
+    )
     expect(sent).toEqual([{ instance: 'alpha', chatId: '4242', text: 'hello' }])
 
     // A typo is refused with the known id next to it, and nothing is sent.
@@ -324,10 +328,10 @@ describe('Telegram: known chats, shorthands, and no fallback to another Bot', ()
     ).rejects.toThrow(unknown('tg:beta:999'))
     // Asked directly, the manager names the missing instance instead of using another Bot.
     await expect(manager.send({ participant_id: 'tg:gamma:4242', content: 'x' })).rejects.toThrow(
-      tr('channel.telegram.instance_unknown', { instance: 'gamma' }),
+      trTelegram('channel.telegram.instance_unknown', { instance: 'gamma' }),
     )
     await expect(manager.send({ participant_id: 'tg:4242', content: 'x' })).rejects.toThrow(
-      tr('channel.telegram.participant_invalid', { participant: 'tg:4242' }),
+      trTelegram('channel.telegram.participant_invalid', { participant: 'tg:4242' }),
     )
     expect(sent).toEqual([])
     // A configured Bot that is stopped is no longer an answerable address.
@@ -405,7 +409,7 @@ describe('WeCom, Weixin, and OpenAI: known participants', () => {
     expect(manager.resolveParticipant('team:alice')).toBe('wecom:team:single:alice')
     const before = sentFrames.length
     expect(await registry.dispatch({ participant_id: 'corp:alice', message: 'hi' })).toContain(
-      tr('tool_result.communicate.wecom_sent', { participant: 'wecom:corp:single:alice' }),
+      trWeCom('tool_result.communicate.wecom_sent', { participant: 'wecom:corp:single:alice' }),
     )
     expect(sentFrames.slice(before).filter((raw) => raw.includes('"hi"'))).toHaveLength(1)
     await expect(
@@ -474,7 +478,7 @@ describe('WeCom, Weixin, and OpenAI: known participants', () => {
         message: '',
         extra: { action: 'status' },
       }),
-    ).rejects.toThrow(tr('tool_result.communicate.weixin_control_no_pairing'))
+    ).rejects.toThrow(trWeixin('tool_result.communicate.weixin_control_no_pairing'))
     // A disabled connection is not known, and neither is a stranger.
     await expect(
       registry.dispatch({ participant_id: 'weixin:wx-disabled', message: 'x' }),
@@ -486,7 +490,7 @@ describe('WeCom, Weixin, and OpenAI: known participants', () => {
     // By id, or by the display name when it names exactly one connection.
     expect(
       await registry.dispatch({ participant_id: 'weixin:wx-bot-1', message: 'by id' }),
-    ).toContain(tr('tool_result.communicate.weixin_sent', { participant: 'weixin:wx-bot-1' }))
+    ).toContain(trWeixin('tool_result.communicate.weixin_sent', { participant: 'weixin:wx-bot-1' }))
     await registry.dispatch({ participant_id: 'Main', message: 'by name' })
     expect(sentMessages.map((m) => (m['msg'] as Record<string, unknown>)['to_user_id'])).toEqual([
       'owner',
@@ -508,7 +512,7 @@ describe('WeCom, Weixin, and OpenAI: known participants', () => {
     await registry.startAll(async () => {})
     // Known, but nobody is waiting: that is the answer, not "unknown participant".
     await expect(registry.dispatch({ participant_id: 'openai:api', message: '' })).rejects.toThrow(
-      tr('tool_result.communicate.openai_no_waiter', { participant: 'openai:api' }),
+      trOpenAiCompat('tool_result.communicate.openai_no_waiter', { participant: 'openai:api' }),
     )
     await expect(registry.dispatch({ participant_id: 'openai:apis', message: '' })).rejects.toThrow(
       similar('openai:apis', ['openai:api']),
@@ -519,7 +523,7 @@ describe('WeCom, Weixin, and OpenAI: known participants', () => {
         message: '',
         extra: { action: 'list' },
       }),
-    ).toBe(tr('tool_result.communicate.openai_token_list_empty'))
+    ).toBe(trOpenAiCompat('tool_result.communicate.openai_token_list_empty'))
     // A holder the HTTP layer admitted for a turn becomes known, even without a store entry.
     await channel.startUserTurn({
       participantId: 'openai:partner',
@@ -534,7 +538,7 @@ describe('WeCom, Weixin, and OpenAI: known participants', () => {
         message: 'part',
       }),
     ).toBe(
-      tr('tool_result.communicate.openai_updated', {
+      trOpenAiCompat('tool_result.communicate.openai_updated', {
         participant: 'openai:partner',
         conversation: 'w',
       }),

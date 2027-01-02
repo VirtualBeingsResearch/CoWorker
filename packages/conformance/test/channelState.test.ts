@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { configureLogging, resetLogging, tr } from '@coworker/core'
+import { configureLogging, resetLogging } from '@coworker/core'
 import {
   ChannelActivityStore,
   ChannelRegistry,
@@ -17,6 +17,7 @@ import {
   TelegramState,
   TelegramStateStore,
   telegramStatePath,
+  trTelegram,
   type TelegramBotLike,
   type TelegramChatLike,
   type TelegramUpdateLike,
@@ -225,7 +226,7 @@ describe('Telegram state (Python telegram/state.py)', () => {
     expect(new TelegramStateStore(file).load()).toEqual(new TelegramState())
     // The unusable file is one warning of the state store, with the reason after the text.
     expect(lines).toHaveLength(1)
-    const text = tr('channel.telegram.state_load_failed', { error: '' }).trimEnd()
+    const text = trTelegram('channel.telegram.state_load_failed', { error: '' }).trimEnd()
     const line = lines[0] ?? ''
     expect(line).toContain(`${logPrefix('WARNING', 'channels.telegramState')}${text}`)
     expect(line.slice(line.indexOf(text) + text.length)).toMatch(/^:? ?\S/)

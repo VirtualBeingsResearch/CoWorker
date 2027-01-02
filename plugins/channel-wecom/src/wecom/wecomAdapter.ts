@@ -1,4 +1,4 @@
-import { tr } from '@coworker/i18n'
+import { trWeCom as tr } from '../i18n.js'
 
 const QUOTE_CONTENT_MAX_LEN = 100
 

@@ -22,6 +22,16 @@ const plugin: CoworkerPlugin = {
     trustTier: 'builtin',
     target: 'browser',
     displayName: 'Tunnel',
+
+    category: 'network',
+    localizedDisplayName: { 'zh-CN': 'Cloudflare Tunnel 隧道', en: 'Tunnel' },
+    localizedDescription: {
+      'zh-CN':
+        '托管 cloudflared 子进程监督器，提供 Quick/Named Tunnel 连接、重连、测试与二维码端点分享。',
+      en: 'Cloudflare tunnel supervision with quick/named connections, admin routes, and endpoint QR.',
+    },
+    docsUrl:
+      'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/net-tunnel/README.md',
     requires: [WEB_I18N_SERVICE.id, WEB_SLOTS_SERVICE.id],
     defaultEnabled: true,
   },

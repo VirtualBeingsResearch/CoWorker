@@ -1,7 +1,15 @@
 import { randomBytes } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
-import { tr, type ConnectionSummary, type IncomingAttachment, type Tool } from '@coworker/core'
+import {
+  tr as trCore,
+  type ConnectionSummary,
+  type IncomingAttachment,
+  type Tool,
+} from '@coworker/core'
+import { localizeOpenAiCompatTool, trOpenAiCompat } from '../i18n.js'
+
+const tr = trOpenAiCompat
 import type { ChannelRuntimeContext } from '@coworker/channel-contracts'
 import { DetailStore } from '@coworker/channels'
 import {
@@ -203,7 +211,7 @@ export class OpenAITurn {
 
   registerClientCall(name: string, args: Record<string, unknown>): ClientToolCall {
     if (!this.catalog.has(name)) {
-      throw new Error(tr('tool_result.client_tool.unknown_name', { name }))
+      throw new Error(trOpenAiCompat('tool_result.client_tool.unknown_name', { name }))
     }
     const call: ClientToolCall = {
       id: `call_${randomBytes(6).toString('hex')}`,
@@ -893,7 +901,7 @@ export class OpenAIChannel {
     let person: { person_id: string; display_name: string } | null
     if (personId) {
       person = store.get(personId)
-      if (!person) return tr('tool_result.persona.person_missing', { person_id: personId })
+      if (!person) return trCore('tool_result.persona.person_missing', { person_id: personId })
       store.bind({ participantId, channel: this.name, personId })
     } else {
       const display = (name ?? '').trim()
@@ -1232,30 +1240,30 @@ export function createClientTool(
   channel: OpenAIChannel,
   nativeToolNames: () => Set<string> = () => new Set(),
 ): BatchAwareTool {
-  return {
+  return localizeOpenAiCompatTool({
     // A getter, like Python's `@property`: the schema follows the live locale.
     get definition(): Tool['definition'] {
       return {
         name: 'call_client_tool',
-        description: tr('tool_schema.description.call_client_tool'),
+        description: trOpenAiCompat('tool_schema.description.call_client_tool'),
         parameters: {
           type: 'object',
           properties: {
             participant_id: {
               type: 'string',
-              description: tr('tool_schema.parameter.call_client_tool.participant_id'),
+              description: trOpenAiCompat('tool_schema.parameter.call_client_tool.participant_id'),
             },
             conversation_id: {
               type: 'string',
-              description: tr('tool_schema.parameter.call_client_tool.conversation_id'),
+              description: trOpenAiCompat('tool_schema.parameter.call_client_tool.conversation_id'),
             },
             name: {
               type: 'string',
-              description: tr('tool_schema.parameter.call_client_tool.name'),
+              description: trOpenAiCompat('tool_schema.parameter.call_client_tool.name'),
             },
             arguments: {
               type: 'object',
-              description: tr('tool_schema.parameter.call_client_tool.arguments'),
+              description: trOpenAiCompat('tool_schema.parameter.call_client_tool.arguments'),
             },
           },
           required: ['participant_id', 'name'],
@@ -1273,10 +1281,12 @@ export function createClientTool(
     },
     async execute(args) {
       const name = String(args['name'] ?? '').trim()
-      if (!name) throw new Error(tr('tool_result.client_tool.needs_name'))
+      if (!name) throw new Error(trOpenAiCompat('tool_result.client_tool.needs_name'))
       const participantId = String(args['participant_id'] ?? '').trim()
       if (!participantId.startsWith('openai:')) {
-        throw new Error(tr('tool_result.client_tool.not_openai', { participant: participantId }))
+        throw new Error(
+          trOpenAiCompat('tool_result.client_tool.not_openai', { participant: participantId }),
+        )
       }
       let conversationId =
         typeof args['conversation_id'] === 'string' ? args['conversation_id'].trim() : ''
@@ -1285,14 +1295,14 @@ export function createClientTool(
         if (active.length === 1 && active[0]) {
           conversationId = active[0].conversationId
         } else if (active.length > 1) {
-          throw new Error(tr('tool_result.client_tool.conversation_required'))
+          throw new Error(trOpenAiCompat('tool_result.client_tool.conversation_required'))
         } else {
-          throw new Error(tr('tool_result.client_tool.no_waiter'))
+          throw new Error(trOpenAiCompat('tool_result.client_tool.no_waiter'))
         }
       }
       const turn = channel.sessions.getActive(participantId, conversationId)
       if (!turn || !turn.inFlight) {
-        throw new Error(tr('tool_result.client_tool.no_waiter'))
+        throw new Error(trOpenAiCompat('tool_result.client_tool.no_waiter'))
       }
       const toolArgs =
         args['arguments'] &&
@@ -1303,7 +1313,7 @@ export function createClientTool(
       let call: ClientToolCall
       try {
         if (nativeToolNames().has(name)) {
-          throw new Error(tr('tool_result.client_tool.native_name', { name }))
+          throw new Error(trOpenAiCompat('tool_result.client_tool.native_name', { name }))
         }
         call = turn.registerClientCall(name, toolArgs)
       } catch (err) {
@@ -1315,7 +1325,7 @@ export function createClientTool(
       // Without a prepared batch (the caller is not wired to `prepareBatch`)
       // the call is dispatched immediately, as before.
       if (turn.expectedClientCalls <= 0) turn.flushToolCalls()
-      return tr('tool_result.client_tool.dispatched', { name, call_id: call.id })
+      return trOpenAiCompat('tool_result.client_tool.dispatched', { name, call_id: call.id })
     },
-  }
+  })
 }

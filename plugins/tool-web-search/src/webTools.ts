@@ -1,7 +1,8 @@
 import { Readability } from '@mozilla/readability'
 import { parseHTML } from 'linkedom'
 import TurndownService from 'turndown'
-import { currentLocale, tr, withLocale } from '@coworker/i18n'
+import { currentLocale, withLocale } from '@coworker/i18n'
+import { localizeWebSearchTool, trWebSearch as tr } from './i18n.js'
 import {
   getLogger,
   type InboxWatcher,
@@ -11,9 +12,9 @@ import {
   type ToolDefinition,
   type ToolExecuteOutput,
 } from '@coworker/core'
-import type { WebSearchProviderConfig } from '@coworker/server-contracts'
+import type { WebSearchProviderConfig } from './config.js'
 
-export type { WebSearchProviderConfig } from '@coworker/server-contracts'
+export type { WebSearchProviderConfig } from './config.js'
 
 const log = getLogger('plugin.tool-web-search')
 
@@ -1308,6 +1309,7 @@ export function createWebTools(
     concurrencySafe: true,
     definition: {
       name: 'fetch_url',
+      activityKind: 'explore',
       description: 'Fetch a web page and extract its main content as clean Markdown.',
       parameters: {
         type: 'object',
@@ -1407,6 +1409,7 @@ export function createWebTools(
       const choices = providerChoices(resolveConfig())
       return {
         name: 'search_web',
+        activityKind: 'explore',
         description:
           'Search the web via configured search backend (Tavily, SearXNG, Bocha, Zhipu).',
         parameters: {
@@ -1452,7 +1455,7 @@ export function createWebTools(
     },
   }
 
-  return [searchWebTool, fetchUrlTool]
+  return [localizeWebSearchTool(searchWebTool), localizeWebSearchTool(fetchUrlTool)]
 }
 
 function intArg(value: unknown): number | undefined {

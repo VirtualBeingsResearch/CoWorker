@@ -83,8 +83,17 @@ export function createI18nProvider(options: I18nProviderOptions = {}): CoworkerP
       version: options.version ?? i18nPackageVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'CoWorker I18n Services',
       description: 'Provides caller-bound plugin localization catalog registration and translation',
+      category: 'core',
+      localizedDisplayName: { 'zh-CN': 'CoWorker 国际化服务', en: 'CoWorker I18n Services' },
+      localizedDescription: {
+        'zh-CN': '提供按调用方绑定的插件本地化字典注册与翻译。',
+        en: 'Provides caller-bound plugin localization catalog registration and translation.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/docs/development/plugins.md',
       providesServices: [I18N_SERVICE.id],
       defaultEnabled: true,
       critical: true,

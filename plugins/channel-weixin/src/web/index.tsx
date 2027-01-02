@@ -28,6 +28,16 @@ const plugin: CoworkerPlugin = {
     trustTier: 'builtin',
     target: 'browser',
     displayName: 'Weixin Claw Channel',
+
+    category: 'channels',
+    localizedDisplayName: { 'zh-CN': '微信 Claw 频道', en: 'Weixin Claw Channel' },
+    localizedDescription: {
+      'zh-CN':
+        '托管微信 Claw（iLink）长轮询频道适配器，提供扫码登录配对、连接管理与独立的配对管理路由。',
+      en: 'Weixin Claw (iLink) long-polling channel with QR pairing, connection management, and admin routes.',
+    },
+    docsUrl:
+      'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/channel-weixin/README.md',
     requires: [WEB_I18N_SERVICE.id, WEB_SLOTS_SERVICE.id],
     defaultEnabled: true,
   },

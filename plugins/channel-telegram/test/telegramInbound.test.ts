@@ -3,7 +3,7 @@ import { createInMemoryChannelContext } from '@coworker/channels'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { configureLogging, resetLogging, tr } from '@coworker/core'
+import { configureLogging, resetLogging } from '@coworker/core'
 import {
   TelegramChannel,
   TelegramUpdateFormatError,
@@ -11,6 +11,7 @@ import {
   conversationIdFor,
   mediaFor,
   messageContent,
+  trTelegram as tr,
   type TelegramMessageLike,
   type TelegramUpdateLike,
   type TelegramBotLike,

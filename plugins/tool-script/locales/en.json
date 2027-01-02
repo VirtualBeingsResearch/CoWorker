@@ -1,0 +1,20 @@
+{
+  "defaultTimeoutSeconds.hint": "Defaults to 60 seconds for main, sprite, and bubble scopes. Must not exceed the maximum timeout.",
+  "defaultTimeoutSeconds.label": "Default timeout (seconds)",
+  "description": "Configure resource budgets for JS and Python tool orchestration.",
+  "limits.description": "Saved values apply to the next script invocation. Active scripts keep their initial configuration.",
+  "limits.title": "Execution Budgets",
+  "maxCalls.hint": "Defaults to 200. Set 0 for unlimited calls. Reads and writes share this budget.",
+  "maxCalls.label": "Tool calls per script",
+  "maxConcurrency.hint": "Maximum child tool calls executing concurrently. Defaults to 6.",
+  "maxConcurrency.label": "Concurrent calls",
+  "maxContentBlocks.hint": "Maximum native blocks explicitly forwarded with tools.emit per script. Defaults to 8. Set 0 to disable forwarding.",
+  "maxContentBlocks.label": "Structured content blocks",
+  "maxContentBytes.hint": "Maximum total UTF-8 JSON bytes of explicitly forwarded blocks. Defaults to 8388608 (8 MiB). Set 0 to disable forwarding.",
+  "maxContentBytes.label": "Structured content bytes",
+  "maxRefusedCalls.hint": "Stop after this many invalid or refused calls. Defaults to 100.",
+  "maxRefusedCalls.label": "Refused calls per script",
+  "maxTimeoutSeconds.hint": "Maximum runtime a script may request. Defaults to 300 seconds.",
+  "maxTimeoutSeconds.label": "Maximum timeout (seconds)",
+  "title": "Tool Script"
+}

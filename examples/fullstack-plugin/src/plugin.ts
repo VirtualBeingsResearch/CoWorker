@@ -79,6 +79,17 @@ export function createFullstackExamplePlugin(
       target: 'node',
       displayName: 'Full-Stack Example Plugin',
       description: 'Reference external plugin covering Tier 1, Tier 2 (/admin & /), and Tier 3.',
+      category: 'tools',
+      localizedDisplayName: {
+        'zh-CN': '全栈示例插件',
+        en: 'Full-Stack Example Plugin',
+      },
+      localizedDescription: {
+        'zh-CN': '展示 Tier 1 声明式配置、Tier 2 动态 ESM 前端与 Tier 3 独立页面的外部参考插件。',
+        en: 'Reference external plugin covering Tier 1, Tier 2 (/admin & /), and Tier 3.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/examples/fullstack-plugin/README.md',
       optionalRequires: [ADMIN_HTTP_SERVICE.id],
       secretConfigPaths: ['apiKey'],
       defaultEnabled: true,

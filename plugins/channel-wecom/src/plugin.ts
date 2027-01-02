@@ -4,7 +4,7 @@ import {
   type ChannelDescriptor,
   CHANNEL_SERVICE,
 } from '@coworker/channel-contracts'
-import { tr } from '@coworker/i18n'
+import { I18N_SERVICE } from '@coworker/i18n'
 import {
   PLUGIN_API_VERSION,
   type CoworkerPlugin,
@@ -12,6 +12,7 @@ import {
 } from '@coworker/plugin-sdk'
 import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { WECOM_PLUGIN_CONFIG_DEFAULTS, type WeComPluginRuntimeConfig } from './config.js'
+import { WECOM_I18N_NAMESPACE, WECOM_RUNTIME_LOCALES, trWeCom } from './i18n.js'
 import { WeComChannelManager, type WeComBotEntry } from './wecom/wecomManager.js'
 import { createWebSocketAdapter } from './wsAdapter.js'
 
@@ -21,6 +22,11 @@ export type { WeComPluginRuntimeConfig } from './config.js'
 export const WECOM_PLUGIN_ID = 'builtin:channel-wecom'
 
 const require = createRequire(import.meta.url)
+
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
 
 function wecomPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
@@ -70,15 +76,27 @@ export function createWeComChannelPlugin(
       version: options.version ?? wecomPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'WeCom Channel',
       description: 'WeCom smart-bot WebSocket channel adapter with multi-bot hot reload',
+      category: 'channels',
+      localizedDisplayName: { 'zh-CN': '企业微信频道', en: 'WeCom Channel' },
+      localizedDescription: {
+        'zh-CN':
+          '托管企业微信智能机器人 WebSocket 长连接频道适配器，支持多 Bot 管理、断线重连与热重载。',
+        en: 'WeCom smart-bot WebSocket channel adapter with multi-bot management, reconnects, and hot reload.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/channel-wecom/README.md',
       requires: [CHANNEL_SERVICE.id],
+      optionalRequires: [I18N_SERVICE.id],
       secretConfigPaths: ['bots.*.secret'],
       atomicConfigPaths: ['bots'],
       defaultEnabled: true,
     },
     configSchema: wecomConfigSchema,
     async apply(ctx) {
+      ctx.i18n?.register(WECOM_I18N_NAMESPACE, WECOM_RUNTIME_LOCALES)
       const channels = ctx.services.require(CHANNEL_SERVICE)
       const live = ctx.config.get()
       const manager: ChannelAdapter & {
@@ -93,7 +111,7 @@ export function createWeComChannelPlugin(
       // the adapter is revoked with this context.
       await channels.register(wecomDescriptor, manager, {
         // The [CHANNELS] instruction rides the unified prompt rail now.
-        promptInstructions: () => tr('prompt.channel.wecom'),
+        promptInstructions: () => trWeCom('prompt.channel.wecom'),
       })
       // The host awaits update handlers, so a PATCH only reports the config as
       // applied once the supervisor sockets actually reloaded (and reports
@@ -115,10 +133,7 @@ export function createWeComChannelPlugin(
             labelKey: 'channel.label',
             iconName: 'Building2',
           },
-          locales: {
-            'zh-CN': { 'channel.label': '企业微信' },
-            en: { 'channel.label': 'WeCom' },
-          },
+          locales: UI_LOCALES,
         },
         { key: 'channel' },
       )

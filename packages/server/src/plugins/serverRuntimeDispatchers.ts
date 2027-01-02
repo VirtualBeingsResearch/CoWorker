@@ -205,9 +205,18 @@ export function createServerProvider(options: ServerProviderOptions): CoworkerPl
       version: coworkerVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'CoWorker Server Services',
       description:
         'Provides caller-bound Server HTTP, Admin HTTP, Upgrade, Node host environment, and runtime info services',
+      category: 'core',
+      localizedDisplayName: { 'zh-CN': 'CoWorker 服务端服务', en: 'CoWorker Server Services' },
+      localizedDescription: {
+        'zh-CN': '提供按调用方绑定的服务端 HTTP、管理 HTTP、升级、Node 宿主环境与运行时信息服务。',
+        en: 'Provides caller-bound Server HTTP, Admin HTTP, Upgrade, Node host environment, and runtime info services.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/docs/development/plugins.md',
       providesServices: [
         SERVER_RUNTIME_INFO_SERVICE.id,
         NODE_HOST_ENV_SERVICE.id,

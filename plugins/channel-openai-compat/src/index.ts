@@ -3,6 +3,7 @@ export {
   openaiCompatConfigFromApiSection,
   type OpenAiCompatPluginRuntimeConfig,
 } from './config.js'
+export { createOpenAiCompatLegacyBridge } from './legacyBridge.js'
 export {
   OPENAI_COMPAT_PLUGIN_ID,
   createOpenAiCompatChannelPlugin,
@@ -15,3 +16,8 @@ export * from './openai/openaiConversation.js'
 export * from './openai/openaiPromptPins.js'
 export { createOpenAICompatRouter, createOpenAICompatService } from './openaiCompat.js'
 export { openaiCompatDescriptor } from './plugin.js'
+export {
+  OPENAI_COMPAT_I18N_NAMESPACE,
+  OPENAI_COMPAT_RUNTIME_LOCALES,
+  trOpenAiCompat,
+} from './i18n.js'

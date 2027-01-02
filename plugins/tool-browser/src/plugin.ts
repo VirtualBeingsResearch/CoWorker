@@ -1,26 +1,65 @@
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import {
   TOOL_SERVICE,
-  coworkerVersion,
   type ScopedToolBundle,
   type ScopedToolFactory,
   type ToolScopeContext,
 } from '@coworker/core'
-import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
-import { NODE_HOST_ENV_SERVICE, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
+import { I18N_SERVICE } from '@coworker/i18n'
+import {
+  PLUGIN_API_VERSION,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
+import {
+  NODE_HOST_ENV_SERVICE,
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+  WEB_UI_EXTENSION_POINT,
+} from '@coworker/server-contracts'
 import { BrowserSessionStore, createBrowserTools, type BrowserDriver } from './browserTools.js'
+import { TOOL_BROWSER_I18N_NAMESPACE, TOOL_BROWSER_RUNTIME_LOCALES } from './i18n.js'
 
 export const TOOL_BROWSER_PLUGIN_ID = 'builtin:tool-browser'
 
+const require = createRequire(import.meta.url)
+
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
+
+function toolBrowserPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
+
+const toolBrowserConfigSchema: PluginConfigSchema<Record<string, unknown>> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) return { ok: true, value: {} }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'tool-browser plugin configuration must be an object' }
+    }
+    const unknown = Object.keys(raw as Record<string, unknown>)
+    if (unknown.length > 0) {
+      return {
+        ok: false,
+        reason: `Unknown tool-browser plugin configuration field "${unknown[0]}"`,
+      }
+    }
+    return { ok: true, value: {} }
+  },
+}
+
 export interface ToolBrowserPluginOptions {
-  /** Overrides the manifest version; defaults to the workspace version. */
+  /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
   /** Optional driver override (primarily for tests); defaults to lazy Playwright loading. */
   readonly driver?: BrowserDriver
   /**
-   * Root data directory for the shared screenshot store; defaults to
-   * `<NODE_HOST_ENV_SERVICE.dataDir>/browser_screenshots` and falls back to
-   * `<cwd>/browser_screenshots` in hosts that provide no host environment.
+   * Explicit root data directory override for the screenshot store (tests and
+   * embedders); defaults to `<NODE_HOST_ENV_SERVICE.pluginDataDir>/browser_screenshots`
+   * and falls back to `<cwd>/browser_screenshots` without a host environment.
    */
   readonly dataDir?: string
 }
@@ -72,7 +111,7 @@ function createScopeBundle(
  */
 export function createBrowserScopeFactory(
   storeOrOptions: BrowserSessionStore | ConstructorParameters<typeof BrowserSessionStore>[0] = {},
-): { factory: ScopedToolFactory; dispose: () => Promise<void> } {
+): { factory: ScopedToolFactory; dispose: () => Promise<void>; store: BrowserSessionStore } {
   const store =
     storeOrOptions instanceof BrowserSessionStore
       ? storeOrOptions
@@ -84,6 +123,7 @@ export function createBrowserScopeFactory(
       closedBubbleOwners.clear()
       await store.stop()
     },
+    store,
   }
 }
 
@@ -97,24 +137,39 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
   return {
     manifest: {
       id: TOOL_BROWSER_PLUGIN_ID,
-      version: options.version ?? coworkerVersion(),
+      version: options.version ?? toolBrowserPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Browser Automation Tools',
       description: 'browser_* tools sharing one Chromium session store owned by this plugin',
+      category: 'tools',
+      localizedDisplayName: { 'zh-CN': '浏览器自动化工具', en: 'Browser Automation Tools' },
+      localizedDescription: {
+        'zh-CN': '托管跨作用域共享的 Chromium 会话存储，为各作用域提供 browser_* 网页自动化工具。',
+        en: 'browser_* tools sharing one Chromium session store owned by this plugin.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/tool-browser/README.md',
       requires: [TOOL_SERVICE.id],
-      optionalRequires: [NODE_HOST_ENV_SERVICE.id],
+      optionalRequires: [NODE_HOST_ENV_SERVICE.id, I18N_SERVICE.id],
       defaultEnabled: true,
     },
+    configSchema: toolBrowserConfigSchema,
     apply(ctx) {
+      ctx.i18n?.register(TOOL_BROWSER_I18N_NAMESPACE, TOOL_BROWSER_RUNTIME_LOCALES)
       const tools = ctx.services.require(TOOL_SERVICE)
       if (!tools.registerScopedFactory) {
         throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')
       }
       const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
-      const dataDir = options.dataDir ?? hostEnv?.dataDir ?? process.cwd()
-      const { factory, dispose } = createBrowserScopeFactory({
-        screenshotsDir: path.join(dataDir, 'browser_screenshots'),
+      const screenshotsRoot = options.dataDir
+        ? options.dataDir
+        : hostEnv
+          ? hostEnv.pluginDataDir || hostEnv.dataDir
+          : process.cwd()
+      const { factory, dispose, store } = createBrowserScopeFactory({
+        screenshotsDir: path.join(screenshotsRoot, 'browser_screenshots'),
         ...(options.driver ? { driver: options.driver } : {}),
       })
       // Host cleanups run strictly LIFO: register store teardown BEFORE the
@@ -122,6 +177,15 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
       // tools and awaits per-scope session closes before stopping the store.
       ctx.effect(() => dispose, 'browser:session-store')
       tools.registerScopedFactory(factory)
+      ctx.extensionPoints.contribute(
+        RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+        {
+          id: TOOL_BROWSER_PLUGIN_ID,
+          category: 'browser',
+          resolve: () => ({ done: true, ...store.diagnostics() }),
+        },
+        { key: TOOL_BROWSER_PLUGIN_ID, priority: 0 },
+      )
       ctx.extensionPoints.contribute(
         WEB_UI_EXTENSION_POINT,
         {
@@ -143,23 +207,7 @@ export function createToolBrowserPlugin(options: ToolBrowserPluginOptions = {}):
               },
             ],
           },
-          locales: {
-            'zh-CN': {
-              title: '浏览器工具',
-              description: '共享单个 Chromium 会话池，为各作用域提供网页自动化能力。',
-              'card.runtime.title': '运行状态',
-              'card.runtime.description':
-                '浏览器工具按需惰性启动 Playwright Chromium；停用插件将立即关闭全部会话并注销 browser_* 工具。',
-            },
-            en: {
-              title: 'Browser Tools',
-              description:
-                'Shares a single Chromium session store to provide web automation across scopes.',
-              'card.runtime.title': 'Runtime Status',
-              'card.runtime.description':
-                'Launches Playwright Chromium lazily on demand; disabling this plugin closes all sessions and removes browser_* tools immediately.',
-            },
-          },
+          locales: UI_LOCALES,
         },
         { key: 'settings' },
       )

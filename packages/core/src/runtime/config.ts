@@ -64,21 +64,6 @@ export const DEFAULT_PROVIDER_MODELS: Record<string, string> = {
   minimax: 'MiniMax-M3',
 }
 
-export const WEB_SEARCH_PROVIDER_ORDER = [
-  'bocha',
-  'qianfan',
-  'zhipu',
-  'zhipu_prime',
-  'deepseek',
-  'linkai',
-  'anysearch',
-  'serply',
-  'tavily',
-  'searxng',
-  'keenable',
-  'ddgs',
-] as const
-
 const DEFAULT_CORS_ORIGINS = ['http://localhost:8000', 'http://127.0.0.1:8000']
 
 export interface RuntimeConfig {
@@ -287,32 +272,6 @@ export function parseStringList(raw: string | undefined): string[] {
 export function parseCorsOrigins(raw: string | undefined): string[] {
   if (raw === undefined) return [...DEFAULT_CORS_ORIGINS]
   return parseStringList(raw).filter((s) => s !== '*')
-}
-
-/**
- * Parse a JSON array or comma-separated list of known `search_web` provider names.
- * When `completeOrder` is true, appends any missing providers from `WEB_SEARCH_PROVIDER_ORDER`.
- */
-export function parseSearchProviders(
-  raw: string | string[] | undefined,
-  options: { completeOrder?: boolean } = {},
-): string[] {
-  const items = Array.isArray(raw) ? raw.map((x) => String(x)) : parseStringList(raw)
-  const allowed = new Set<string>(WEB_SEARCH_PROVIDER_ORDER)
-  const seen = new Set<string>()
-  const names: string[] = []
-  for (const item of items) {
-    const name = item.trim().toLowerCase()
-    if (!name || seen.has(name) || !allowed.has(name)) continue
-    seen.add(name)
-    names.push(name)
-  }
-  if (!options.completeOrder) return names
-  if (names.length === 0) return [...WEB_SEARCH_PROVIDER_ORDER]
-  for (const name of WEB_SEARCH_PROVIDER_ORDER) {
-    if (!seen.has(name)) names.push(name)
-  }
-  return names
 }
 
 /**

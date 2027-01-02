@@ -11,7 +11,8 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { getLogger } from '@coworker/logging'
-import { tr } from '@coworker/i18n'
+import { tr as trCore } from '@coworker/i18n'
+import { trWeixin as tr } from '../i18n.js'
 import {
   AttachmentValidationError,
   ChannelAccessDeniedError,
@@ -349,14 +350,14 @@ export class WeixinChannelManager {
     if (!textSent && started.length === 0) {
       const detail =
         rejected.map(([name, error]) => `${name} (${error})`).join('; ') ||
-        tr('channel.upload.failed')
+        trCore('channel.upload.failed')
       return { isError: true, content: tr(failedKey, { error: detail }) }
     }
     const parts: string[] = []
     if (textSent) parts.push(tr(sentKey, { participant }))
     if (started.length > 0) {
       parts.push(
-        tr('tool_result.communicate.upload_started', {
+        trCore('tool_result.communicate.upload_started', {
           participant,
           filenames: started.join(', '),
         }),
@@ -364,7 +365,7 @@ export class WeixinChannelManager {
     }
     if (rejected.length > 0) {
       parts.push(
-        tr('tool_result.communicate.upload_rejected', {
+        trCore('tool_result.communicate.upload_rejected', {
           details: rejected.map(([name, error]) => `${name} (${error})`).join('; '),
         }),
       )
@@ -1000,14 +1001,17 @@ export class WeixinChannelManager {
         reason: 'policy',
       })
       log.info(
-        tr('channel.access.inbound_denied', { channel: this.name, participant: participantId }),
+        trCore('channel.access.inbound_denied', { channel: this.name, participant: participantId }),
       )
     }
     try {
       await this.sendItem(
         conn,
         userId,
-        { type: TEXT_ITEM_TYPE, text_item: { text: tr('channel.access.inbound_denied_reply') } },
+        {
+          type: TEXT_ITEM_TYPE,
+          text_item: { text: trCore('channel.access.inbound_denied_reply') },
+        },
         contextToken || undefined,
       )
       traffic.record({
@@ -1026,7 +1030,7 @@ export class WeixinChannelManager {
         reason: 'rejection_notice',
       })
       log.warn(
-        tr('channel.access.inbound_denied_reply_failed', {
+        trCore('channel.access.inbound_denied_reply_failed', {
           channel: this.name,
           participant: participantId,
           error: '',
@@ -1299,7 +1303,7 @@ export class WeixinChannelManager {
       return this.deliver(message)
     }
     if (!message.content.trim() && (message.attachments ?? []).length === 0) {
-      throw new Error(tr('tool_result.communicate.message_empty'))
+      throw new Error(trCore('tool_result.communicate.message_empty'))
     }
     try {
       return await this.deliver(message)
@@ -1323,7 +1327,7 @@ export class WeixinChannelManager {
     }
     const attachments = message.attachments ?? []
     if (!message.content.trim() && attachments.length === 0) {
-      throw new Error(tr('tool_result.communicate.message_empty'))
+      throw new Error(trCore('tool_result.communicate.message_empty'))
     }
     const botId = message.participant_id.replace(/^weixin:/, '')
     const conn = this.connections.get(botId)
@@ -1385,10 +1389,10 @@ export class WeixinChannelManager {
                 trackerSignal,
               )
               this.ctx().activity.recordSent(participantId)
-              notice = tr('channel.upload.succeeded_notice', { filename: item.filename })
+              notice = trCore('channel.upload.succeeded_notice', { filename: item.filename })
             } catch (err) {
               if (trackerSignal.aborted) return
-              notice = tr('channel.upload.failed_notice', {
+              notice = trCore('channel.upload.failed_notice', {
                 filename: item.filename,
                 error: this.safeWeixinError(err),
               })
@@ -1404,7 +1408,7 @@ export class WeixinChannelManager {
               } catch (deliveryErr) {
                 const errorType =
                   deliveryErr instanceof Error ? deliveryErr.name || 'Error' : typeof deliveryErr
-                log.warn(tr('channel.upload.status_delivery_failed', { error_type: errorType }))
+                log.warn(trCore('channel.upload.status_delivery_failed', { error_type: errorType }))
               }
             }
             await this.ctx().uploads.pushStatus({
@@ -1620,7 +1624,7 @@ export class WeixinChannelManager {
       const sessionId = String(payload['session_id'] ?? '').trim()
       const verifyCode = String(payload['verify_code'] ?? '').trim()
       if (!sessionId)
-        throw new Error(tr('channel.management.field_required', { field: 'session_id' }))
+        throw new Error(trCore('channel.management.field_required', { field: 'session_id' }))
       if (!verifyCode) throw new Error(tr('channel.weixin.verify_code_required'))
       return (await this.pollPairingOnce(sessionId, verifyCode)) as unknown as Record<
         string,
@@ -1630,7 +1634,7 @@ export class WeixinChannelManager {
     if (command === 'update_connection') {
       const botId = String(payload['bot_instance_id'] ?? '').trim()
       if (!botId)
-        throw new Error(tr('channel.management.field_required', { field: 'bot_instance_id' }))
+        throw new Error(trCore('channel.management.field_required', { field: 'bot_instance_id' }))
       const conn = this.connections.get(botId)
       if (!conn) throw new Error(tr('channel.weixin.connection_missing', { instance: botId }))
       if (payload['display_name'] !== undefined && payload['display_name'] !== null) {
@@ -1646,7 +1650,7 @@ export class WeixinChannelManager {
     if (command === 'remove_connection') {
       const botId = String(payload['bot_instance_id'] ?? '').trim()
       if (!botId)
-        throw new Error(tr('channel.management.field_required', { field: 'bot_instance_id' }))
+        throw new Error(trCore('channel.management.field_required', { field: 'bot_instance_id' }))
       if (payload['confirm'] !== true) {
         throw new Error(tr('channel.weixin.remove_confirm', { instance: botId }))
       }
@@ -1655,7 +1659,7 @@ export class WeixinChannelManager {
       }
       return { removed: true }
     }
-    throw new Error(tr('channel.management.command_unknown', { command }))
+    throw new Error(trCore('channel.management.command_unknown', { command }))
   }
 
   async startPairing(): Promise<WeixinPairingSnapshot> {

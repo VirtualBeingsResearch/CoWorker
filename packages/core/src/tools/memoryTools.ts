@@ -588,6 +588,7 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
     concurrencySafe: true,
     definition: {
       name: 'query_memory',
+      activityKind: 'explore',
       description: 'Search long-term memories by query text, optional category, and optional tags.',
       parameters: {
         type: 'object',

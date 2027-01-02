@@ -59,6 +59,9 @@ import {
   createCodeExecScopeFactory,
 } from '../../../plugins/tool-code-exec/src/index.js'
 import { createWebTools } from '../../../plugins/tool-web-search/src/index.js'
+import { trBrowser } from '../../../plugins/tool-browser/src/i18n.js'
+import { trCodeExec } from '../../../plugins/tool-code-exec/src/i18n.js'
+import { trWebSearch } from '../../../plugins/tool-web-search/src/i18n.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 
@@ -346,7 +349,7 @@ describe('bubble tool scope', () => {
     expect(JSON.parse(toolResults[0]!)).toMatchObject({ status: 'done', stdout: 'late output\n' })
     const runningId = /job_id=([0-9a-f]{8})/.exec(toolResults[1]!)?.[1]
     expect(toolResults[1]).toBe(
-      tr('tool_result.code.running_no_notify', {
+      trCodeExec('tool_result.code.running_no_notify', {
         id: runningId,
         timeout: 20,
         cwd: path.resolve(root),
@@ -461,7 +464,7 @@ describe('bubble tool scope', () => {
     expect(bubble.status).toBe('done')
     // The bubble read the hits itself instead of being told to await a message.
     expect(toolResults).toEqual([
-      `${tr('tool_result.web_search.header', { provider: 'Tavily' })}\n\n[1] Result 1\nhttps://example.com\nSnippet 1`,
+      `${trWebSearch('tool_result.web_search.header', { provider: 'Tavily' })}\n\n[1] Result 1\nhttps://example.com\nSnippet 1`,
     ])
     expect(inbox.getPending().map((event) => event.source)).toEqual(['bubble'])
   })
@@ -590,7 +593,7 @@ describe('bubble tool scope', () => {
     expect(store.all().map((session) => [session.owner, session.url])).toEqual([
       ['main', 'https://example.com'],
     ])
-    const refusal = tr('tool_result.browser.foreign_session', { id: mainSession })
+    const refusal = trBrowser('tool_result.browser.foreign_session', { id: mainSession })
     expect([results.get('c1'), results.get('c2')]).toEqual([
       tr('tools.framework.execution_error', { error: refusal }),
       tr('tools.framework.execution_error', { error: refusal }),
@@ -610,7 +613,7 @@ describe('bubble tool scope', () => {
     expect(english.content).toBe(
       withLocale('en', () =>
         tr('tools.framework.execution_error', {
-          error: tr('tool_result.browser.foreign_session', { id: mainSession }),
+          error: trBrowser('tool_result.browser.foreign_session', { id: mainSession }),
         }),
       ),
     )

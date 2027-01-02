@@ -9,6 +9,7 @@ import type { ImAttachmentManifest } from '@virtualbeings/im-proto/node'
 import type { RoomService, RoomView } from '@virtualbeings/im-proto/node'
 import { RoomError, roomActions } from '@virtualbeings/im-proto/node'
 import { tr } from '@coworker/i18n'
+import { trIm } from './i18n.js'
 import type { CommunicateDispatchRequest, ConnectionSummary } from '@coworker/core'
 import { RootResolver, paginateText } from '@coworker/core'
 import type { ImDiagnoseContext } from '@coworker/im-runtime'
@@ -101,12 +102,12 @@ export class ImToolService {
       if (peer.enabled === false) continue
       const nodeId = peer.node_id
       const name = peer.display_name || nodeId
-      const state = peer.online ? tr('im.online') : tr('im.offline')
+      const state = peer.online ? trIm('im.online') : trIm('im.offline')
       const actors = peer.actors?.length ? [...new Set(peer.actors)] : ['main']
       for (const peerActor of actors) {
         const participantId = `peer:${nodeId}:${peerActor}`
         if (!isImAddress(participantId)) continue
-        const label = tr('im.peer_summary', { name, state })
+        const label = trIm('im.peer_summary', { name, state })
         out.push({
           participant_id: participantId,
           channel: 'im',
@@ -126,7 +127,7 @@ export class ImToolService {
           .sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))
           .slice(0, 3)
           .map((child) => child.name)
-        const label = tr('im.space_summary', {
+        const label = trIm('im.space_summary', {
           name: view.name,
           count: view.visible_rooms.length,
           recent: recent.length ? recent.join(', ') : tr('tool_result.communicate.connection_none'),
@@ -142,8 +143,8 @@ export class ImToolService {
           last_received_at: null,
         })
       } else {
-        const state = view.reachable ? tr('im.reachable') : tr('im.unreachable')
-        const label = tr('im.room_summary', {
+        const state = view.reachable ? trIm('im.reachable') : trIm('im.unreachable')
+        const label = trIm('im.room_summary', {
           name: view.name,
           kind: view.kind,
           role: view.role,
@@ -176,11 +177,11 @@ export class ImToolService {
       address = parseImAddress(this.ofThisNode(target, actor))
     } catch {
       const suggested = barePeerSuggestion(target)
-      if (suggested) throw new Error(tr('im.invalid_peer_prefix', { target, suggested }))
-      throw new Error(tr('im.invalid_address', { target }))
+      if (suggested) throw new Error(trIm('im.invalid_peer_prefix', { target, suggested }))
+      throw new Error(trIm('im.invalid_address', { target }))
     }
     const context = this.options.resolveContext(actor)
-    if (!context) throw new Error(tr('im.unavailable'))
+    if (!context) throw new Error(trIm('im.unavailable'))
     // The path root comes from the caller's adapter binding, never from tool input.
     const workspaceRoot = boundContext?.workspaceRoot
     try {
@@ -229,7 +230,7 @@ export class ImToolService {
     const extra = request.extra ?? {}
     const waitMs = this.waitTimeout(extra['wait_timeout_ms'], im.settings().wait_timeout_ms)
     if (address.kind === 'control') {
-      if (actor !== this.mainActor) throw new Error(tr('im.control_forbidden'))
+      if (actor !== this.mainActor) throw new Error(trIm('im.control_forbidden'))
       return this.control(im, rooms, actor, request, waitMs, context.diagnoseContext)
     }
     if (address.kind === 'invite') {
@@ -241,10 +242,10 @@ export class ImToolService {
       return this.roomResult(result, 'invite', waitMs)
     }
     if (address.kind === 'peer' || address.kind === 'node') {
-      if (!im.identity.capabilities.participant) throw new Error(tr('im.unavailable'))
-      if (address.kind === 'node') return this.help('peer', [tr('im.peer_address_help')])
+      if (!im.identity.capabilities.participant) throw new Error(trIm('im.unavailable'))
+      if (address.kind === 'node') return this.help('peer', [trIm('im.peer_address_help')])
       if (!request.message && !request.attachments?.length)
-        throw new Error(tr('im.dm_message_required'))
+        throw new Error(trIm('im.dm_message_required'))
       return this.sendDm(
         im,
         actor,
@@ -258,7 +259,7 @@ export class ImToolService {
     }
     if (address.kind === 'room_dm') {
       const invalidAddress = () =>
-        new Error(tr('im.invalid_address', { target: request.participant_id }))
+        new Error(trIm('im.invalid_address', { target: request.participant_id }))
       const { room_id: roomId, host_node_id: hostNodeId } = address
       const localNodeId = im.identity.node_id
       let targetActor: string
@@ -303,19 +304,19 @@ export class ImToolService {
         throw invalidAddress()
       }
       if (!request.message && !request.attachments?.length)
-        throw new Error(tr('im.dm_message_required'))
+        throw new Error(trIm('im.dm_message_required'))
       const peer = await im.peers.getExplicit(to.node_id)
       if (!peer && (await im.peers.get(to.node_id))?.enabled === false) throw invalidAddress()
       if (!peer || (peer.actors && !peer.actors.includes(targetActor))) {
         if (request.attachments?.length) {
           throw new Error(
-            tr('im.action_rejected', {
+            trIm('im.action_rejected', {
               code: 'unsupported_attachment',
               detail: request.participant_id,
             }),
           )
         }
-        if (!request.message.trim()) throw new Error(tr('im.dm_message_required'))
+        if (!request.message.trim()) throw new Error(trIm('im.dm_message_required'))
         try {
           await im.sendRoomDm(
             {
@@ -330,11 +331,11 @@ export class ImToolService {
         } catch (error) {
           if (!(error instanceof RoomError)) throw error
           throw new Error(
-            tr('im.action_rejected', { code: error.code, detail: request.participant_id }),
+            trIm('im.action_rejected', { code: error.code, detail: request.participant_id }),
             { cause: error },
           )
         }
-        return tr('im.dm_sent', { target: request.participant_id })
+        return trIm('im.dm_sent', { target: request.participant_id })
       }
       return this.sendDm(
         im,
@@ -354,7 +355,7 @@ export class ImToolService {
         ? address.host_node_id
         : (address.host_node_id ?? im.identity.node_id)
     let view = rooms.peek(roomId, hostNodeId, actor)
-    if (!view) throw new Error(tr('im.invalid_address', { target: request.participant_id }))
+    if (!view) throw new Error(trIm('im.invalid_address', { target: request.participant_id }))
     let readTimedOut = false
     if (!request.message && !request.attachments?.length && extra['remote'] === true) {
       const sync = await rooms.sync(roomId, hostNodeId, actor, waitMs)
@@ -380,13 +381,13 @@ export class ImToolService {
       const cached = view.messages.slice(-10)
       if (!cached.length)
         return readTimedOut
-          ? tr('im.query_timeout', { timeout: `${waitMs}ms` })
+          ? trIm('im.query_timeout', { timeout: `${waitMs}ms` })
           : this.roomHelp(view, {})
       const body = cached
         .map((message) => `[${message.seq}] ${message.speaker_name}: ${message.content}`)
         .join('\n')
       return paginateText(
-        readTimedOut ? `${tr('im.query_timeout', { timeout: `${waitMs}ms` })}\n${body}` : body,
+        readTimedOut ? `${trIm('im.query_timeout', { timeout: `${waitMs}ms` })}\n${body}` : body,
       )
     }
     const attachments = await this.prepareAttachments(im, request.attachments, workspaceRoot, {
@@ -459,9 +460,9 @@ export class ImToolService {
     const result = await im.sendEvent([targetNodeId], 'peer.dm', payload, 'chat', waitMs)
     await this.uploadAttachments(im, attachments)
     if (result.status === 'sent') {
-      return tr('im.dm_sent', { target: `peer:${targetNodeId}:${targetActor}` })
+      return trIm('im.dm_sent', { target: `peer:${targetNodeId}:${targetActor}` })
     }
-    return tr('im.dm_queued', { id: result.event_id, timeout: `${waitMs}ms` })
+    return trIm('im.dm_queued', { id: result.event_id, timeout: `${waitMs}ms` })
   }
 
   private async prepareAttachments(
@@ -485,7 +486,7 @@ export class ImToolService {
     const manifests = []
     for (const item of items) {
       const filePath = String(item['path'] ?? '').trim()
-      if (!filePath) throw new Error(tr('im.attachment_path_required'))
+      if (!filePath) throw new Error(trIm('im.attachment_path_required'))
       const safePath = resolver.resolve(filePath)
       manifests.push(
         await im.attachments.prepareFile(safePath, {
@@ -520,7 +521,7 @@ export class ImToolService {
     const action = String(extra['action'] ?? '')
     if (!action || action === 'help') {
       return [
-        tr('im.help_control'),
+        trIm('im.help_control'),
         'node.status, peers.list, peer.card, peer.diagnose, relay.set, room.create, space.create',
       ].join('\n')
     }
@@ -562,26 +563,26 @@ export class ImToolService {
       const nodeId = String(extra['node_id'] ?? '')
       const diagnosis = await im.diagnose(diagnoseContext?.())
       const peer = diagnosis.peers.find((entry) => entry.node_id === nodeId)
-      if (!peer) throw new Error(tr('im.peer_not_found', { node_id: nodeId }))
+      if (!peer) throw new Error(trIm('im.peer_not_found', { node_id: nodeId }))
       return paginateText(JSON.stringify(peer, null, 2))
     }
     if (action === 'peer.card') {
       const nodeId = String(extra['node_id'] ?? '')
       const peer = await im.peers.get(nodeId)
-      if (!peer) throw new Error(tr('im.peer_not_found', { node_id: nodeId }))
+      if (!peer) throw new Error(trIm('im.peer_not_found', { node_id: nodeId }))
       return paginateText(JSON.stringify(peer, null, 2))
     }
     if (action === 'relay.set') {
       const enabled = extra['enabled'] === true
       await im.setAgentRelay(enabled, actor)
-      return enabled ? tr('im.relay_enabled') : tr('im.relay_disabled')
+      return enabled ? trIm('im.relay_enabled') : trIm('im.relay_disabled')
     }
     if (action === 'room.create' || action === 'space.create') {
       const name = String(extra['name'] ?? '').trim()
-      if (!name) throw new Error(tr('im.room_name_required'))
+      if (!name) throw new Error(trIm('im.room_name_required'))
       const kind = action === 'space.create' ? 'space' : String(extra['kind'] ?? 'group')
       const view = await rooms.create({ kind: kind as RoomView['kind'], name, actor })
-      return tr('im.action_ack', {
+      return trIm('im.action_ack', {
         action,
         channel_id: `room:${view.room_id}@${view.host_node_id}`,
         detail: view.name,
@@ -603,7 +604,7 @@ export class ImToolService {
     const offset = Math.max(0, Number(extra['offset']) || 0)
     const limit = Math.max(0, Math.min(10_000, Number(extra['limit']) || 0))
     return paginateText(
-      `${tr(view.kind === 'space' ? 'im.help_space' : 'im.help_room')}\n${actions.join('\n')}`,
+      `${trIm(view.kind === 'space' ? 'im.help_space' : 'im.help_room')}\n${actions.join('\n')}`,
       offset,
       limit || undefined,
     )
@@ -615,7 +616,7 @@ export class ImToolService {
       .sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))
       .slice(0, 3)
       .map((child) => child.name)
-    return tr('im.space_summary', {
+    return trIm('im.space_summary', {
       name: view.name,
       count: view.visible_rooms.length,
       recent: recent.join(', ') || tr('tool_result.communicate.connection_none'),
@@ -635,7 +636,7 @@ export class ImToolService {
     if (value === undefined) return Number.isFinite(configured) ? configured : DEFAULT_WAIT_MS
     const timeout = Number(value)
     if (!Number.isFinite(timeout) || timeout < 0 || timeout > MAX_WAIT_MS)
-      throw new Error(tr('im.invalid_timeout'))
+      throw new Error(trIm('im.invalid_timeout'))
     return Math.trunc(timeout)
   }
 
@@ -647,34 +648,34 @@ export class ImToolService {
         typeof result['cached'] === 'object'
       ) {
         return paginateText(
-          `${tr('im.query_timeout', { timeout: `${timeout}ms` })}\n${JSON.stringify(result['cached'], null, 2)}`,
+          `${trIm('im.query_timeout', { timeout: `${timeout}ms` })}\n${JSON.stringify(result['cached'], null, 2)}`,
         )
       }
-      return tr('im.action_rejected', {
+      return trIm('im.action_rejected', {
         code: result.error_code ?? 'upstream_unreachable',
         detail: result.error_detail ?? '',
       })
     }
     if (result.status === 'pending' || result.status === 'pending_join') {
-      return tr(action === 'post' ? 'im.post_queued' : 'im.action_queued', {
+      return trIm(action === 'post' ? 'im.post_queued' : 'im.action_queued', {
         timeout: `${timeout}ms`,
         id: String(result.client_msg_id ?? result.action_id ?? result.invite_id ?? ''),
       })
     }
     if (action === 'post' && (result.status === 'accepted' || result.status === 'duplicate')) {
-      return tr('im.post_ack', {
+      return trIm('im.post_ack', {
         channel_id: `room:${String(result.room_id ?? '')}@${String(result.host_node_id ?? '')}`,
         seq: String(result.seq ?? ''),
       })
     }
     if (result.status === 'pending_join' || action === 'invite') {
-      return tr('im.invite_queued', {
+      return trIm('im.invite_queued', {
         timeout: `${timeout}ms`,
         id: String(result.invite_id ?? ''),
         expires_local: String(result.expires_at ?? ''),
       })
     }
-    return tr('im.action_ack', {
+    return trIm('im.action_ack', {
       action,
       channel_id: String(result.room_id ?? ''),
       detail: result.status ?? 'accepted',
@@ -682,7 +683,7 @@ export class ImToolService {
   }
 
   private help(title: string, lines: string[]): string {
-    return paginateText(`${tr(`im.help_${title}`)}\n${lines.join('\n')}`)
+    return paginateText(`${trIm(`im.help_${title}`)}\n${lines.join('\n')}`)
   }
 }
 

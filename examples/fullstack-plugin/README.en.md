@@ -16,8 +16,10 @@ examples/fullstack-plugin/
 ├── tsconfig.json             # Node build config (emits dist/index.js)
 ├── tsconfig.web.json         # Browser typecheck config
 ├── locales/
-│   ├── zh-CN.json            # Bilingual dictionaries (strictly aligned keys)
-│   └── en.json
+│   ├── zh-CN.json            # Browser / Tier 1 UI dictionaries (strictly aligned keys)
+│   ├── en.json
+│   ├── runtime.zh-CN.json    # Node runtime string pairs (may be empty objects)
+│   └── runtime.en.json
 ├── src/
 │   ├── index.ts              # Default CoworkerPlugin export
 │   ├── plugin.ts             # Node side: optional admin endpoint + server:web.ui (Tier 1/2/3)
@@ -35,6 +37,12 @@ examples/fullstack-plugin/
 └── test/
     └── webPlugin.test.ts     # Standalone tests powered by @coworker/web-testing
 ```
+
+## Alignment with Current Plugin Conventions
+
+- This template shows a **standalone external plugin** outside the repo (`trustTier: 'local'`). For a new **built-in** plugin in this repository, run `pnpm plugin:new --slug <name> --tier <1|2> --category <category>` to generate the workspace skeleton, then register `builtinAssembly.ts` and the sorted index rows in `docs/development/plugins.{md,en.md}` as instructed.
+- The server manifest declares `target: 'node'` and bilingual metadata; the browser entry declares `target: 'browser'` with `manifest.version` kept in sync with release versions (`version:check` enforces this for built-ins).
+- Tier 1 binding always uses `{ mode: 'plugin_config', pluginId }`; UI copy lives in `locales/{zh-CN,en}.json` and Node runtime copy in `locales/runtime.{zh-CN,en}.json`, with identical key sets per pair.
 
 ## Build & Test
 

@@ -42,7 +42,7 @@
 
 ## 配置与默认值
 
-本插件没有 `configSchema`、不使用 `ctx.config`、无 `declarativeConfig`；直接读写 `RuntimeConfig.tunnel`。
+本插件声明 SDK v2 `configSchema`（字段与顶层 `tunnel.*` 同名 snake_case）与 `secretConfigPaths: ['token']`，无 `declarativeConfig`；`src/legacyBridge.ts` 导出 `createLegacyBridge()`（含 `TUNNEL__*` env 折叠与顶层段映射），由服务端 `channelConfigBridges.ts` 纯聚合。当前仍直接读写兼容的 `RuntimeConfig.tunnel`，并通过 `ctx.config.onUpdate` 将新配置同步回该结构。
 
 | `config.tunnel` 字段 | 环境变量 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -61,7 +61,7 @@
 
 - **前置条件门控**：`connect` 与 `reconnect` 要求实例已完成首次设置（`setup_complete`）且已显式配置通信令牌（`isCommunicationTokenExplicit()`），否则返回 `409`。全部管理路由位于 `/api/admin` 管理员 Bearer 鉴权之后。
 - **TLS 终止边界**：Cloudflare 边缘节点终止 HTTPS/TLS，Cloudflare 可以看到转发明文（详见安全策略）；本隧道不替代端到端加密的 Relay 会话。
-- **令牌与子进程清理**：`named` 模式令牌通过 `TUNNEL_TOKEN` 环境变量传入，并在捕获的 stderr 日志尾部中将令牌替换为 `***`；快照只暴露 `token_configured` 布尔值。子进程记录写入 `<dataDir>/tunnel_child.json` 并在停止时删除。`ctx.effect(..., 'net-tunnel:manager')` 在插件停用时调用 `tunnelManager.stop()`，停止健康检查与重连定时器并终止当前托管的 `cloudflared` 进程树，同时撤回所有管理路由和服务。
+- **令牌与子进程清理**：`named` 模式令牌通过 `TUNNEL_TOKEN` 环境变量传入，并在捕获的 stderr 日志尾部中将令牌替换为 `***`；快照只暴露 `token_configured` 布尔值。子进程记录通过 `NODE_HOST_ENV_SERVICE` 写入 `<pluginDataDir>/tunnel_child.json`（显式 `options.dataDir` 覆盖或旧路径 `<dataDir>/tunnel_child.json` 用于兼容测试），停止/清理时同时检测并删除旧路径记录。`ctx.effect(..., 'net-tunnel:manager')` 在插件停用时调用 `tunnelManager.stop()`，停止健康检查与重连定时器并终止当前托管的 `cloudflared` 进程树，同时撤回所有管理路由和服务。
 
 ## 相关文档
 

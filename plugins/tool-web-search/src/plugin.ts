@@ -1,33 +1,28 @@
-import {
-  TOOL_SERVICE,
-  coworkerVersion,
-  type ScopedToolFactory,
-  type ToolScopeContext,
-} from '@coworker/core'
+import { createRequire } from 'node:module'
+import { I18N_SERVICE } from '@coworker/i18n'
+import { TOOL_SERVICE, type ScopedToolFactory, type ToolScopeContext } from '@coworker/core'
 import {
   PLUGIN_API_VERSION,
   type CoworkerPlugin,
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
-import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
-import { createWebTools, type WebSearchProviderConfig } from './webTools.js'
+import {
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+  WEB_UI_EXTENSION_POINT,
+  resolvePluginWebBundle,
+} from '@coworker/server-contracts'
+import { TOOL_WEB_SEARCH_I18N_NAMESPACE, WEB_SEARCH_RUNTIME_LOCALES } from './i18n.js'
+import { WEB_SEARCH_PLUGIN_SECRET_PATHS, type WebSearchProviderConfig } from './config.js'
+import { configuredProviders, createWebTools } from './webTools.js'
 
 export const TOOL_WEB_SEARCH_PLUGIN_ID = 'builtin:tool-web-search'
 
-const WEB_SEARCH_SECRET_PATHS = [
-  'bochaApiKey',
-  'zhipuApiKey',
-  'zhipuPrimeApiKey',
-  'deepseekApiKey',
-  'qianfanApiKey',
-  'linkaiApiKey',
-  'anysearchApiKey',
-  'serplyApiKey',
-  'tavilyApiKey',
-  'keenableApiKey',
-  'llmZhipuApiKey',
-  'llmDeepseekApiKey',
-] as const
+const require = createRequire(import.meta.url)
+
+function webSearchPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
 
 const webSearchPluginConfigSchema: PluginConfigSchema<WebSearchProviderConfig> = {
   validate(raw: unknown) {
@@ -75,7 +70,7 @@ export interface ToolWebSearchPluginOptions {
   readonly getSearchConfig?: () => WebSearchProviderConfig
   /** Fetch implementation used by the tools; defaults to `globalThis.fetch`. */
   readonly fetchImpl?: typeof fetch
-  /** Overrides the manifest version; defaults to the workspace version. */
+  /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
 }
 
@@ -125,17 +120,29 @@ export function createToolWebSearchPlugin(
   return {
     manifest: {
       id: TOOL_WEB_SEARCH_PLUGIN_ID,
-      version: options.version ?? coworkerVersion(),
+      version: options.version ?? webSearchPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Web Search Tools',
       description: 'search_web / fetch_url backed by the configured web_search providers',
+      category: 'tools',
+      localizedDisplayName: { 'zh-CN': '联网搜索工具', en: 'Web Search Tools' },
+      localizedDescription: {
+        'zh-CN':
+          '托管 search_web 与 fetch_url 两个网页搜索/抓取工具，提供多搜索引擎后端策略与独立设置面板。',
+        en: 'search_web / fetch_url backed by the configured web_search providers.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/tool-web-search/README.md',
       requires: [TOOL_SERVICE.id],
-      secretConfigPaths: [...WEB_SEARCH_SECRET_PATHS],
+      secretConfigPaths: [...WEB_SEARCH_PLUGIN_SECRET_PATHS],
       defaultEnabled: true,
+      optionalRequires: [I18N_SERVICE.id],
     },
     configSchema: webSearchPluginConfigSchema,
     apply(ctx) {
+      ctx.i18n?.register(TOOL_WEB_SEARCH_I18N_NAMESPACE, WEB_SEARCH_RUNTIME_LOCALES)
       const tools = ctx.services.require(TOOL_SERVICE)
       if (!tools.registerScopedFactory) {
         throw new Error('Tool service has no scoped factory support; pass a ToolScopeRegistry')
@@ -154,6 +161,23 @@ export function createToolWebSearchPlugin(
       const clientBundle = resolvePluginWebBundle(import.meta.url, {
         devEntry: 'plugins/tool-web-search/src/web/index.tsx',
       })
+      ctx.extensionPoints.contribute(
+        RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+        {
+          id: TOOL_WEB_SEARCH_PLUGIN_ID,
+          category: 'web-search',
+          resolve: () => {
+            const config = getSearchConfig()
+            return {
+              done: true,
+              strategy: config.strategy ?? 'auto',
+              provider: config.provider ?? 'ddgs',
+              ready_providers: configuredProviders(config),
+            }
+          },
+        },
+        { key: TOOL_WEB_SEARCH_PLUGIN_ID, priority: 0 },
+      )
       ctx.extensionPoints.contribute(
         WEB_UI_EXTENSION_POINT,
         {

@@ -11,5 +11,6 @@ This domain describes how Coworker receives external messages, replies to partic
 - [API and communication channels](api-and-channels.en.md): REST, SSE, WebSocket, file messages, and direct Bubble handoff.
 - [API Reference](api-reference.en.md): OpenAPI, authentication scope, requests/responses, realtime connections, and retry handling.
 - [Telegram](telegram.en.md): multiple Bots, `tg:` participants, Bot API endpoints, attachments, and access control.
+- [WeCom](wecom.en.md): smart-bot WebSocket long connections, multiple Bot instances, hot reload, and access control.
 - [Weixin Claw](weixin-claw.en.md): personal-Weixin QR pairing, multi-account isolation, administration, and agent-controlled invitations.
 - OpenAI-compatible HTTP: see [API and communication channels](api-and-channels.en.md#openai-compatible-channel); Cursor / Open WebUI call the running Coworker as a model.

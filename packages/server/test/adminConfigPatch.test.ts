@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { configureLogging, resetLogging } from '@coworker/core'
 import { tr } from '@coworker/i18n'
+import { TOOL_WEB_SEARCH_PLUGIN_ID } from '@coworker/plugin-tool-web-search'
 import { prepareAdminConfigPatch } from '../src/adminConfigSnapshot.js'
 import type { ServerAppOptions } from '../src/app.js'
 import { createHarness, mountApp, type HarnessOptions } from './helpers/runtimeHarness.js'
@@ -168,14 +169,21 @@ describe('PATCH /api/admin/config validation', () => {
   })
 
   it('applies the new values to the runtime before writing admin_config.json', async () => {
-    const { patch, savedOverrides } = await boot(
-      {},
-      {
-        onWebSearchChange: () => {
-          throw new Error('search backend exploded')
-        },
+    const pluginHost = {
+      has: (pluginId: string) => pluginId === TOOL_WEB_SEARCH_PLUGIN_ID,
+      updateConfig: async () => {
+        throw new Error('search backend exploded')
       },
-    )
+      listSecretConfigDescriptors: () => [],
+      listAtomicConfigDescriptors: () => [],
+      listStatuses: () => [],
+      getStatus: () => undefined,
+      events: { emit: () => undefined },
+      extensionPoints: { onChange: () => () => undefined },
+      onGraphChange: () => () => undefined,
+      emitChannelStatusChanged: () => undefined,
+    } as unknown as NonNullable<ServerAppOptions['pluginHost']>
+    const { patch, savedOverrides } = await boot({}, { pluginHost })
     const res = await patch({ changes: { web_search: { provider: 'tavily' } } })
     expect(res.status).toBe(400)
     expect(((await res.json()) as { detail: string }).detail).toBe(
@@ -222,6 +230,24 @@ describe('PATCH /api/admin/config validation', () => {
     const healthy = await boot()
     expect((await healthy.patch({ changes: { api: { host: '0.0.0.0' } } })).status).toBe(200)
     expect((await healthy.patch({ changes: { agent: { paused: true } } })).status).toBe(200)
+  })
+
+  it('preserves legacy section redaction when the app is created without explicit bridge options', async () => {
+    const { app, patch } = await boot(
+      {},
+      { pluginSectionBridges: undefined, legacyManagedConfigGroups: undefined },
+    )
+    const set = await patch({ secrets: { 'web_search.tavily_api_key': 'sk-implicit-bridge-1234' } })
+    expect(set.status).toBe(200)
+    const body = (await (await app.request('/api/admin/config', { headers: ADMIN })).json()) as {
+      config: { web_search?: { tavily_api_key?: string } }
+      secret_status: Record<string, { configured: boolean; last4: string }>
+    }
+    expect(body.config.web_search?.tavily_api_key).toBe('')
+    expect(body.secret_status['web_search.tavily_api_key']).toEqual({
+      configured: true,
+      last4: '1234',
+    })
   })
 
   it('keeps restart reasons pending across later hot-reload-only patches', async () => {
@@ -284,6 +310,55 @@ describe('PATCH /api/admin/config validation', () => {
     } finally {
       resetLogging()
     }
+  })
+
+  it('keeps desktop_updates.admin_token masked and writable through secrets', async () => {
+    const { app, patch, snapshot } = await boot()
+    const initial = await patch({
+      secrets: { 'desktop_updates.admin_token': 'legacy-desktop-token-1234' },
+    })
+    expect(initial.status).toBe(200)
+    const configBody = (await (
+      await app.request('/api/admin/config', { headers: ADMIN })
+    ).json()) as {
+      config: { desktop_updates?: { admin_token?: string } }
+    }
+    expect(configBody.config.desktop_updates?.admin_token).toBe('')
+    expect((await snapshot()).secret_status['desktop_updates.admin_token']).toEqual({
+      configured: true,
+      last4: '1234',
+    })
+
+    const updated = await patch({
+      secrets: { 'desktop_updates.admin_token': 'rotated-desktop-token-5678' },
+    })
+    expect(updated.status).toBe(200)
+    expect((await snapshot()).secret_status['desktop_updates.admin_token']).toEqual({
+      configured: true,
+      last4: '5678',
+    })
+  })
+
+  it('reports relay and tunnel legacy patches as restart-required instead of applied now', async () => {
+    const { patch, snapshot } = await boot()
+    const res = await patch({
+      changes: {
+        relay: { url: 'https://relay.example' },
+        tunnel: { public_url: 'https://tunnel.example' },
+      },
+    })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      pending_restart: boolean
+      applied_now: string[]
+      requires_restart: string[]
+    }
+    expect(body.pending_restart).toBe(true)
+    expect(body.applied_now).not.toContain('relay')
+    expect(body.applied_now).not.toContain('tunnel')
+    expect(body.requires_restart).toContain('relay.url')
+    expect(body.requires_restart).toContain('tunnel.public_url')
+    expect((await snapshot()).pending_restart).toBe(true)
   })
 
   it('writes plugin secrets for dotted plugin ids without splitting the id into path segments', async () => {

@@ -21,6 +21,7 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
   const communicateTool: Tool = {
     definition: {
       name: 'communicate',
+      activityKind: 'communicate',
       description: tr('tool_schema.description.communicate'),
       parameters: {
         type: 'object',

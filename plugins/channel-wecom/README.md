@@ -43,7 +43,7 @@
 | `ws_url` | string | `wss://openws.work.weixin.qq.com` | WebSocket 接入地址（留空时使用默认值） |
 | `upload_timeout_seconds` | number | `60` | 文件上传超时（秒） |
 
-- **旧扁平配置折叠与桥接**：`wecomConfigFromSection` 把顶层 `wecom.*` 段映射到插件配置。当 `bots` 为空且存在旧单 Bot 扁平字段（`enabled`、`bot_id`、`secret`、`ws_url` 任一非空）时，自动折叠为 `bots.default`（其中 `upload_timeout_seconds: 60`）。顶层 `wecom` 段仍是持久化表面（`channelConfigBridges.ts` 中 `secretRelPaths` 包含 `wecom.secret` 与 `wecom.bots.*.secret`）。
+- **旧扁平配置折叠与桥接**：`wecomConfigFromSection` 把顶层 `wecom.*` 段映射到插件配置。当 `bots` 为空且存在旧单 Bot 扁平字段（`enabled`、`bot_id`、`secret`、`ws_url` 任一非空）时，自动折叠为 `bots.default`（其中 `upload_timeout_seconds: 60`）。顶层 `wecom` 段仍是持久化表面；`WECOM__*` env 折叠与 `reconcileWecomLayers` 层协调器位于插件 `src/config.ts`，桥接工厂 `createWeComLegacyBridge()` 位于 `src/legacyBridge.ts`（`secretRelPaths` 包含 `wecom.secret` 与 `wecom.bots.*.secret`，由服务端 `channelConfigBridges.ts` 纯聚合）。
 - **环境变量**：`WECOM__ENABLED`、`WECOM__BOT_ID`、`WECOM__SECRET`、`WECOM__WS_URL`（折入 `bots.default`）以及 `WECOM__BOTS`（JSON 对象）。启动时 `plugins.config['builtin:channel-wecom']` 中的显式字段优先于 `wecom` 段种子值。
 - **热更新**：Tier 2 管理面板通过 `PATCH /api/admin/config` 保存配置。插件 `ctx.config.onUpdate` 执行 `await manager.reconfigure(next.bots)`，宿主等待重配完成后才报告应用成功，失败返回 `apply_failed`。
 
@@ -55,6 +55,7 @@
 
 ## 相关文档
 
+- [企业微信接入指南](../../docs/channels/wecom.md)
 - [API 与消息信道（含企业微信说明）](../../docs/channels/api-and-channels.md)
 - [运行时插件系统](../../docs/development/plugins.md)
 

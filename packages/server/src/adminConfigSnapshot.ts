@@ -18,10 +18,8 @@ import {
   migrateLegacyModelIds,
   parseModelCapabilities,
   parseModelPrices,
-  parseSearchProviders,
   sparseAdminOverrides,
   validateSystemPromptTemplate,
-  WEB_SEARCH_PROVIDER_ORDER,
   writeAdminOverrides,
   type AgentRuntime,
   type BubbleManager,
@@ -33,8 +31,7 @@ import {
   type RuntimeConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
-import type { AdminConfigPatchedEvent, WebSearchProviderConfig } from '@coworker/server-contracts'
-import { legacyInheritedSections } from './plugins/channelConfigBridges.js'
+import type { AdminConfigPatchedEvent } from '@coworker/server-contracts'
 
 const log = getLogger('server.adminConfigSnapshot')
 const memory = log.child('memory')
@@ -47,19 +44,7 @@ export interface SecretStatus {
 const TOP_LEVEL_SECRET_PATHS = [
   'admin.token',
   'api.communication_token',
-  'relay.instance_private_key',
-  'tunnel.token',
   'desktop_updates.admin_token',
-  'web_search.bocha_api_key',
-  'web_search.zhipu_api_key',
-  'web_search.zhipu_prime_api_key',
-  'web_search.deepseek_api_key',
-  'web_search.qianfan_api_key',
-  'web_search.linkai_api_key',
-  'web_search.anysearch_api_key',
-  'web_search.serply_api_key',
-  'web_search.tavily_api_key',
-  'web_search.keenable_api_key',
   'llm.anthropic_api_key',
   'llm.openai_api_key',
   'llm.deepseek_api_key',
@@ -89,8 +74,6 @@ const HOT_RELOADABLE_PATHS = [
   'agent.subconscious_thinking',
   'api.communication_token',
   'api.communication_tokens',
-  'api.compat_timeout_seconds',
-  'api.compat_tool_result_fold_chars',
   'channel_access',
   'llm.managed_providers',
   'llm.max_tokens',
@@ -102,7 +85,6 @@ const HOT_RELOADABLE_PATHS = [
   'memory.mem0_llm_model',
   'memory.mem0_llm_thinking',
   'plugins.config',
-  'web_search',
 ]
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -373,17 +355,12 @@ export function buildInheritedConfig(
   config: RuntimeConfig,
   adminToken: string,
   env: NodeJS.ProcessEnv = process.env,
+  options?: { pluginSectionBridges?: readonly PluginSectionBridge[] },
 ): JsonObject {
   const externalProviders = loadExternalProviders(env, config.llm.providersFile)
   const firstExternal = externalProviders[0]
 
-  const rawSearchOrder = env['WEB_SEARCH__PROVIDER_ORDER']
-  const providerOrder =
-    rawSearchOrder !== undefined
-      ? parseSearchProviders(rawSearchOrder, { completeOrder: true })
-      : [...WEB_SEARCH_PROVIDER_ORDER]
-
-  return {
+  const inherited: JsonObject = {
     llm: {
       default_provider: config.llm.defaultProvider || firstExternal?.name || '',
       default_model: config.llm.defaultModel || firstExternal?.defaultModel || '',
@@ -495,49 +472,6 @@ export function buildInheritedConfig(
       ),
       subconscious_max_cycles: Number(env['AGENT__SUBCONSCIOUS_MAX_CYCLES'] || '5') || 5,
     },
-    web_search: {
-      strategy: env['WEB_SEARCH__STRATEGY']?.trim() || 'auto',
-      provider: env['WEB_SEARCH__PROVIDER']?.trim() || 'ddgs',
-      provider_order: providerOrder,
-      disabled_providers: parseSearchProviders(env['WEB_SEARCH__DISABLED_PROVIDERS']),
-      timeout_seconds: Number(env['WEB_SEARCH__TIMEOUT_SECONDS'] || '30') || 30,
-      ddgs_backend: env['WEB_SEARCH__DDGS_BACKEND']?.trim() || 'auto',
-      bocha_api_key: env['WEB_SEARCH__BOCHA_API_KEY']?.trim() || '',
-      zhipu_api_key: env['WEB_SEARCH__ZHIPU_API_KEY']?.trim() || '',
-      zhipu_use_llm_key: parseBoolEnv(env['WEB_SEARCH__ZHIPU_USE_LLM_KEY'], false),
-      zhipu_api_base:
-        env['WEB_SEARCH__ZHIPU_API_BASE']?.trim() || 'https://open.bigmodel.cn/api/paas/v4',
-      zhipu_search_engine: env['WEB_SEARCH__ZHIPU_SEARCH_ENGINE']?.trim() || 'search_pro',
-      zhipu_content_size: env['WEB_SEARCH__ZHIPU_CONTENT_SIZE']?.trim() || '',
-      zhipu_prime_api_key: env['WEB_SEARCH__ZHIPU_PRIME_API_KEY']?.trim() || '',
-      zhipu_prime_use_llm_key: parseBoolEnv(env['WEB_SEARCH__ZHIPU_PRIME_USE_LLM_KEY'], false),
-      zhipu_prime_api_base:
-        env['WEB_SEARCH__ZHIPU_PRIME_API_BASE']?.trim() ||
-        'https://open.bigmodel.cn/api/mcp/web_search_prime/mcp',
-      zhipu_prime_content_size: env['WEB_SEARCH__ZHIPU_PRIME_CONTENT_SIZE']?.trim() || '',
-      zhipu_prime_location: env['WEB_SEARCH__ZHIPU_PRIME_LOCATION']?.trim() || '',
-      deepseek_api_key: env['WEB_SEARCH__DEEPSEEK_API_KEY']?.trim() || '',
-      deepseek_use_llm_key: parseBoolEnv(env['WEB_SEARCH__DEEPSEEK_USE_LLM_KEY'], false),
-      deepseek_api_base: env['WEB_SEARCH__DEEPSEEK_API_BASE']?.trim() || 'https://api.deepseek.com',
-      qianfan_api_key: env['WEB_SEARCH__QIANFAN_API_KEY']?.trim() || '',
-      qianfan_api_base:
-        env['WEB_SEARCH__QIANFAN_API_BASE']?.trim() || 'https://qianfan.baidubce.com/v2',
-      linkai_api_key: env['WEB_SEARCH__LINKAI_API_KEY']?.trim() || '',
-      linkai_api_base: env['WEB_SEARCH__LINKAI_API_BASE']?.trim() || 'https://api.link-ai.tech',
-      anysearch_api_key: env['WEB_SEARCH__ANYSEARCH_API_KEY']?.trim() || '',
-      anysearch_anonymous: parseBoolEnv(env['WEB_SEARCH__ANYSEARCH_ANONYMOUS'], false),
-      anysearch_zone: env['WEB_SEARCH__ANYSEARCH_ZONE']?.trim() || '',
-      anysearch_language: env['WEB_SEARCH__ANYSEARCH_LANGUAGE']?.trim() || '',
-      serply_api_key: env['WEB_SEARCH__SERPLY_API_KEY']?.trim() || '',
-      tavily_api_key: env['WEB_SEARCH__TAVILY_API_KEY']?.trim() || '',
-      tavily_search_depth: env['WEB_SEARCH__TAVILY_SEARCH_DEPTH']?.trim() || 'basic',
-      searxng_url:
-        env['WEB_SEARCH__SEARXNG_URL']?.trim() || env['WEB_SEARCH__SEARXNG_BASE_URL']?.trim() || '',
-      searxng_language: env['WEB_SEARCH__SEARXNG_LANGUAGE']?.trim() || '',
-      searxng_categories: env['WEB_SEARCH__SEARXNG_CATEGORIES']?.trim() || 'general',
-      keenable_api_key: env['WEB_SEARCH__KEENABLE_API_KEY']?.trim() || '',
-      keenable_anonymous: parseBoolEnv(env['WEB_SEARCH__KEENABLE_ANONYMOUS'], false),
-    },
     api: {
       host: config.api.host,
       port: config.api.port,
@@ -548,25 +482,6 @@ export function buildInheritedConfig(
       compat_tool_result_fold_chars: config.api.compatToolResultFoldChars,
       cors_origins: [...config.api.corsOrigins],
     },
-    relay: {
-      enabled: config.relay.enabled,
-      url: config.relay.url,
-      instance_id: config.relay.instanceId,
-      instance_private_key: config.relay.instancePrivateKey,
-      relay_public_key: config.relay.relayPublicKey,
-      auth_epoch: config.relay.authEpoch,
-    },
-    tunnel: {
-      mode: config.tunnel.mode,
-      token: config.tunnel.token,
-      public_url: config.tunnel.publicUrl,
-      protocol: config.tunnel.protocol,
-      binary: config.tunnel.binary,
-      quick_allowed_emails: [...config.tunnel.quickAllowedEmails],
-    },
-    // Legacy channel sections (telegram/wecom/weixin) come from the assembled
-    // legacy config bridges, keeping this module free of channel knowledge.
-    ...legacyInheritedSections(env),
     plugins: {
       allow_external: config.plugins.allowExternal,
       disabled: [...config.plugins.disabled],
@@ -585,6 +500,11 @@ export function buildInheritedConfig(
       config_file: config.admin.configFile,
     },
   }
+  for (const bridge of options?.pluginSectionBridges ?? []) {
+    const sections = bridge.buildInheritedSection?.(env)
+    if (sections) Object.assign(inherited, sections)
+  }
+  return inherited
 }
 
 export function buildEffectiveConfig(
@@ -593,7 +513,7 @@ export function buildEffectiveConfig(
   env: NodeJS.ProcessEnv = process.env,
   options?: { pluginSectionBridges?: readonly PluginSectionBridge[] },
 ): { inherited: JsonObject; overrides: JsonObject; effective: JsonObject } {
-  const inherited = buildInheritedConfig(config, adminToken, env)
+  const inherited = buildInheritedConfig(config, adminToken, env, options)
   const overrides = loadAdminOverrides(config.admin.configFile)
   if (isRecord(overrides['memory']) && overrides['memory']['backend'] === 'sqlite') {
     overrides['memory'] = { ...overrides['memory'], backend: 'mem0' }
@@ -607,74 +527,6 @@ export function buildEffectiveConfig(
     effective['admin'] = { ...effective['admin'], config_file: config.admin.configFile }
   }
   return { inherited, overrides, effective }
-}
-
-export function webSearchConfigFromSection(
-  section: unknown,
-  llmSection?: unknown,
-): WebSearchProviderConfig {
-  const s = isRecord(section) ? section : {}
-  const llm = isRecord(llmSection) ? llmSection : {}
-  const str = (key: string) => (typeof s[key] === 'string' ? s[key].trim() : '')
-  const bool = (key: string) => s[key] === true
-  // Preserve explicit invalid values so the plugin's configSchema rejects them
-  // with 422 instead of silently coercing and persisting bad config.
-  const strategy =
-    s['strategy'] === undefined ? 'auto' : (s['strategy'] as WebSearchProviderConfig['strategy'])
-  const timeoutSeconds = s['timeout_seconds'] === undefined ? 30 : (s['timeout_seconds'] as number)
-  const providerOrder =
-    s['provider_order'] === undefined
-      ? undefined
-      : Array.isArray(s['provider_order'])
-        ? s['provider_order'].map((v) => String(v))
-        : (s['provider_order'] as unknown as string[])
-  const disabledProviders =
-    s['disabled_providers'] === undefined
-      ? undefined
-      : Array.isArray(s['disabled_providers'])
-        ? s['disabled_providers'].map((v) => String(v))
-        : (s['disabled_providers'] as unknown as string[])
-  return {
-    strategy,
-    provider: str('provider'),
-    providerOrder,
-    disabledProviders,
-    timeoutSeconds,
-    ddgsBackend: str('ddgs_backend') || 'auto',
-    bochaApiKey: str('bocha_api_key'),
-    zhipuApiKey: str('zhipu_api_key'),
-    zhipuUseLlmKey: bool('zhipu_use_llm_key'),
-    zhipuApiBase: str('zhipu_api_base'),
-    zhipuSearchEngine: str('zhipu_search_engine'),
-    zhipuContentSize: str('zhipu_content_size'),
-    zhipuPrimeApiKey: str('zhipu_prime_api_key'),
-    zhipuPrimeUseLlmKey: bool('zhipu_prime_use_llm_key'),
-    zhipuPrimeApiBase: str('zhipu_prime_api_base'),
-    zhipuPrimeContentSize: str('zhipu_prime_content_size'),
-    zhipuPrimeLocation: str('zhipu_prime_location'),
-    deepseekApiKey: str('deepseek_api_key'),
-    deepseekUseLlmKey: bool('deepseek_use_llm_key'),
-    deepseekApiBase: str('deepseek_api_base'),
-    qianfanApiKey: str('qianfan_api_key'),
-    qianfanApiBase: str('qianfan_api_base'),
-    linkaiApiKey: str('linkai_api_key'),
-    linkaiApiBase: str('linkai_api_base'),
-    anysearchApiKey: str('anysearch_api_key'),
-    anysearchAnonymous: bool('anysearch_anonymous'),
-    anysearchZone: str('anysearch_zone'),
-    anysearchLanguage: str('anysearch_language'),
-    serplyApiKey: str('serply_api_key'),
-    tavilyApiKey: str('tavily_api_key'),
-    tavilySearchDepth: str('tavily_search_depth') || 'basic',
-    searxngBaseUrl: str('searxng_url'),
-    searxngLanguage: str('searxng_language'),
-    searxngCategories: str('searxng_categories') || 'general',
-    keenableApiKey: str('keenable_api_key'),
-    keenableAnonymous: bool('keenable_anonymous'),
-    llmZhipuApiKey: typeof llm['zhipu_api_key'] === 'string' ? llm['zhipu_api_key'].trim() : '',
-    llmDeepseekApiKey:
-      typeof llm['deepseek_api_key'] === 'string' ? llm['deepseek_api_key'].trim() : '',
-  }
 }
 
 function collectOverriddenFields(overrides: JsonObject): string[] {
@@ -739,6 +591,26 @@ export function buildAdminConfigSnapshot(
 
   const statuses: Record<string, SecretStatus> = {}
 
+  // Project legacy-bridged effective values into the read-only `config.plugins.config`
+  // view BEFORE top-level secret redaction so shared secrets (such as
+  // `llm.zhipu_api_key` -> `builtin:tool-web-search.llmZhipuApiKey`) preserve
+  // accurate `secret_status` entries before `redactPluginSecretsInRoot` masks them.
+  const bridges = options?.pluginSectionBridges ?? []
+  if (bridges.length > 0) {
+    if (!isRecord(merged['plugins'])) merged['plugins'] = {}
+    const mergedPlugins = merged['plugins'] as JsonObject
+    if (!isRecord(mergedPlugins['config'])) mergedPlugins['config'] = {}
+    const mergedPluginConfigs = mergedPlugins['config'] as JsonObject
+    for (const bridge of bridges) {
+      const legacySeed = bridge.map(merged)
+      const explicit = mergedPluginConfigs[bridge.pluginId]
+      mergedPluginConfigs[bridge.pluginId] = {
+        ...(isRecord(legacySeed) ? deepClone(legacySeed) : {}),
+        ...(isRecord(explicit) ? explicit : {}),
+      }
+    }
+  }
+
   for (const p of TOP_LEVEL_SECRET_PATHS) {
     const val = getPath(merged, p)
     statuses[p] = secretStatus(val)
@@ -758,8 +630,12 @@ export function buildAdminConfigSnapshot(
 
   // Mask plugin-declared secrets by exact pluginId key (supporting `*` wildcard
   // segments such as `bots.*.bot_token`) in both `config` and `overrides`.
-  redactPluginSecretsInRoot(merged, options?.pluginSecretDescriptors, statuses)
-  redactPluginSecretsInRoot(redactedOverrides, options?.pluginSecretDescriptors)
+  const effectivePluginSecretDescriptors = mergePluginSecretDescriptors(
+    options?.pluginSecretDescriptors,
+    options?.pluginSectionBridges,
+  )
+  redactPluginSecretsInRoot(merged, effectivePluginSecretDescriptors, statuses)
+  redactPluginSecretsInRoot(redactedOverrides, effectivePluginSecretDescriptors)
   redactLegacySecrets(merged, legacySecretPaths, statuses)
   redactStandardSecretsInOverrides(redactedOverrides, legacySecretPaths)
 
@@ -849,7 +725,7 @@ export function buildAdminConfigSnapshot(
     hot_reloadable: [
       ...new Set([
         ...HOT_RELOADABLE_PATHS,
-        ...(options?.pluginSectionBridges ?? []).flatMap((bridge) => [...bridge.triggers]),
+        ...(options?.pluginSectionBridges ?? []).flatMap((bridge) => [...bridgeHotPaths(bridge)]),
       ]),
     ].sort(),
     override_path: overridePath,
@@ -875,6 +751,13 @@ export interface PluginSectionBridge {
   readonly triggers: readonly string[]
   /** Label reported in `applied_now`; defaults to the first trigger. */
   readonly label?: string
+  /**
+   * Legacy config sections this bridge folds from the inherited environment.
+   * Replaces per-plugin env assembly inside `buildInheritedConfig`.
+   */
+  readonly buildInheritedSection?: (env: NodeJS.ProcessEnv) => Record<string, JsonObject>
+  /** Additional hot-reloadable config paths owned by this bridge. */
+  readonly hotReloadPaths?: readonly string[]
   /** Maps the desired effective config onto the plugin's SDK v2 config. */
   readonly map: (desiredEffective: JsonObject) => Record<string, unknown>
   /** Config-root map paths (e.g. `wecom.bots`) replaced as whole tables. */
@@ -885,6 +768,13 @@ export interface PluginSectionBridge {
    * from overrides when an edit submits a masked-empty value.
    */
   readonly secretRelPaths?: readonly string[]
+  /**
+   * Plugin-relative secret paths inside `plugins.config.<pluginId>` (e.g.
+   * `bots.*.secret`, `token`) mirrored when legacy values are projected into
+   * the effective `plugins.config` view, ensuring redaction even when a host
+   * instance is not attached.
+   */
+  readonly pluginSecretRelPaths?: readonly string[]
   /** Legacy section reconciler run when the override layer touched `section`. */
   readonly layerReconciler?: ConfigLayerReconciler
   /** Top-level config groups this bridge manages (for `managed_config_groups`). */
@@ -898,11 +788,6 @@ export interface AdminConfigHotHooks {
   channels?: ChannelRegistry
   bubbles?: BubbleManager
   progressCoordinator?: ChannelProgressCoordinator
-  onWebSearchChange?: (
-    next: WebSearchProviderConfig,
-  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
-  /** Plugin id owning the web-search config; enables result reporting. */
-  webSearchPluginId?: string
   onModelPricesChange?: (prices: ModelPriceSpec[]) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
   onPluginConfigChange?: (
@@ -1049,12 +934,37 @@ function bridgeSecretPaths(bridges?: readonly PluginSectionBridge[]): string[] {
   return out
 }
 
+/** Merges host-declared plugin secret descriptors with bridge-declared ones. */
+function mergePluginSecretDescriptors(
+  descriptors?: ReadonlyArray<{ pluginId: string; relPath: string }>,
+  bridges?: readonly PluginSectionBridge[],
+): Array<{ pluginId: string; relPath: string }> {
+  const out: Array<{ pluginId: string; relPath: string }> = []
+  const seen = new Set<string>()
+  const add = (pluginId: string, relPath: string) => {
+    const key = `${pluginId}\0${relPath}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({ pluginId, relPath })
+  }
+  for (const d of descriptors ?? []) add(d.pluginId, d.relPath)
+  for (const bridge of bridges ?? []) {
+    for (const relPath of bridge.pluginSecretRelPaths ?? []) {
+      add(bridge.pluginId, relPath)
+    }
+  }
+  return out
+}
+
+/** Hot paths a bridge contributes: explicit `hotReloadPaths` (even empty) wins over triggers. */
+function bridgeHotPaths(bridge: PluginSectionBridge): readonly string[] {
+  return bridge.hotReloadPaths ?? bridge.triggers
+}
+
 /** Whether a changed path is hot-applied: static list, bridges, or generic tails. */
 function isHotPath(p: string, bridges?: readonly PluginSectionBridge[]): boolean {
   if (HOT_RELOADABLE_PATHS.includes(p)) return true
   if (
-    p === 'web_search' ||
-    p.startsWith('web_search.') ||
     p === 'channel_access' ||
     p.startsWith('channel_access.') ||
     p === 'api.communication_tokens' ||
@@ -1067,8 +977,8 @@ function isHotPath(p: string, bridges?: readonly PluginSectionBridge[]): boolean
     return true
   }
   for (const bridge of bridges ?? []) {
-    for (const trigger of bridge.triggers) {
-      if (p === trigger || p.startsWith(`${trigger}.`)) return true
+    for (const hot of bridgeHotPaths(bridge)) {
+      if (p === hot || p.startsWith(`${hot}.`)) return true
     }
   }
   return false
@@ -1382,7 +1292,9 @@ export async function prepareAdminConfigPatch(
 ): Promise<PreparedAdminConfigPatch> {
   // Keep inherited.admin.token strictly from env/config (not loaded admin_config.json)
   // so sparseAdminOverrides never strips admin.token persisted in admin_config.json.
-  const inherited = buildInheritedConfig(config, '')
+  const inherited = buildInheritedConfig(config, '', process.env, {
+    pluginSectionBridges: hooks.pluginSectionBridges,
+  })
   const current = loadAdminOverrides(config.admin.configFile)
   if (isRecord(current['memory']) && current['memory']['backend'] === 'sqlite') {
     current['memory'] = { ...current['memory'], backend: 'mem0' }
@@ -1416,9 +1328,13 @@ export async function prepareAdminConfigPatch(
 
   // Secrets are typed `dict[str, str | None]`: anything else is a validation
   // error, and must never be coerced to "" (which would silently clear it).
+  const effectivePluginSecretDescriptors = mergePluginSecretDescriptors(
+    hooks.pluginSecretDescriptors,
+    hooks.pluginSectionBridges,
+  )
   const secretContext: WritableSecretContext = {
     legacySecretPaths,
-    pluginSecretDescriptors: hooks.pluginSecretDescriptors,
+    pluginSecretDescriptors: effectivePluginSecretDescriptors,
   }
   for (const [secretPath, value] of Object.entries(secrets)) {
     if (value !== null && typeof value !== 'string') {
@@ -1447,7 +1363,7 @@ export async function prepareAdminConfigPatch(
   const safeChanges = sanitizeIncomingChanges(
     rawChanges,
     current,
-    hooks.pluginSecretDescriptors,
+    effectivePluginSecretDescriptors,
     legacySecretPaths,
   )
   let next = deepClone(current)
@@ -1485,7 +1401,7 @@ export async function prepareAdminConfigPatch(
     } else if (secretPath.startsWith(PLUGIN_CONFIG_PREFIX)) {
       // Resolved per plugin object: the full path must never be dot-split,
       // or dotted plugin ids (`com.acme.alpha`) would land in the wrong place.
-      writePluginConfigValue(next, secretPath, hooks.pluginSecretDescriptors ?? [], val)
+      writePluginConfigValue(next, secretPath, effectivePluginSecretDescriptors, val)
     } else {
       setPath(next, secretPath, val)
     }
@@ -1867,54 +1783,56 @@ async function patchAdminConfig(
     appliedNow.push('channel_access')
   }
 
-  // 6) Web search hot-reload (also refreshes shared LLM keys when zhipu/deepseek keys change)
-  const webSearchSectionChanged = [...changedPaths].some(
-    (p) => p === 'web_search' || p.startsWith('web_search.'),
-  )
-  const sharedSearchLlmKeyChanged =
-    changedPaths.has('llm.zhipu_api_key') || changedPaths.has('llm.deepseek_api_key')
-  if (webSearchSectionChanged || sharedSearchLlmKeyChanged) {
-    const wsResult = await hooks.onWebSearchChange?.(
-      webSearchConfigFromSection(desiredEffective['web_search'], desiredEffective['llm']),
-    )
-    if (wsResult) {
-      if (!wsResult.accepted) {
-        throw new AdminConfigError(422, wsResult.reason ?? 'Invalid web_search configuration')
-      }
-      if (hooks.webSearchPluginId) {
-        pluginResults[hooks.webSearchPluginId] = wsResult
-      }
-    }
-    if (
-      webSearchSectionChanged &&
-      hooks.onWebSearchChange &&
-      (!wsResult || wsResult.applied !== false)
-    ) {
-      appliedNow.push('web_search')
+  // 7) Legacy section -> plugin config bridges & 8) explicit `plugins.config.<id>`.
+  // Both paths resolve against the same merged effective config
+  // (`{ ...legacySeed, ...explicitPluginConfig }`) that startup (`cli.ts`) uses,
+  // and each affected plugin is updated at most once per PATCH so legacy edits
+  // never clobber live `plugins.config` overrides or trigger duplicate reloads.
+  const desiredPlugins = isRecord(desiredEffective['plugins']) ? desiredEffective['plugins'] : {}
+  const desiredPluginConfigs = isRecord(desiredPlugins['config']) ? desiredPlugins['config'] : {}
+  const bridgesByPluginId = new Map<string, PluginSectionBridge>()
+  for (const bridge of hooks.pluginSectionBridges ?? []) {
+    if (!bridgesByPluginId.has(bridge.pluginId)) {
+      bridgesByPluginId.set(bridge.pluginId, bridge)
     }
   }
+  const appliedPluginIds = new Set<string>()
+  const applyMergedPluginConfig = async (
+    pluginId: string,
+    bridge?: PluginSectionBridge,
+  ): Promise<ConfigApplyResult | undefined> => {
+    if (appliedPluginIds.has(pluginId)) {
+      return pluginResults[pluginId]
+    }
+    if (!hooks.onPluginConfigChange) return undefined
+    const effectiveBridge = bridge ?? bridgesByPluginId.get(pluginId)
+    const legacySeed = effectiveBridge ? effectiveBridge.map(desiredEffective) : {}
+    const explicitCfg = desiredPluginConfigs[pluginId]
+    const nextCfg = {
+      ...(isRecord(legacySeed) ? legacySeed : {}),
+      ...(isRecord(explicitCfg) ? explicitCfg : {}),
+    }
+    const result = await hooks.onPluginConfigChange(pluginId, nextCfg)
+    appliedPluginIds.add(pluginId)
+    if (!result) return undefined
+    if (!result.accepted) {
+      throw new AdminConfigError(
+        422,
+        result.reason ?? `Invalid configuration for plugin "${pluginId}"`,
+      )
+    }
+    pluginResults[pluginId] = result
+    return result
+  }
 
-  // 7) Legacy section -> plugin config bridges. The legacy top-level sections
-  // stay the persisted surface; the assembly injects the section mappers
-  // (`pluginSectionBridges`) so hot patches flow through the generic
-  // plugin-config update path and report their per-plugin result.
   for (const bridge of hooks.pluginSectionBridges ?? []) {
     const label = bridge.label ?? bridge.triggers[0]!
     const triggered = bridge.triggers.some(
       (t) => changedPaths.has(t) || [...changedPaths].some((p) => p.startsWith(`${t}.`)),
     )
     if (!triggered) continue
-    const result = await hooks.onPluginConfigChange?.(bridge.pluginId, bridge.map(desiredEffective))
-    if (result && !result.accepted) {
-      throw new AdminConfigError(
-        422,
-        result.reason ?? `Invalid configuration for plugin "${bridge.pluginId}"`,
-      )
-    }
-    if (result) {
-      pluginResults[bridge.pluginId] = result
-    }
-    if (result?.applied === true) {
+    const result = await applyMergedPluginConfig(bridge.pluginId, bridge)
+    if (result?.applied === true && isHotPath(label, hooks.pluginSectionBridges)) {
       appliedNow.push(label)
     }
   }
@@ -1926,32 +1844,18 @@ async function patchAdminConfig(
   if (changedPluginConfigPaths.length > 0) {
     const prevPlugins = isRecord(beforeEffective['plugins']) ? beforeEffective['plugins'] : {}
     const prevPluginConfigs = isRecord(prevPlugins['config']) ? prevPlugins['config'] : {}
-    const desiredPlugins = isRecord(desiredEffective['plugins']) ? desiredEffective['plugins'] : {}
-    const pluginConfigs = isRecord(desiredPlugins['config']) ? desiredPlugins['config'] : {}
     const candidateIds = new Set<string>([
       ...Object.keys(prevPluginConfigs),
-      ...Object.keys(pluginConfigs),
+      ...Object.keys(desiredPluginConfigs),
     ])
     const changedPluginIds = [...candidateIds].filter(
-      (pluginId) => !deepEqual(prevPluginConfigs[pluginId], pluginConfigs[pluginId]),
+      (pluginId) => !deepEqual(prevPluginConfigs[pluginId], desiredPluginConfigs[pluginId]),
     )
     let allAppliedNow = changedPluginIds.length > 0 && Boolean(hooks.onPluginConfigChange)
     if (hooks.onPluginConfigChange) {
       for (const pluginId of changedPluginIds) {
-        const cfg = pluginConfigs[pluginId]
-        const res = await hooks.onPluginConfigChange(pluginId, isRecord(cfg) ? cfg : {})
-        if (!res) {
-          allAppliedNow = false
-          continue
-        }
-        if (!res.accepted) {
-          throw new AdminConfigError(
-            422,
-            res.reason ?? `Invalid configuration for plugin "${pluginId}"`,
-          )
-        }
-        pluginResults[pluginId] = res
-        if (!res.applied) {
+        const res = await applyMergedPluginConfig(pluginId)
+        if (!res || !res.applied) {
           allAppliedNow = false
         }
       }
@@ -1975,7 +1879,11 @@ async function patchAdminConfig(
   }
 
   const redactedOverrides = deepClone(sparse)
-  redactPluginSecretsInRoot(redactedOverrides, hooks.pluginSecretDescriptors)
+  const effectivePluginSecretDescriptors = mergePluginSecretDescriptors(
+    hooks.pluginSecretDescriptors,
+    hooks.pluginSectionBridges,
+  )
+  redactPluginSecretsInRoot(redactedOverrides, effectivePluginSecretDescriptors)
   redactStandardSecretsInOverrides(redactedOverrides, bridgeSecretPaths(hooks.pluginSectionBridges))
 
   const requiresRestart = [...restartReasons].sort()

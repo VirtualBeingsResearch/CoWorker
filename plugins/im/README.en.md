@@ -21,7 +21,7 @@ Owns the CoWorker peer-to-peer end-to-end encrypted IM runtime (`@coworker/im-ru
 
 ## Capabilities
 
-- **IM runtime**: `createImRuntime` loads or creates the node identity (`<imDataDir>/im/identity/im-identity.json`) and SQLite store (`<imDataDir>/im/im.sqlite`) under the instance data directory, with active sprite IDs and public endpoints. The instance is published via `ctx.services.provide(IM_RUNTIME_SERVICE, im)`.
+- **IM runtime**: `createImRuntime` loads or creates the node identity (`<dataRoot>/im/identity/im-identity.json`) and SQLite store (`<dataRoot>/im/im.sqlite`), with active sprite IDs and public endpoints. `dataRoot` resolves through `NODE_HOST_ENV_SERVICE`: legacy `<hostEnv.dataDir>/im` is kept when it already has data, while blank new instances use `hostEnv.pluginDataDir` (`options.imDataDir` remains a test override). The instance is published via `ctx.services.provide(IM_RUNTIME_SERVICE, im)`.
 - **Unified channel integration**: registers `imAdapter` with `channels.register`. Outbound sends go through `ImToolService` (`main` and `sprite:<id>` actors send as themselves; other origins normalize to `main`). The model uses core `communicate` / `list_connections` and IM addresses such as `im:control`; no standalone `im_*` tools are registered. Contributes `prompt.channel.im` (`promptPriority: 100`) to `core:prompt.instructions`.
 - **Attention bridge**: when optional service `core:attention` is present, creates `ImAttentionBridge` (`src/attentionBridge.ts`, routing inbound frames into attention router/mailbox and recording inbound traffic) and syncs read receipts via `attention.onRead`. Outbound traffic auditing is handled by host-wide `ChannelRegistry.dispatch`.
 - **Public routes** (`PUBLIC_HTTP_SERVICE`, all `allowBeforeSetup: true`):
@@ -42,10 +42,10 @@ Owns the CoWorker peer-to-peer end-to-end encrypted IM runtime (`@coworker/im-ru
 
 ## Configuration and Defaults
 
-- **No SDK `configSchema` or declarative form**: this plugin has no `configSchema`, and its `server:web.ui` contribution declares only `clientBundle` (no `declarativeConfig`).
+- **Explicit SDK `configSchema`, no declarative form**: this plugin declares an explicit `configSchema` (accepts an empty object only and rejects unknown fields) and stores no runtime options under `plugins.config`. Its `server:web.ui` contribution declares only `clientBundle` (no `declarativeConfig`).
 - **IM settings**: runtime settings are persisted through `PATCH /api/admin/im/settings` → `im.configure(...)`. Allowed keys are `capabilities`, `exposed_sprites`, `allow_auto_join_rooms`, `allow_relay`, `relay_locked`, `max_auto_hops`, and `wait_timeout_ms` (validated by `validImSettingsPatch`; unknown keys or invalid values return `400`).
 - **Network endpoints**: `PATCH /api/admin/im/network` updates published endpoints (interacting with `setImPublicEndpoint` / `getImPublicEndpoint` supplied by assembly).
-- **Storage locations**: identity keys and SQLite database live under `im/` in the instance data directory (`<dataDir>/im/identity/im-identity.json` and `<dataDir>/im/im.sqlite`), passed from assembly as `imDataDir` so historical paths stay unchanged.
+- **Storage locations**: identity keys and SQLite database live under `<dataRoot>/im/` (`identity/im-identity.json` and `im.sqlite`). Blank new instances use `hostEnv.pluginDataDir` (i.e. `<dataDir>/plugins/builtin_im/im/...`), while upgraded instances with existing data keep the legacy `<dataDir>/im` path and log the choice; `options.imDataDir` remains available as an explicit test/embedder override.
 
 ## Security and Runtime Boundaries
 

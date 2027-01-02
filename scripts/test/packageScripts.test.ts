@@ -136,6 +136,37 @@ describe('packages/dsh-plugin/package.json', () => {
   })
 })
 
+describe('plugins/* package manifests', () => {
+  it('defines build, typecheck, and test scripts for every builtin plugin', () => {
+    const pluginsDir = path.join(repoRoot, 'plugins')
+    const slugs = existsSync(pluginsDir)
+      ? readdirSync(pluginsDir, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => entry.name)
+          .sort()
+      : []
+    expect(slugs.length).toBeGreaterThan(0)
+
+    const missing: string[] = []
+    for (const slug of slugs) {
+      const manifestPath = path.join(repoRoot, 'plugins', slug, 'package.json')
+      if (!existsSync(manifestPath)) continue
+      const scripts = readManifest(`plugins/${slug}/package.json`).scripts ?? {}
+      for (const name of ['build', 'typecheck', 'test']) {
+        if (typeof scripts[name] !== 'string' || scripts[name]!.trim() === '') {
+          missing.push(`plugins/${slug}/package.json missing ${name}`)
+        }
+      }
+      if (typeof scripts['test'] === 'string') {
+        expect(scripts['test'], `plugins/${slug} test script targets its own suite`).toContain(
+          `plugins/${slug}/test`,
+        )
+      }
+    }
+    expect(missing).toEqual([])
+  })
+})
+
 describe('root package.json contracts', () => {
   const scripts = readManifest('package.json').scripts ?? {}
 

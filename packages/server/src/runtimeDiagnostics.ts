@@ -139,23 +139,76 @@ export function buildRuntimeDiagnostics(options: {
   return { total: tasks.length, pending, tasks }
 }
 
+export const DEFAULT_DIAGNOSTIC_ENTRY_TIMEOUT_MS = 2_000
+
+async function resolveDiagnosticEntryBounded(
+  entry: RuntimeDiagnosticEntry,
+  timeoutMs: number,
+): Promise<
+  | { readonly status: 'resolved'; readonly value: unknown }
+  | { readonly status: 'timeout' }
+  | { readonly status: 'error' }
+> {
+  if (timeoutMs <= 0 || !Number.isFinite(timeoutMs)) {
+    try {
+      return { status: 'resolved', value: await entry.resolve() }
+    } catch {
+      return { status: 'error' }
+    }
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const work = Promise.resolve()
+      .then(() => entry.resolve())
+      .then(
+        (value) => ({ status: 'resolved' as const, value }),
+        () => ({ status: 'error' as const }),
+      )
+    const timeout = new Promise<{ status: 'timeout' }>((resolve) => {
+      timer = setTimeout(() => resolve({ status: 'timeout' }), timeoutMs)
+      timer.unref?.()
+    })
+    return await Promise.race([work, timeout])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 /**
  * Merges `server:runtime.diagnostics` contributions into a diagnostics result.
- * Each entry resolves to one task-like snapshot appended after the core tasks;
- * the aggregate `total` / `pending` counters are updated to stay consistent.
+ * Entries resolve concurrently under a per-entry timeout so one slow or
+ * stalled plugin cannot block the diagnostics endpoint; each settled entry
+ * appends one task-like snapshot after the core tasks and refreshes `total` /
+ * `pending`.
  */
-export function mergeRuntimeDiagnosticContributions(
+export async function mergeRuntimeDiagnosticContributions(
   result: { total: number; pending: number; tasks: DiagnosticTaskSnapshot[] },
   entries: ReadonlyArray<{ contribution: RuntimeDiagnosticEntry }>,
-): { total: number; pending: number; tasks: DiagnosticTaskSnapshot[] } {
+  options?: { readonly timeoutMs?: number },
+): Promise<{ total: number; pending: number; tasks: DiagnosticTaskSnapshot[] }> {
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_DIAGNOSTIC_ENTRY_TIMEOUT_MS
+  const settled = await Promise.all(
+    entries.map(async ({ contribution: entry }) => ({
+      entry,
+      outcome: await resolveDiagnosticEntryBounded(entry, timeoutMs),
+    })),
+  )
   const before = result.tasks.length
-  for (const { contribution: entry } of entries) {
-    let resolved: unknown
-    try {
-      resolved = entry.resolve()
-    } catch {
+  for (const { entry, outcome } of settled) {
+    if (outcome.status === 'error') continue
+    if (outcome.status === 'timeout') {
+      result.tasks.push({
+        name: entry.id,
+        coro: `${entry.id}()`,
+        done: true,
+        cancelled: false,
+        current: false,
+        waiting_at: `${entry.category}:timeout`,
+        details: { timed_out: true, timeout_ms: timeoutMs },
+      })
       continue
     }
+    const resolved = outcome.value
     if (resolved === null || resolved === undefined) continue
     const rec =
       typeof resolved === 'object' && !Array.isArray(resolved)

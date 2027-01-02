@@ -8,6 +8,9 @@ import type { SupportedLocale } from '@coworker/contracts'
 export const SUPPORTED_LOCALES: readonly SupportedLocale[] = ['zh-CN', 'en']
 export const DEFAULT_LOCALE: SupportedLocale = 'zh-CN'
 
+export type PluginLocaleDictionaries = Record<SupportedLocale, Record<string, string>>
+export type PluginTranslator = (key: string, params?: Record<string, unknown>) => string
+
 type CatalogMap = Map<string, string>
 
 const localeStore = new AsyncLocalStorage<SupportedLocale>()
@@ -132,12 +135,15 @@ export function registerPluginCatalog(
 ): () => void {
   const ns = namespace.trim()
   if (!ns) throw new Error('Plugin i18n namespace must be non-empty')
-  pluginCatalogs.set(ns, {
+  const entry = {
     'zh-CN': { ...dictionaries['zh-CN'] },
     en: { ...dictionaries.en },
-  })
+  }
+  pluginCatalogs.set(ns, entry)
   return () => {
-    pluginCatalogs.delete(ns)
+    if (pluginCatalogs.get(ns) === entry) {
+      pluginCatalogs.delete(ns)
+    }
   }
 }
 
@@ -155,6 +161,134 @@ export function trPlugin(
     }
     return `{{${name}}}`
   })
+}
+
+function interpolateCatalogTemplate(template: string, params: Record<string, unknown>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => {
+    if (Object.prototype.hasOwnProperty.call(params, name)) {
+      return String(params[name] ?? '')
+    }
+    return `{{${name}}}`
+  })
+}
+
+/**
+ * Builds a plugin-owned runtime translator. When the plugin is mounted under a
+ * host, `ctx.i18n.register(namespace, …)` populates the `I18N_SERVICE` catalog
+ * for this namespace and teardown removes it; pure unit tests that never mount
+ * a host fall back to the dictionaries bundled with the plugin. Both paths
+ * follow `currentLocale()` / `withLocale()`.
+ */
+export function createPluginTranslator(
+  namespace: string,
+  fallbackDictionaries: PluginLocaleDictionaries,
+): PluginTranslator {
+  const ns = namespace.trim()
+  if (!ns) throw new Error('Plugin i18n namespace must be non-empty')
+  return (key: string, params: Record<string, unknown> = {}) => {
+    const locale = currentLocale()
+    const registered = pluginCatalogs.get(ns)
+    const template =
+      registered?.[locale]?.[key] ??
+      registered?.[DEFAULT_LOCALE]?.[key] ??
+      fallbackDictionaries[locale]?.[key] ??
+      fallbackDictionaries[DEFAULT_LOCALE]?.[key] ??
+      key
+    return interpolateCatalogTemplate(template, params)
+  }
+}
+
+export interface PluginToolDefinitionLike {
+  readonly name: string
+  readonly description: string
+  readonly parameters: Record<string, unknown>
+}
+
+export interface PluginToolLike<
+  TDefinition extends PluginToolDefinitionLike = PluginToolDefinitionLike,
+> {
+  readonly definition: TDefinition
+}
+
+function localizePluginSchemaNode(
+  node: Record<string, unknown>,
+  toolName: string,
+  parameterPath: string[],
+  translate: PluginTranslator,
+  hasKey: (key: string) => boolean,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...node }
+  if (parameterPath.length > 0) {
+    const key = `tool_schema.parameter.${toolName}.${parameterPath.join('.')}`
+    if (hasKey(key)) out['description'] = translate(key)
+  }
+  const properties = node['properties']
+  if (properties && typeof properties === 'object' && !Array.isArray(properties)) {
+    const localizedProperties: Record<string, unknown> = {}
+    for (const [name, child] of Object.entries(properties as Record<string, unknown>)) {
+      localizedProperties[name] =
+        child && typeof child === 'object' && !Array.isArray(child)
+          ? localizePluginSchemaNode(
+              child as Record<string, unknown>,
+              toolName,
+              [...parameterPath, name],
+              translate,
+              hasKey,
+            )
+          : child
+    }
+    out['properties'] = localizedProperties
+  }
+  const items = node['items']
+  if (items && typeof items === 'object' && !Array.isArray(items)) {
+    out['items'] = localizePluginSchemaNode(
+      items as Record<string, unknown>,
+      toolName,
+      [...parameterPath, 'item'],
+      translate,
+      hasKey,
+    )
+  }
+  return out
+}
+
+/**
+ * Mirrors `@coworker/core`'s tool-schema localization against plugin-owned
+ * `tool_schema.*` dictionaries. Keys absent from the plugin dictionary keep
+ * the definition's own fallback text, preserving pre-migration behavior.
+ */
+export function localizePluginToolDefinition<T extends PluginToolDefinitionLike>(
+  definition: T,
+  translate: PluginTranslator,
+  hasKey: (key: string) => boolean,
+): T {
+  const out: { name: string; description: string; parameters: Record<string, unknown> } = {
+    ...definition,
+    parameters: definition.parameters,
+  }
+  const descriptionKey = `tool_schema.description.${definition.name}`
+  if (hasKey(descriptionKey)) out.description = translate(descriptionKey)
+  out.parameters = localizePluginSchemaNode(
+    definition.parameters,
+    definition.name,
+    [],
+    translate,
+    hasKey,
+  )
+  return out as T
+}
+
+export function localizePluginTool<T extends PluginToolLike>(
+  tool: T,
+  translate: PluginTranslator,
+  hasKey: (key: string) => boolean,
+): T {
+  return {
+    ...tool,
+    get definition() {
+      return localizePluginToolDefinition(tool.definition, translate, hasKey)
+    },
+  } as T
 }
 
 export * from './pluginContracts.js'

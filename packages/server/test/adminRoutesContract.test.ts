@@ -124,6 +124,7 @@ const ADMIN_ROUTE_ORDER = [
   'POST /tokens/primary',
   'GET /plugins',
   'GET /plugins/ui-manifest',
+  'GET /plugins/:id/docs',
   'POST /plugins/:id/enable',
   'POST /plugins/:id/disable',
   'POST /plugins/:id/reload',

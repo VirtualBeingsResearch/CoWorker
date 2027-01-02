@@ -14,7 +14,8 @@ The following paths are relative to Coworker's working directory unless configur
 |---|---|
 | `.env`, `providers.json` | External configuration such as provider endpoints, models, and API keys |
 | `data/admin_config.json` | Administrator token and settings saved through the administration page, which may include API keys and a custom system prompt template |
-| `data/` | Identity, memory stores (`data/memory/long_term/` and temporal relation entity cards under `data/memory/entities/`), tasks, inboxes and outboxes, attachments, screenshots, runtime state, Bubble snapshots/isolated workspaces (`data/logs/bubbles/`), per-Sprite runtime directories (`data/sprites/`), and logs |
+| `data/` | Identity, memory stores (`data/memory/long_term/` and temporal relation entity cards under `data/memory/entities/`), tasks, inboxes and outboxes, attachments, runtime state, Bubble snapshots/isolated workspaces (`data/logs/bubbles/`), per-Sprite runtime directories (`data/sprites/`), and logs |
+| `data/plugins/<sanitized-plugin-id>/` | Per-plugin isolated directories for built-in stateful plugins: IM identity and SQLite, Weixin Claw state, OpenAI-compatible details/request attachments, browser screenshots, and tunnel child records. Legacy IM, Weixin, OpenAI-compatible, and tunnel state/details/records under `data/` or `data/memory/` are detected and kept in place; earlier browser screenshots stay in their old directory while new data goes to the isolated directory |
 | `.coworker/` | Skills, memory palaces, subconscious modes, and user changes to them |
 | `relay` fields in Coworker administration configuration | Self-hosted Relay URL, instance ID, instance private key, and pinned Relay public key |
 | Relay's separate data volume | Instance public keys, authentication epochs, pairing state, source-IP bans/failures, audit events, and aggregate traffic statistics |

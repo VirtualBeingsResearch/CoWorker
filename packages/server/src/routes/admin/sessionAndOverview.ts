@@ -78,11 +78,13 @@ export function registerSessionAndOverviewRoutes(app: Hono, ctx: AdminContext): 
       pluginSecretDescriptors: ctx.pluginHost?.listSecretConfigDescriptors(),
       pluginSectionBridges: ctx.pluginSectionBridges,
     })
-    // Config groups the system manages itself: the assembled legacy channel
-    // bridges plus the bootstrap-managed paths, so the console derives its
-    // hidden-group list from the server instead of hard-coding it.
+    // Config groups the system manages itself: the `plugins` runtime section,
+    // the assembled legacy channel bridges, and the bootstrap-managed paths,
+    // so the console derives its hidden-group list from the server instead of
+    // hard-coding it.
     const managedConfigGroups = [
       ...new Set([
+        'plugins',
         ...ctx.legacyManagedConfigGroups,
         ...[...BOOTSTRAP_MANAGED_PATHS].map((p) => p.split('.')[0] ?? p),
       ]),

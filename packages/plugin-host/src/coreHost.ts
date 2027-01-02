@@ -19,6 +19,7 @@ const FIBER_STATE = {
 type FiberStateValue = (typeof FIBER_STATE)[keyof typeof FIBER_STATE]
 import {
   PluginHostError,
+  isSafeDocsUrl,
   validatePluginManifest,
   type ConfigApplyMode,
   type ConfigApplyResult,
@@ -115,6 +116,15 @@ function manifestStringList(value: unknown): readonly string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === 'string')
     : []
+}
+
+function copyLocalizedStrings(value: unknown): Readonly<Record<string, string>> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const out: Record<string, string> = {}
+  for (const [locale, text] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof text === 'string' && text.trim()) out[locale] = text
+  }
+  return Object.keys(out).length > 0 ? out : undefined
 }
 
 /**
@@ -2086,6 +2096,18 @@ export class CoworkerPluginHost {
           : record.id,
       ...(typeof manifest?.description === 'string' && manifest.description
         ? { description: manifest.description }
+        : {}),
+      ...(typeof manifest?.category === 'string' && manifest.category
+        ? { category: manifest.category }
+        : {}),
+      ...(copyLocalizedStrings(manifest?.localizedDisplayName)
+        ? { localizedDisplayName: copyLocalizedStrings(manifest?.localizedDisplayName)! }
+        : {}),
+      ...(copyLocalizedStrings(manifest?.localizedDescription)
+        ? { localizedDescription: copyLocalizedStrings(manifest?.localizedDescription)! }
+        : {}),
+      ...(typeof manifest?.docsUrl === 'string' && isSafeDocsUrl(manifest.docsUrl)
+        ? { docsUrl: manifest.docsUrl }
         : {}),
       state: this.deriveState(record),
       enabled: record.enabled,

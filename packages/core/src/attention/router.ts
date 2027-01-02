@@ -381,7 +381,7 @@ export class AttentionRouter {
 
   private announcementLines(owner: string, channel: string, access: AttentionRoomAccess): string[] {
     const announcement = this.takeAnnouncement(owner, channel, access)
-    return announcement ? [tr('im.room_announcement', announcement)] : []
+    return announcement ? [tr('attention.im.room_announcement', announcement)] : []
   }
 
   renderInbound(owner: string, message: MailboxMessage): string | undefined {
@@ -397,7 +397,8 @@ export class AttentionRouter {
         speaker: message.speaker_name || message.speaker_id,
         content: message.recalled_at
           ? tr('attention.mailbox.message_recalled', { id: message.message_id })
-          : message.content || (message.attachments.length > 0 ? tr('im.dm_attachment_only') : ''),
+          : message.content ||
+            (message.attachments.length > 0 ? tr('attention.im.dm_attachment_only') : ''),
       })
     )
   }
@@ -422,7 +423,7 @@ export class AttentionRouter {
   private requireAccess(ownerId: string, channel: string, seq?: number): AttentionRoomAccess {
     const access = this.access(ownerId, channel)
     if (!access || (seq !== undefined && seq < access.minSeq)) {
-      throw new Error(tr('im.channel_denied', { channel }))
+      throw new Error(tr('attention.im.channel_denied', { channel }))
     }
     return access
   }
@@ -735,9 +736,9 @@ export class AttentionRouter {
   private renderTrayDiff(diff: TrayDiff, options: { includeReadHint: boolean }): string {
     const lines: string[] = [tr('attention.tray.update_header')]
     if (diff.invites.length > 0) {
-      lines.push(tr('im.tray_invites'))
+      lines.push(tr('attention.tray.invites'))
       for (const invite of diff.invites) lines.push(invite.line)
-      lines.push(tr('im.tray_invite_hint'))
+      lines.push(tr('attention.tray.invite_hint'))
     }
     for (const notice of diff.notices) {
       lines.push(notice.text)
@@ -800,9 +801,9 @@ export class AttentionRouter {
       lines.push(tr('attention.tray.header', { count: summaries.length }))
     }
     if (invites.length > 0) {
-      lines.push(tr('im.tray_invites'))
+      lines.push(tr('attention.tray.invites'))
       for (const invite of invites) lines.push(invite.line)
-      lines.push(tr('im.tray_invite_hint'))
+      lines.push(tr('attention.tray.invite_hint'))
     }
     for (const notice of notices) {
       lines.push(notice.text)

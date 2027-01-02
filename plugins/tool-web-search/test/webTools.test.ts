@@ -1,4 +1,5 @@
-import { tr, withLocale } from '@coworker/i18n'
+import { tr as trCore, withLocale } from '@coworker/i18n'
+import { trWebSearch as tr } from '../src/i18n.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { configureLogging, InboxWatcher, resetLogging, ToolRegistry } from '@coworker/core'
 import {
@@ -646,11 +647,11 @@ describe('fetch_url pages through pages in the requested format (T4)', () => {
     const url = 'https://example.com/long'
 
     const first = text(await fetchUrl!.execute({ url, limit: 120 }, {}))
-    expect(first).toContain(tr('pagination.next', { offset: 120 }))
+    expect(first).toContain(trCore('pagination.next', { offset: 120 }))
     expect(first.split('\n').at(-1)).toHaveLength(120)
 
     const rest = text(await fetchUrl!.execute({ url, offset: 120, limit: 120 }, {}))
-    expect(rest).toContain(tr('pagination.end'))
+    expect(rest).toContain(trCore('pagination.end'))
     expect(rest.split('\n').at(-1)).toBe('y'.repeat(80))
 
     // Without offset or limit a short page comes back as is, without a pagination notice.

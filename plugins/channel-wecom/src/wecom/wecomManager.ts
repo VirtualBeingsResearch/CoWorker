@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import path from 'node:path'
 import { getLogger } from '@coworker/logging'
 import { tr } from '@coworker/i18n'
+import { trWeCom } from '../i18n.js'
 import {
   AttachmentValidationError,
   ChannelAccessDeniedError,
@@ -888,7 +889,7 @@ export class WeComChannelManager {
     const ready = Object.values(this.configuredBots).filter((entry) =>
       isBotConfigured(entry),
     ).length
-    if (ready > 0) log.info(tr('channel.wecom.prepared', { count: ready }))
+    if (ready > 0) log.info(trWeCom('channel.wecom.prepared', { count: ready }))
   }
 
   capabilitiesFor(participantId?: string): ChannelCapabilities {
@@ -1241,7 +1242,7 @@ export class WeComChannelManager {
       // A failed delivery is logged and dropped; it must not take the process down.
       // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
       log.error(
-        tr('channel.wecom.inbound_handler_failed', { instance: inst.instanceId, error: '' }),
+        trWeCom('channel.wecom.inbound_handler_failed', { instance: inst.instanceId, error: '' }),
         err,
       )
     }
@@ -1550,7 +1551,7 @@ export class WeComChannelManager {
     } catch (err) {
       if (err instanceof ChannelDeliveryError) throw err
       throw new ChannelDeliveryError(
-        tr('tool_result.communicate.wecom_failed', { error: describeSendError(err) }),
+        trWeCom('tool_result.communicate.wecom_failed', { error: describeSendError(err) }),
       )
     }
   }
@@ -1560,7 +1561,7 @@ export class WeComChannelManager {
     const { instanceId, chatType, chatId } = parseWeComParticipant(message.participant_id)
     const inst = this.instances.get(instanceId)
     if (!inst) {
-      throw new Error(tr('channel.wecom.instance_unknown', { instance: instanceId }))
+      throw new Error(trWeCom('channel.wecom.instance_unknown', { instance: instanceId }))
     }
 
     const convId = message.conversation_id ?? null
@@ -1629,7 +1630,7 @@ export class WeComChannelManager {
     }
 
     if (pending.length > 0) {
-      const label = tr('channel.upload.label_wecom')
+      const label = trWeCom('channel.upload.label_wecom')
       inst.uploads.schedule(async (signal) => {
         for (const item of pending) {
           if (signal.aborted) return
@@ -1752,6 +1753,7 @@ export class WeComChannelManager {
       rejected: scheduled.rejected,
       sentKey: 'tool_result.communicate.wecom_sent',
       failedKey: 'tool_result.communicate.wecom_failed',
+      translate: trWeCom,
     })
     if (outcome.isError) throw new ChannelDeliveryError(outcome.content)
     return outcome.content
@@ -1943,7 +1945,9 @@ export class WeComChannelManager {
     }
     return {
       ok: true,
-      result: tr('tool_result.communicate.wecom_sent', { participant: message.participant_id }),
+      result: trWeCom('tool_result.communicate.wecom_sent', {
+        participant: message.participant_id,
+      }),
     }
   }
 
@@ -2061,7 +2065,7 @@ function wecomPartialDeliveryNote(
     cut.kind === 'text'
       ? tr('tool_result.communicate.cut_at_text', { preview: cut.preview })
       : tr('tool_result.communicate.cut_at_attachment', { filename: cut.filename })
-  return tr('tool_result.communicate.wecom_sent_partial', {
+  return trWeCom('tool_result.communicate.wecom_sent_partial', {
     participant: participantId,
     chunks_sent: delivery.chunksSent + 1,
     chunks_total: delivery.chunksTotal + 1,

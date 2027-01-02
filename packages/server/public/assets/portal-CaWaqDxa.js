@@ -1,0 +1,1 @@
+import{n}from"./rolldown-runtime-Dl_DZoUm.js";import{t}from"./react-bDgq_4lq.js";import{t as e}from"./jsx-runtime-DUweLbbH.js";var r=n(t(),1),i=n(e(),1),a=r.createContext(null);function o({container:n,children:t}){return i.jsx(a.Provider,{value:n,children:t})}function s(n){let t=r.useContext(a);return n?.closest(`dialog[open]`)??t}export{o as n,s as r,a as t};

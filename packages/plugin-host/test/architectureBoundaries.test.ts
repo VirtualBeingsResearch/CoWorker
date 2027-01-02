@@ -299,8 +299,21 @@ describe('Four-layer plugin architecture boundary guards', () => {
 
     // The server assembly layer (CLI entrypoint + injected section bridges) is
     // the only place allowed to import concrete plugin packages (Plan §1.2).
-    const serverAssemblyAllowlist = new Set(['src/cli.ts', 'src/plugins/channelConfigBridges.ts'])
+    const serverAssemblyAllowlist = new Set([
+      'src/cli.ts',
+      'src/plugins/builtinAssembly.ts',
+      'src/plugins/channelConfigBridges.ts',
+    ])
+    // Non-assembly server modules must not reach assembly modules transitively
+    // either (for example `app.ts` importing `./plugins/channelConfigBridges.js`).
     const serverDir = path.join(PACKAGES_DIR, 'server')
+    const resolveServerAssemblyTarget = (fromFile: string, spec: string): string | null => {
+      if (!spec.startsWith('.')) return null
+      const resolved = path.resolve(path.dirname(fromFile), spec)
+      const rel = path.relative(serverDir, resolved).replaceAll('\\', '/')
+      const normalized = rel.replace(/\.js$/, '.ts')
+      return serverAssemblyAllowlist.has(normalized) ? normalized : null
+    }
     for (const file of collectSourceFiles(path.join(serverDir, 'src'), ['.ts', '.tsx', '.mts'])) {
       const rel = path.relative(serverDir, file).replaceAll('\\', '/')
       const isAssembly = serverAssemblyAllowlist.has(rel)
@@ -310,6 +323,13 @@ describe('Four-layer plugin architecture boundary guards', () => {
             isConcretePluginSpec(spec),
             `${path.relative(REPO_ROOT, file)} must not import concrete plugin ${spec}`,
           ).toBe(false)
+          if (rel !== 'src/index.ts') {
+            const assemblyTarget = resolveServerAssemblyTarget(file, spec)
+            expect(
+              assemblyTarget,
+              `${path.relative(REPO_ROOT, file)} must not import assembly module ${spec} (transitively pulls concrete plugins)`,
+            ).toBeNull()
+          }
         }
         expect(
           spec.startsWith('@virtualbeings/'),
@@ -482,7 +502,25 @@ describe('Four-layer plugin architecture boundary guards', () => {
       !spec.startsWith('@coworker/plugin-sdk/') &&
       spec !== '@coworker/plugin-host' &&
       !spec.startsWith('@coworker/plugin-host/')
-    const hardcodedBusinessPluginId = /\bbuiltin:(?:tool|channel|net|im)(?:[-.:/\s'"`]|$)/
+    const pluginSlugs = fs.existsSync(PLUGINS_DIR)
+      ? fs
+          .readdirSync(PLUGINS_DIR, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => entry.name)
+          .sort()
+      : []
+    const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // Dynamic slug scan catches every builtin plugin (including service-host and
+    // future prefixes); the legacy prefix fallback still blocks base-style IDs
+    // used by tests or external plugins before their slug exists.
+    const builtinIdPrefixes = [...new Set(['tool', 'channel', 'net', 'im', ...pluginSlugs])]
+      .sort()
+      .map(escapeRegex)
+    const hardcodedBusinessPluginId = new RegExp(
+      '\\bbuiltin:(?:' + builtinIdPrefixes.join('|') + ')(?:[-.:/\\s\'"`]|$)',
+    )
+    expect(builtinIdPrefixes).toContain('service-host')
+    expect(hardcodedBusinessPluginId.test("'builtin:service-host'")).toBe(true)
 
     const files = collectSourceFiles(APPS_WEB_SRC_DIR, ['.ts', '.tsx', '.mts', '.mjs'])
     expect(files.length).toBeGreaterThan(0)
@@ -509,7 +547,7 @@ describe('Four-layer plugin architecture boundary guards', () => {
       const codeOnly = stripComments(raw)
       expect(
         hardcodedBusinessPluginId.test(codeOnly),
-        `${rel} must not reference hardcoded builtin:(tool|channel|net|im) plugin IDs`,
+        `${rel} must not reference hardcoded builtin plugin IDs`,
       ).toBe(false)
     }
   })

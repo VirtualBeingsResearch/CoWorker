@@ -146,15 +146,15 @@ test(
         await card.getByText('admin', { exact: true }).waitFor()
       }
 
-      // 2. Navigate via sidebar search to code_hard_timeout and verify declarative panel renders.
+      // 2. Navigate via sidebar search to codeHardTimeout and verify declarative panel renders.
       await page.goto(`${baseUrl}/admin?section=settings&group=i18n`)
       const searchBox = page.locator('[class*="_settings-sidebar-search_"] input')
-      await searchBox.fill('code_hard_timeout')
+      await searchBox.fill('codeHardTimeout')
       await page
         .locator('[class*="_settings-sidebar-field-link_"]')
         .filter({ hasText: '代码执行硬超时' })
         .click()
-      await page.locator('[data-cw-schema-field="code_hard_timeout"]').waitFor()
+      await page.locator('[data-cw-schema-field="codeHardTimeout"]').waitFor()
 
       // 3. Clear search, navigate to the OpenAI-compatible declarative panel via
       //    the channel workbench tab (Tier 1 `settingsGroup: 'channels'` mounts
@@ -164,7 +164,7 @@ test(
       await page.goto(`${baseUrl}/admin?section=settings&group=channel_access`)
       await page.getByRole('tab', { name: 'OpenAI 兼容接口' }).click()
       await page.locator('[data-cw-declarative-settings="builtin:channel-openai-compat"]').waitFor()
-      const timeoutRow = page.locator('[data-cw-schema-field="compat_timeout_seconds"]')
+      const timeoutRow = page.locator('[data-cw-schema-field="timeoutSeconds"]')
       await timeoutRow.waitFor()
       const timeoutInput = timeoutRow.locator('input[type="number"]')
       await timeoutInput.fill('95')
@@ -213,16 +213,21 @@ test(
       await page.getByRole('button', { name: '放弃修改' }).click()
       assert.equal(await timeoutInput.inputValue(), '95')
 
-      // 4c. Saving a restart-required field syncs pending_restart back into AdminSettingsPage in-app.
+      // 4c. Saving a tool-code-exec plugin_config field hot-applies immediately.
       await page.locator('[data-cw-plugin-setting="builtin:tool-code-exec:tool-code-exec"]').click()
       const codeTimeoutInput = page.locator(
-        '[data-cw-schema-field="code_hard_timeout"] input[type="number"]',
+        '[data-cw-schema-field="codeHardTimeout"] input[type="number"]',
       )
       await codeTimeoutInput.fill('120')
       await page.getByRole('button', { name: '保存', exact: true }).click()
-      await page.getByText(/将在安全重启后生效/).waitFor()
-      await page.locator('[class*="_admin-sidebar_"] a[href*="group=agent"]').click()
-      await page.getByText('存在等待重启的修改').waitFor()
+      await page.getByText(/已保存，.*项修改已立即生效/).waitFor()
+      const codeConfigAfterSave = await fetch(`${baseUrl}/api/admin/config`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }).then((r) => r.json())
+      assert.equal(
+        codeConfigAfterSave.config.plugins.config['builtin:tool-code-exec'].codeHardTimeout,
+        120,
+      )
 
       // 5. Audit traffic panel resolves channelMeta ('openai' -> 'OpenAI 兼容 API') and searches by localized label.
       await page.goto(`${baseUrl}/admin?section=audit`)
@@ -347,10 +352,22 @@ test(
         0,
       )
       const searchAfter = page.locator('[class*="_settings-sidebar-search_"] input')
-      await searchAfter.fill('code_hard_timeout')
-      assert.equal(await page.locator('[class*="_settings-sidebar-field-link_"]').count(), 0)
-      await searchAfter.fill('compat_timeout_seconds')
-      assert.equal(await page.locator('[class*="_settings-sidebar-field-link_"]').count(), 0)
+      await searchAfter.fill('codeHardTimeout')
+      assert.equal(
+        await page
+          .locator('[class*="_settings-sidebar-field-link_"]')
+          .filter({ hasText: '代码执行硬超时' })
+          .count(),
+        0,
+      )
+      await searchAfter.fill('timeoutSeconds')
+      assert.equal(
+        await page
+          .locator('[class*="_settings-sidebar-field-link_"]')
+          .filter({ hasText: 'OpenAI 兼容请求超时' })
+          .count(),
+        0,
+      )
 
       // Core api settings stay clean without plugin-owned fields leaking into "其他设置".
       await page.goto(`${baseUrl}/admin?section=settings&group=api`)

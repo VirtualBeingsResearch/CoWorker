@@ -2,9 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { tr } from '@coworker/core'
 import { ChannelRegistry } from '@coworker/channels'
-import { WeixinChannelManager } from '../src/index.js'
+import { WeixinChannelManager, trWeixin as tr } from '../src/index.js'
 
 const tmpDirs: string[] = []
 afterEach(async () => {

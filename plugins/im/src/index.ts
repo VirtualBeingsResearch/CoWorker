@@ -27,3 +27,6 @@ export { createImRuntime, PeerRegistry, type ImDiagnoseContext } from '@coworker
 export type { ImRuntime } from '@coworker/im-runtime'
 export { isImAddress, formatImAddress, parseImAddress } from '@virtualbeings/im-proto/wire'
 export { imDescriptor } from './plugin.js'
+export { runImCliCommand, type ImCliCommandContext } from './cli.js'
+export { resolveImStoragePaths, type ImStoragePaths } from './storage.js'
+export { IM_I18N_NAMESPACE, IM_RUNTIME_LOCALES, trIm } from './i18n.js'

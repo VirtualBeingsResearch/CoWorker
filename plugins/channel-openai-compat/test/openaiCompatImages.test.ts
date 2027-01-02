@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { InboundChannelMessage } from '@coworker/channels'
-import { tr } from '@coworker/i18n'
+import { trOpenAiCompat as tr } from '../src/index.js'
 import { createOpenAICompatRouter } from '../src/openaiCompat.js'
 import { createHarness } from '../../../packages/server/test/helpers/runtimeHarness.js'
 

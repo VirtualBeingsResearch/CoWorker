@@ -13,11 +13,13 @@ import {
   OPENAI_COMPAT_PLUGIN_ID,
   OpenAIChannel,
   createOpenAICompatService,
+  trOpenAiCompat,
 } from '@coworker/plugin-channel-openai-compat'
 import { ServerPluginDispatchers } from '../src/plugins/index.js'
 import { createPluginSectionBridges } from '../src/plugins/channelConfigBridges.js'
-import { TelegramChannelManager } from '@coworker/plugin-channel-telegram'
-import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
+import type { CoworkerPluginHost } from '@coworker/plugin-host'
+import { TelegramChannelManager, trTelegram } from '@coworker/plugin-channel-telegram'
+import { WeixinChannelManager, trWeixin } from '@coworker/plugin-channel-weixin'
 import {
   AgentRuntime,
   Brain,
@@ -373,7 +375,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
           return Response.json(
             {
               error: {
-                message: tr('api.openai.setup_required'),
+                message: trOpenAiCompat('api.openai.setup_required'),
                 type: 'invalid_request_error',
                 code: 'setup_required',
               },
@@ -505,6 +507,26 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const tokens = new CommunicationTokenRegistry({ primaryToken: 'init-tok' })
     let updatedSearchProvider = ''
     const adminHeaders = { authorization: 'Bearer cfg-admin-token' }
+    const pluginHost = {
+      has: (pluginId: string) => pluginId === 'builtin:tool-web-search',
+      updateConfig: async (_pluginId: string, next: Record<string, unknown>) => {
+        updatedSearchProvider = typeof next['provider'] === 'string' ? next['provider'] : ''
+        return {
+          accepted: true,
+          applied: true,
+          revision: 1,
+          status: 'applied_now',
+        }
+      },
+      listSecretConfigDescriptors: () => [],
+      listAtomicConfigDescriptors: () => [],
+      listStatuses: () => [],
+      getStatus: () => undefined,
+      events: { emit: () => undefined },
+      extensionPoints: { onChange: () => () => undefined },
+      onGraphChange: () => () => undefined,
+      emitChannelStatusChanged: () => undefined,
+    } as unknown as CoworkerPluginHost
 
     const app = createApp({
       config,
@@ -512,9 +534,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       tokens,
       channels,
       adminToken: 'cfg-admin-token',
-      onWebSearchChange: (next) => {
-        updatedSearchProvider = next.provider ?? ''
-      },
+      pluginHost,
       pluginSectionBridges: createPluginSectionBridges(config),
     })
     const server = await new Promise<Server>((resolve) => {
@@ -794,7 +814,10 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       // No plugin host here: the two managers' instructions stand in for the
       // unified prompt rail so the [CHANNELS] block (and its progress note)
       // renders like production.
-      channelInstructions: () => [tr('prompt.channel.telegram'), tr('prompt.channel.weixin')],
+      channelInstructions: () => [
+        trTelegram('prompt.channel.telegram'),
+        trWeixin('prompt.channel.weixin'),
+      ],
       channelProgressEnabled: false,
     })
     const brain = new Brain('mock', 'm1')
@@ -2623,6 +2646,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       workspaceRoot: booted.workspaceRoot,
       adminToken: booted.adminToken,
       resolvedDirs: booted.resolvedDirs,
+      pluginSectionBridges: createPluginSectionBridges(config),
     })
     const adminHeaders = { authorization: 'Bearer adm-preserve-tok' }
 

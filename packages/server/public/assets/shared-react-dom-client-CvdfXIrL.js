@@ -1,1 +1,0 @@
-import{n as e}from"./rolldown-runtime-Dl_DZoUm.js";import{t}from"./client-sQFKuxJG.js";var n=e(t()),r=n.createRoot,i=n.hydrateRoot,a=`19.3.1`,o=n.default;export{r as createRoot,o as default,i as hydrateRoot,a as version};

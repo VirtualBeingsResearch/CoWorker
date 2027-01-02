@@ -11,7 +11,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node ../../packages/plugin-build/dist/cli.js",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run --root ../.. --config vitest.config.ts plugins/net-relay/test"
   },
   "coworker": {
     "web": {
@@ -24,7 +25,7 @@
     "@coworker/im-runtime": "workspace:*",
     "@coworker/plugin-sdk": "workspace:*",
     "@coworker/server-contracts": "workspace:*",
-    "ws": "^8.23.2"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@coworker/plugin-build": "workspace:*",
@@ -33,7 +34,7 @@
     "@coworker/web-testing": "workspace:*",
     "@types/react": "^19.3.4",
     "@types/ws": "^8.18.2",
-    "lucide-react": "^1.92.0",
+    "lucide-react": "^1.98.0",
     "react": "^19.3.1"
   }
 }

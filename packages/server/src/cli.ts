@@ -12,7 +12,6 @@ import {
   ChannelProgressCoordinator,
   ChannelRegistry,
   ChannelTrafficStore,
-  createChannelProvider,
   DesktopDispatcher,
   DesktopRegistry,
   type ChannelAccessRule,
@@ -38,7 +37,6 @@ import {
   flushLoggingSync,
   createBubbleTools,
   createCommunicateTools,
-  createCoreProvider,
   createFileTools,
   createLLMProvider,
   createMainCommunicateAdapter,
@@ -91,53 +89,20 @@ import {
   ToolScopeRegistry,
   writeAdminOverrides,
 } from '@coworker/core'
-import { createToolBrowserPlugin } from '@coworker/plugin-tool-browser'
-import { createToolCodeExecPlugin } from '@coworker/plugin-tool-code-exec'
-import { createToolScriptPlugin } from '@coworker/plugin-tool-script'
-import {
-  createToolWebSearchPlugin,
-  TOOL_WEB_SEARCH_PLUGIN_ID,
-  type WebSearchProviderConfig,
-} from '@coworker/plugin-tool-web-search'
-import { configureLocale, createI18nProvider, tr } from '@coworker/i18n'
+import { configureLocale, tr } from '@coworker/i18n'
 import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
 import { MemoryEngine } from '@coworker/memory'
 import { CoworkerPluginHost, loadExternalPlugins } from '@coworker/plugin-host'
-import type { ConfigApplyResult } from '@coworker/plugin-sdk'
-import {
-  createWeixinPlugin,
-  WEIXIN_PLUGIN_ID,
-  weixinConfigFromSection,
-} from '@coworker/plugin-channel-weixin'
 import {
   ServerPluginDispatchers,
   buildReleaseInfoFromEntry,
-  createServerProvider,
+  resolvePluginDataDir,
   resolvePromptInstructions,
 } from './plugins/index.js'
-import { createImPlugin, IM_PLUGIN_ID } from '@coworker/plugin-im'
-import { NET_RELAY_PLUGIN_ID, createNetRelayPlugin } from '@coworker/plugin-net-relay'
-import { NET_TUNNEL_PLUGIN_ID, createNetTunnelPlugin } from '@coworker/plugin-net-tunnel'
-import { createNetTailscalePlugin } from '@coworker/plugin-net-tailscale'
-import { createServiceHostPlugin } from '@coworker/plugin-service-host'
+import { IM_PLUGIN_ID, runImCliCommand } from '@coworker/plugin-im'
+import { NET_RELAY_PLUGIN_ID } from '@coworker/plugin-net-relay'
+import { NET_TUNNEL_PLUGIN_ID } from '@coworker/plugin-net-tunnel'
 import { TUNNEL_STATUS_SERVICE, type TunnelStatusService } from '@coworker/server-contracts'
-import {
-  TELEGRAM_PLUGIN_ID,
-  createTelegramChannelPlugin,
-  telegramConfigFromSection,
-} from '@coworker/plugin-channel-telegram'
-import {
-  WECOM_PLUGIN_ID,
-  createWeComChannelPlugin,
-  wecomConfigFromSection,
-} from '@coworker/plugin-channel-wecom'
-import {
-  OPENAI_COMPAT_PLUGIN_ID,
-  createOpenAiCompatChannelPlugin,
-  createRegistryExtraTokenStore,
-  openaiCompatConfigFromApiSection,
-} from '@coworker/plugin-channel-openai-compat'
-import { createImRuntime, inspectPairingCode } from '@coworker/im-runtime'
 import { resolveRunningBuild } from './buildStamp.js'
 import {
   createEmbedder,
@@ -152,16 +117,14 @@ import {
   resolveMemoryBackend,
   type ManagedChromaHolder,
 } from './memorySetup.js'
+import { buildEffectiveConfig, resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
+import { createLegacyConfigBridgeSet } from './plugins/channelConfigBridges.js'
 import {
-  buildEffectiveConfig,
-  resolveDesktopRegistryDir,
-  webSearchConfigFromSection,
-} from './adminConfigSnapshot.js'
-import {
-  createLegacyConfigBridgeSet,
-  weixinEnvRuntimeConfig,
-} from './plugins/channelConfigBridges.js'
-import { createStreamChannelPlugin } from './plugins/streamChannelPlugin.js'
+  BUILTIN_ADMIN_RESERVED_OWNERS,
+  BUILTIN_PUBLIC_RESERVED_OWNERS,
+  registerBuiltinBusinessPlugins,
+  registerBuiltinProviders,
+} from './plugins/builtinAssembly.js'
 import { AdminAuditStore } from './auditLog.js'
 import {
   serializeMemoryMigrationProgress,
@@ -529,6 +492,8 @@ export async function createRuntimeFromConfig(
   attentionControl: AttentionControl
   pluginHost: CoworkerPluginHost
   pluginDispatchers: ServerPluginDispatchers
+  pluginSectionBridges: ReturnType<typeof createLegacyConfigBridgeSet>['bridges']
+  legacyManagedConfigGroups: ReturnType<typeof createLegacyConfigBridgeSet>['managedGroups']
   getImPublicEndpoint: () => string | null
   setImPublicEndpoint: (endpoint: string | null) => void
   /** Directory holding short-term state; also where the bootstrap startup intent lives. */
@@ -554,9 +519,6 @@ export async function createRuntimeFromConfig(
     logsDir: string
   }
   startChannels: () => Promise<void>
-  updateWebSearchConfig: (
-    next: WebSearchProviderConfig,
-  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
   onBubbleThinkingChange: (thinking: boolean) => void
   /** Dispatch target the relay plugin forwards into; set once the app exists. */
   appFetchHandle: { fetch?: (request: Request) => Promise<Response> }
@@ -568,8 +530,9 @@ export async function createRuntimeFromConfig(
   pinLegacyMemoryBackend(config, process.env, (message) => {
     pinnedBackendNotice = message
   })
+  const legacyConfigBridges = createLegacyConfigBridgeSet()
   const layers = buildEffectiveConfig(config, '', process.env, {
-    pluginSectionBridges: createLegacyConfigBridgeSet().bridges,
+    pluginSectionBridges: legacyConfigBridges.bridges,
   })
   const modelMigration = migrateLegacyModelIds(config, layers.effective, {
     overrides: layers.overrides,
@@ -581,8 +544,6 @@ export async function createRuntimeFromConfig(
   const effMemory = asRec(effective['memory'])
   const effAgent = asRec(effective['agent'])
   const effApi = asRec(effective['api'])
-  const effWeixin = asRec(effective['weixin'])
-  const effTelegram = asRec(effective['telegram'])
   const effDesktopUpdates = asRec(effective['desktop_updates'])
   const effAdmin = asRec(effective['admin'])
   const effChannelAccess = asRec(effective['channel_access'])
@@ -1196,10 +1157,6 @@ export async function createRuntimeFromConfig(
   })
   channels.setProgressCoordinator(progressCoordinator)
 
-  const initialWebSearchConfig = webSearchConfigFromSection(
-    effective['web_search'],
-    effective['llm'],
-  )
   let liveBubbleThinking =
     typeof effAgent['bubble_thinking'] === 'boolean' ? effAgent['bubble_thinking'] : true
   const bubbleToolsEnabled = liveBubbleThinking
@@ -1674,66 +1631,37 @@ export async function createRuntimeFromConfig(
       pluginConfigs[pluginId] = { ...cfg }
     }
   }
-  // Bridge top-level `web_search.*` (and shared LLM search keys) into SDK v2
-  // plugin configuration so `builtin:tool-web-search` consumes `ctx.config`.
-  pluginConfigs[TOOL_WEB_SEARCH_PLUGIN_ID] = {
-    ...(initialWebSearchConfig as Record<string, unknown>),
-    ...(pluginConfigs[TOOL_WEB_SEARCH_PLUGIN_ID] ?? {}),
-  }
-  // Bridge the legacy top-level channel sections onto the channel plugins'
-  // SDK v2 configuration; hot patches flow through `onPluginConfigChange`.
-  pluginConfigs[TELEGRAM_PLUGIN_ID] = {
-    ...telegramConfigFromSection(effTelegram),
-    ...(pluginConfigs[TELEGRAM_PLUGIN_ID] ?? {}),
-  }
-  pluginConfigs[WECOM_PLUGIN_ID] = {
-    ...wecomConfigFromSection(effective['wecom']),
-    ...(pluginConfigs[WECOM_PLUGIN_ID] ?? {}),
-  }
-  // Bridge the legacy top-level `weixin.*` section onto the plugin's SDK v2
-  // configuration; hot patches to `weixin.*` flow through
-  // `hooks.onPluginConfigChange` -> `pluginHost.updateConfig` instead of a
-  // bespoke manager hook.
-  pluginConfigs[WEIXIN_PLUGIN_ID] = {
-    ...weixinConfigFromSection(effWeixin, weixinEnvRuntimeConfig()),
-    ...(pluginConfigs[WEIXIN_PLUGIN_ID] ?? {}),
-  }
-  pluginConfigs[OPENAI_COMPAT_PLUGIN_ID] = {
-    ...openaiCompatConfigFromApiSection(effApi, {
-      timeoutSeconds:
-        typeof effApi['compat_timeout_seconds'] === 'number'
-          ? effApi['compat_timeout_seconds']
-          : config.api.compatTimeoutSeconds,
-      toolResultFoldChars:
-        typeof effApi['compat_tool_result_fold_chars'] === 'number'
-          ? effApi['compat_tool_result_fold_chars']
-          : config.api.compatToolResultFoldChars,
-    }),
-    ...(pluginConfigs[OPENAI_COMPAT_PLUGIN_ID] ?? {}),
+  // Seed every legacy-bridged plugin through the single assembly bridge set so
+  // startup and hot-PATCH (`adminConfigSnapshot.ts`) share identical merge rules
+  // (`{ ...legacySeed, ...explicitPluginConfig }`).
+  for (const bridge of legacyConfigBridges.bridges) {
+    const legacySeed = bridge.map(effective)
+    pluginConfigs[bridge.pluginId] = {
+      ...(isRecObject(legacySeed) ? legacySeed : {}),
+      ...(pluginConfigs[bridge.pluginId] ?? {}),
+    }
   }
 
   // The `/v1/*` prefix is handed over to the OpenAI-compatible endpoint
   // plugin: only it may register routes under that reserved prefix.
+  const tunnelHostOf = (rawUrl: string): string[] => {
+    const trimmed = rawUrl.trim()
+    if (!trimmed) return []
+    try {
+      return [new URL(trimmed).host]
+    } catch {
+      return []
+    }
+  }
   const pluginDispatchers = new ServerPluginDispatchers({
     getReservedPrimaryHosts: () => [
       config.api.host,
       'localhost',
       '127.0.0.1',
-      ...(config.tunnel.publicUrl ? [new URL(config.tunnel.publicUrl).host] : []),
+      ...tunnelHostOf(config.tunnel.publicUrl),
     ],
-    publicReservedOwners: [
-      { prefix: '/v1', ownerPluginId: OPENAI_COMPAT_PLUGIN_ID },
-      // Reserved even while builtin:im is disabled, so no other plugin can
-      // claim the A2A endpoint surface out from under it.
-      { prefix: '/a2a', ownerPluginId: IM_PLUGIN_ID },
-    ],
-    adminReservedOwners: [
-      { prefix: '/relay', ownerPluginId: NET_RELAY_PLUGIN_ID },
-      { prefix: '/tunnel', ownerPluginId: NET_TUNNEL_PLUGIN_ID },
-      { prefix: '/im', ownerPluginId: IM_PLUGIN_ID },
-      // The Weixin pairing management surface keeps its historic URLs.
-      { prefix: '/channels/weixin', ownerPluginId: WEIXIN_PLUGIN_ID },
-    ],
+    publicReservedOwners: BUILTIN_PUBLIC_RESERVED_OWNERS,
+    adminReservedOwners: BUILTIN_ADMIN_RESERVED_OWNERS,
   })
   const pluginHost = new CoworkerPluginHost({
     disabledPlugins,
@@ -1762,8 +1690,8 @@ export async function createRuntimeFromConfig(
   // Register all Layer 3 critical providers before any Layer 4 business plugin
   // so soft dependencies (such as NODE_HOST_ENV_SERVICE in optionalRequires)
   // are already mounted before business plugins initialize.
-  pluginHost.register(
-    createCoreProvider({
+  registerBuiltinProviders(pluginHost, {
+    core: {
       toolRegistry: runtime.tools,
       toolScopes,
       attention: {
@@ -1776,20 +1704,13 @@ export async function createRuntimeFromConfig(
           (owner.startsWith('sprite:') &&
             Boolean(spriteManager?.get(owner.slice('sprite:'.length)))),
       },
-    }),
-  )
-  pluginHost.register(
-    createChannelProvider({
+    },
+    channels: {
       registry: channels,
-      // Storage locations every channel runtime context is built from.
       storage: { dataDir: config.dataDir, stateDir: memoryDbPath, workspaceRoot },
-    }),
-  )
-  // The protected system channel for the WebSocket/SSE/Desktop/REST transports.
-  pluginHost.register(createStreamChannelPlugin({ adapter: streamAdapter }))
-  pluginHost.register(createI18nProvider())
-  pluginHost.register(
-    createServerProvider({
+    },
+    stream: { adapter: streamAdapter },
+    server: {
       dispatchers: pluginDispatchers,
       dataDir: config.dataDir,
       workspaceRoot,
@@ -1801,83 +1722,38 @@ export async function createRuntimeFromConfig(
           const host =
             effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
           const publicEndpoint = imPublicEndpoint ?? normalizeImA2aEndpoint(activeTunnelUrl())
-          return [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effectivePort}`]
+          return [
+            ...(publicEndpoint ? [publicEndpoint] : []),
+            'http://' + host + ':' + effectivePort,
+          ]
         },
       },
-    }),
-  )
-  // Heavy, high-privilege tools live in their own plugin packages: disabling
-  // one removes its tools from every domain and stops its backing resources.
-  pluginHost.register(createToolBrowserPlugin())
-  pluginHost.register(createToolCodeExecPlugin())
-  pluginHost.register(createToolScriptPlugin())
-  pluginHost.register(createToolWebSearchPlugin())
+    },
+  })
 
-  pluginHost.register(
-    createImPlugin({
-      imDataDir: config.dataDir,
-      getImPublicEndpoint,
-      setImPublicEndpoint,
-    }),
-  )
-  pluginHost.register(createTelegramChannelPlugin())
-  pluginHost.register(createWeComChannelPlugin())
-  pluginHost.register(
-    createOpenAiCompatChannelPlugin({
+  const appFetchHandle: { fetch?: (request: Request) => Promise<Response> } = {}
+  registerBuiltinBusinessPlugins(pluginHost, {
+    appFetchHandle,
+    im: { getImPublicEndpoint, setImPublicEndpoint },
+    openAiCompat: {
       runtime,
       tokens,
-      dataDir: config.dataDir,
       stateDir: memoryDbPath,
       getShortTerm: () => runtime.shortTerm,
       getPersonStore: () => persons ?? null,
-      createExtraTokenStore: () =>
-        createRegistryExtraTokenStore(tokens, {
-          onChange: (snapshot) => persistExtraCommunicationTokens(config, snapshot),
-        }),
-    }),
-  )
-  pluginHost.register(
-    createWeixinPlugin({
-      dataDir: config.dataDir,
-      stateDir: memoryDbPath,
-      workspaceRoot,
-    }),
-  )
-  // The relay client forwards requests into the Hono app, which is built after
-  // the plugin host starts; hand it over through a holder the assembly fills in
-  // as soon as `app` exists, so every (re)activation of the plugin forwards.
-  const appFetchHandle: { fetch?: (request: Request) => Promise<Response> } = {}
-  pluginHost.register(
-    createNetRelayPlugin({
-      config,
-      tokens,
-      dispatchRequest: (request) => {
-        const fetch = appFetchHandle.fetch
-        if (!fetch) {
-          throw new Error('HTTP server is not ready to accept relay-forwarded requests yet')
-        }
-        return fetch(request)
-      },
-    }),
-  )
-  pluginHost.register(
-    createNetTunnelPlugin({
+      persistExtraTokens: (snapshot) => persistExtraCommunicationTokens(config, snapshot),
+    },
+    relay: { config, tokens },
+    tunnel: {
       config,
       port: effectivePort,
-      dataDir: config.dataDir,
       isCommunicationTokenExplicit: () => tokens.isExplicit,
       isSetupComplete: () => !runtime.state.setup_mode,
       getQrEndpoint: () => imPublicEndpoint,
-    }),
-  )
-  pluginHost.register(createNetTailscalePlugin())
-  pluginHost.register(
-    createServiceHostPlugin({
-      tokens,
-      adminToken: () => adminToken,
-      serverPort: effectivePort,
-    }),
-  )
+    },
+    weixin: { stateDir: memoryDbPath },
+    serviceHost: { tokens, adminToken: () => adminToken, serverPort: effectivePort },
+  })
 
   if (config.plugins.allowExternal && externalPlugins.length > 0) {
     const externalLoaded = await loadExternalPlugins({
@@ -1920,6 +1796,8 @@ export async function createRuntimeFromConfig(
     attentionControl,
     pluginHost,
     pluginDispatchers,
+    pluginSectionBridges: legacyConfigBridges.bridges,
+    legacyManagedConfigGroups: legacyConfigBridges.managedGroups,
     // Filled in by the HTTP entrypoint once the Hono app exists; relay-forwarded
     // requests dispatch through it (see the net-relay plugin wiring above).
     appFetchHandle,
@@ -1944,8 +1822,6 @@ export async function createRuntimeFromConfig(
       subconsciousDir: resolvedSubconsciousDir,
       logsDir,
     },
-    updateWebSearchConfig: async (next) =>
-      pluginHost.updateConfig(TOOL_WEB_SEARCH_PLUGIN_ID, next as Record<string, unknown>),
     onBubbleThinkingChange: (thinking) => {
       liveBubbleThinking = thinking
     },
@@ -2419,18 +2295,23 @@ async function main(): Promise<void> {
 
   if (args[0] === 'im') {
     const sub = args[1] ?? ''
-    if (sub === 'inspect') {
-      const code = args.slice(2).find((arg) => !arg.startsWith('-')) ?? ''
-      const inspection = await inspectPairingCode(code)
-      process.stdout.write(`${JSON.stringify(inspection, null, 2)}\n`)
-      if (!inspection.valid) process.exitCode = 1
-      return
-    }
+    const imPluginDataDir = resolvePluginDataDir(config.dataDir, IM_PLUGIN_ID)
     if (sub === 'status' || sub === 'doctor') {
       const overrides = loadAdminOverrides(config.admin.configFile)
-      const effectiveCfg = buildEffectiveConfig(config, '').effective
+      const bridgeSet = createLegacyConfigBridgeSet()
+      const effectiveCfg = buildEffectiveConfig(config, '', process.env, {
+        pluginSectionBridges: bridgeSet.bridges,
+      }).effective
       const effApi = asRec(effectiveCfg['api'])
-      const effTunnel = asRec(effectiveCfg['tunnel'])
+      const effPluginConfigs = asRec(asRec(effectiveCfg['plugins'])['config'])
+      const resolveEffectivePluginConfig = (pluginId: string): Record<string, unknown> => {
+        const bridge = bridgeSet.bridges.find((item) => item.pluginId === pluginId)
+        const legacySeed = bridge ? bridge.map(effectiveCfg) : {}
+        const explicit = asRec(effPluginConfigs[pluginId])
+        return { ...(isRecObject(legacySeed) ? legacySeed : {}), ...explicit }
+      }
+      const effTunnel = resolveEffectivePluginConfig(NET_TUNNEL_PLUGIN_ID)
+      const effRelay = resolveEffectivePluginConfig(NET_RELAY_PLUGIN_ID)
       const effHost =
         (typeof effApi['host'] === 'string' && effApi['host'].trim()) || config.api.host
       const effPort =
@@ -2445,37 +2326,34 @@ async function main(): Promise<void> {
         effTunnel['mode'] === 'named' && typeof effTunnel['public_url'] === 'string'
           ? effTunnel['public_url'].trim().replace(/\/+$/u, '')
           : ''
+      const relayBaseUrl =
+        typeof effRelay['url'] === 'string' ? effRelay['url'].trim().replace(/\/+$/u, '') : ''
+      const relayInstanceId =
+        typeof effRelay['instance_id'] === 'string' ? effRelay['instance_id'].trim() : ''
       const autoTunnelEndpoint =
         !customPublic && configuredTunnelUrl.toLowerCase().startsWith('https://')
-          ? `${configuredTunnelUrl}/a2a`
+          ? configuredTunnelUrl + '/a2a'
           : ''
       const publicEndpoint = customPublic || autoTunnelEndpoint
       const host = effHost === '0.0.0.0' || effHost === '::' ? '127.0.0.1' : effHost
-      const imRuntime = await createImRuntime({
+      const exitCode = await runImCliCommand(args.slice(1), {
         dataDir: config.dataDir,
-        endpoints: [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effPort}`],
-      })
-      try {
-        const diagnosis = await imRuntime.diagnose({
+        pluginDataDir: imPluginDataDir,
+        endpoints: [...(publicEndpoint ? [publicEndpoint] : []), 'http://' + host + ':' + effPort],
+        diagnoseContext: {
           tunnelUrl: configuredTunnelUrl || null,
           relayConnected: false,
-          relayUrl:
-            config.relay.url && config.relay.instanceId
-              ? `${config.relay.url}/i/${config.relay.instanceId}`
-              : null,
-        })
-        const output =
-          sub === 'status'
-            ? { node: diagnosis.node, peer_count: diagnosis.peers.length }
-            : diagnosis
-        process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
-      } finally {
-        await imRuntime.close()
-      }
+          relayUrl: relayBaseUrl && relayInstanceId ? `${relayBaseUrl}/i/${relayInstanceId}` : null,
+        },
+      })
+      if (exitCode !== 0) process.exitCode = exitCode
       return
     }
-    process.stderr.write('Usage: coworker im <inspect <code> | status | doctor> [--json]\n')
-    process.exitCode = 2
+    const exitCode = await runImCliCommand(args.slice(1), {
+      dataDir: config.dataDir,
+      pluginDataDir: imPluginDataDir,
+    })
+    if (exitCode !== 0) process.exitCode = exitCode
     return
   }
 
@@ -2542,6 +2420,8 @@ async function main(): Promise<void> {
     attentionControl,
     pluginHost,
     pluginDispatchers,
+    pluginSectionBridges,
+    legacyManagedConfigGroups,
     appFetchHandle,
     memoryDbPath,
     memoryIndexRepair,
@@ -2555,7 +2435,6 @@ async function main(): Promise<void> {
     adminToken,
     effectiveApi,
     resolvedDirs,
-    updateWebSearchConfig,
     onBubbleThinkingChange,
     startChannels,
     close,
@@ -2568,15 +2447,6 @@ async function main(): Promise<void> {
     build: runningBuild.kind === 'stamped' ? runningBuild : null,
     buildUnknown: runningBuild.kind === 'unknown',
   })
-
-  // Legacy top-level admin-config sections stay the persisted surface; the
-  // assembly-injected LegacyConfigBridge set maps them onto the channel/compat
-  // plugins' SDK v2 configs so hot patches flow through the generic
-  // plugin-config update path and report their per-plugin result in the PATCH
-  // response. The same set feeds atomic map paths, legacy secret paths, and
-  // the managed config groups the bootstrap reports.
-  const legacyConfigBridges = createLegacyConfigBridgeSet()
-  const pluginSectionBridges = legacyConfigBridges.bridges
 
   const app = createApp({
     config,
@@ -2609,10 +2479,8 @@ async function main(): Promise<void> {
     // The webhook route uses the same guardrails as the runtime's trigger engine.
     triggerConfig: runtime.triggerEngine?.config,
     resolvedDirs,
-    onWebSearchChange: updateWebSearchConfig,
-    webSearchPluginId: TOOL_WEB_SEARCH_PLUGIN_ID,
     pluginSectionBridges,
-    legacyManagedConfigGroups: legacyConfigBridges.managedGroups,
+    legacyManagedConfigGroups,
     // `node_id` keeps its public semantics exclusively for the IM owner.
     statusFieldReservedKeyOwners: { node_id: IM_PLUGIN_ID },
     onBubbleThinkingChange,

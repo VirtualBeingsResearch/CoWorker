@@ -23,7 +23,6 @@
     "@coworker/contracts": "workspace:*",
     "@coworker/core": "workspace:*",
     "@coworker/i18n": "workspace:*",
-    "@coworker/im-runtime": "workspace:*",
     "@coworker/memory": "workspace:*",
     "@coworker/migrate": "workspace:*",
     "@coworker/plugin-channel-openai-compat": "workspace:*",
@@ -42,9 +41,9 @@
     "@coworker/plugin-tool-script": "workspace:*",
     "@coworker/plugin-tool-web-search": "workspace:*",
     "@coworker/server-contracts": "workspace:*",
-    "@hono/node-server": "^2.1.12",
-    "hono": "^5.0.3",
-    "ws": "^8.23.2",
+    "@hono/node-server": "^2.2.0",
+    "hono": "^5.0.7",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {

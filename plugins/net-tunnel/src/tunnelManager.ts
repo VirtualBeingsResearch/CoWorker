@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { tr } from '@coworker/i18n'
+import { trTunnel as tr } from './i18n.js'
 import { getLogger, type RuntimeConfig } from '@coworker/core'
 
 const log = getLogger('core.tunnel')
@@ -68,6 +68,8 @@ export interface TunnelManagerOptions {
   config: RuntimeConfig
   port?: number
   recordPath?: string
+  /** Legacy record paths cleared alongside `recordPath` during cleanup/recovery. */
+  readonly legacyRecordPaths?: readonly string[]
   whichImpl?: (bin: string) => string | null
   probeBinaryImpl?: (binPath: string) => Promise<string | null>
   spawnImpl?: (
@@ -219,6 +221,7 @@ export class TunnelManager {
   private readonly config: RuntimeConfig
   private readonly port: number
   private readonly recordPath: string
+  private readonly legacyRecordPaths: readonly string[]
   private readonly whichImpl: (bin: string) => string | null
   private readonly probeBinaryImpl: (binPath: string) => Promise<string | null>
   private readonly spawnImpl: (
@@ -266,6 +269,7 @@ export class TunnelManager {
     this.port = options.port || options.config.api.port
     this.recordPath =
       options.recordPath ?? path.join(options.config.dataDir, 'run', 'cloudflared-child.json')
+    this.legacyRecordPaths = options.legacyRecordPaths ?? []
     this.whichImpl = options.whichImpl ?? defaultWhich
     this.probeBinaryImpl = options.probeBinaryImpl ?? defaultProbeBinaryVersion
     this.spawnImpl = options.spawnImpl ?? defaultSpawnProcess
@@ -721,10 +725,12 @@ export class TunnelManager {
   }
 
   private clearRecord(): void {
-    try {
-      if (existsSync(this.recordPath)) unlinkSync(this.recordPath)
-    } catch {
-      // ignore
+    for (const recordPath of [this.recordPath, ...this.legacyRecordPaths]) {
+      try {
+        if (existsSync(recordPath)) unlinkSync(recordPath)
+      } catch {
+        // ignore
+      }
     }
   }
 

@@ -1768,7 +1768,7 @@ export class BubbleMiniLoop {
         }
         bubble.setActivity(`tool:${segment[0]!.name}`)
         for (const tc of segment) {
-          ilog.logToolCall(tc.id, tc.name, tc.arguments)
+          ilog.logToolCall(tc.id, tc.name, tc.arguments, scopedTools.activityKindFor(tc.name))
         }
         // The calls genuinely overlap; each result is collected by position.
         const results = await Promise.all(
@@ -1784,7 +1784,7 @@ export class BubbleMiniLoop {
 
       const tc = toolCalls[index]!
       bubble.setActivity(`tool:${tc.name}`)
-      ilog.logToolCall(tc.id, tc.name, tc.arguments)
+      ilog.logToolCall(tc.id, tc.name, tc.arguments, scopedTools.activityKindFor(tc.name))
       let content: string
       let contentBlocks: ContentBlock[] | undefined
       let isError = false

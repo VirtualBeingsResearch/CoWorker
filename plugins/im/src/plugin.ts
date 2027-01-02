@@ -1,19 +1,27 @@
-import { ATTENTION_SERVICE, coworkerVersion } from '@coworker/core'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { ATTENTION_SERVICE } from '@coworker/core'
 import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
-import { tr } from '@coworker/i18n'
+import { I18N_SERVICE } from '@coworker/i18n'
 import {
   type ChannelAdapter,
   type ChannelDescriptor,
   CHANNEL_SERVICE,
   type ChannelRuntimeContext,
 } from '@coworker/channel-contracts'
-import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import {
+  PLUGIN_API_VERSION,
+  defineServiceToken,
+  type CoworkerPlugin,
+  type PluginConfigSchema,
+} from '@coworker/plugin-sdk'
 import {
   ADMIN_HTTP_SERVICE,
   NETWORK_ENDPOINT_CANDIDATES_EXTENSION_POINT,
   NODE_HOST_ENV_SERVICE,
   PUBLIC_HTTP_SERVICE,
   RELAY_STATUS_SERVICE,
+  RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
   SERVER_RUNTIME_INFO_SERVICE,
   STATUS_FIELDS_EXTENSION_POINT,
   TUNNEL_STATUS_SERVICE,
@@ -25,12 +33,36 @@ import { ImAttentionBridge } from './attentionBridge.js'
 import { ImToolService, isImDestination, type ImTrafficEvent } from './imTools.js'
 import { ackImFramesRequest, receiveImFrameRequest, streamImFramesRequest } from './imRoutes.js'
 import { registerImAdminRoutes } from './imAdminRoutes.js'
+import { IM_I18N_NAMESPACE, IM_RUNTIME_LOCALES, trIm } from './i18n.js'
+import { resolveImStoragePaths } from './storage.js'
 
 export const IM_PLUGIN_ID = 'builtin:im'
 export const IM_RUNTIME_SERVICE = defineServiceToken<ImRuntime>('builtin:im.runtime')
+
+const imConfigSchema: PluginConfigSchema<Record<string, unknown>> = {
+  validate(raw: unknown) {
+    if (raw === undefined || raw === null) return { ok: true, value: {} }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'im plugin configuration must be an object' }
+    }
+    const unknown = Object.keys(raw as Record<string, unknown>)
+    if (unknown.length > 0) {
+      return { ok: false, reason: `Unknown im plugin configuration field "${unknown[0]}"` }
+    }
+    return { ok: true, value: {} }
+  },
+}
+
+const require = createRequire(import.meta.url)
+
+function imPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
+
 export interface ImPluginOptions {
-  /** Root CoWorker data directory (keeps existing IM identity and SQLite paths unchanged). */
-  readonly imDataDir: string
+  /** Optional data root override (tests/embedders); defaults to hostEnv storage resolution. */
+  readonly imDataDir?: string
   readonly getImPublicEndpoint?: () => string | null
   readonly setImPublicEndpoint?: (endpoint: string | null) => void
 }
@@ -47,15 +79,24 @@ export const imDescriptor: ChannelDescriptor = {
   inboundMode: 'custom',
 }
 
-export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
+export function createImPlugin(options: ImPluginOptions = {}): CoworkerPlugin {
   return {
     manifest: {
       id: IM_PLUGIN_ID,
-      version: coworkerVersion(),
+      version: imPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'Coworker IM',
       description: 'Peer-to-peer E2EE IM protocol, rooms, reverse SSE stream, and Attention bridge',
+      category: 'im',
+      localizedDisplayName: { 'zh-CN': 'CoWorker IM', en: 'Coworker IM' },
+      localizedDescription: {
+        'zh-CN':
+          '托管点对点端到端加密 IM 网络运行时、A2A HTTP/SSE 路由、注意力桥接与管理端协作网络控制台。',
+        en: 'Peer-to-peer E2EE IM network runtime, A2A routes, Attention bridge, and admin console.',
+      },
+      docsUrl: 'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/im/README.md',
       requires: [
         SERVER_RUNTIME_INFO_SERVICE.id,
         PUBLIC_HTTP_SERVICE.id,
@@ -71,24 +112,61 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         // Workspace root for outbound file attachments; falls back to the
         // process working directory when the host provides no environment.
         NODE_HOST_ENV_SERVICE.id,
+        // Plugin-owned runtime translations; falls back to bundled dictionaries
+        // when a unit-test host does not mount the i18n provider.
+        I18N_SERVICE.id,
       ],
       providesServices: [IM_RUNTIME_SERVICE.id],
       defaultEnabled: true,
     },
+    configSchema: imConfigSchema,
     async apply(ctx) {
+      ctx.i18n?.register(IM_I18N_NAMESPACE, IM_RUNTIME_LOCALES)
       const serverInfo = ctx.services.require(SERVER_RUNTIME_INFO_SERVICE)
       const publicHttp = ctx.services.require(PUBLIC_HTTP_SERVICE)
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const channels = ctx.services.require(CHANNEL_SERVICE)
       const attention = ctx.services.optional(ATTENTION_SERVICE)
+      const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
+      const storage = resolveImStoragePaths({
+        imDataDir: options.imDataDir,
+        dataDir: hostEnv?.dataDir,
+        pluginDataDir: hostEnv?.pluginDataDir,
+      })
+      if (storage.legacy) {
+        ctx.logger.info(`IM runtime uses legacy storage at ${path.join(storage.dataDir, 'im')}`)
+      }
+      const { dataDir } = storage
 
       const im = await createImRuntime({
-        dataDir: options.imDataDir,
+        dataDir,
         name: serverInfo.identityName(),
         listSpriteIds: serverInfo.listActiveSpriteIds,
         endpoints: serverInfo.publicEndpoints,
       })
       ctx.effect(() => () => im.close(), 'im:runtime')
+      ctx.extensionPoints.contribute(
+        RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
+        {
+          id: IM_PLUGIN_ID,
+          category: 'im',
+          resolve: async () => {
+            const [diagnosis, health, hosted] = await Promise.all([
+              im.diagnose(),
+              im.health(),
+              im.rooms.listHosted(),
+            ])
+            return {
+              done: true,
+              node_id: im.identity.node_id,
+              connected_peers: diagnosis.peers.filter((peer) => peer.online).length,
+              hosted_rooms: hosted.length,
+              outbox: health.outbox.length,
+            }
+          },
+        },
+        { key: IM_PLUGIN_ID, priority: 0 },
+      )
 
       // The runtime context arrives with the adapter start; traffic rows the
       // Attention bridge records before that are dropped (nothing has been
@@ -189,10 +267,7 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
               workspace_root: message.workspace_root,
             },
             {
-              workspaceRoot:
-                message.workspace_root ||
-                ctx.services.optional(NODE_HOST_ENV_SERVICE)?.workspaceRoot ||
-                process.cwd(),
+              workspaceRoot: message.workspace_root || hostEnv?.workspaceRoot || process.cwd(),
             },
           )
         },
@@ -205,7 +280,7 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         listConnections: (context) => imTools.listConnections(context?.actor ?? 'main'),
       }
       await channels.register(imDescriptor, imAdapter, {
-        promptInstructions: () => tr('prompt.channel.im'),
+        promptInstructions: () => trIm('prompt.channel.im'),
         promptPriority: 100,
       })
 

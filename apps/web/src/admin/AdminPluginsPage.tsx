@@ -1,6 +1,6 @@
 import { ac } from './adminStyles'
 import { useMemo, useState } from 'react'
-import { Power, RefreshCw, RotateCcw, Search, ShieldAlert } from 'lucide-react'
+import { BookOpen, Power, RefreshCw, RotateCcw, Search, ShieldAlert } from 'lucide-react'
 import { ConfirmDialog, NoticeBanner } from '@coworker/ui/patterns'
 import {
   Button,
@@ -11,7 +11,7 @@ import {
   type TagTone,
 } from '@coworker/ui/primitives'
 import { useDateTime } from '../lib/DateTimeContext'
-import { useAdminI18n } from '../i18n/admin'
+import { useAdminI18n, type AdminLanguage } from '../i18n/admin'
 import { usePageChrome } from './pageChrome'
 import {
   usePluginRuntime,
@@ -21,7 +21,28 @@ import {
 } from './pluginRuntime'
 import type { UiManifestPluginEntry } from '@coworker/web-contracts'
 import { useWebPluginHost, useWebPluginHostSnapshot } from '../runtime/WebPluginHostContext'
+import { PluginDocsDrawer } from './PluginDocsDrawer'
 import { api, Loading, Panel, useLoad } from './primitives'
+
+function safeDocsUrl(raw: string | undefined): string | null {
+  if (!raw || raw.trim() !== raw) return null
+  for (const char of raw) {
+    const code = char.charCodeAt(0)
+    if (code <= 0x20 || code === 0x7f) return null
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) {
+    if (!/^https?:\/\//i.test(raw)) return null
+    try {
+      const parsed = new URL(raw)
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? raw : null
+    } catch {
+      return null
+    }
+  }
+  if (raw.startsWith('//') || raw.includes('\\')) return null
+  const pathPart = raw.split(/[?#]/, 1)[0] ?? ''
+  return pathPart.split('/').some((segment) => segment === '..') ? null : raw
+}
 
 function stateBadge(state: PluginLifecycleState): { label: string; tone: TagTone } {
   switch (state) {
@@ -53,7 +74,7 @@ type PluginCategory = 'channels' | 'network' | 'im' | 'tools' | 'other'
 
 const CATEGORY_ORDER: readonly PluginCategory[] = ['channels', 'network', 'im', 'tools', 'other']
 
-const CATEGORY_LABELS: Record<PluginCategory, string> = {
+const CATEGORY_LABELS: Record<string, string> = {
   channels: 'plugins.messaging_channels',
   network: 'plugins.network_access',
   im: 'plugins.messaging_collaboration',
@@ -61,10 +82,24 @@ const CATEGORY_LABELS: Record<PluginCategory, string> = {
   other: 'plugins.other_extensions',
 }
 
+function localizedPluginText(
+  plugin: PluginStatusItem,
+  language: AdminLanguage,
+  field: 'displayName' | 'description',
+): string {
+  const locale = language === 'zh' ? 'zh-CN' : 'en'
+  if (field === 'displayName') {
+    return plugin.localizedDisplayName?.[locale]?.trim() || plugin.displayName
+  }
+  return plugin.localizedDescription?.[locale]?.trim() || plugin.description || ''
+}
+
 function pluginCategory(
   plugin: PluginStatusItem,
   manifestEntries: readonly UiManifestPluginEntry[],
-): PluginCategory {
+): string {
+  const declared = plugin.category?.trim()
+  if (declared) return declared
   if (
     manifestEntries.some(
       (item) => item.channelMeta || item.declarativeConfig?.settingsGroup === 'channels',
@@ -73,12 +108,7 @@ function pluginCategory(
   ) {
     return 'channels'
   }
-  if (
-    manifestEntries.some((item) => item.declarativeConfig?.settingsGroup === 'network') ||
-    plugin.providesServices.some(
-      (svc) => svc === 'server:relay_status' || svc === 'server:tunnel_status',
-    )
-  ) {
+  if (manifestEntries.some((item) => item.declarativeConfig?.settingsGroup === 'network')) {
     return 'network'
   }
   if (
@@ -111,13 +141,13 @@ function matchesStatusFilter(plugin: PluginStatusItem, filter: StatusFilter): bo
   return true
 }
 
-function matchesQuery(plugin: PluginStatusItem, query: string): boolean {
+function matchesQuery(plugin: PluginStatusItem, query: string, language: AdminLanguage): boolean {
   const needle = query.trim().toLowerCase()
   if (!needle) return true
   return (
-    plugin.displayName.toLowerCase().includes(needle) ||
+    localizedPluginText(plugin, language, 'displayName').toLowerCase().includes(needle) ||
     plugin.id.toLowerCase().includes(needle) ||
-    (plugin.description ?? '').toLowerCase().includes(needle)
+    localizedPluginText(plugin, language, 'description').toLowerCase().includes(needle)
   )
 }
 
@@ -131,6 +161,7 @@ export function PluginsPage() {
   const [busyId, setBusyId] = useState('')
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [confirmDisable, setConfirmDisable] = useState<PluginStatusItem | null>(null)
+  const [docsPlugin, setDocsPlugin] = useState<PluginStatusItem | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
 
@@ -141,10 +172,10 @@ export function PluginsPage() {
   const localPlugins = useMemo(() => plugins.filter((p) => p.trustTier === 'local'), [plugins])
 
   const grouped = useMemo(() => {
-    const out = new Map<PluginCategory, PluginStatusItem[]>()
+    const out = new Map<string, PluginStatusItem[]>()
     for (const plugin of businessPlugins) {
       if (!matchesStatusFilter(plugin, statusFilter)) continue
-      if (!matchesQuery(plugin, query)) continue
+      if (!matchesQuery(plugin, query, language)) continue
       const manifestEntries = webHostSnapshot.manifestPlugins.filter(
         (item) => item.id === plugin.id,
       )
@@ -154,7 +185,14 @@ export function PluginsPage() {
       out.set(category, bucket)
     }
     return out
-  }, [businessPlugins, statusFilter, query, webHostSnapshot.manifestPlugins])
+  }, [businessPlugins, statusFilter, query, language, webHostSnapshot.manifestPlugins])
+  const orderedCategories = useMemo(() => {
+    const rank = (category: string): number => {
+      const index = (CATEGORY_ORDER as readonly string[]).indexOf(category)
+      return index === -1 ? CATEGORY_ORDER.length : index
+    }
+    return [...grouped.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+  }, [grouped])
   const filteredTotal = useMemo(
     () => [...grouped.values()].reduce((sum, items) => sum + items.length, 0),
     [grouped],
@@ -238,14 +276,35 @@ export function PluginsPage() {
   const externalAllowed = Boolean(loaded.data?.external_allowed)
   const hostEnabled = loaded.data?.host_enabled !== false
 
+  function openDocs(plugin: PluginStatusItem, docsUrl: string) {
+    if (plugin.trustTier === 'builtin') {
+      setDocsPlugin(plugin)
+      return
+    }
+    window.open(docsUrl, '_blank', 'noopener,noreferrer')
+  }
+
   function renderActions(plugin: PluginStatusItem) {
     const isBusy = busyId.startsWith(`${plugin.id}:`)
     const isRejected = plugin.state === 'rejected'
+    const docsUrl = safeDocsUrl(plugin.docsUrl)
+    const docsAction = docsUrl ? (
+      <Button size="sm" variant="ghost" onClick={() => openDocs(plugin, docsUrl)}>
+        <BookOpen size={14} />
+        {t('plugins.view_documentation')}
+      </Button>
+    ) : null
     if (isRejected) {
-      return <Tag tone="danger">{t('plugins.cannot_enable')}</Tag>
+      return (
+        <>
+          {docsAction}
+          <Tag tone="danger">{t('plugins.cannot_enable')}</Tag>
+        </>
+      )
     }
     return (
       <>
+        {docsAction}
         {plugin.enabled && (
           <Button
             size="sm"
@@ -408,6 +467,8 @@ export function PluginsPage() {
 
   function renderPluginCard(plugin: PluginStatusItem) {
     const badge = stateBadge(plugin.state)
+    const title = localizedPluginText(plugin, language, 'displayName')
+    const description = localizedPluginText(plugin, language, 'description')
     return (
       <article key={plugin.id} className={ac('plugin-card')} data-inactive={!plugin.enabled}>
         <header className={ac('plugin-card-head')}>
@@ -415,7 +476,7 @@ export function PluginsPage() {
             <Tag shape="pill" tone={badge.tone} dot>
               {t(badge.label)}
             </Tag>
-            <strong>{plugin.displayName}</strong>
+            <strong>{title}</strong>
             {plugin.critical && <Tag tone="info">{t('plugins.core')}</Tag>}
             <Tag tone="neutral">
               {plugin.trustTier === 'builtin' ? t('plugins.built_in') : t('plugins.local')}
@@ -423,7 +484,7 @@ export function PluginsPage() {
           </div>
           <div className={ac('row-actions')}>{renderActions(plugin)}</div>
         </header>
-        {plugin.description && <p className={ac('plugin-card-desc')}>{plugin.description}</p>}
+        {description && <p className={ac('plugin-card-desc')}>{description}</p>}
         {renderMeta(plugin)}
       </article>
     )
@@ -484,13 +545,14 @@ export function PluginsPage() {
                 message={`${t('plugins.no_plugins_match')} — ${t('plugins.adjust_the_search_term_or_status_filter_and_try')}`}
               />
             ) : (
-              CATEGORY_ORDER.map((category) => {
+              orderedCategories.map((category) => {
                 const items = grouped.get(category)
                 if (!items || items.length === 0) return null
+                const labelKey = CATEGORY_LABELS[category]
                 return (
                   <section key={category} className={ac('plugin-group')}>
                     <header className={ac('plugin-group-head')}>
-                      <h4>{t(CATEGORY_LABELS[category])}</h4>
+                      <h4>{labelKey ? t(labelKey) : category}</h4>
                       <span className={ac('plugin-group-count')}>{items.length}</span>
                     </header>
                     <div className={ac('plugin-group-list')}>{items.map(renderPluginCard)}</div>
@@ -551,9 +613,20 @@ export function PluginsPage() {
         </div>
       </Panel>
 
+      {docsPlugin && safeDocsUrl(docsPlugin.docsUrl) && (
+        <PluginDocsDrawer
+          pluginId={docsPlugin.id}
+          title={localizedPluginText(docsPlugin, language, 'displayName')}
+          docsUrl={safeDocsUrl(docsPlugin.docsUrl)!}
+          onDismiss={() => setDocsPlugin(null)}
+        />
+      )}
+
       {confirmDisable && (
         <ConfirmDialog
-          title={t('plugins.disable_plugin_name', { name: confirmDisable.displayName })}
+          title={t('plugins.disable_plugin_name', {
+            name: localizedPluginText(confirmDisable, language, 'displayName'),
+          })}
           confirmLabel={t('plugins.disable_plugin')}
           cancelLabel={t('common.cancel')}
           busy={busyId === `${confirmDisable.id}:disable`}

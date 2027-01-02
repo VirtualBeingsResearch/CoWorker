@@ -35,7 +35,7 @@ In-script calling conventions:
 - Every child call takes one object argument: `tools.<name>({...})` or `tools.call(name, {...})` (Python likewise passes a dict).
 - Only currently allowed tool names exist on `tools`, so `typeof tools.<name> === 'function'` reliably tests availability.
 - `tools.list()` queries live availability, `tools.names` and `tools.has(name)` read the script-start snapshot, and `tools.require` always throws when a tool is missing or unavailable.
-- Tool descriptions and result messages come from `tool_script` in `packages/i18n/catalogs/{zh-CN,en}/tool_schema.toml` and `tool_result.tool_script.*` keys in `packages/i18n/catalogs/{zh-CN,en}/`, listing current budgets, forbidden tools, and forwarding rules.
+- Tool descriptions and result messages come from the migrated `tool_script` and `tool_result.tool_script.*` entries in `plugins/tool-script/locales/runtime.{zh-CN,en}.json`, listing current budgets, forbidden tools, and forwarding rules.
 
 ## Nested Tool Orchestration
 

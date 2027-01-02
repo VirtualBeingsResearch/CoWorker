@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { replacePluginWebManifestVersion } from './lib/pluginWebManifest.js'
 import { isMainModule } from './lib/execTool.mjs'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -31,6 +32,18 @@ export function updatePackageJson(filePath: string, version: string): void {
   const data = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>
   data['version'] = version
   writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+}
+
+export function updatePluginWebManifestVersion(filePath: string, version: string): void {
+  const text = readFileSync(filePath, 'utf8')
+  let nextText: string
+  try {
+    nextText = replacePluginWebManifestVersion(text, version)
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
+    throw new Error(`${reason} in ${path.relative(ROOT, filePath)}`, { cause: err })
+  }
+  writeFileSync(filePath, nextText, 'utf8')
 }
 
 export function updateUvLock(filePath: string, version: string): void {
@@ -215,6 +228,12 @@ export function bumpVersion(version: string, root: string = ROOT, deps: BumpDeps
       const pkgJson = path.join(groupDir, entry.name, 'package.json')
       if (existsSync(pkgJson)) {
         updatePackageJson(pkgJson, version)
+      }
+      if (group === 'plugins') {
+        const webEntry = path.join(groupDir, entry.name, 'src', 'web', 'index.tsx')
+        if (existsSync(webEntry)) {
+          updatePluginWebManifestVersion(webEntry, version)
+        }
       }
     }
   }

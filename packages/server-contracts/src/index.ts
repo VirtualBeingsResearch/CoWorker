@@ -134,7 +134,7 @@ export interface NetworkEndpointCandidatesContribution {
 export interface RuntimeDiagnosticEntry {
   readonly id: string
   readonly category: string
-  resolve(): unknown
+  resolve(): unknown | Promise<unknown>
 }
 
 export interface AdminConfigPatchedEvent {
@@ -165,52 +165,6 @@ export interface RelayStatusService {
     public_base_url: string
     connected: boolean
   }
-}
-
-/**
- * SDK v2 configuration of the web-search tool plugin (camelCase bridge of the
- * legacy top-level `web_search.*` admin-config section). Lives here so server
- * assembly and admin config bridging never import the concrete plugin package.
- */
-export interface WebSearchProviderConfig {
-  strategy?: 'auto' | 'fixed'
-  provider?: string
-  providerOrder?: string[]
-  disabledProviders?: string[]
-  timeoutSeconds?: number
-  ddgsBackend?: string
-  bochaApiKey?: string
-  zhipuApiKey?: string
-  zhipuUseLlmKey?: boolean
-  zhipuApiBase?: string
-  zhipuSearchEngine?: string
-  zhipuContentSize?: string
-  zhipuPrimeApiKey?: string
-  zhipuPrimeUseLlmKey?: boolean
-  zhipuPrimeApiBase?: string
-  zhipuPrimeContentSize?: string
-  zhipuPrimeLocation?: string
-  deepseekApiKey?: string
-  deepseekUseLlmKey?: boolean
-  deepseekApiBase?: string
-  qianfanApiKey?: string
-  qianfanApiBase?: string
-  linkaiApiKey?: string
-  linkaiApiBase?: string
-  anysearchApiKey?: string
-  anysearchAnonymous?: boolean
-  anysearchZone?: string
-  anysearchLanguage?: string
-  serplyApiKey?: string
-  tavilyApiKey?: string
-  tavilySearchDepth?: string
-  searxngBaseUrl?: string
-  searxngLanguage?: string
-  searxngCategories?: string
-  keenableApiKey?: string
-  keenableAnonymous?: boolean
-  llmZhipuApiKey?: string
-  llmDeepseekApiKey?: string
 }
 
 /**

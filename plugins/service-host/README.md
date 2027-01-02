@@ -40,7 +40,7 @@
 
 ### 声明式绑定与热更新机制
 
-- 配置持久化在 `plugins.config['builtin:service-host']`：`declarativeConfig.binding` 为 `{ mode: 'plugin_config', pluginId: 'builtin:service-host' }`，挂载于 `settingsGroup: 'network'`，`navId: 'service-host-config'`（`order: 90`），全部字段 `hotReload: true`。设置表单文案来自 `src/plugin.ts` 内联的 `service_host.settings.*` 双语 `locales`，管理面板文案来自 `locales/{zh-CN,en}.json`。
+- 配置持久化在 `plugins.config['builtin:service-host']`：`declarativeConfig.binding` 为 `{ mode: 'plugin_config', pluginId: 'builtin:service-host' }`，挂载于 `settingsGroup: 'network'`，`navId: 'service-host-config'`（`order: 90`），全部字段 `hotReload: true`。设置表单与管理面板文案均来自 `plugins/service-host/locales/{zh-CN,en}.json`（含 `service_host.settings.*` 等双语词条）。
 - 分为三张声明式卡片：`routing`（域名与子路径）、`accessSecurity`（访问与安全）、`limits`（资源上限）。
 - `ctx.config.onUpdate` 就地生效：关闭现有活跃连接（`connections.close()`），合并新配置到 `runtimeConfig`，调用 `supervisor.reconfigure` 更新端口池范围，并重新注册 Host/子路径路由（无需重启 Fiber）。
 
@@ -125,11 +125,12 @@
 插件通过 `core:prompt.instructions` 的 `service-host:guide` 注入中英文对齐的托管指引，并注册单个 `hosted_service` 工具描述。指引在插件启用期间按扩展点既有顺序拼装，停用后移除，指导模型选择模式、使用分配的回环端口、返回托管 URL 和处理启动日志。托管代码与日志属于不可信输入，指引不会授予额外系统权限。
 
 - 扩展点贡献细节：`PROMPT_INSTRUCTIONS_EXTENSION_POINT`（`core:prompt.instructions`），条目 `{ id: 'service-host-guide', resolve: () => tr('service_host.prompt.guide') }`，选项 `{ key: 'service-host:guide', priority: 0 }`。
-- `service_host.prompt.guide`（`packages/i18n/catalogs/{zh-CN,en}/service_host.toml`）提示模型：建议把项目放在工作区的 `services/<slug>` 下；受管进程收到 `HOST=127.0.0.1` 和分配的 `PORT`；前端优先使用相对资源路径或 `COWORKER_BASE_PATH`；管理员启用公开访问前不能匿名访问；发布前先检查文件与接口。因指引进入 system prompt，启用/停用该插件会改变主线提示词内容。
+- `service_host.prompt.guide`（`plugins/service-host/locales/runtime.{zh-CN,en}.json`）提示模型：建议把项目放在工作区的 `services/<slug>` 下；受管进程收到 `HOST=127.0.0.1` 和分配的 `PORT`；前端优先使用相对资源路径或 `COWORKER_BASE_PATH`；管理员启用公开访问前不能匿名访问；发布前先检查文件与接口。因指引进入 system prompt，启用/停用该插件会改变主线提示词内容。
 
 ## 相关文档
 
 - [安全策略（含可选服务托管边界）](../../SECURITY.md)
+- [托管服务运维指南](../../docs/operations/service-host.md)
 - [公网访问（Cloudflare Tunnel，临时隧道回退）](../../docs/operations/tunnel.md)
 - [运行时插件系统](../../docs/development/plugins.md)
 

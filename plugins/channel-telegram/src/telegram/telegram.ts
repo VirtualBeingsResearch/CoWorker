@@ -3,7 +3,8 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Bot, InputFile } from 'grammy'
 import { getLogger } from '@coworker/logging'
-import { tr } from '@coworker/i18n'
+import { tr as trCore } from '@coworker/i18n'
+import { trTelegram as tr } from '../i18n.js'
 import {
   ChannelAccessDeniedError,
   ChannelDeliveryError,
@@ -56,8 +57,8 @@ function telegramPartialDeliveryNote(
   const cut = deliveryCutPoint(chunks, attachments, delivery)
   const cutText =
     cut.kind === 'text'
-      ? tr('tool_result.communicate.cut_at_text', { preview: cut.preview })
-      : tr('tool_result.communicate.cut_at_attachment', { filename: cut.filename })
+      ? trCore('tool_result.communicate.cut_at_text', { preview: cut.preview })
+      : trCore('tool_result.communicate.cut_at_attachment', { filename: cut.filename })
   return tr('tool_result.communicate.telegram_sent_partial', {
     participant: participantId,
     chunks_sent: delivery.chunksSent + 1,
@@ -770,13 +771,13 @@ export class TelegramChannel {
         reason: 'policy',
       })
       log.info(
-        tr('channel.access.inbound_denied', {
+        trCore('channel.access.inbound_denied', {
           channel: this.name,
           participant: participantId,
         }),
       )
     }
-    const notice = tr('channel.access.inbound_denied_reply')
+    const notice = trCore('channel.access.inbound_denied_reply')
     try {
       await this.sendText(bot, chatId, notice, other)
       this.options.context.traffic.record({
@@ -795,7 +796,7 @@ export class TelegramChannel {
         reason: 'rejection_notice',
       })
       log.warn(
-        tr('channel.access.inbound_denied_reply_failed', {
+        trCore('channel.access.inbound_denied_reply_failed', {
           channel: this.name,
           participant: participantId,
           error: '',
@@ -1050,7 +1051,7 @@ export class TelegramChannel {
     const rejected: Array<[string, string]> = []
     for (const attachment of attachments) {
       if (!attachment || typeof attachment !== 'object') {
-        rejected.push(['attachment', tr('channel.upload.failed')])
+        rejected.push(['attachment', trCore('channel.upload.failed')])
         continue
       }
       try {
@@ -1072,10 +1073,10 @@ export class TelegramChannel {
           try {
             await this.sendPreparedAttachment(bot, chatId, item, other, trackerSignal)
             this.recordSentActivity(participantId)
-            notice = tr('channel.upload.succeeded_notice', { filename: item.filename })
+            notice = trCore('channel.upload.succeeded_notice', { filename: item.filename })
           } catch (err) {
             if (trackerSignal.aborted) return
-            notice = tr('channel.upload.failed_notice', {
+            notice = trCore('channel.upload.failed_notice', {
               filename: item.filename,
               error: this.options.context.uploads.safeError(err),
             })
@@ -1088,7 +1089,7 @@ export class TelegramChannel {
             } catch (deliveryErr) {
               const errorType =
                 deliveryErr instanceof Error ? deliveryErr.name || 'Error' : typeof deliveryErr
-              log.warn(tr('channel.upload.status_delivery_failed', { error_type: errorType }))
+              log.warn(trCore('channel.upload.status_delivery_failed', { error_type: errorType }))
             }
           }
           await this.options.context.uploads.pushStatus({
@@ -1115,7 +1116,7 @@ export class TelegramChannel {
    */
   async send(message: OutboundChannelMessage): Promise<string> {
     if (!message.content.trim() && (message.attachments ?? []).length === 0) {
-      throw new Error(tr('tool_result.communicate.message_empty'))
+      throw new Error(trCore('tool_result.communicate.message_empty'))
     }
     try {
       return await this.deliver(message)
@@ -1176,6 +1177,7 @@ export class TelegramChannel {
       rejected: scheduled.rejected,
       sentKey: 'tool_result.communicate.telegram_sent',
       failedKey: 'tool_result.communicate.telegram_failed',
+      translate: tr,
     })
     if (outcome.isError) throw new ChannelDeliveryError(outcome.content)
     return outcome.content

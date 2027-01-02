@@ -1,0 +1,8 @@
+{
+  "card.execution.description": "为各作用域的后台代码作业设置硬超时上限。",
+  "card.execution.title": "执行限制",
+  "description": "控制 execute_code、get_code_result 与 kill_code_job 的运行约束。",
+  "field.code_hard_timeout.hint": "单个代码作业最长允许运行秒数；保存后立即更新所有作用域的硬超时上限。",
+  "field.code_hard_timeout.label": "代码执行硬超时（秒）",
+  "title": "代码执行"
+}

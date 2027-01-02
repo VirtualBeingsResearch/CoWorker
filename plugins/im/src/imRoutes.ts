@@ -1,6 +1,6 @@
 import type { ImRuntime } from '@coworker/im-runtime'
 import { MAX_PAIRING_REQUEST_BYTES } from '@virtualbeings/im-proto/wire'
-import { tr } from '@coworker/i18n'
+import { trIm as tr } from './i18n.js'
 
 export const MAX_IM_FRAME_BYTES = 20 * 1024 * 1024
 

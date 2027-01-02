@@ -35,13 +35,13 @@ Registers a scoped tool factory via `TOOL_SERVICE.registerScopedFactory` providi
 - **Scope dispatch and ownership**:
   - `main` and `sprite` scopes: the factory returns the `browser_*` toolset (`createBrowserTools`) with `defaultOwner` set to `scope.scopeId` for sprites (`'main'` for the main line) and `imageMaxDimension` injected.
   - `bubble` scope: the factory returns `{ tools: [] }`. Bubbles inherit `browser_*` from the main registry (their calls identify themselves via `ToolContext.owner`), while the factory binding ensures `store.closeByOwner(scope.scopeId)` runs when the bubble closes. Later calls from an already-closed bubble owner are rejected by `assertOwnerLive`.
-- **Declarative UI** (`server:web.ui`, key `settings`): `binding` is `{ mode: 'plugin_config', pluginId: 'builtin:tool-browser' }` under `settingsGroup: 'tools'`, `navId: 'tool-browser'`, `order: 10`. The single `runtime` card has an empty `fields` array and renders status copy from inline `locales`.
+- **Declarative UI** (`server:web.ui`, key `settings`): `binding` is `{ mode: 'plugin_config', pluginId: 'builtin:tool-browser' }` under `settingsGroup: 'tools'`, `navId: 'tool-browser'`, `order: 10`. The single `runtime` card has an empty `fields` array and renders status copy from `locales/{zh-CN,en}.json`.
 
 ## Configuration and Defaults
 
-- **No configurable runtime fields**: this plugin declares no `configSchema`, does not read `ctx.config`, and its `declarativeConfig` card has no fields.
+- **Explicit `configSchema`, no configurable runtime fields**: this plugin declares a `configSchema` (accepts an empty object only and rejects unknown fields) and does not read `ctx.config`; its `declarativeConfig` binding only renders the status card (no fields).
 - **Lazy initialization**: `apply` never launches Chromium. Only on the first browser tool call does `BrowserSessionStore` lazily load the driver via `import('playwright')` (falling back to `import('playwright-core')`) and launch Chromium.
-- **Screenshot directory**: defaults to `<dataDir>/browser_screenshots`, where `dataDir` comes from `options.dataDir` first, then `server:host_env.dataDir`, then `process.cwd()`.
+- **Screenshot directory**: resolved through `NODE_HOST_ENV_SERVICE`, defaulting to `<pluginDataDir>/browser_screenshots` (`pluginDataDir` is the host's per-plugin isolated directory; files previously written under `<dataDir>/browser_screenshots` remain there and stay readable). Explicit `options.dataDir` still overrides for tests/embedders, and hosts without host_env fall back to `<cwd>/browser_screenshots`.
 
 ## Security and Runtime Boundaries
 

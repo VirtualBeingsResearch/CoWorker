@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { withLocale } from '@coworker/i18n'
+import { trIm } from '../../../plugins/im/src/i18n.js'
 import { FileMemoryStore, MemoryEngine, NoopEmbedder } from '@coworker/memory'
 import {
   Brain,
@@ -83,7 +84,7 @@ describe('the sprite prompt', () => {
     'includes enabled IM instructions once for both actors in %s',
     (locale) => {
       const dir = tempDir('im')
-      const im = withLocale(locale, () => tr('prompt.channel.im'))
+      const im = withLocale(locale, () => trIm('prompt.channel.im'))
       expect(im.split('\n')[0]).toBe(
         locale === 'en' ? 'IM network (im-proto):' : 'IM 网络（im-proto）：',
       )

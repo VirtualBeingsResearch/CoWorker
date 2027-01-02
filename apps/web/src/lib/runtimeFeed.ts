@@ -1,29 +1,6 @@
 import type { RuntimeLogEvent } from '../api/types'
 import type { TranslateFn } from '../i18n/admin'
-import { terminalText } from '../lib/terminalText'
-
-const EXPLORE_TOOLS = new Set([
-  'search_web',
-  'fetch_url',
-  'browser_open',
-  'browser_screenshot',
-  'browser_action',
-  'browser_get_content',
-  'browser_close',
-  'browser_view',
-  'browser_list_sessions',
-  'read_file',
-  'write_file',
-  'list_directory',
-  'find_files',
-  'grep_files',
-  'query_memory',
-  'get_context',
-  'execute_code',
-  'get_code_result',
-  'view_image',
-  'visual_analyze',
-])
+import { terminalText } from './terminalText.ts'
 
 export type ActivityState = 'thinking' | 'sleeping' | 'communicating' | 'exploring' | 'idle'
 
@@ -54,10 +31,15 @@ export function activityStateFromEvents(events: RuntimeLogEvent[]): { state: Act
     const e = events[i]
     if (e.type !== 'tool_call') continue
     if (e.id && resolved.has(e.id)) continue
+    const activityKind = e.activity_kind
+    if (activityKind === 'sleep') return { state: 'sleeping' }
+    if (activityKind === 'communicate') return { state: 'communicating' }
+    if (activityKind === 'explore') return { state: 'exploring' }
+    // Older logs did not carry activity_kind; only the core sleep/communicate
+    // tool names retain a fallback so historical replays keep their state.
     const name = e.name || ''
     if (name === 'sleep') return { state: 'sleeping' }
     if (name === 'communicate') return { state: 'communicating' }
-    if (EXPLORE_TOOLS.has(name)) return { state: 'exploring' }
     return { state: 'thinking' }
   }
 

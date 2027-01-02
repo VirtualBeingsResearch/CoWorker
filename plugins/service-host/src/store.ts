@@ -1,4 +1,4 @@
-import { tr } from '@coworker/i18n'
+import { trServiceHost as tr } from './i18n.js'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { HostedServiceSpec } from './types.js'

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { extractPluginWebManifestVersion } from './lib/pluginWebManifest.js'
 import { isMainModule } from './lib/execTool.mjs'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -69,6 +70,18 @@ export function checkVersions(
       const pkgJsonPath = path.join(groupDir, entry.name, 'package.json')
       if (existsSync(pkgJsonPath)) {
         check(`${group}/${entry.name}/package.json`, String(readJson(pkgJsonPath)['version'] ?? ''))
+      }
+      if (group === 'plugins') {
+        const webEntryPath = path.join(groupDir, entry.name, 'src', 'web', 'index.tsx')
+        if (existsSync(webEntryPath)) {
+          const label = `${group}/${entry.name}/src/web/index.tsx`
+          const webVersion = extractPluginWebManifestVersion(readFileSync(webEntryPath, 'utf8'))
+          if (webVersion === null) {
+            errors.push(`${label}: missing manifest.version`)
+          } else {
+            check(label, webVersion)
+          }
+        }
       }
     }
   }

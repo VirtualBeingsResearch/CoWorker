@@ -8,7 +8,6 @@ import {
   loadConfig,
   resetLogging,
 } from '@coworker/core'
-import { tr } from '@coworker/i18n'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { PUBLIC_HTTP_SERVICE } from '@coworker/server-contracts'
 import { createApp } from '../src/app.js'
@@ -17,7 +16,7 @@ import { createPluginSectionBridges } from '../src/plugins/channelConfigBridges.
 import { OPENAI_COMPAT_PLUGIN_ID } from '@coworker/plugin-channel-openai-compat'
 import { TELEGRAM_PLUGIN_ID } from '@coworker/plugin-channel-telegram'
 import { WECOM_PLUGIN_ID } from '@coworker/plugin-channel-wecom'
-import { IM_PLUGIN_ID, IM_RUNTIME_SERVICE } from '@coworker/plugin-im'
+import { IM_PLUGIN_ID, IM_RUNTIME_SERVICE, trIm } from '@coworker/plugin-im'
 import { NET_RELAY_PLUGIN_ID } from '@coworker/plugin-net-relay'
 import { NET_TAILSCALE_PLUGIN_ID } from '@coworker/plugin-net-tailscale'
 import { NET_TUNNEL_PLUGIN_ID } from '@coworker/plugin-net-tunnel'
@@ -130,7 +129,7 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
     try {
       // 1. Both builtin:im, builtin:channel-weixin, and downstream probe are active.
       expect(booted.pluginHost.getService(IM_RUNTIME_SERVICE)).toBeDefined()
-      const imPromptInstruction = tr('prompt.channel.im')
+      const imPromptInstruction = trIm('prompt.channel.im')
       const initialPrompt = booted.runtime.systemPromptBuilder!.build()
       expect(initialPrompt).toContain(imPromptInstruction)
       expect(initialPrompt).toContain('Platform Probe: use platform:* rooms for shared docs.')

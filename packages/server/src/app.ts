@@ -54,7 +54,7 @@ import {
   type WebhookTriggerSource,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
-import { PluginHostError, type ConfigApplyResult } from '@coworker/plugin-sdk'
+import { PluginHostError } from '@coworker/plugin-sdk'
 import { runMigrationPreflight } from '@coworker/migrate'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
@@ -63,7 +63,6 @@ import {
   RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
   STATUS_FIELDS_EXTENSION_POINT,
   type StatusVisibility,
-  type WebSearchProviderConfig,
 } from '@coworker/server-contracts'
 import type { ServerPluginDispatchers } from './plugins/serverRuntimeDispatchers.js'
 import {
@@ -280,11 +279,6 @@ export interface ServerAppOptions {
   pluginDispatchers?: ServerPluginDispatchers
   webUiRegistry?: WebUiRegistry
   releaseInfo?: WebReleaseInfo
-  onWebSearchChange?: (
-    next: WebSearchProviderConfig,
-  ) => ConfigApplyResult | void | Promise<ConfigApplyResult | void>
-  /** Plugin id owning the web-search config; enables result reporting. */
-  webSearchPluginId?: string
   /** Legacy section -> plugin config bridges applied on hot patches. */
   pluginSectionBridges?: readonly PluginSectionBridge[]
   /**
@@ -379,6 +373,8 @@ function setupRequestAllowed(
 }
 
 export function createApp(options: ServerAppOptions): Hono {
+  const pluginSectionBridges = options.pluginSectionBridges
+  const legacyManagedConfigGroups = options.legacyManagedConfigGroups ?? []
   const { config, runtime, tokens } = options
   const streamHub =
     options.streamHub ??
@@ -1450,7 +1446,14 @@ export function createApp(options: ServerAppOptions): Hono {
     })
   })
 
-  app.get('/api/debug/tasks', (c) => {
+  app.get('/api/debug/tasks', async (c) => {
+    if (tokens.isExplicit || isRelayRequest(c)) {
+      const authHeader = c.req.header('authorization')
+      const commAuth = requireCommunicationAuth(authHeader)
+      if (!commAuth.ok && !requireAdminAuth(authHeader).ok) {
+        return c.json({ detail: commAuth.detail }, commAuth.status)
+      }
+    }
     const result = buildRuntimeDiagnostics({
       runtime,
       channels: options.channels,
@@ -1461,7 +1464,7 @@ export function createApp(options: ServerAppOptions): Hono {
     const entries = options.pluginHost?.extensionPoints.listEntries(
       RUNTIME_DIAGNOSTICS_EXTENSION_POINT,
     )
-    return c.json(mergeRuntimeDiagnosticContributions(result, entries ?? []))
+    return c.json(await mergeRuntimeDiagnosticContributions(result, entries ?? []))
   })
 
   function tokensMatchConstantTime(supplied: string, expected: string): boolean {
@@ -1971,10 +1974,8 @@ export function createApp(options: ServerAppOptions): Hono {
       pluginDispatchers: options.pluginDispatchers,
       webUiRegistry,
       releaseInfo,
-      onWebSearchChange: options.onWebSearchChange,
-      webSearchPluginId: options.webSearchPluginId,
-      pluginSectionBridges: options.pluginSectionBridges,
-      legacyManagedConfigGroups: options.legacyManagedConfigGroups,
+      pluginSectionBridges,
+      legacyManagedConfigGroups,
       onBubbleThinkingChange: options.onBubbleThinkingChange,
     }),
   )

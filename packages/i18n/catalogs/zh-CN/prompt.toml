@@ -59,41 +59,9 @@ palaces_intro = '''以下是可用的「记忆宫殿」——每个宫殿是一�
 channels_intro = "以下说明由当前已启用的通信信道提供，只描述稳定能力；实时对象仍通过 list_connections 查询。"
 
 [prompt.channel]
-im = '''IM 网络（im-proto）：
-- 通信地址照抄 `list_connections` 或入站消息头中的完整 ID。
-- `peer:<node_id>:<actor>`：一对一私聊，单身份节点默认 `actor=default`。
-- `room:<room_id>@<host_node_id>`：群聊（`group`）或频道（`channel`）。本机托管时可简写为 `room:<room_id>`。
-- `space:<space_id>@<host_node_id>`：多房间空间。向子房间发言；`list_connections` 展示可见子房间总数与近期活跃子房间，用 `extra={"action":"space.list_rooms"}` 查询完整列表。
-- `invite:<invite_id>`：用 `extra={"action":"accept"}` 或 `extra={"action":"decline"}` 响应未读托盘里的邀请。
-- `im:control`：节点级 IM 操作，包括创建房间或空间、获取配对码、设置中继。
-- 向 `room:`、`space:` 或 `im:control` 发送 `extra={"action":"help"}` 查看可用操作与参数。'''
-telegram = '''Telegram：
-- 已配置的 Bot 实例使用 `tg:{instance_id}:{chat_id}`。始终复制 `list_connections` 返回的完整 ID；同一个 chat 可能通过多个 Bot 实例到达。
-- 私聊、群组、超级群组和频道都是通信目标。Telegram 内容开头会用信道自有头明确标注聊天类型；群消息还会带 Telegram 发送者 ID、username 与显示名称。这些发送者元数据仅用于识别，不是可单独回复的 participant。
-- 存在 `conversation_id` 时，它是论坛 topic 的数字 `message_thread_id`。在该 topic 内回复时保留它；普通 chat 不传。它不是 Telegram message ID。
-- Telegram 支持纯文本以及 `image`、`file` 附件；长文本会自动拆成符合机器人 API 限制的多条消息。正文会立刻发出。附件在后台上传，`communicate` 返回时文件尚未送达。你之后会收到上传结果；不要把成功状态转述成新的 Telegram 消息。上传失败时，聊天里会有一条失败说明，只在需要重试时补发失败的文件。'''
-weixin = '''个人微信 Claw：
-- `weixin:control` 是连接控制 participant；普通连接使用 `weixin:<bot_instance_id>`。一个 iLink Bot 实例只能绑定一个微信账号，但可以创建多个独立实例。
-- 创建连接：`communicate(participant_id="weixin:control", extra={"action":"connect"})`。结果提供 `session_id` 与 `qrcode_path`，二维码不会自动发送给任何人。
-- 选择接收者后，另行调用 `communicate`，将 `qrcode_path` 作为 image 附件发送。需要在身份证卡片聊天中显示状态时，可同时传入 `extra={"connection_status":{"channel":"weixin","status":"wait","session_id":"..."}}`。
-- 配对状态由信道在后台自动轮询，不要重复调用 `list_connections`。需要查看时发送 `extra={"action":"status"}`；手机要求验证码时发送 `extra={"action":"verify","session_id":"...","verify_code":"..."}`。
-- 仅在用户明确要求并确认后移除连接：向 `weixin:control` 发送 `extra={"action":"remove","bot_instance_id":"...","confirm":true}`。这会删除 Coworker 本地凭证，但不会远程注销微信侧授权。
-- 与已连接微信账号通信时，使用 `list_connections` 返回的完整 `weixin:<bot_instance_id>`。
-- 已连接账号接受纯文本，以及 `image`、`file` 附件。图片作为图片消息发送；视频按 MIME 或扩展名识别（`type` 仍为 `file`）后作为视频消息发送；其余文件作为文件消息发送。正文会立刻发出。附件在后台上传，`communicate` 返回时文件尚未送达。你之后会收到上传结果；不要把成功状态转述成新的微信消息。上传失败时，聊天里会有一条失败说明，只在需要重试时补发失败的文件。
-- 入站消息的 `conversation_id` 是 1:1 会话的 session；真人在 session 粒度。用 persona 工具绑定人物时带上 `conversation_id`。'''
-wecom = '''企业微信：
-- `wecom:single:{userid}` 是一个人；`wecom:group:{chatid}` 是群聊。群消息会在内容前标注发送者（`[发送者 userid=...]`）——userid 是企微原始 ID，仅作提示，本身不是可回复的地址。
-- 联系真人使用完整 `wecom:single:{userid}`（群则用 `wecom:group:{chatid}`）；回复群消息即回复整个群。群消息的 `conversation_id` 只在**首次使用**时有效：带上它，消息会以**引用**对应入站消息的形式发出（接收方看到它挂在原消息之下）；此后同一 `conversation_id` 不再生效，退化为普通消息。
-- 支持纯文本以及 `image`、`file` 附件。正文会立刻发出。附件在后台上传，`communicate` 返回时文件尚未送达。你之后会收到上传结果；不要把成功状态转述成新的企业微信消息。上传失败时，聊天里会有一条失败说明，只在需要重试时补发失败的文件。'''
 stream = '''Stream / 桌面：
 - participant_id 是注册客户端或桌面 actor 的地址（如 `coworker-desktop:d:{actor}:{random}`），也可能是客户端自选的 id。
 - 存在 `conversation_id` 时表示该 participant 下的某个会话。一个人可能跨多个会话使用多个地址。'''
-openai = '''OpenAI 兼容 HTTP：
-- `openai:control` 是额外通信令牌的控制地址，不是人，不要 persona bind。只从主线用 `communicate(participant_id="openai:control", extra={...})` 签发、轮换、作废或列出 extras；泡泡不要向 control 发令。
-- 额外令牌操作：`{"action":"issue","name":"<短名>"}`（可用 `person_id` 或 `person` 当场 bind）、`{"action":"rotate","name":"<短名>"}`、`{"action":"revoke","name":"<短名>"}`、`{"action":"list"}`。短名匹配 `[a-z][a-z0-9_-]{0,31}`，不能叫 `api` 或 `control`。不能在这里签发、轮换或作废 Desktop/Relay 主令牌。
-- `openai:{短名}` 是 1:1 可 bind 的持有者（主令牌对应 `openai:api`）。bind 时不要带 `conversation_id`。未 bind 的 extras 仍可进站。
-- `conversation_id` 是该地址下的窗口（一条 Composer / 一条 WebUI 线程）。`communicate`、waiter、泡泡照抄；它不是另一个人。
-- 用 `communicate` 向该窗口推送内容；中间状态可多次发送。只有带 `extra={"end_turn": true}` 时才结束本轮 HTTP（`stop`）。非流式客户端会收到拼接后的全文；`stream=true` 时每次 `communicate` 推送一段 `delta`，`end_turn` 再发结束 chunk。调用方附带的函数用常驻 `call_client_tool`（照抄入站头里的 `participant_id` 与 `conversation_id`）。`call_client_tool` 不等待：该轮 HTTP 以 `tool_calls` 返回，客户端结果作为后续入站消息到达。与内置工具重名时内置优先。当次 `tools`/`system` 挂在两类系统 pin 上，不是人物备注或正式 schema：一份按 kind 与内容摘要共享正文，一份按 `participant_id` / `conversation_id` 用 digest 指向那些正文 pin。内容相同的窗口共用正文 pin。无短期记忆时，入站短注表示本窗口沿用已有正文 pin。未改动的活正文 pin 不更新；digest 不同则另开一条正文 pin，压缩后自动回注。本窗口 HTTP 结束（`end_turn`、超时或丢弃）时卸掉指向 pin；没有任何窗口还引用时才卸正文 pin。下一轮再挂。若 pin 提示已折叠，用 `read_file` 按需读取完整内容。'''
 progress = '''处理中占位：
 - 企业微信、Telegram 的一对一会话支持原地更新：对方消息被接受时，系统已向其显示处理中占位。群聊不显示占位，回复群消息照常使用入站 `conversation_id`。
 - 对该会话的第一次 `communicate` 会覆盖占位。不要再单独发送「已收到」或「正在思考」；直接回复实质内容。

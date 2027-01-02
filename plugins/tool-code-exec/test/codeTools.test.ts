@@ -10,7 +10,8 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { tr, withLocale } from '@coworker/i18n'
+import { tr as trCore, withLocale } from '@coworker/i18n'
+import { trCodeExec as tr } from '../src/i18n.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   InboxWatcher,
@@ -313,17 +314,17 @@ describe('get_code_result paging (T3)', () => {
     const first = text(await getCodeResult.execute({ job_id: id }))
     expect(first).toContain(`[done] elapsed=`)
     expect(first).toContain(`job_id=${id}`)
-    expect(first).toContain(tr('pagination.next', { offset: 3000 }))
+    expect(first).toContain(trCore('pagination.next', { offset: 3000 }))
     expect(first.split('\n').at(-1)).toHaveLength(3000)
     expect(first).not.toContain(tr('tool_result.code.poll_hint'))
 
     const rest = text(await getCodeResult.execute({ job_id: id, offset: 3000 }))
-    expect(rest).toContain(tr('pagination.end'))
+    expect(rest).toContain(trCore('pagination.end'))
     expect(rest.split('\n').at(-1)).toHaveLength(2000)
 
     const bigPage = text(await getCodeResult.execute({ job_id: id, limit: 0 }))
     expect(bigPage.split('\n').at(-1)).toHaveLength(5000)
-    expect(bigPage).not.toContain(tr('pagination.next', { offset: 5000 }))
+    expect(bigPage).not.toContain(trCore('pagination.next', { offset: 5000 }))
 
     const missing = await getCodeResult.execute({ job_id: 'ghost' })
     expect(text(missing)).toBe(tr('tool_result.code.missing', { id: 'ghost' }))

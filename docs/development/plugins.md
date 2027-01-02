@@ -83,6 +83,21 @@ _(注：所有内置业务插件均已迁入顶层 `plugins/<slug>` 独立工作
 - **信道插件真实状态**：`webEvents.onChannelStatusChanged()` + `webApi.request('/api/admin/channels')`（或契约内置的 `useChannelHealth()` hook）驱动信道概览卡展示真实健康态与指标；审计/记忆/气泡聊天的信道显示名统一经 `useChannelDisplayNameMap()`（descriptor `displayName` → `channelMeta` 标签）解析，基座与前端均不硬编码渠道名。
 - **渲染故障隔离**：宿主对插件路由、设置面板、信道卡与公开面卡片统一包裹 `<PluginErrorBoundary>`，单插件崩溃不影响宿主侧边栏与其他页面。
 
+### 生成内置插件骨架
+
+在仓库根目录用脚手架生成合规的 `plugins/<slug>` 工作区（支持 Tier 1 声明式与 Tier 2 动态 ESM 前端）：
+
+```bash
+pnpm plugin:new --slug <name> --tier <1|2> --category <category>
+```
+
+- `--category` 写入插件 `manifest.category`，用于管理台「插件管理」页分组。格式必须匹配 `/^[a-z][a-z0-9_-]*$/`（小写字母开头，可含数字、下划线、连字符）：
+  - **内置推荐分组**（管理台按此顺序显示双语标题）：`channels`（消息信道）、`network`（网络接入）、`im`（消息与协作）、`tools`（领域工具）、`other`（其他扩展）。
+  - **自定义分组**：允许传入其他合法小写标识符（例如 `integrations`），管理台会排在内置分组之后按字母序成组，并以原始字符串作为分组标题。
+  - **保留约定**：`core` 仅用于受保护的 `critical: true` 系统提供者与系统频道，普通业务插件不应使用。
+
+生成物包含 `package.json`（`build` / `typecheck` / `test`）、`tsconfig`、带 `target: 'node'` 与双语文案的 `src/plugin.ts`（Tier 2 另含 `src/web/index.tsx`）、`src/i18n.ts`、成对的 `locales/{zh-CN,en}.json` 与 `locales/runtime.{zh-CN,en}.json`、单测和双语 README；生成的 Node 入口会把 runtime 词条注册到 `I18N_SERVICE`。生成后先在仓库根目录执行 `pnpm install` 链接新工作区包并更新 `pnpm-lock.yaml`，再按命令打印的装配清单在 `packages/server/src/plugins/builtinAssembly.ts` 注册，并在本文件与英文 companion 的字母序索引表中各补一行。
+
 ### 开发、构建与测试外部全栈插件
 
 仓库提供可直接复制的完整参考模板 [`examples/fullstack-plugin/`](../../examples/fullstack-plugin/README.md)，同时演示 Tier 1 声明式表单、Tier 2 双表面动态 ESM 与 Tier 3 独立整页：
@@ -102,6 +117,13 @@ pnpm run test
 - 打包规范：所有插件前端样式必须使用 `.module.css` 与 `--cw-*` 语义 Token（零 `:global(`、零硬编码颜色）；双语字典放在 `locales/{zh-CN,en}.json` 且中英文 key 严格双向对齐；`coworker-plugin-build` 在发现误打包 `react`、`react-dom` 或 `@coworker/ui` L1 模块时会立即失败，并按实际 metafile 输出 `dist/web/THIRD_PARTY_NOTICES.md`。
 - 独立单测：使用 `@coworker/web-testing` 的 `createMockWebHost()`，无需依赖 `apps/web` 即可在 `vitest` 中验证插槽注册、语言切换、配置补丁、脏状态守卫与停用回收。
 - 挂载验证：按[外部本地插件安全边界](#外部本地插件安全边界)设置 `COWORKER_ALLOW_EXTERNAL_PLUGINS=1` 与 `PLUGINS__EXTERNAL` 指向 `dist/index.js`，零修改 `apps/web` 即可在 `/`、`/admin` 与 `/p/fullstack-example` 完整运行。
+
+### 插件本地化与 per-plugin i18n
+
+- **核心文案 vs 插件文案归属**：跨插件共享的核心领域文案继续放在 `packages/i18n/catalogs/<locale>/` 的 TOML catalog 中，通过 `tr("catalog.key", ...)` 读取；插件自有文案放在插件包内，不进入中央 catalog 或前端 bundle。
+- **文件布局**：`plugins/<slug>/locales/{zh-CN,en}.json` 仅承载 UI 词条（Tier 1 声明式配置与 Tier 2 浏览器界面）；`plugins/<slug>/locales/runtime.{zh-CN,en}.json` 仅承载 Node 侧运行时词条（API 错误、诊断与通知、模型可见的工具 schema 与返回值）。两类文件均需成对存在，`zh-CN` 与 `en` 的 key 集合以及每个 key 的 `{{placeholder}}` 集合必须 100% 一致；`plugins/*/src/web/**` 严禁导入 `runtime.*.json`。
+- **Node 侧读取与生命周期**：插件通过 `createPluginTranslator(namespace, fallbackDictionaries)` 创建翻译函数（遵循 `currentLocale()` / `withLocale()`）；在 `apply()` 中调用 `ctx.i18n?.register(namespace, dictionaries)` 注册到 `I18N_SERVICE`，并在 `manifest.optionalRequires` 中声明 `I18N_SERVICE.id`，停用或重载时由宿主 effect 自动撤销。未挂载 Host 的纯单元测试自动回退到随包加载的字典。
+- **声明式表单与浏览器界面**：`src/plugin.ts` 从 `locales/{zh-CN,en}.json` 静态加载 `locales`，不再内联大型字面量对象；`src/web/` 直接导入同一对 UI 字典。
 
 ## 三域工具作用域与重型工具插件
 
@@ -177,7 +199,7 @@ v1 插件清单与 v2 不兼容，宿主会在 `apply()` 执行前拒载 `apiVer
 ## 验证命令
 
 ```bash
-pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/ scripts/test/pluginDocs.test.ts
+pnpm test packages/plugin-host/test packages/plugin-build/test packages/web-contracts packages/core/test/toolRegistry.test.ts packages/server/test/pluginDispatchers.test.ts packages/server/test/pluginAdminRoutes.test.ts packages/server/test/webUiRuntime.test.ts packages/server/test/builtinPlugins.test.ts packages/server/test/toolPlugins.test.ts packages/server/test/adminRoutesContract.test.ts packages/ui/test/invariants.test.ts plugins/ scripts/test/pluginDocs.test.ts scripts/test/pluginI18n.test.ts
 pnpm run build:clean
 pnpm run verify:ci
 pnpm run server:check

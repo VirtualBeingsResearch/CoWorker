@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { tr } from '@coworker/i18n'
+import { trBrowser } from '../../../plugins/tool-browser/src/i18n.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Brain,
@@ -667,7 +668,7 @@ describe('browser_view scales screenshots like view_image (T16)', () => {
       expect(scaled.is_error).toBe(false)
       expect(await shape(imageBlock(scaled))).toMatchObject({ width: 960, height: 540 })
       expect(scaled.content).toBe(
-        tr('tool_result.browser.view', {
+        trBrowser('tool_result.browser.view', {
           id: sessionId,
           url: 'https://example.com/page',
           note: tr('vision.parenthesized_note', {
@@ -689,7 +690,7 @@ describe('browser_view scales screenshots like view_image (T16)', () => {
       expect(block.source.media_type).toBe('image/png')
       expect(Buffer.from(block.source.data, 'base64').equals(screenshot)).toBe(true)
       expect(full.content).toBe(
-        tr('tool_result.browser.view', {
+        trBrowser('tool_result.browser.view', {
           id: sessionId,
           url: 'https://example.com/page',
           note: '',

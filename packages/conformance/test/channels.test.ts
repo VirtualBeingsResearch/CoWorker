@@ -18,7 +18,11 @@ import {
 } from '@coworker/channels'
 import type { ChannelAdapter as ContractChannelAdapter } from '@coworker/channel-contracts'
 import { decryptWeComFile, splitWeComMarkdown } from '@coworker/plugin-channel-wecom'
-import { TelegramChannelManager, type TelegramBotLike } from '@coworker/plugin-channel-telegram'
+import {
+  TelegramChannelManager,
+  trTelegram,
+  type TelegramBotLike,
+} from '@coworker/plugin-channel-telegram'
 import {
   WeComChannel,
   WeComChannelManager,
@@ -36,7 +40,7 @@ import {
 
 // Every Telegram message now starts with the channel-owned chat header.
 const privateHeader = () =>
-  tr('channel.telegram.chat_header', { type: tr('channel.telegram.chat_private') })
+  trTelegram('channel.telegram.chat_header', { type: trTelegram('channel.telegram.chat_private') })
 
 afterEach(() => {
   resetLogging()
@@ -117,7 +121,7 @@ describe('@coworker/channels', () => {
     expect(manager.status().details).toMatchObject({ accounts: 2, active: 1, instances: ['alpha'] })
     expect(lines).toContainEqual(
       expect.stringContaining(
-        `| INFO     | [channels.telegramManager] ${tr('channel.telegram.prepared', { count: 1 })}`,
+        `| INFO     | [channels.telegramManager] ${trTelegram('channel.telegram.prepared', { count: 1 })}`,
       ),
     )
     await handlers.get('alpha')!({

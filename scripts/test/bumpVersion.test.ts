@@ -154,6 +154,13 @@ describe('scripts/bump_version.ts', () => {
       '{"name":"@coworker/plugin-tool-browser","version":"0.4.9"}\n',
       'utf8',
     )
+    const webEntry = path.join(dir, 'plugins', 'tool-browser', 'src', 'web', 'index.tsx')
+    mkdirSync(path.dirname(webEntry), { recursive: true })
+    writeFileSync(
+      webEntry,
+      "const plugin = {\n  manifest: {\n    id: 'builtin:tool-browser',\n    version: '0.4.9',\n    apiVersion: 2,\n  },\n}\n",
+      'utf8',
+    )
     writeFileSync(
       path.join(dir, 'pyproject.toml'),
       '[project]\nname = "coworker"\nversion = "0.4.9"\n',
@@ -172,6 +179,9 @@ describe('scripts/bump_version.ts', () => {
     expect(
       JSON.parse(readFileSync(path.join(dir, 'plugins/tool-browser/package.json'), 'utf8')).version,
     ).toBe('0.5.0')
+    const bumpedWebEntry = readFileSync(webEntry, 'utf8')
+    expect(bumpedWebEntry).toContain("version: '0.5.0'")
+    expect(bumpedWebEntry).toContain("id: 'builtin:tool-browser'")
     expect(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8')).toContain('## 0.5.0 - Unreleased')
     expect(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8')).toContain(
       '- feat(ts): full parity',

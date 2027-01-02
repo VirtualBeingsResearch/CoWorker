@@ -13,3 +13,4 @@ export {
   type ToolCodeExecPluginOptions,
   TOOL_CODE_EXEC_PLUGIN_ID,
 } from './plugin.js'
+export { createLegacyBridge } from './legacyBridge.js'

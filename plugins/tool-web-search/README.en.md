@@ -38,7 +38,7 @@ Plugin runtime config has type `WebSearchProviderConfig` (from `@coworker/server
 - `timeoutSeconds` must be a finite number greater than 0.
 - `providerOrder` and `disabledProviders` (when present) must be arrays of strings.
 
-Config keys and top-level `web_search.*` mapping (`webSearchConfigFromSection` in `packages/server/src/adminConfigSnapshot.ts`):
+Config keys and top-level `web_search.*` mapping (`webSearchConfigFromSection` and `createWebSearchLegacyBridge()` live in `plugins/tool-web-search/src/`):
 
 | Plugin key | Top-level key (`web_search.*`) | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -52,9 +52,9 @@ Config keys and top-level `web_search.*` mapping (`webSearchConfigFromSection` i
 
 - **Persistence and bridging**: top-level `web_search.*` (plus shared `llm.zhipu_api_key` / `llm.deepseek_api_key`) remains the persisted surface.
   - **Boot seed**: assembly builds `initialWebSearchConfig` via `webSearchConfigFromSection(effective['web_search'], effective['llm'])` and then overlays persisted `plugins.config['builtin:tool-web-search']` (explicit plugin fields win).
-  - **Hot update**: `PATCH /api/admin/config` touching `web_search.*` or `llm.zhipu_api_key` / `llm.deepseek_api_key` invokes `hooks.updateWebSearchConfig` → `pluginHost.updateConfig('builtin:tool-web-search', next)` in `adminConfigSnapshot.ts`. Validation failure returns `422` without writing to disk. The settings panel also manages keys and override clearing through `secrets` and `clear_overrides` in the PATCH payload.
+  - **Hot update**: `PATCH /api/admin/config` touching `web_search.*` or `llm.zhipu_api_key` / `llm.deepseek_api_key` triggers the generic `PluginSectionBridge` pipeline (triggers, mapping, and secret paths exported by this plugin's `createWebSearchLegacyBridge()`) which calls `pluginHost.updateConfig('builtin:tool-web-search', next)`. Validation failure returns `422` without writing to disk. The settings panel also manages keys and override clearing through `secrets` and `clear_overrides` in the PATCH payload.
   - **In-place effect**: `ctx.config.onUpdate` updates the `liveConfig` closure variable and `getSearchConfig()` reads it on every tool call, so no tool re-registration or fiber restart is needed.
-- **Secret redaction (`secretConfigPaths`)**: `bochaApiKey`, `zhipuApiKey`, `zhipuPrimeApiKey`, `deepseekApiKey`, `qianfanApiKey`, `linkaiApiKey`, `anysearchApiKey`, `serplyApiKey`, `tavilyApiKey`, `keenableApiKey`, `llmZhipuApiKey`, `llmDeepseekApiKey` (the matching top-level `web_search.*_api_key` paths are also redacted via `TOP_LEVEL_SECRET_PATHS`).
+- **Secret redaction (`secretConfigPaths`)**: `bochaApiKey`, `zhipuApiKey`, `zhipuPrimeApiKey`, `deepseekApiKey`, `qianfanApiKey`, `linkaiApiKey`, `anysearchApiKey`, `serplyApiKey`, `tavilyApiKey`, `keenableApiKey`, `llmZhipuApiKey`, `llmDeepseekApiKey` (the matching top-level `web_search.*_api_key` paths are redacted through the plugin bridge's exported `secretRelPaths`).
 
 ## Security and Runtime Boundaries
 

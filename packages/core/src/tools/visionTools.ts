@@ -227,6 +227,7 @@ export function createVisionTools(options: VisionToolsOptions): Tool[] {
     visionModelOnly: true,
     definition: {
       name: 'view_image',
+      activityKind: 'explore',
       description:
         '加载本地文件路径或 HTTP(S) URL 的图片，直接在对话中查看图片内容。适用于需要主动查看截图、图表、UI 图片等场景。',
       parameters: {
@@ -279,6 +280,7 @@ export function createVisionTools(options: VisionToolsOptions): Tool[] {
     textModelOnly: true,
     definition: {
       name: 'visual_analyze',
+      activityKind: 'explore',
       description:
         '对图片或视频进行视觉分析和推理。当你收到视觉附件但无法直接查看时使用此工具，支持本地路径和 HTTP(S) URL。',
       parameters: {

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { tr } from '@coworker/core'
+import { tr as trCore } from '@coworker/core'
 import {
   CHANNEL_UPLOAD_SOURCE,
   ChannelProgressCoordinator,
@@ -13,6 +13,7 @@ import {
   WeComChannelManager,
   frameContent,
   quotePrefix,
+  trWeCom as tr,
   type WeComBotEntry,
   type WeComWebSocketLike,
   type WeComWsFrame,
@@ -604,7 +605,7 @@ describe('WeCom channel alignment', () => {
       tr('tool_result.communicate.wecom_sent', { participant: 'wecom:corp:single:alice' }),
     )
     expect(result).toContain(
-      tr('tool_result.communicate.upload_started', {
+      trCore('tool_result.communicate.upload_started', {
         participant: 'wecom:corp:single:alice',
         filenames: 'one.png, two.png, three.png',
       }),
@@ -615,28 +616,28 @@ describe('WeCom channel alignment', () => {
     expect(frames('aibot_upload_media_init')).toHaveLength(3)
     expect(frames('aibot_send_msg').filter((f) => f.body?.['msgtype'] === 'image')).toHaveLength(2)
     expect(markdownNotices()).toEqual([
-      tr('channel.upload.failed_notice', {
+      trCore('channel.upload.failed_notice', {
         filename: 'one.png',
-        error: tr('channel.upload.failed'),
+        error: trCore('channel.upload.failed'),
       }),
     ])
     // The agent learned how each file ended, as upload notices rather than messages.
     const notices = inbound.filter((m) => m.source === CHANNEL_UPLOAD_SOURCE)
     expect(notices.map((m) => m.content)).toEqual([
-      tr('channel.upload.status', {
+      trCore('channel.upload.status', {
         label: tr('channel.upload.label_wecom'),
-        notice: tr('channel.upload.failed_notice', {
+        notice: trCore('channel.upload.failed_notice', {
           filename: 'one.png',
-          error: tr('channel.upload.failed'),
+          error: trCore('channel.upload.failed'),
         }),
       }),
-      tr('channel.upload.status', {
+      trCore('channel.upload.status', {
         label: tr('channel.upload.label_wecom'),
-        notice: tr('channel.upload.succeeded_notice', { filename: 'two.png' }),
+        notice: trCore('channel.upload.succeeded_notice', { filename: 'two.png' }),
       }),
-      tr('channel.upload.status', {
+      trCore('channel.upload.status', {
         label: tr('channel.upload.label_wecom'),
-        notice: tr('channel.upload.succeeded_notice', { filename: 'three.png' }),
+        notice: trCore('channel.upload.succeeded_notice', { filename: 'three.png' }),
       }),
     ])
     await stop()
@@ -673,19 +674,19 @@ describe('WeCom channel alignment', () => {
       attachments: attachments as Array<Record<string, unknown>>,
     })
     expect(partial).toContain(
-      tr('tool_result.communicate.upload_started', {
+      trCore('tool_result.communicate.upload_started', {
         participant: 'wecom:corp:single:alice',
         filenames: 'good.txt',
       }),
     )
     expect(partial).toContain(
-      tr('tool_result.communicate.upload_rejected', {
+      trCore('tool_result.communicate.upload_rejected', {
         details: [
           `missing.txt (Attachment not found: ${path.join(dir, 'missing.txt')})`,
           `tiny.txt (attachment too small (<5 bytes): tiny.txt)`,
           `huge.amr (Attachment "huge.amr" (2097153 bytes) exceeds WeCom voice limit (2097152 bytes))`,
           `good.txt (unsupported attachment type: "hologram")`,
-          `attachment (${tr('channel.upload.failed')})`,
+          `attachment (${trCore('channel.upload.failed')})`,
         ].join('; '),
       }),
     )
@@ -767,7 +768,7 @@ describe('WeCom channel alignment', () => {
     )
     expect(closed?.body?.['stream']).toEqual({ id: streamId, finish: true, content: '' })
     expect(result).toContain(
-      tr('tool_result.communicate.upload_started', {
+      trCore('tool_result.communicate.upload_started', {
         participant: 'wecom:corp:single:alice',
         filenames: 'shot.png',
       }),
@@ -792,7 +793,10 @@ describe('WeCom channel alignment', () => {
       attachments: [{ type: 'image', path: image }],
     })
     const lastStream = frames('aibot_respond_msg').at(-1)?.body?.['stream']
-    expect(lastStream).toMatchObject({ finish: true, content: tr('channel.progress.superseded') })
+    expect(lastStream).toMatchObject({
+      finish: true,
+      content: trCore('channel.progress.superseded'),
+    })
     await manager.drainUploads()
 
     // Nothing to send at all: the placeholder is released by the same empty finish.
@@ -807,7 +811,7 @@ describe('WeCom channel alignment', () => {
     const before = frames('aibot_respond_msg').length
     await expect(
       registry.dispatch({ participant_id: 'wecom:corp:single:alice', message: '' }),
-    ).rejects.toThrow(tr('tool_result.communicate.message_empty'))
+    ).rejects.toThrow(trCore('tool_result.communicate.message_empty'))
     expect(coordinator.livePlaceholders()).toHaveLength(0)
     expect(frames('aibot_respond_msg').slice(before).at(-1)?.body?.['stream']).toMatchObject({
       finish: true,

@@ -3,12 +3,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ChannelRegistry } from '@coworker/channels'
-import { CommunicationTokenRegistry, PersonStore, tr } from '@coworker/core'
+import { CommunicationTokenRegistry, PersonStore, tr as trCore } from '@coworker/core'
 import {
   CONTROL_PARTICIPANT_ID,
   InMemoryExtraTokenStore,
   OpenAIChannel,
   createRegistryExtraTokenStore,
+  trOpenAiCompat as tr,
   validateTokenName,
 } from '../src/index.js'
 
@@ -89,19 +90,19 @@ describe('openai:control extra-token actions', () => {
     )
     for (const bad of ['Bad Name', '1abc', 'a'.repeat(33), '']) {
       await expect(channel.send(control({ action: 'issue', name: bad }))).rejects.toThrow(
-        tr('config.api.token_name_invalid', { name: bad }),
+        trCore('config.api.token_name_invalid', { name: bad }),
       )
     }
     for (const reserved of ['api', 'control']) {
       await expect(channel.send(control({ action: 'issue', name: reserved }))).rejects.toThrow(
-        tr('config.api.token_name_reserved', { name: reserved }),
+        trCore('config.api.token_name_reserved', { name: reserved }),
       )
       // The primary token cannot be rotated or revoked through the control address either.
       await expect(channel.send(control({ action: 'rotate', name: reserved }))).rejects.toThrow(
-        tr('config.api.token_name_reserved', { name: reserved }),
+        trCore('config.api.token_name_reserved', { name: reserved }),
       )
       await expect(channel.send(control({ action: 'revoke', name: reserved }))).rejects.toThrow(
-        tr('config.api.token_name_reserved', { name: reserved }),
+        trCore('config.api.token_name_reserved', { name: reserved }),
       )
     }
 
@@ -137,12 +138,12 @@ describe('openai:control extra-token actions', () => {
       [],
     ])
     expect(() => validateTokenName('api')).toThrow(
-      tr('config.api.token_name_reserved', { name: 'api' }),
+      trCore('config.api.token_name_reserved', { name: 'api' }),
     )
     // Names are trimmed; anything outside the lowercase pattern is refused.
     expect(validateTokenName(' partner-1 ')).toBe('partner-1')
     expect(() => validateTokenName('Partner')).toThrow(
-      tr('config.api.token_name_invalid', { name: 'Partner' }),
+      trCore('config.api.token_name_invalid', { name: 'Partner' }),
     )
   })
 
@@ -252,7 +253,7 @@ describe('openai:control extra-token actions', () => {
     })
     expect(listed).toContain('- zeta: openai:zeta')
     expect(listed).toContain(
-      tr('tool_result.communicate.unsupported_omitted', { fields: 'conversation_id' }),
+      trCore('tool_result.communicate.unsupported_omitted', { fields: 'conversation_id' }),
     )
     expect((await registry.listConnections()).map((c) => c.participant_id)).toContain(
       'openai:control',
@@ -309,7 +310,7 @@ describe('openai:control extra-token actions', () => {
       control({ action: 'issue', name: 'ghost', person_id: 'person_nope' }),
     )
     expect(missing).toContain(
-      tr('tool_result.persona.person_missing', { person_id: 'person_nope' }),
+      trCore('tool_result.persona.person_missing', { person_id: 'person_nope' }),
     )
     expect(store.has('ghost')).toBe(true)
     expect(persons.findByParticipant('openai:ghost')).toBeNull()

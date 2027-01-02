@@ -1,9 +1,10 @@
+import { createRequire } from 'node:module'
+import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { type ChannelDescriptor, CHANNEL_SERVICE } from '@coworker/channel-contracts'
-import { tr } from '@coworker/i18n'
+import { I18N_SERVICE } from '@coworker/i18n'
 import {
   TOOL_SERVICE,
-  coworkerVersion,
   type AgentRuntime,
   type CommunicationTokenRegistry,
   type PersonStore,
@@ -27,11 +28,28 @@ import {
 import { OpenAIChannel, createClientTool } from './openai/openai.js'
 import type { ExtraTokenStore } from './openai/openaiTokens.js'
 import { createOpenAICompatService } from './openaiCompat.js'
+import {
+  OPENAI_COMPAT_I18N_NAMESPACE,
+  OPENAI_COMPAT_RUNTIME_LOCALES,
+  trOpenAiCompat,
+} from './i18n.js'
 
 export { OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS, openaiCompatConfigFromApiSection } from './config.js'
 export type { OpenAiCompatPluginRuntimeConfig } from './config.js'
 
 export const OPENAI_COMPAT_PLUGIN_ID = 'builtin:channel-openai-compat'
+
+const require = createRequire(import.meta.url)
+
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
+
+function openAiCompatPluginVersion(): string {
+  const pkg = require('../package.json') as { version?: unknown }
+  return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
+}
 
 export const openaiCompatDescriptor: ChannelDescriptor = {
   id: 'openai',
@@ -76,14 +94,22 @@ const openaiCompatConfigSchema: PluginConfigSchema<OpenAiCompatPluginRuntimeConf
   },
 }
 
+function hasExistingData(dir: string): boolean {
+  try {
+    return existsSync(dir) && readdirSync(dir).length > 0
+  } catch {
+    return false
+  }
+}
+
 export interface OpenAiCompatPluginOptions {
   /** The agent runtime serving `/v1` turns (pinned slices, usage, stepping). */
   readonly runtime: AgentRuntime
   /** Communication-token registry used for `/v1` bearer auth. */
   readonly tokens: CommunicationTokenRegistry
-  /** Instance data directory hosting the request attachment store. */
+  /** Optional instance data directory override (tests/embedders). */
   readonly dataDir?: string
-  /** Directory for persisted channel state; `<dataDir>/memory` unless set. */
+  /** Optional legacy state directory hint/override for persisted channel state. */
   readonly stateDir?: string
   /** The agent's short-term memory; request slices are pinned there. */
   readonly getShortTerm?: () => ShortTermMemory | null
@@ -91,8 +117,56 @@ export interface OpenAiCompatPluginOptions {
   readonly getPersonStore?: () => PersonStore | null
   /** Builds the extra communication-token store the channel may write. */
   readonly createExtraTokenStore?: () => ExtraTokenStore
-  /** Overrides the manifest version; defaults to the workspace version. */
+  /** Overrides the manifest version; defaults to the plugin package version. */
   readonly version?: string
+}
+
+export interface OpenAiCompatStoragePaths {
+  readonly detailsDir: string
+  readonly attachmentsDir: string
+  readonly legacy: boolean
+}
+
+export function resolveOpenAiCompatStoragePaths(
+  options: Pick<OpenAiCompatPluginOptions, 'dataDir' | 'stateDir'>,
+  hostEnv:
+    | {
+        readonly dataDir: string
+        readonly pluginDataDir?: string
+      }
+    | undefined,
+): OpenAiCompatStoragePaths {
+  if (options.dataDir !== undefined) {
+    const dataDir = options.dataDir
+    return {
+      detailsDir: path.join(options.stateDir ?? path.join(dataDir, 'memory'), 'openai_details'),
+      attachmentsDir: path.join(dataDir, 'attachments'),
+      legacy: false,
+    }
+  }
+  if (!hostEnv) {
+    const dataDir = process.cwd()
+    return {
+      detailsDir: path.join(options.stateDir ?? path.join(dataDir, 'memory'), 'openai_details'),
+      attachmentsDir: path.join(dataDir, 'attachments'),
+      legacy: false,
+    }
+  }
+  const legacyStateDir = options.stateDir ?? path.join(hostEnv.dataDir, 'memory')
+  const legacyDetailsDir = path.join(legacyStateDir, 'openai_details')
+  const legacyAttachmentsDir = path.join(hostEnv.dataDir, 'attachments')
+  const pluginDataDir = hostEnv.pluginDataDir || hostEnv.dataDir
+  const keepLegacyDetails = hasExistingData(legacyDetailsDir)
+  // The legacy attachments directory is shared across channels/core, so a
+  // non-empty folder there is not evidence of an older OpenAI-compat install.
+  const keepLegacyAttachments = keepLegacyDetails
+  return {
+    detailsDir: keepLegacyDetails ? legacyDetailsDir : path.join(pluginDataDir, 'openai_details'),
+    attachmentsDir: keepLegacyAttachments
+      ? legacyAttachmentsDir
+      : path.join(pluginDataDir, 'attachments'),
+    legacy: keepLegacyDetails || keepLegacyAttachments,
+  }
 }
 
 /**
@@ -107,11 +181,21 @@ export function createOpenAiCompatChannelPlugin(
   return {
     manifest: {
       id: OPENAI_COMPAT_PLUGIN_ID,
-      version: options.version ?? coworkerVersion(),
+      version: options.version ?? openAiCompatPluginVersion(),
       apiVersion: PLUGIN_API_VERSION,
       trustTier: 'builtin',
+      target: 'node',
       displayName: 'OpenAI-Compatible API',
       description: 'OpenAI-compatible /v1 chat completions endpoint with client tool bridge',
+      category: 'channels',
+      localizedDisplayName: { 'zh-CN': 'OpenAI 兼容 API', en: 'OpenAI-Compatible API' },
+      localizedDescription: {
+        'zh-CN':
+          '提供兼容 OpenAI Chat Completions 协议的 /v1 端点，并向工具作用域提供 call_client_tool 桥接。',
+        en: 'Serves /v1 OpenAI-compatible Chat Completions endpoints and the call_client_tool bridge.',
+      },
+      docsUrl:
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/channel-openai-compat/README.md',
       requires: [CHANNEL_SERVICE.id, TOOL_SERVICE.id, PUBLIC_HTTP_SERVICE.id],
       optionalRequires: [
         // Host data directories; explicit plugin options take precedence and
@@ -120,29 +204,34 @@ export function createOpenAiCompatChannelPlugin(
         // Setup-mode gating of the public `/v1` routes; a bare test host
         // without the runtime-info service never gates.
         SERVER_RUNTIME_INFO_SERVICE.id,
+        I18N_SERVICE.id,
       ],
       defaultEnabled: true,
     },
     configSchema: openaiCompatConfigSchema,
     async apply(ctx) {
+      ctx.i18n?.register(OPENAI_COMPAT_I18N_NAMESPACE, OPENAI_COMPAT_RUNTIME_LOCALES)
       const channels = ctx.services.require(CHANNEL_SERVICE)
       const tools = ctx.services.require(TOOL_SERVICE)
       const publicHttp = ctx.services.require(PUBLIC_HTTP_SERVICE)
       const live = ctx.config.get()
 
-      // Persisted compatibility paths: fold details live next to the memory
-      // database (`<memoryDb>/openai_details`, as before the plugin migration)
-      // and uploaded attachments under the instance data directory.
       const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
-      const dataDir = options.dataDir ?? hostEnv?.dataDir ?? process.cwd()
+      const storage = resolveOpenAiCompatStoragePaths(options, hostEnv)
+      if (storage.legacy) {
+        ctx.logger.info(
+          `OpenAI-compatible channel keeps legacy storage: details=${storage.detailsDir} attachments=${storage.attachmentsDir}`,
+        )
+      }
+
       const channel = new OpenAIChannel({
         timeoutMs: Math.max(1, live.timeoutSeconds) * 1000,
         toolResultFoldChars: live.toolResultFoldChars,
-        detailsDir: path.join(options.stateDir ?? path.join(dataDir, 'memory'), 'openai_details'),
+        detailsDir: storage.detailsDir,
       })
       // Images sent with a request are stored under the data directory, not
       // the system temporary directory.
-      channel.setAttachmentsDir(path.join(dataDir, 'attachments'))
+      channel.setAttachmentsDir(storage.attachmentsDir)
       const shortTerm = options.getShortTerm?.()
       if (shortTerm) channel.setShortTerm(shortTerm)
       channel.setPersonStore(options.getPersonStore?.() ?? null)
@@ -152,7 +241,7 @@ export function createOpenAiCompatChannelPlugin(
       // The channels provider wraps registration in a caller-bound effect, so
       // the adapter is revoked with this context.
       await channels.register(openaiCompatDescriptor, channel, {
-        promptInstructions: () => tr('prompt.channel.openai'),
+        promptInstructions: () => trOpenAiCompat('prompt.channel.openai'),
       })
       ctx.config.onUpdate((next) => {
         channel.setTimeoutSeconds(next.timeoutSeconds)
@@ -179,7 +268,7 @@ export function createOpenAiCompatChannelPlugin(
             return Response.json(
               {
                 error: {
-                  message: tr('api.openai.setup_required'),
+                  message: trOpenAiCompat('api.openai.setup_required'),
                   type: 'invalid_request_error',
                   code: 'setup_required',
                 },
@@ -211,11 +300,7 @@ export function createOpenAiCompatChannelPlugin(
           id: 'settings',
           surface: 'admin',
           declarativeConfig: {
-            binding: {
-              mode: 'legacy_group',
-              group: 'api',
-              keys: ['compat_timeout_seconds', 'compat_tool_result_fold_chars'],
-            },
+            binding: { mode: 'plugin_config', pluginId: OPENAI_COMPAT_PLUGIN_ID },
             settingsGroup: 'channels',
             navId: 'openai-compat',
             titleKey: 'title',
@@ -228,7 +313,7 @@ export function createOpenAiCompatChannelPlugin(
                 descriptionKey: 'card.compat.description',
                 fields: [
                   {
-                    key: 'compat_timeout_seconds',
+                    key: 'timeoutSeconds',
                     type: 'integer',
                     defaultValue: 180,
                     labelKey: 'field.compat_timeout_seconds.label',
@@ -239,7 +324,7 @@ export function createOpenAiCompatChannelPlugin(
                     step: 1,
                   },
                   {
-                    key: 'compat_tool_result_fold_chars',
+                    key: 'toolResultFoldChars',
                     type: 'integer',
                     defaultValue: 2000,
                     labelKey: 'field.compat_tool_result_fold_chars.label',
@@ -258,36 +343,7 @@ export function createOpenAiCompatChannelPlugin(
             labelKey: 'channel.label',
             iconName: 'Plug',
           },
-          locales: {
-            'zh-CN': {
-              title: 'OpenAI 兼容接口',
-              description: '管理 /v1 Chat Completions 兼容端点与 call_client_tool 桥接参数。',
-              'channel.label': 'OpenAI 兼容 API',
-              'card.compat.title': '兼容接口参数',
-              'card.compat.description': '请求超时与工具结果折叠阈值，保存后立即生效。',
-              'field.compat_timeout_seconds.label': 'OpenAI 兼容请求超时（秒）',
-              'field.compat_timeout_seconds.hint':
-                '单次 /v1 兼容请求等待完成的最长秒数（1–3600）。',
-              'field.compat_tool_result_fold_chars.label': '工具结果折叠阈值（字符）',
-              'field.compat_tool_result_fold_chars.hint':
-                '单个工具结果超过该字符数时折叠为可读的详情文件，避免占满上下文。',
-            },
-            en: {
-              title: 'OpenAI-Compatible API',
-              description:
-                'Configure the /v1 Chat Completions compatibility endpoint and call_client_tool bridge.',
-              'channel.label': 'OpenAI-Compatible API',
-              'card.compat.title': 'Compatibility Parameters',
-              'card.compat.description':
-                'Request timeout and tool-result folding threshold; applied immediately on save.',
-              'field.compat_timeout_seconds.label': 'OpenAI-compatible request timeout (seconds)',
-              'field.compat_timeout_seconds.hint':
-                'Maximum seconds a /v1 compatibility request waits to complete (1–3600).',
-              'field.compat_tool_result_fold_chars.label': 'Tool result folding threshold (chars)',
-              'field.compat_tool_result_fold_chars.hint':
-                'Tool results longer than this character count fold into a readable detail file to preserve context.',
-            },
-          },
+          locales: UI_LOCALES,
         },
         { key: 'settings' },
       )

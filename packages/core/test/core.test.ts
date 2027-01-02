@@ -815,7 +815,12 @@ describe('@coworker/core', () => {
         source: 'telegram',
       })
       logger.logThinkingStart(0, true, 'medium')
-      logger.logToolCall('tc_1', 'read_file', { path: '/tmp/secret.txt', extra_ignored: 'x' })
+      logger.logToolCall(
+        'tc_1',
+        'read_file',
+        { path: '/tmp/secret.txt', extra_ignored: 'x' },
+        'explore',
+      )
       logger.logToolResult('tc_1', 'read_file', 'file body', false)
       logger.logLlmResponse({
         reasoning_content: 'thinking',
@@ -831,6 +836,7 @@ describe('@coworker/core', () => {
       expect(pushed.find((e) => e['type'] === 'tool_call')?.['arguments']).toEqual({
         path: '/tmp/secret.txt',
       })
+      expect(pushed.find((e) => e['type'] === 'tool_call')?.['activity_kind']).toBe('explore')
 
       // Re-instantiate logger to verify seq persistence across restarts
       const logger2 = new InteractionLogger(path.join(logsDir, 'interactions.jsonl'), 450)

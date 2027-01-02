@@ -7,10 +7,17 @@ reaction_invalid = "A reaction emoji must be between 1 and 32 characters."
 reaction_actor_required = "A reaction actor id is required."
 reaction_mode_invalid = "Invalid reaction mode: {{mode}}"
 
+[attention.im]
+room_announcement = "[Announcement v{{version}}] {{content}}"
+dm_attachment_only = "[Attachment]"
+channel_denied = "Attention policy denies access to {{channel}}."
+
 [attention.tray]
 pin_label = "Unread message tray"
 header = "{{count}} channel(s) waiting for attention"
 update_header = "[Tray update]"
+invites = "[Pending invitations]"
+invite_hint = 'Use communicate(participant_id="invite:<invite_id>", extra={"action":"accept"}) to accept an invitation, or use "decline" to decline.'
 channel_line = "- {{channel}}: {{unread}} unread; latest from {{speakers}}{{mention}}"
 channel_added = "- {{channel}}: {{added}} new unread; latest from {{speakers}}{{mention}}"
 channel_updated = "- {{channel}}: +{{added}} new unread ({{unread}} total); latest from {{speakers}}{{mention}}"
