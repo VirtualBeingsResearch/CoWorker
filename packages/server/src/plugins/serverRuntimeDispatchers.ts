@@ -142,9 +142,9 @@ export class ServerPluginDispatchers {
 
 /**
  * Resolves all active `core:prompt.instructions` contributions as structured
- * entries (`pluginId`, `key`, `id`, `label`, `text`, `formatDeltaNotice`) in
- * deterministic order (`priority` desc, `pluginId` asc, `key` asc) for
- * `SystemPromptBuilder` and `PromptPrefixGate`.
+ * entries (`pluginId`, `key`, `id`, `label`, `text`) in deterministic order
+ * (`priority` desc, `pluginId` asc, `key` asc) for `SystemPromptBuilder` and
+ * `PrefixSession`.
  */
 export function resolvePromptInstructionEntries(
   pluginHost: CoworkerPluginHost,
@@ -191,9 +191,6 @@ export function resolvePromptInstructionEntries(
         id: entry.contribution.id,
         label,
         text: blocks.join('\n\n'),
-        ...(entry.contribution.formatDeltaNotice
-          ? { formatDeltaNotice: entry.contribution.formatDeltaNotice.bind(entry.contribution) }
-          : {}),
       })
     } catch (error) {
       logger?.warn(

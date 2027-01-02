@@ -5,7 +5,6 @@ import type { SupportedLocale } from '@coworker/contracts'
 import { currentLocale, tr, withLocale } from '@coworker/i18n'
 import type { MarkdownAssetLoader } from '../runtime/assets.js'
 import type { RunningBuildDescription } from '../runtime/envSnapshot.js'
-import type { PromptInstructionDelta } from '../pluginContracts.js'
 import type { Identity } from './identity.js'
 import { estimateTextTokens } from './tokenUtils.js'
 
@@ -15,7 +14,12 @@ export interface ResolvedPromptInstructionEntry {
   readonly id: string
   readonly label: string
   readonly text: string
-  readonly formatDeltaNotice?: (delta: PromptInstructionDelta) => string | null | undefined
+}
+
+export interface PromptDocument {
+  readonly prompt: string
+  readonly sections: Record<string, string>
+  readonly instructions: ResolvedPromptInstructionEntry[]
 }
 
 export const TICK_TAG = 'heartbeat'
@@ -213,10 +217,6 @@ export class SystemPromptBuilder {
   private readonly locale: SupportedLocale
   private readonly workingDirectory: string
   private channelProgressEnabled: boolean
-  private cachedPrompt: string | null = null
-  private cachedSections: Record<string, string> | null = null
-  private cachedChannelInstructionsKey: string | null = null
-  private cachedChannelProgressEnabled: boolean | null = null
 
   constructor(options: SystemPromptBuilderOptions) {
     this.identity = options.identity
@@ -242,11 +242,7 @@ export class SystemPromptBuilder {
   }
 
   setChannelProgressEnabled(enabled: boolean): void {
-    if (this.channelProgressEnabled === enabled) return
     this.channelProgressEnabled = enabled
-    // Drop only the assembled prompt; `build()` updates just `CHANNELS` in place
-    // so frozen THINKING / SKILLS / PALACES / timezone stay untouched.
-    this.cachedPrompt = null
   }
 
   get activeTemplate(): string {
@@ -259,75 +255,69 @@ export class SystemPromptBuilder {
 
   refresh(): void {
     this.identity.load({ silent: true, ensureDir: false })
-    this.cachedPrompt = null
-    this.cachedSections = null
-    this.cachedChannelInstructionsKey = null
-    this.cachedChannelProgressEnabled = null
   }
 
   /**
    * Resolves structured `[CHANNELS]` instruction entries inside this builder's
-   * prompt locale. Falls back to synthesizing indexed entries from legacy
-   * string-only `channelInstructions`.
+   * prompt locale, including the synthesized `core:channel_progress` entry when
+   * channel progress placeholders are active. Falls back to indexed entries
+   * from legacy string-only `channelInstructions`.
    */
   resolvePromptInstructionEntries(): ResolvedPromptInstructionEntry[] {
     return withLocale(this.locale, () => {
+      const normalized: ResolvedPromptInstructionEntry[] = []
       if (this.promptInstructionEntriesSource !== null) {
         const raw =
           typeof this.promptInstructionEntriesSource === 'function'
             ? this.promptInstructionEntriesSource()
             : this.promptInstructionEntriesSource
-        const normalized: ResolvedPromptInstructionEntry[] = []
         for (const entry of raw) {
           const text = entry.text.trim()
           if (!text) continue
           normalized.push({
-            ...entry,
+            pluginId: entry.pluginId,
+            key: entry.key,
+            id: entry.id,
             text,
             label: entry.label.trim() || entry.id || entry.key,
           })
         }
-        return normalized
+      } else {
+        const rawStrings =
+          typeof this.channelInstructionsSource === 'function'
+            ? this.channelInstructionsSource()
+            : this.channelInstructionsSource
+        let idx = 0
+        for (const item of rawStrings) {
+          const text = item.trim()
+          if (!text) continue
+          const key = `channel:${idx}`
+          normalized.push({
+            pluginId: 'channel',
+            key,
+            id: key,
+            label: key,
+            text,
+          })
+          idx += 1
+        }
       }
-      const rawStrings =
-        typeof this.channelInstructionsSource === 'function'
-          ? this.channelInstructionsSource()
-          : this.channelInstructionsSource
-      const normalized: ResolvedPromptInstructionEntry[] = []
-      let idx = 0
-      for (const item of rawStrings) {
-        const text = item.trim()
-        if (!text) continue
-        const key = `channel:${idx}`
+      if (normalized.length > 0 && this.channelProgressEnabled) {
         normalized.push({
-          pluginId: 'channel',
-          key,
-          id: key,
-          label: key,
-          text,
+          pluginId: 'core',
+          key: 'core:channel_progress',
+          id: 'core:channel_progress',
+          label: tr('prefix.channel_progress_label'),
+          text: tr('prompt.channel.progress'),
         })
-        idx += 1
       }
       return normalized
     })
   }
 
-  private resolveChannelInstructions(): string[] {
-    if (this.promptInstructionEntriesSource !== null) {
-      return this.resolvePromptInstructionEntries().map((entry) => entry.text)
-    }
-    return typeof this.channelInstructionsSource === 'function'
-      ? this.channelInstructionsSource()
-      : this.channelInstructionsSource
-  }
-
-  private renderChannelsSection(channelInstructions: readonly string[]): string {
-    if (channelInstructions.length === 0) return ''
-    let channelsBlock = `[CHANNELS]\n${tr('prompt.channels_intro')}\n\n${channelInstructions.join('\n\n')}`
-    if (this.channelProgressEnabled) {
-      channelsBlock = `${channelsBlock}\n\n${tr('prompt.channel.progress')}`
-    }
-    return channelsBlock
+  private renderChannelsSection(entries: readonly ResolvedPromptInstructionEntry[]): string {
+    if (entries.length === 0) return ''
+    return `[CHANNELS]\n${tr('prompt.channels_intro')}\n\n${entries.map((entry) => entry.text).join('\n\n')}`
   }
 
   thinkingTokens(): number {
@@ -341,33 +331,14 @@ export class SystemPromptBuilder {
     }
   }
 
-  build(): string {
+  /**
+   * Pure stateless build of the full system prompt document (`prompt`,
+   * `sections`, and structured `[CHANNELS]` `instructions`). Caching and
+   * prefix freezing belong exclusively to `PrefixSession`.
+   */
+  buildDocument(): PromptDocument {
     return withLocale(this.locale, () => {
-      const channelInstructions = this.resolveChannelInstructions()
-      const channelInstructionsKey = channelInstructions.join('\0')
-      if (
-        this.cachedPrompt !== null &&
-        this.cachedChannelInstructionsKey === channelInstructionsKey &&
-        this.cachedChannelProgressEnabled === this.channelProgressEnabled
-      ) {
-        return this.cachedPrompt
-      }
-      if (this.cachedSections !== null) {
-        // Only `[CHANNELS]` or `channelProgressEnabled` changed: update `CHANNELS`
-        // in place without re-reading frozen THINKING, SKILLS, PALACES, or timezone.
-        const nextSections: Record<string, string> = {
-          ...this.cachedSections,
-          CHANNELS: this.renderChannelsSection(channelInstructions),
-        }
-        this.cachedSections = nextSections
-        this.cachedChannelInstructionsKey = channelInstructionsKey
-        this.cachedChannelProgressEnabled = this.channelProgressEnabled
-        this.cachedPrompt = renderSystemPromptTemplate(
-          this.template,
-          buildSystemPromptVariableValues(nextSections),
-        )
-        return this.cachedPrompt
-      }
+      const instructions = this.resolvePromptInstructionEntries()
       const envLines = [
         '[ENVIRONMENT]',
         tr('prompt.environment.os', { value: `${os.type()} ${os.release()}` }),
@@ -418,7 +389,7 @@ export class SystemPromptBuilder {
         ? readFileSync(this.thinkingPath, 'utf8').trim()
         : ''
 
-      const channelsBlock = this.renderChannelsSection(channelInstructions)
+      const channelsBlock = this.renderChannelsSection(instructions)
 
       const skillList = this.skills ? this.skills.loadAll(this.locale) : []
       const skillsText =
@@ -444,15 +415,16 @@ export class SystemPromptBuilder {
         PALACES: palacesText ? `[PALACES]\n${tr('prompt.palaces_intro')}\n\n${palacesText}` : '',
       }
 
-      this.cachedChannelInstructionsKey = channelInstructionsKey
-      this.cachedChannelProgressEnabled = this.channelProgressEnabled
-      this.cachedSections = sections
-      this.cachedPrompt = renderSystemPromptTemplate(
+      const prompt = renderSystemPromptTemplate(
         this.template,
         buildSystemPromptVariableValues(sections),
       )
-      return this.cachedPrompt
+      return { prompt, sections, instructions }
     })
+  }
+
+  build(): string {
+    return this.buildDocument().prompt
   }
 
   /**
@@ -460,8 +432,7 @@ export class SystemPromptBuilder {
    * prompt (a sprite's) can compose a subset of them with its own template.
    */
   buildSections(): Record<string, string> {
-    this.build()
-    return { ...(this.cachedSections ?? {}) }
+    return { ...this.buildDocument().sections }
   }
 
   /**
@@ -473,7 +444,7 @@ export class SystemPromptBuilder {
     return this.skills ? this.skills.consumeLoadWarnings() : []
   }
 
-  sectionPreviews(): Array<{
+  sectionPreviews(sections?: Record<string, string>): Array<{
     name: string
     variable: string
     content_variable: string
@@ -482,8 +453,7 @@ export class SystemPromptBuilder {
     available: boolean
     lines: number
   }> {
-    this.build()
-    const values = buildSystemPromptVariableValues(this.cachedSections ?? {})
+    const values = buildSystemPromptVariableValues(sections ?? this.buildDocument().sections)
     return SYSTEM_PROMPT_VARIABLES.map((name) => {
       const full = values[name] ?? ''
       return {

@@ -41,7 +41,7 @@
   "tool_schema.parameter.tool_script.code": "要执行的脚本代码，不能为空。JS 用 await tools.<name>({...})、tools.call(name, args)、tools.require(name, args)、Promise.all、tools.list()，通过 return 或 console.log 输出；Python 用 tools.<name>(...)、tools.call、tools.require、tools.parallel([...])、tools.list()，通过 print 或 result 变量输出。每次子调用只接受一个具名参数对象。JS 用 await tools.emit(reply, [0])、Python 用 tools.emit(reply, [0]) 显式转交按从 0 开始的索引选择的原生块。",
   "tool_schema.parameter.tool_script.language": "脚本语言：js（Node.js）或 python；默认 js。",
   "tool_schema.parameter.tool_script.on_error": "子调用失败时的默认行为：抛出异常并中止脚本；设为 return 则返回 {ok:false, is_error:true}。tools.require 始终抛出。被拒绝的调用仍会计入摘要的 blocked=。",
-  "tool_schema.parameter.tool_script.output_limit": "主体输出最多保留的字符数，默认 8000，范围 1-10000；执行摘要始终附在工具回复末尾。超过上限的输出会按流完整保存到工作区时间戳短目录（含 meta.json 及各输出文件），截断提示中会给出路径与文件清单。",
+  "tool_schema.parameter.tool_script.output_limit": "主体输出最多保留的字符数，默认 8000，范围 1-10000；管理员插件设置可覆盖默认值，对下一次执行生效。执行摘要始终附在工具回复末尾。超过上限的输出会按流完整保存到工作区时间戳短目录（含 meta.json 及各输出文件），截断提示中会给出路径与文件清单。",
   "tool_schema.parameter.tool_script.timeout_seconds": "脚本最长运行秒数，最小 1 秒。所有作用域默认 60 秒、最长 300 秒；管理员插件设置可覆盖默认值和上限，对下一次执行生效。",
   "tool_state.tool_script.runtime": "默认输出上限={{default_output_limit}} 字符，默认超时={{default_timeout_seconds}} 秒，最大超时={{max_timeout_seconds}} 秒，最大调用次数={{max_calls}}",
   "tool_state.tool_script.unlimited": "不限"

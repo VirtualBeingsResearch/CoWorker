@@ -1594,11 +1594,7 @@ export class ToolScriptBridge {
   }
 }
 
-export function buildToolScriptDefinition(rawDefaultOutputLimit?: number): ToolDefinition {
-  const defaultOutputLimit = Math.min(
-    PAGE_CHAR_MAX,
-    Math.max(1, nonNegativeInt(rawDefaultOutputLimit, DEFAULT_OUTPUT_LIMIT)),
-  )
+export function buildToolScriptDefinition(): ToolDefinition {
   return {
     name: 'tool_script',
     activityKind: 'explore',
@@ -1622,7 +1618,6 @@ export function buildToolScriptDefinition(rawDefaultOutputLimit?: number): ToolD
         },
         output_limit: {
           type: 'integer',
-          default: defaultOutputLimit,
           description: tr('tool_schema.parameter.tool_script.output_limit'),
         },
         on_error: {
@@ -1661,10 +1656,8 @@ export function describeToolScriptRuntimeState(options: {
 export function createToolScriptTool(options: ToolScriptToolOptions): Tool {
   const bridge = new ToolScriptBridge(options)
   return localizeToolScriptTool({
-    definition: buildToolScriptDefinition(options.defaultOutputLimit),
-    prefixHooks: {
-      describeRuntimeState: () => describeToolScriptRuntimeState(options),
-    },
+    definition: buildToolScriptDefinition(),
+    runtimeState: () => describeToolScriptRuntimeState(options),
     async execute(args, ctx = {}) {
       return bridge.execute(args, ctx)
     },

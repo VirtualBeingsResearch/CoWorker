@@ -17,7 +17,6 @@ import type { InteractionLogger } from '../context/interactionLog.js'
 import { getLogger } from '../logger.js'
 import { SubconsciousModeLoader, type SubconsciousMode } from './subconsciousMode.js'
 import type { SystemPromptBuilder } from '../context/systemPrompt.js'
-import type { PromptPrefixGate } from '../context/promptPrefixGate.js'
 import type { TaskStore } from '../runtime/taskStore.js'
 import type { ToolScopeRegistry } from '../tools/registry.js'
 import type { ToolRegistry } from '../tools/registry.js'
@@ -171,8 +170,6 @@ export interface SubconsciousSchedulerOptions {
   shortTermOptions?: BubbleShortTermOptions
   /** Inline character budget for one mode-bubble tool result; `<= 0` disables folding. */
   toolResultFoldChars?: number
-  /** Owning runtime's PromptPrefixGate (subconscious bubbles always mint an isolated epoch). */
-  prefixGate?: PromptPrefixGate | null
   /** Optional bounded barrier awaiting in-flight plugin host mutations before each turn. */
   waitForPluginSettled?: (options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>
 }
@@ -201,7 +198,6 @@ export class SubconsciousScheduler {
   private readonly codeHardTimeoutMs: number | undefined
   private readonly shortTermOptions: BubbleShortTermOptions
   private readonly toolResultFoldChars: number | undefined
-  private readonly prefixGate: PromptPrefixGate | null
   private readonly waitForPluginSettledFn:
     ((options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>) | undefined
 
@@ -236,7 +232,6 @@ export class SubconsciousScheduler {
     this.brain = options.brain
     this.tools = options.toolRegistry
     this.promptBuilder = options.promptBuilder
-    this.prefixGate = options.prefixGate ?? null
     this.waitForPluginSettledFn = options.waitForPluginSettled
     this.inbox = options.inbox
     this.logsDir = options.logsDir
@@ -534,9 +529,9 @@ export class SubconsciousScheduler {
       toolResultFoldChars: this.toolResultFoldChars,
       allowedCommunicateAddresses:
         mode.allow_communicate.length > 0 ? [...mode.allow_communicate] : undefined,
-      prefixGate: this.prefixGate,
+      promptBuilder: this.promptBuilder,
+      initialPrefixEpoch: null,
       waitForPluginSettled: this.waitForPluginSettledFn,
-      inheritParentEpoch: false,
     })
 
     this.activeByMode.set(mode.name, bubble.id)

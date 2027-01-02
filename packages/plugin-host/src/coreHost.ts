@@ -826,8 +826,9 @@ export class CoworkerPluginHost {
     if (signal?.aborted) return
     const timeoutMs = options.timeoutMs ?? 5_000
 
+    let stopped = false
     const drain = async (): Promise<void> => {
-      while (this.inFlightMutations.size > 0) {
+      while (!stopped && this.inFlightMutations.size > 0) {
         await Promise.all([...this.inFlightMutations])
       }
     }
@@ -839,6 +840,9 @@ export class CoworkerPluginHost {
       racers.push(
         new Promise<void>((resolve) => {
           timer = setTimeout(resolve, timeoutMs)
+          if (typeof timer === 'object' && timer !== null && 'unref' in timer) {
+            ;(timer as { unref?: () => void }).unref?.()
+          }
         }),
       )
     }
@@ -853,6 +857,7 @@ export class CoworkerPluginHost {
     try {
       await Promise.race(racers)
     } finally {
+      stopped = true
       if (timer !== undefined) clearTimeout(timer)
       if (signal && onAbort) signal.removeEventListener('abort', onAbort)
     }

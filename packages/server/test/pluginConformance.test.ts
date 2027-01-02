@@ -129,6 +129,22 @@ const VALID_CONFIGS: Record<string, Record<string, unknown>> = {
   [NET_TUNNEL_PLUGIN_ID]: { mode: 'off', token: SECRET_SENTINEL },
 }
 
+const HOT_CONFIG_UPDATES: Record<string, Record<string, unknown>> = {
+  [TOOL_SCRIPT_PLUGIN_ID]: {
+    maxCalls: 88,
+    maxConcurrency: 4,
+    defaultTimeoutSeconds: 45,
+    maxTimeoutSeconds: 180,
+  },
+  [TOOL_WEB_SEARCH_PLUGIN_ID]: {
+    strategy: 'fixed',
+    provider: 'tavily',
+    tavilyApiKey: SECRET_SENTINEL,
+    bochaApiKey: SECRET_SENTINEL,
+    timeoutSeconds: 15,
+  },
+}
+
 const INVALID_CONFIGS: Record<string, Record<string, unknown>> = {
   [OPENAI_COMPAT_PLUGIN_ID]: { timeoutSeconds: 0 },
   [TELEGRAM_PLUGIN_ID]: { bots: 'not-a-map' },
@@ -571,6 +587,16 @@ describe.each(scannedPluginSlugs())('builtin plugin conformance: %s', (slug) => 
       expect(host.listStatuses().find((entry) => entry.id === id)?.appliedConfig).toEqual(
         beforeApplied,
       )
+
+      const hotUpdate = HOT_CONFIG_UPDATES[id]
+      if (hotUpdate) {
+        const beforeHotDefs = JSON.stringify(toolRegistry.definitions())
+        const applied = await host.updateConfig(id, hotUpdate)
+        expect(applied.accepted).toBe(true)
+        expect(applied.applied).toBe(true)
+        // Static schema invariant: hot config updates must never mutate tool JSON schemas.
+        expect(JSON.stringify(toolRegistry.definitions())).toBe(beforeHotDefs)
+      }
     }
 
     // Disable → all contributions cleared and teardown report clean.

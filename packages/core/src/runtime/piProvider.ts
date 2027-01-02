@@ -1,12 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { CapabilityDeltaTool, ContentBlock, ToolCall, WireMessage } from '@coworker/contracts'
-import { tr } from '@coworker/i18n'
+import type { ContentBlock, SupportedLocale, ToolCall, WireMessage } from '@coworker/contracts'
+import { currentLocale, tr } from '@coworker/i18n'
 import {
   createModels,
   createProvider,
   isContextOverflow,
   isRetryableAssistantError,
-  type AnthropicMessagesCompat,
   type Api,
   type AssistantMessage,
   type Context,
@@ -46,7 +45,10 @@ import type {
 import { DEFAULT_PROVIDER_BASE_URLS, DEFAULT_PROVIDER_MODELS } from './config.js'
 import { classifyProviderResponseError, LLMRequestError, parseRetryAfterMs } from './errors.js'
 import { getLogger } from '../logger.js'
+import { formatCapabilityDelta, type ToolDeltaWireMode } from '../context/prefixSession.js'
 import { coworkerVersion } from './version.js'
+
+export type { ToolDeltaWireMode }
 
 const log = getLogger('core.piProvider')
 
@@ -194,12 +196,11 @@ export function applyThinkingPolicy(
     providerType: string
     api: string
     modelId: string
-    baseUrl?: string
     catalog: ThinkingCatalogFact | null
     request: ThinkingRequest
   },
 ): Record<string, unknown> {
-  const { providerType, api, modelId, baseUrl, catalog, request } = context
+  const { providerType, api, modelId, catalog, request } = context
   const id = modelId.toLowerCase()
   const effortKeys: readonly string[] = ['reasoning_effort', 'enable_thinking']
 
@@ -271,29 +272,7 @@ export function applyThinkingPolicy(
     return payload
   }
 
-  const isDeepSeekAnthropicEndpoint =
-    api === 'anthropic-messages' && (baseUrl ?? '').toLowerCase().includes('api.deepseek.com')
-  if (providerType === 'deepseek' || isDeepSeekAnthropicEndpoint) {
-    if (api === 'anthropic-messages') {
-      dropKeys(payload, ['reasoning_effort', 'reasoning_split', 'reasoning', 'enable_thinking'])
-      if (!DEEPSEEK_THINKING_MODELS.has(id) && !catalog?.reasoning) {
-        dropKeys(payload, ['thinking', 'output_config'])
-        return payload
-      }
-      if (request.disabled) {
-        payload['thinking'] = THINKING_DISABLED
-        dropKeys(payload, ['output_config'])
-        return payload
-      }
-      if (request.unset) {
-        dropKeys(payload, ['thinking', 'output_config'])
-        return payload
-      }
-      const mappedEffort = DEEPSEEK_EFFORT_ALIASES[request.effort] ?? request.effort
-      payload['thinking'] = { type: 'adaptive' }
-      payload['output_config'] = { effort: mappedEffort }
-      return payload
-    }
+  if (providerType === 'deepseek') {
     if (!DEEPSEEK_THINKING_MODELS.has(id) && !catalog?.reasoning) {
       dropKeys(payload, THINKING_PARAMETER_KEYS)
       return payload
@@ -348,50 +327,22 @@ const BUILTIN_PROVIDERS_BY_ID: Map<string, Provider> = (() => {
   return map
 })()
 
-/** Safe Anthropic compat used when routing DeepSeek through `/anthropic`. */
-const DEEPSEEK_ANTHROPIC_COMPAT: AnthropicMessagesCompat = {
-  forceAdaptiveThinking: true,
-  supportsEagerToolInputStreaming: false,
-  supportsCacheControlOnTools: false,
-  supportsLongCacheRetention: false,
-  supportsMidConvoSystemMessages: false,
-  supportsMidConvoToolChanges: false,
-}
-
-export type ToolDeltaWireMode = 'changes' | 'deferred_refs' | 'additions' | 'text_fallback'
-
-function isDeepSeekDeferredModel(providerType: string, model: Model<Api>): boolean {
-  if (model.api !== 'anthropic-messages') return false
-  const t = providerType.toLowerCase()
-  const url = (model.baseUrl || '').toLowerCase()
-  const isDeepSeek =
-    (t === 'deepseek' && url.includes('/anthropic')) || url.includes('api.deepseek.com')
-  if (!isDeepSeek) return false
-  const id = model.id.toLowerCase()
-  // DeepSeek Deferred Tool Loading supports `deepseek-flash` (and flash variants),
-  // explicitly excluding `deepseek-v4-pro` / non-flash models.
-  return id.includes('flash') && !id.includes('v4-pro')
-}
-
 /**
- * Selects the wire-level mid-conversation tool-delta compilation tier for a
- * resolved model and initial frozen tool list:
+ * Selects the wire-level mid-conversation tool-delta compilation tier supported
+ * natively by `@earendil-works/pi-ai` for a resolved model and frozen tool list:
  * - `changes`: native mid-convo additions, updates, removals, and re-enablements
  *   (Anthropic Claude 4.8/5.x, OpenAI Responses `additional_tools`)
- * - `deferred_refs`: DeepSeek `deepseek-flash` on `/anthropic` (`defer_loading: true`
- *   in top-level `tools[]` + message-level `role: "system"` `tool_addition(tool_reference)`)
  * - `additions`: additive-only native tool loading without removals or duplicate names
  *   (Kimi K3, OpenAI Responses `tool_search`)
  * - `text_fallback`: universal cache-safe fallback (frozen top-level `tools[]` +
  *   self-consistent `user` text & lossless compact JSON; never emits mid-convo `SystemMessage`)
  */
 export function resolveToolDeltaMode(
-  providerType: string,
   model: Model<Api>,
   topLevelToolCount: number,
 ): ToolDeltaWireMode {
-  // Anthropic and DeepSeek reject tool arrays where every tool is deferred;
-  // require at least one non-deferred anchor tool in the frozen prefix.
+  // Providers reject tool arrays where every tool is deferred; require at least
+  // one non-deferred anchor tool in the frozen prefix before enabling native deltas.
   if (topLevelToolCount <= 0) return 'text_fallback'
 
   const api = String(model.api)
@@ -403,9 +354,6 @@ export function resolveToolDeltaMode(
       compat['supportsMidConvoToolChanges'] === true
     ) {
       return 'changes'
-    }
-    if (isDeepSeekDeferredModel(providerType, model)) {
-      return 'deferred_refs'
     }
     return 'text_fallback'
   }
@@ -503,15 +451,6 @@ function resolveProviderAlias(type: string, explicitBaseUrl?: string): AliasReso
             supportsStore: false,
             maxTokensField: 'max_tokens',
           },
-    }
-  }
-
-  if (normalized === 'deepseek' && cleanExplicitUrl.includes('/anthropic')) {
-    return {
-      catalogProviderId: 'deepseek',
-      forceBaseUrl: cleanExplicitUrl,
-      defaultBaseUrl: cleanExplicitUrl,
-      fallbackApi: 'anthropic-messages',
     }
   }
 
@@ -811,137 +750,6 @@ function replaceSentinelsDeep(node: unknown, replacements: Map<string, unknown>)
   return node
 }
 
-function extractSingleMessageSentinel(
-  message: Record<string, unknown>,
-  replacements: Map<string, string[]>,
-): string | null {
-  if (message['role'] !== 'user') return null
-  const content = message['content']
-  if (typeof content === 'string') {
-    return replacements.has(content) ? content : null
-  }
-  if (Array.isArray(content) && content.length === 1) {
-    const first = content[0]
-    if (
-      first &&
-      typeof first === 'object' &&
-      !Array.isArray(first) &&
-      (first as Record<string, unknown>)['type'] === 'text' &&
-      typeof (first as Record<string, unknown>)['text'] === 'string'
-    ) {
-      const text = String((first as Record<string, unknown>)['text'])
-      return replacements.has(text) ? text : null
-    }
-  }
-  return null
-}
-
-function isAnthropicAssistantToolUse(message: Record<string, unknown>): boolean {
-  if (message['role'] !== 'assistant') return false
-  const content = message['content']
-  if (!Array.isArray(content)) return false
-  return content.some(
-    (block) =>
-      block &&
-      typeof block === 'object' &&
-      !Array.isArray(block) &&
-      (block as Record<string, unknown>)['type'] === 'tool_use',
-  )
-}
-
-function isAnthropicUserToolResult(message: Record<string, unknown>): boolean {
-  if (message['role'] !== 'user') return false
-  const content = message['content']
-  if (!Array.isArray(content)) return false
-  return content.some(
-    (block) =>
-      block &&
-      typeof block === 'object' &&
-      !Array.isArray(block) &&
-      (block as Record<string, unknown>)['type'] === 'tool_result',
-  )
-}
-
-function applyDeepSeekDeferredRefsPayload(
-  body: Record<string, unknown>,
-  deferredTools: readonly CapabilityDeltaTool[],
-  messageReplacements: Map<string, string[]>,
-): void {
-  if (deferredTools.length > 0) {
-    const existingTools = Array.isArray(body['tools']) ? [...(body['tools'] as unknown[])] : []
-    const existingNames = new Set(
-      existingTools
-        .map((item) =>
-          item &&
-          typeof item === 'object' &&
-          !Array.isArray(item) &&
-          typeof (item as Record<string, unknown>)['name'] === 'string'
-            ? String((item as Record<string, unknown>)['name'])
-            : '',
-        )
-        .filter(Boolean),
-    )
-    for (const tool of deferredTools) {
-      if (existingNames.has(tool.name)) continue
-      existingNames.add(tool.name)
-      existingTools.push({
-        name: tool.name,
-        description: tool.description,
-        input_schema: tool.parameters,
-        defer_loading: true,
-      })
-    }
-    body['tools'] = existingTools
-  }
-
-  if (messageReplacements.size > 0 && Array.isArray(body['messages'])) {
-    const rawMessages = body['messages'] as Array<Record<string, unknown>>
-    const nextMessages: Array<Record<string, unknown>> = []
-    const pendingSystem: Array<Record<string, unknown>> = []
-    let expectingToolResult = false
-
-    const flushPending = () => {
-      if (pendingSystem.length > 0) {
-        nextMessages.push(...pendingSystem)
-        pendingSystem.length = 0
-      }
-    }
-
-    for (const message of rawMessages) {
-      const sentinel = extractSingleMessageSentinel(message, messageReplacements)
-      if (sentinel) {
-        const names = messageReplacements.get(sentinel)!
-        const sysMsg: Record<string, unknown> = {
-          role: 'system',
-          content: names.map((name) => ({
-            type: 'tool_addition',
-            tool: { type: 'tool_reference', name },
-          })),
-        }
-        if (expectingToolResult) {
-          pendingSystem.push(sysMsg)
-        } else {
-          nextMessages.push(sysMsg)
-        }
-        continue
-      }
-
-      nextMessages.push(message)
-      if (isAnthropicAssistantToolUse(message)) {
-        expectingToolResult = true
-      } else if (expectingToolResult && isAnthropicUserToolResult(message)) {
-        expectingToolResult = false
-        flushPending()
-      } else {
-        expectingToolResult = false
-        flushPending()
-      }
-    }
-    flushPending()
-    body['messages'] = nextMessages
-  }
-}
-
 export interface PiAIProviderOptions {
   name: string
   type: string
@@ -1187,16 +995,6 @@ export class PiAIProvider implements LLMProvider {
     if (api === 'openai-completions' && this.resolution.compat) {
       return { ...baseModel, compat: { ...this.resolution.compat } } as Model<'openai-completions'>
     }
-    if (
-      api === 'anthropic-messages' &&
-      ((t === 'deepseek' && baseUrl.includes('/anthropic')) ||
-        baseUrl.toLowerCase().includes('api.deepseek.com'))
-    ) {
-      return {
-        ...baseModel,
-        compat: { ...DEEPSEEK_ANTHROPIC_COMPAT },
-      } as Model<'anthropic-messages'>
-    }
     return baseModel
   }
 
@@ -1209,20 +1007,6 @@ export class PiAIProvider implements LLMProvider {
     }
 
     const t = this.type.toLowerCase()
-    // DeepSeek `/anthropic` endpoint uses Anthropic Messages API with safe compat
-    // (the catalog entry defaults to `openai-completions`, which would otherwise win).
-    if (t === 'deepseek' && this.baseUrl?.includes('/anthropic')) {
-      return {
-        ...catalog,
-        id: modelId,
-        api: 'anthropic-messages',
-        provider: this.name,
-        baseUrl: this.resolution.forceBaseUrl || this.resolution.defaultBaseUrl,
-        input,
-        compat: { ...DEEPSEEK_ANTHROPIC_COMPAT },
-      } as Model<'anthropic-messages'>
-    }
-
     // Legacy CoWorker minimax alias uses OpenAI chat completions unless /anthropic is in URL.
     if (t === 'minimax' && !this.baseUrl?.includes('/anthropic')) {
       return {
@@ -1253,23 +1037,22 @@ export class PiAIProvider implements LLMProvider {
     options: {
       topLevelTools: readonly LLMToolSpec[]
       prefixEpochId?: string
+      prefixLocale?: SupportedLocale
       toolDeltaMode: ToolDeltaWireMode
     },
   ): {
     piMessages: PiMessage[]
     payloadReplacements: Map<string, unknown>
-    deferredToolsToAppend: CapabilityDeltaTool[]
-    deferredMessageReplacements: Map<string, string[]>
   } {
     const piMessages: PiMessage[] = []
     const payloadReplacements = new Map<string, unknown>()
-    const deferredToolsToAppend: CapabilityDeltaTool[] = []
-    const deferredMessageReplacements = new Map<string, string[]>()
     const toolCallNames = new Map<string, string>()
-    const declaredToolNames = new Set<string>(options.topLevelTools.map((t) => t.name))
+    const frozenToolNames = new Set<string>(options.topLevelTools.map((t) => t.name))
+    const declaredToolNames = new Set<string>(frozenToolNames)
     const knownToolDefs = new Map<string, LLMToolSpec>(
       options.topLevelTools.map((t) => [t.name, t]),
     )
+    const deltaLocale = options.prefixLocale ?? currentLocale()
     let sentinelCounter = 0
     const nextSentinel = (kind: string) => `__COWORKER_${kind}_${++sentinelCounter}__`
 
@@ -1415,7 +1198,7 @@ export class PiAIProvider implements LLMProvider {
           const toolsRemoved = (delta.removed_tools ?? [])
             .filter((name) => !addedByName.has(name))
             .map((name) => ({ name }))
-          const supplement = delta.native_supplement_text?.trim() ?? ''
+          const supplement = formatCapabilityDelta(delta, 'changes', deltaLocale, frozenToolNames)
           if (toolsAdded.length > 0 || toolsRemoved.length > 0 || supplement.length > 0) {
             const sysMsg: SystemMessage = {
               role: 'system',
@@ -1437,7 +1220,7 @@ export class PiAIProvider implements LLMProvider {
             knownToolDefs.set(spec.name, spec)
             toolsAdded.push(spec)
           }
-          const supplement = delta.additive_supplement_text?.trim() ?? ''
+          const supplement = formatCapabilityDelta(delta, 'additions', deltaLocale, frozenToolNames)
           if (toolsAdded.length > 0 || supplement.length > 0) {
             const sysMsg: SystemMessage = {
               role: 'system',
@@ -1449,27 +1232,24 @@ export class PiAIProvider implements LLMProvider {
           }
           continue
         }
+      }
 
-        if (options.toolDeltaMode === 'deferred_refs') {
-          const newRefNames: string[] = []
-          for (const spec of delta.added_tools ?? []) {
-            if (declaredToolNames.has(spec.name)) continue
-            declaredToolNames.add(spec.name)
-            knownToolDefs.set(spec.name, spec)
-            deferredToolsToAppend.push(spec)
-            newRefNames.push(spec.name)
-          }
-          if (newRefNames.length > 0) {
-            const sentinel = nextSentinel('DEFERRED_TOOLS')
-            deferredMessageReplacements.set(sentinel, newRefNames)
-            piMessages.push({ role: 'user', content: sentinel, timestamp: ts })
-          }
-          const supplement = delta.additive_supplement_text?.trim() ?? ''
-          if (supplement.length > 0) {
-            piMessages.push({ role: 'user', content: supplement, timestamp: ts })
-          }
-          continue
+      if (
+        options.toolDeltaMode === 'text_fallback' &&
+        msg.capability_delta &&
+        typeof msg.content === 'string' &&
+        msg.content.trim().length === 0
+      ) {
+        const rendered = formatCapabilityDelta(
+          msg.capability_delta,
+          'text_fallback',
+          deltaLocale,
+          frozenToolNames,
+        )
+        if (rendered) {
+          piMessages.push({ role: 'user', content: rendered, timestamp: ts })
         }
+        continue
       }
 
       if (msg.role === 'user' || msg.role === 'system') {
@@ -1543,8 +1323,6 @@ export class PiAIProvider implements LLMProvider {
     return {
       piMessages,
       payloadReplacements,
-      deferredToolsToAppend,
-      deferredMessageReplacements,
     }
   }
 
@@ -1554,14 +1332,20 @@ export class PiAIProvider implements LLMProvider {
     const hasVision = this.canUseVision(modelId)
     const hasVideo = this.canUseVideo(modelId)
     const topLevelTools = request.tools ?? []
-    const toolDeltaMode = resolveToolDeltaMode(this.type, model, topLevelTools.length)
+    const toolDeltaMode = resolveToolDeltaMode(model, topLevelTools.length)
 
-    const { piMessages, payloadReplacements, deferredToolsToAppend, deferredMessageReplacements } =
-      this.convertWireMessages(request.messages, model, hasVision, hasVideo, {
+    const { piMessages, payloadReplacements } = this.convertWireMessages(
+      request.messages,
+      model,
+      hasVision,
+      hasVideo,
+      {
         topLevelTools,
         prefixEpochId: request.prefixEpochId,
+        prefixLocale: request.prefixLocale,
         toolDeltaMode,
-      })
+      },
+    )
 
     const context: Context = {
       ...(request.systemPrompt ? { systemPrompt: request.systemPrompt } : {}),
@@ -1624,14 +1408,10 @@ export class PiAIProvider implements LLMProvider {
         }
         if (!next || typeof next !== 'object' || Array.isArray(next)) return next
         const body = next as Record<string, unknown>
-        if (deferredToolsToAppend.length > 0 || deferredMessageReplacements.size > 0) {
-          applyDeepSeekDeferredRefsPayload(body, deferredToolsToAppend, deferredMessageReplacements)
-        }
         applyThinkingPolicy(body, {
           providerType: this.type.toLowerCase(),
           api: String(model.api),
           modelId,
-          baseUrl: model.baseUrl,
           catalog: catalogModel
             ? {
                 reasoning: Boolean(catalogModel.reasoning),

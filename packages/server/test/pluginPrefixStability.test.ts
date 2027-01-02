@@ -50,19 +50,9 @@ function makeTempDir(prefix = 'coworker-prefix-e2e-'): string {
   return dir
 }
 
-function makeDummyTool(
-  name: string,
-  options: { state?: () => string; disabledMsg?: string } = {},
-): Tool {
+function makeDummyTool(name: string, options: { state?: () => string } = {}): Tool {
   return {
-    ...(options.state || options.disabledMsg
-      ? {
-          prefixHooks: {
-            ...(options.state ? { describeRuntimeState: options.state } : {}),
-            ...(options.disabledMsg ? { disabledMessage: () => options.disabledMsg! } : {}),
-          },
-        }
-      : {}),
+    ...(options.state ? { runtimeState: options.state } : {}),
     definition: {
       name,
       description: `Tool ${name}`,
@@ -81,7 +71,6 @@ function makeAsyncPlugin(options: {
   toolNames: string[]
   instruction?: { key: string; label: string; text: () => string }
   getState?: () => string
-  disabledMsg?: string
 }): CoworkerPlugin {
   return {
     manifest: {
@@ -100,9 +89,7 @@ function makeAsyncPlugin(options: {
       }
       const tools = ctx.services.require(TOOL_SERVICE)
       tools.registerScopedFactory?.(() => ({
-        tools: options.toolNames.map((name) =>
-          makeDummyTool(name, { state: options.getState, disabledMsg: options.disabledMsg }),
-        ),
+        tools: options.toolNames.map((name) => makeDummyTool(name, { state: options.getState })),
       }))
       if (options.instruction) {
         const inst = options.instruction
@@ -244,10 +231,11 @@ describe('plugin prompt-prefix stability end-to-end', () => {
     expect(bootRestoredOrder).toEqual(runtimeCreatedOrder)
   })
 
-  it('keeps prompt prefix 100% byte-frozen across enable/disable/reload/hot-config, awaits waitForSettled, and propagates parent epoch into new full bubbles only', async () => {
+  it('keeps prompt prefix 100% byte-frozen across enable/disable/reload/hot-config, survives graceful restart, awaits waitForSettled, and propagates immediate parent epoch into full and nested bubbles', async () => {
     const dir = makeTempDir('coworker-prefix-flow-')
     const workspaceRoot = path.join(dir, 'ws')
     mkdirSync(workspaceRoot, { recursive: true })
+    const snapshotPath = path.join(dir, 'short_term_snapshot.json')
 
     const memory = new MemoryEngine({
       store: new InMemoryMemoryStore(),
@@ -265,6 +253,48 @@ describe('plugin prompt-prefix stability end-to-end', () => {
         (req) => {
           requests.push(req)
           const text = req.messages.map((m) => String(m.content)).join('\n')
+          if (text.includes('nested child goal')) {
+            return {
+              content: '',
+              toolCalls: [{ id: 'nc1', name: 'bubble_done', arguments: { result: 'nested done' } }],
+              stopReason: 'tool_use' as const,
+              model: req.model ?? 'm1',
+              provider: 'mock',
+              usage: { input_tokens: 10, output_tokens: 5 },
+              reasoningContent: null,
+            }
+          }
+          if (text.includes('spawn nested child')) {
+            const alreadySpawned = req.messages.some(
+              (m) => m.role === 'tool' && String(m.content).includes('nested done'),
+            )
+            if (!alreadySpawned) {
+              return {
+                content: '',
+                toolCalls: [
+                  {
+                    id: 'sn1',
+                    name: 'bubble_spawn',
+                    arguments: { goal: 'nested child goal', context_mode: 'full', wait: true },
+                  },
+                ],
+                stopReason: 'tool_use' as const,
+                model: req.model ?? 'm1',
+                provider: 'mock',
+                usage: { input_tokens: 10, output_tokens: 5 },
+                reasoningContent: null,
+              }
+            }
+            return {
+              content: '',
+              toolCalls: [{ id: 'pb1', name: 'bubble_done', arguments: { result: 'parent done' } }],
+              stopReason: 'tool_use' as const,
+              model: req.model ?? 'm1',
+              provider: 'mock',
+              usage: { input_tokens: 10, output_tokens: 5 },
+              reasoningContent: null,
+            }
+          }
           if (text.includes('bubble work')) {
             return {
               content: '',
@@ -306,7 +336,6 @@ describe('plugin prompt-prefix stability end-to-end', () => {
         toolNames: ['base_plug_tool'],
         instruction: { key: 'plug:guide', label: 'Base Guide', text: () => guideText },
         getState: () => `mode=${modeState}`,
-        disabledMsg: 'base_plug_tool is off',
       }),
     )
     host.register(
@@ -337,6 +366,7 @@ describe('plugin prompt-prefix stability end-to-end', () => {
       memory,
       tools,
       systemPromptBuilder: promptBuilder,
+      shortTermDbPath: snapshotPath,
       bubbles,
       waitForPluginSettled: (opts) => host.waitForSettled(opts),
       enforceToolRequired: false,
@@ -355,17 +385,19 @@ describe('plugin prompt-prefix stability end-to-end', () => {
         logsDir: dir,
         workspaceRoot,
         toolScopes: scopes,
-        prefixGate: runtime.prefixGate,
+        prefixSession: runtime.prefixSession,
         waitForPluginSettled: (opts) => host.waitForSettled(opts),
       }),
     )
 
-    // Turn 1: lock frozen prefix.
+    // Turn 1: lock frozen prefix (with `[TOOL_STATE]` rendered at tail!).
     runtime.enqueue({ sender_id: 'u1', content: 'turn 1', conversation_id: null, source: 'rest' })
     await runtime.stepOnce()
     const t1 = requests[0]!
     expect(t1.tools?.map((d) => d.name)).toContain('base_plug_tool')
     expect(t1.tools?.map((d) => d.name)).not.toContain('extra_tool')
+    expect(t1.systemPrompt).toContain('[TOOL_STATE]')
+    expect(t1.systemPrompt).toContain('- base_plug_tool: mode=auto')
     const frozenPrompt = t1.systemPrompt!
     const frozenToolsJson = JSON.stringify(t1.tools)
     const epoch1 = t1.prefixEpochId!
@@ -387,7 +419,7 @@ describe('plugin prompt-prefix stability end-to-end', () => {
     expect(t2.messages.some((m) => m.source === 'capability_change')).toBe(false)
 
     // Enable `builtin:extra`, mutate `modeState` and `guideText`, and toggle channelProgressEnabled ->
-    // Turn 3 keeps prefix 100% byte-frozen and delivers one merged capability_change message.
+    // Turn 3 keeps prefix 100% byte-frozen and delivers one merged pure semantic capability_change message.
     await host.enable('builtin:extra')
     modeState = 'fixed:bocha'
     guideText = 'Guide v2'
@@ -407,6 +439,22 @@ describe('plugin prompt-prefix stability end-to-end', () => {
     expect(deltaMsg).toBeDefined()
     expect(deltaMsg!.prefix_epoch_id).toBe(epoch1)
     expect(deltaMsg!.capability_delta?.added_tools?.map((t) => t.name)).toEqual(['extra_tool'])
+    expect(deltaMsg!.capability_delta?.context_changes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'tool_state',
+          action: 'updated',
+          key: 'base_plug_tool',
+          text: 'mode=fixed:bocha',
+        }),
+        expect.objectContaining({
+          kind: 'instruction',
+          action: 'updated',
+          key: 'plug:guide',
+          text: 'Guide v2',
+        }),
+      ]),
+    )
     expect(String(deltaMsg!.content)).toContain('mode=fixed:bocha')
     expect(String(deltaMsg!.content)).toContain('Guide v2')
 
@@ -424,15 +472,21 @@ describe('plugin prompt-prefix stability end-to-end', () => {
     expect(fullBubbleReq.prefixEpochId).toBe(epoch1)
 
     // Resuming that bubble mints an isolated fresh UUID epoch with live tools (`extra_tool` now in top-level).
+    // When that resumed bubble spawns a nested `full` child, the child inherits the RESUMED PARENT BUBBLE's
+    // fresh epoch (NOT main's stale `epoch1`)!
     const resumed = await tools.invoke('sp2', 'bubble_spawn', {
       bubble_id: fullBubble.id,
-      goal: 'bubble work resume',
+      goal: 'spawn nested child',
     })
     expect(resumed.is_error).toBe(false)
     await fullBubble.promise
-    const resumedReq = requests[4]!
-    expect(resumedReq.prefixEpochId).not.toBe(epoch1)
-    expect(resumedReq.tools?.map((d) => d.name)).toContain('extra_tool')
+    const resumedParentReq = requests[4]!
+    const nestedChildReq = requests[5]!
+    expect(resumedParentReq.prefixEpochId).not.toBe(epoch1)
+    expect(resumedParentReq.tools?.map((d) => d.name)).toContain('extra_tool')
+    expect(nestedChildReq.prefixEpochId).toBe(resumedParentReq.prefixEpochId)
+    expect(nestedChildReq.systemPrompt).toBe(resumedParentReq.systemPrompt)
+    expect(JSON.stringify(nestedChildReq.tools)).toBe(JSON.stringify(resumedParentReq.tools))
 
     // Spawning a `full`-mode bubble on a DIFFERENT model mints an isolated epoch with live tools.
     const spawnedOtherModel = await tools.invoke('sp3', 'bubble_spawn', {
@@ -445,9 +499,56 @@ describe('plugin prompt-prefix stability end-to-end', () => {
       .listAll()
       .find((b) => b.goal === 'bubble work other model')!
     await otherModelBubble.promise
-    const otherModelReq = requests[5]!
+    const otherModelReq = requests[requests.length - 1]!
     expect(otherModelReq.prefixEpochId).not.toBe(epoch1)
     expect(otherModelReq.tools?.map((d) => d.name)).toContain('extra_tool')
+
+    // Graceful restart: new AgentRuntime backed by the same `short_term_snapshot.json` resumes `epoch1`
+    // verbatim with 0% cache break, and emits a single delta for a config change that occurred during downtime!
+    modeState = 'after-restart'
+    const restartedRequests: LLMCompleteRequest[] = []
+    const restartedBrain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    restartedBrain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req) => {
+        restartedRequests.push(req)
+        return 'restarted ok'
+      }),
+    )
+    const restartedRuntime = new AgentRuntime({
+      brain: restartedBrain,
+      memory,
+      tools,
+      systemPromptBuilder: promptBuilder,
+      shortTermDbPath: snapshotPath,
+      waitForPluginSettled: (opts) => host.waitForSettled(opts),
+      enforceToolRequired: false,
+      autoRecallEnabled: false,
+    })
+    cleanups.push(() => restartedRuntime.close())
+    restartedRuntime.enqueue({
+      sender_id: 'u1',
+      content: 'turn after restart',
+      conversation_id: null,
+      source: 'rest',
+    })
+    await restartedRuntime.stepOnce()
+    const restartedReq = restartedRequests[0]!
+    expect(restartedReq.prefixEpochId).toBe(epoch1)
+    expect(restartedReq.systemPrompt).toBe(frozenPrompt)
+    expect(JSON.stringify(restartedReq.tools)).toBe(frozenToolsJson)
+    const restartDelta = restartedReq.messages
+      .filter((m) => m.source === 'capability_change')
+      .at(-1)
+    expect(restartDelta?.capability_delta?.context_changes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'tool_state',
+          action: 'updated',
+          key: 'base_plug_tool',
+          text: 'mode=after-restart',
+        }),
+      ]),
+    )
 
     // Refresh main line via shortTerm.clear() -> Turn 4 rotates epoch & includes `extra_tool` and `Guide v2`.
     runtime.shortTerm.clear()
@@ -458,12 +559,13 @@ describe('plugin prompt-prefix stability end-to-end', () => {
       source: 'rest',
     })
     await runtime.stepOnce()
-    const t4 = requests[6]!
+    const t4 = requests[requests.length - 1]!
     expect(t4.prefixEpochId).not.toBe(epoch1)
     expect(t4.tools?.map((d) => d.name)).toContain('extra_tool')
     expect(t4.systemPrompt).toContain('Guide v2')
+    expect(t4.systemPrompt).toContain('- base_plug_tool: mode=after-restart')
 
-    // Sprite manifest authorization update refreshes sprite's PromptPrefixGate on next turn.
+    // Sprite manifest authorization update refreshes sprite's PrefixSession on next turn.
     const spriteRequests: LLMCompleteRequest[] = []
     const spriteBrain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
     spriteBrain.registerProvider(

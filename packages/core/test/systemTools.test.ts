@@ -120,14 +120,20 @@ describe('get_context reports the context budget once it has been measured (T13)
   })
 })
 
-describe('switch_model advertises the registered providers (T13)', () => {
-  it('derives the provider enum from the brain and follows later registrations', async () => {
+describe('switch_model advertises the registered providers via runtimeState while keeping a static schema (T13)', () => {
+  it('keeps provider schema static, reflects live registrations in runtimeState, and reports available providers on unknown input', async () => {
     const { switchModel, brain, state } = harness()
-    expect(propertiesOf(switchModel)['provider']?.['enum']).toEqual(['mock'])
+    const beforeSchema = JSON.stringify(switchModel.definition)
+    expect(propertiesOf(switchModel)['provider']).toMatchObject({ type: 'string' })
+    expect(propertiesOf(switchModel)['provider']).not.toHaveProperty('enum')
+    expect(switchModel.runtimeState?.()).toContain('mock')
 
     brain.registerProvider(new MockLLMProvider('backup', 'b1', () => 'ok'))
-    expect(propertiesOf(switchModel)['provider']?.['enum']).toEqual(['mock', 'backup'])
+    expect(JSON.stringify(switchModel.definition)).toBe(beforeSchema)
+    expect(switchModel.runtimeState?.()).toContain('mock, backup')
     expect(switchModel.definition.parameters['required']).toEqual(['provider'])
+
+    await expect(switchModel.execute({ provider: 'ghost' }, {})).rejects.toThrow(/mock, backup/)
 
     expect(text(await switchModel.execute({ provider: 'backup', model_id: 'b1' }, {}))).toBe(
       'Switched to backup/b1',

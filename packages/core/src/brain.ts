@@ -1,5 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
-import type { ContentBlock, MemoryRecord, ToolCall, WireMessage } from '@coworker/contracts'
+import type {
+  ContentBlock,
+  MemoryRecord,
+  SupportedLocale,
+  ToolCall,
+  WireMessage,
+} from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { ExtractedFact, MemoryFactExtractor, ReconciledMemoryOp } from '@coworker/memory'
 import { DEFAULT_PROVIDER_BASE_URLS } from './runtime/config.js'
@@ -42,8 +48,10 @@ export interface LLMCompleteRequest {
   model?: string
   maxTokens?: number
   thinkingEffort?: string | null
-  /** Active PromptPrefixGate epoch UUID; only matching `capability_delta` messages compile natively. */
+  /** Active PrefixSession epoch UUID; only matching `capability_delta` messages compile natively. */
   prefixEpochId?: string
+  /** Prompt locale of the active PrefixSession epoch for deterministic wire delta rendering. */
+  prefixLocale?: SupportedLocale
   signal?: AbortSignal
 }
 
@@ -660,9 +668,18 @@ export interface ThinkOptions {
   thinkingEffort?: string | null
   /** `false` keeps the call running across explicit model switches. */
   interruptible?: boolean
+  /**
+   * When `true`, an explicit `switchModel()` that interrupts an in-flight call
+   * rethrows `ModelCallInterruptedError` to the caller so the turn coordinator
+   * can rotate its `PrefixSession` epoch and recompute model-dependent tools
+   * before retrying. Defaults to `false` (retries inside `Brain.think()`).
+   */
+  propagateModelSwitchInterrupt?: boolean
   maxTokens?: number
-  /** Active PromptPrefixGate epoch UUID forwarded to the provider for native tool deltas. */
+  /** Active PrefixSession epoch UUID forwarded to the provider for native tool deltas. */
   prefixEpochId?: string
+  /** Active PrefixSession epoch locale forwarded to the provider for wire delta rendering. */
+  prefixLocale?: SupportedLocale
   usageMeta?: { contextHint?: string; label?: string }
 }
 
@@ -1539,6 +1556,7 @@ export class Brain implements MemoryFactExtractor {
       thinkingEffort: string | null
       maxTokens: number
       prefixEpochId?: string
+      prefixLocale?: SupportedLocale
       signal?: AbortSignal
       interruptible: boolean
       mainOwned: boolean
@@ -1574,6 +1592,7 @@ export class Brain implements MemoryFactExtractor {
           maxTokens: ctx.maxTokens,
           thinkingEffort: ctx.thinkingEffort,
           ...(ctx.prefixEpochId ? { prefixEpochId: ctx.prefixEpochId } : {}),
+          ...(ctx.prefixLocale ? { prefixLocale: ctx.prefixLocale } : {}),
           signal: combined,
         })
         return { response, startedAt }
@@ -1684,6 +1703,7 @@ export class Brain implements MemoryFactExtractor {
               thinkingEffort: effort,
               maxTokens: options.maxTokens ?? this.maxTokens,
               ...(options.prefixEpochId ? { prefixEpochId: options.prefixEpochId } : {}),
+              ...(options.prefixLocale ? { prefixLocale: options.prefixLocale } : {}),
               signal,
               interruptible,
               mainOwned,
@@ -1737,6 +1757,7 @@ export class Brain implements MemoryFactExtractor {
         }
       }
       if (interrupted === null) throw lastError
+      if (options.propagateModelSwitchInterrupt) throw interrupted
       interruptions += 1
       if (interruptions > MAX_MODEL_SWITCH_INTERRUPTS) throw interrupted
       log.info(

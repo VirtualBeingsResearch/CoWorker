@@ -41,29 +41,81 @@ export const CapabilityDeltaToolSchema = z.object({
 })
 export type CapabilityDeltaTool = z.infer<typeof CapabilityDeltaToolSchema>
 
+export const CapabilityContextDeltaKindSchema = z.enum(['instruction', 'tool_state'])
+export type CapabilityContextDeltaKind = z.infer<typeof CapabilityContextDeltaKindSchema>
+
+export const CapabilityContextDeltaActionSchema = z.enum([
+  'added',
+  'updated',
+  'removed',
+  're_enabled',
+])
+export type CapabilityContextDeltaAction = z.infer<typeof CapabilityContextDeltaActionSchema>
+
+export const CapabilityContextDeltaSchema = z.object({
+  kind: CapabilityContextDeltaKindSchema,
+  action: CapabilityContextDeltaActionSchema,
+  key: z.string(),
+  label: z.string(),
+  text: z.string().optional(),
+  in_frozen_prefix: z.boolean().optional(),
+})
+export type CapabilityContextDelta = z.infer<typeof CapabilityContextDeltaSchema>
+
 export const CapabilityDeltaSchema = z.object({
   /** Full definitions of tools newly added in this prefix epoch. */
   added_tools: z.array(CapabilityDeltaToolSchema).optional(),
-  /** Full updated definitions of tools whose schema changed mid-epoch without a state hook. */
+  /** Full updated definitions of tools whose schema changed mid-epoch. */
   updated_tools: z.array(CapabilityDeltaToolSchema).optional(),
   /** Tool names disabled/unregistered within this prefix epoch. */
   removed_tools: z.array(z.string()).optional(),
   /** Tool names re-enabled within this prefix epoch (restored from frozen/earlier definitions). */
   re_enabled_tools: z.array(z.string()).optional(),
-  /**
-   * Compact supplement text for native `changes` wire modes: omits redundant JSON
-   * tool schemas already emitted via native tool changes while retaining config
-   * updates and instruction deltas. Empty string when no extra text is needed.
-   */
-  native_supplement_text: z.string().optional(),
-  /**
-   * Compact supplement text for additive-only wire modes (`additions` / `deferred_refs`)
-   * that intentionally omit native tool removals: omits redundant JSON for newly added
-   * tools while retaining disable/re-enable/update/instruction notices.
-   */
-  additive_supplement_text: z.string().optional(),
+  /** Structured mid-epoch context updates (`instruction` and `tool_state`). */
+  context_changes: z.array(CapabilityContextDeltaSchema).optional(),
 })
 export type CapabilityDelta = z.infer<typeof CapabilityDeltaSchema>
+
+export const PrefixEpochToolSchema = CapabilityDeltaToolSchema.extend({
+  activityKind: z.enum(['explore', 'communicate', 'sleep']).optional(),
+})
+export type PrefixEpochTool = z.infer<typeof PrefixEpochToolSchema>
+
+export const PrefixEpochSnapshotSchema = z.object({
+  id: z.string(),
+  locale: SupportedLocaleSchema,
+  model_has_vision: z.boolean(),
+  system_prompt: z.string(),
+  prompt_hash: z.string(),
+  tools_hash: z.string(),
+  /** Byte-frozen top-level tool definitions in deterministic registration order. */
+  frozen_tools: z.array(PrefixEpochToolSchema),
+  /** Per-tool active availability and last announced definition hash in this epoch. */
+  active_tools: z.record(
+    z.string(),
+    z.object({
+      available: z.boolean(),
+      definition_hash: z.string(),
+    }),
+  ),
+  /** Latest tool definition hash delivered in this epoch (frozen or via delta). */
+  delivered_tool_hashes: z.record(z.string(), z.string()),
+  /** Hashes of context entries (`instruction:<key>` / `tool_state:<name>`) baked into the frozen prompt. */
+  frozen_context_hashes: z.record(z.string(), z.string()),
+  /** Per-context-entry active state and last announced text hash in this epoch. */
+  active_context: z.record(
+    z.string(),
+    z.object({
+      active: z.boolean(),
+      kind: CapabilityContextDeltaKindSchema,
+      label: z.string(),
+      text_hash: z.string(),
+    }),
+  ),
+  /** Latest context text hash delivered in this epoch (frozen or via delta). */
+  delivered_context_hashes: z.record(z.string(), z.string()),
+})
+export type PrefixEpochSnapshot = z.infer<typeof PrefixEpochSnapshotSchema>
 
 export const MessageSchema = z.object({
   role: MessageRoleSchema,

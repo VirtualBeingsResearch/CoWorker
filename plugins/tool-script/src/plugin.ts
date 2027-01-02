@@ -56,9 +56,7 @@ export function createToolScriptScopeFactory(
       get definition() {
         return buildToolScriptDefinition()
       },
-      prefixHooks: {
-        describeRuntimeState: () => describeToolScriptRuntimeState(getConfig()),
-      },
+      runtimeState: () => describeToolScriptRuntimeState(getConfig()),
       execute(args, context) {
         const execution = createScript().execute(args, {
           ...context,

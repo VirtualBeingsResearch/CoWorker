@@ -1515,7 +1515,7 @@ export class SpriteManager {
         codeHardTimeoutMs: this.options.codeHardTimeoutMs,
         // A sprite's bubbles report to the sprite, not to the main line.
         ownerAddress: spriteParticipantId(manifest.id),
-        prefixGate: runtime.prefixGate,
+        prefixSession: runtime.prefixSession,
         waitForPluginSettled: this.options.waitForPluginSettled,
       }),
     ]
@@ -1687,7 +1687,6 @@ export class SpriteManager {
         toolScopes: this.options.toolScopes ?? null,
         imageMaxDimension: this.options.imageMaxDimension,
         codeHardTimeoutMs: this.options.codeHardTimeoutMs,
-        prefixGate: runtime.prefixGate,
         waitForPluginSettled: this.options.waitForPluginSettled,
         shortTermOptions: {
           maxTokens: this.options.shortTermMaxTokens,

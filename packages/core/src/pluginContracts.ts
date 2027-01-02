@@ -18,19 +18,6 @@ import type {
   ToolScopeRegistry,
 } from './tools/registry.js'
 
-export type PromptInstructionDeltaKind = 'added' | 'removed' | 're_enabled' | 'updated'
-
-export interface PromptInstructionDelta {
-  readonly kind: PromptInstructionDeltaKind
-  readonly pluginId: string
-  readonly key: string
-  readonly id: string
-  readonly label: string
-  readonly nextText: string
-  readonly frozenText: string | null
-  readonly alreadyDelivered: boolean
-}
-
 /**
  * Declarative contribution to the `[CHANNELS]` capability instructions block
  * assembled by `SystemPromptBuilder` for the main line and sprites.
@@ -50,12 +37,6 @@ export interface PromptInstructionContribution {
    * to omit). Invoked inside the active prompt locale.
    */
   resolve(): string | readonly string[] | null | undefined
-  /**
-   * Optional hook allowing a plugin to customize the tail notice emitted when
-   * this instruction changes mid-epoch. Returning `null` or `undefined` falls
-   * back to the standard Core delta notice template.
-   */
-  formatDeltaNotice?(delta: PromptInstructionDelta): string | null | undefined
 }
 
 export interface ToolService {
@@ -178,8 +159,7 @@ export function provideCoreServices(
         typeof item.resolve === 'function' &&
         (item.label === undefined ||
           typeof item.label === 'string' ||
-          typeof item.label === 'function') &&
-        (item.formatDeltaNotice === undefined || typeof item.formatDeltaNotice === 'function'),
+          typeof item.label === 'function'),
       ),
   })
   const tools = resolveToolService(deps)

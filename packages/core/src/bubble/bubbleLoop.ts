@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
-import type { ContentBlock, WireMessage } from '@coworker/contracts'
+import type { ContentBlock, PrefixEpochSnapshot, WireMessage } from '@coworker/contracts'
 import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import type { MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
@@ -36,7 +35,8 @@ import {
   createCompressionUsage,
 } from '../context/shortTerm.js'
 import { createTaskTools, TaskStore } from '../runtime/taskStore.js'
-import type { BubblePrefixSnapshot, PromptPrefixGate } from '../context/promptPrefixGate.js'
+import { PrefixSession } from '../context/prefixSession.js'
+import type { SystemPromptBuilder } from '../context/systemPrompt.js'
 import { createFileTools } from '../tools/builtin.js'
 import type { Tool, ToolRegistry, ToolScopeHandle, ToolScopeRegistry } from '../tools/registry.js'
 import { createPinnedContextTool, createSystemTools } from '../tools/systemTools.js'
@@ -385,7 +385,11 @@ export function buildMergeMessage(bubble: Bubble): string {
  * factory receives the live loop state so a child forks the parent's memory
  * rather than the main line's.
  */
-export type BubbleNestedToolsFactory = (bubble: Bubble, stm: ShortTermMemory) => Tool[]
+export type BubbleNestedToolsFactory = (
+  bubble: Bubble,
+  stm: ShortTermMemory,
+  getPrefixSession: () => PrefixSession | null,
+) => Tool[]
 
 export interface BubbleMiniLoopOptions {
   bubble: Bubble
@@ -458,12 +462,16 @@ export interface BubbleMiniLoopOptions {
    * bubbles unless opened here.
    */
   allowedCommunicateAddresses?: readonly string[]
-  /** Parent runtime's PromptPrefixGate used to freeze/inherit the bubble's prefix snapshot. */
-  prefixGate?: PromptPrefixGate | null
+  /** Optional prompt builder used when locking a fresh bubble epoch (e.g. after compression/switch). */
+  promptBuilder?: SystemPromptBuilder | null
+  /**
+   * Synchronously captured parent `PrefixEpochSnapshot` to inherit verbatim on
+   * turn 1 for newly spawned `full`-mode bubbles on the same model. `null` or
+   * omitted locks a fresh isolated UUID epoch from live state.
+   */
+  initialPrefixEpoch?: PrefixEpochSnapshot | null
   /** Optional bounded barrier awaiting in-flight plugin host mutations before each bubble turn. */
   waitForPluginSettled?: (options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>
-  /** Explicit override for whether turn 1 may inherit the parent's frozen prefix epoch. */
-  inheritParentEpoch?: boolean
 }
 
 /**
@@ -493,15 +501,13 @@ export class BubbleMiniLoop {
   protected readonly shortTermOptions: BubbleShortTermOptions
   protected readonly toolResultFoldChars: number
   protected readonly nestedToolsFactory: BubbleNestedToolsFactory | null
-  protected readonly prefixGate: PromptPrefixGate | null
+  protected readonly promptBuilder: SystemPromptBuilder | null
+  protected readonly initialPrefixEpoch: PrefixEpochSnapshot | null
   protected readonly waitForPluginSettledFn:
     ((options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>) | null
-  protected readonly inheritParentEpochOption: boolean | undefined
 
   protected stm: ShortTermMemory | null = null
-  private activeSystemPrompt: string
-  private activeFrozenToolNames: ReadonlySet<string> = new Set()
-  private activeDisabledMessages: ReadonlyMap<string, () => string> = new Map()
+  protected prefixSession: PrefixSession | null = null
   protected ilog: InteractionLogger | null = null
   protected logPath: string | null = null
   /** Tool scope of the running pass; released when the bubble ends. */
@@ -578,10 +584,9 @@ export class BubbleMiniLoop {
     this.shortTermOptions = options.shortTermOptions ?? {}
     this.toolResultFoldChars = normalizeToolResultFoldChars(options.toolResultFoldChars)
     this.nestedToolsFactory = options.nestedTools ?? null
-    this.prefixGate = options.prefixGate ?? null
+    this.promptBuilder = options.promptBuilder ?? null
+    this.initialPrefixEpoch = options.initialPrefixEpoch ?? null
     this.waitForPluginSettledFn = options.waitForPluginSettled ?? null
-    this.inheritParentEpochOption = options.inheritParentEpoch
-    this.activeSystemPrompt = options.systemPrompt
     this.channelMeta = options.channelMeta
     this.clock = options.clock ?? (() => Date.now())
   }
@@ -1098,7 +1103,7 @@ export class BubbleMiniLoop {
     }
     const nestedTools =
       this.nestedToolsFactory && !bubble.mode && bubble.depth < BUBBLE_MAX_DEPTH
-        ? this.nestedToolsFactory(bubble, stm)
+        ? this.nestedToolsFactory(bubble, stm, () => this.prefixSession)
         : []
     const replacements: Tool[] = [
       ...createTaskTools(taskStore),
@@ -1154,45 +1159,22 @@ export class BubbleMiniLoop {
       await this.waitForPluginSettledFn({ signal: bubble.controller.signal })
     }
 
-    const snapshotBubblePrefix = (inheritParentEpoch: boolean): BubblePrefixSnapshot => {
-      if (this.prefixGate) {
-        return this.prefixGate.createBubbleSnapshot({
-          scopedTools,
-          hideIntercepted,
-          modelHasVision: this.brain.currentModelHasVision,
-          inheritParentEpoch,
-        })
-      }
-      const liveTools = scopedTools.listTools({ modelHasVision: this.brain.currentModelHasVision })
-      const toolDefs = scopedTools.definitions({ modelHasVision: this.brain.currentModelHasVision })
-      const disabledMessages = new Map<string, () => string>()
-      for (const tool of liveTools) {
-        if (tool.prefixHooks?.disabledMessage) {
-          disabledMessages.set(tool.definition.name, tool.prefixHooks.disabledMessage)
-        }
-      }
-      return {
-        systemPrompt: this.systemPrompt,
-        toolDefs,
-        prefixEpochId: randomUUID(),
-        toolsHash: '',
-        promptHash: '',
-        frozenToolNames: new Set(toolDefs.map((def) => def.name)),
-        disabledMessages,
-      }
-    }
-
-    const canInheritParentEpoch =
-      this.inheritParentEpochOption ??
-      (bubble.context_mode === 'full' &&
-        !bubble.fresh_start &&
-        !bubble.stm_compressed &&
-        bubble.resume_count === 0 &&
-        !bubble.mode)
-    let activePrefix = snapshotBubblePrefix(canInheritParentEpoch)
-    this.activeSystemPrompt = activePrefix.systemPrompt
-    this.activeFrozenToolNames = activePrefix.frozenToolNames
-    this.activeDisabledMessages = activePrefix.disabledMessages
+    const compatibleInheritedEpoch =
+      !hideIntercepted &&
+      this.initialPrefixEpoch !== null &&
+      this.initialPrefixEpoch.model_has_vision === this.brain.currentModelHasVision
+        ? this.initialPrefixEpoch
+        : null
+    const prefixSession = new PrefixSession({
+      promptBuilder: this.promptBuilder,
+      fallbackSystemPrompt: this.systemPrompt,
+      locale: this.promptBuilder?.promptLocale,
+      tools: scopedTools,
+      scopeLabel: `bubble:${bubble.id}`,
+      emitDeltas: false,
+      initialEpoch: compatibleInheritedEpoch,
+    })
+    this.prefixSession = prefixSession
     let lastBubbleCompressGen = stm.compressGeneration
     let activeModelKey = `${this.brain.currentProvider}\0${this.brain.currentModel}`
 
@@ -1236,17 +1218,23 @@ export class BubbleMiniLoop {
         await this.waitForPluginSettledFn({ signal: bubble.controller.signal })
       }
 
-      const currentModelKey = `${this.brain.currentProvider}\0${this.brain.currentModel}`
-      if (stm.compressGeneration !== lastBubbleCompressGen || currentModelKey !== activeModelKey) {
+      if (stm.compressGeneration !== lastBubbleCompressGen) {
         lastBubbleCompressGen = stm.compressGeneration
+        prefixSession.requestRefresh('compression')
+      }
+      const currentModelKey = `${this.brain.currentProvider}\0${this.brain.currentModel}`
+      if (currentModelKey !== activeModelKey) {
         activeModelKey = currentModelKey
-        activePrefix = snapshotBubblePrefix(false)
-        this.activeSystemPrompt = activePrefix.systemPrompt
-        this.activeFrozenToolNames = activePrefix.frozenToolNames
-        this.activeDisabledMessages = activePrefix.disabledMessages
+        // Rotate epoch on explicit manual switch_model; keep warm prefix on auto fallback/recovery.
+        if (this.brain.consumeSwitchCause() === null) {
+          prefixSession.requestRefresh('model_switch')
+        }
       }
 
-      const toolDefs = activePrefix.toolDefs
+      const preparedPrefix = prefixSession.prepareTurn({
+        modelHasVision: this.brain.currentModelHasVision,
+      })
+      const toolDefs = preparedPrefix.toolDefs
       const brainSnap = this.brain.modelConfigSnapshot()
       const thinkingEffort = brainSnap.thinking_effort
       ilog.logThinkingStart(
@@ -1259,11 +1247,14 @@ export class BubbleMiniLoop {
       bubble.setActivity('thinking')
       const response = await this.brain.think(
         stm.buildContext(),
-        activePrefix.systemPrompt,
+        preparedPrefix.systemPrompt,
         bubble.controller.signal,
         toolDefs.length > 0 ? toolDefs : undefined,
         this.usageScope(),
-        { prefixEpochId: activePrefix.prefixEpochId },
+        {
+          prefixEpochId: preparedPrefix.epochId,
+          prefixLocale: preparedPrefix.locale,
+        },
       )
       const durationMs = Math.max(0, Date.now() - startedAt)
       bubble.recordTokenUsage(response.usage)
@@ -1375,7 +1366,7 @@ export class BubbleMiniLoop {
         expectedSlice: preview,
         trigger: 'automatic',
         // The bubble's own prompt keeps the summary in its first-person voice.
-        agentSystemPrompt: this.activeSystemPrompt,
+        agentSystemPrompt: this.prefixSession?.currentFrozenSystemPrompt() ?? this.systemPrompt,
         usage,
       })
       if (compressed > 0) {
@@ -1698,21 +1689,9 @@ export class BubbleMiniLoop {
     scopedTools: ToolRegistry,
   ): Promise<{ content: string; contentBlocks?: ContentBlock[]; isError: boolean }> {
     const bubble = this.bubble
-    if (!scopedTools.has(tc.name) && this.activeFrozenToolNames.has(tc.name)) {
-      const customFn = this.activeDisabledMessages.get(tc.name)
-      let message: string | null = null
-      if (customFn) {
-        try {
-          const raw = customFn().trim()
-          if (raw) message = raw
-        } catch {
-          // Fall back to standard localized disabled notice.
-        }
-      }
-      return {
-        content: message ?? tr('prefix.tool_disabled_error', { name: tc.name }),
-        isError: true,
-      }
+    const disabledReason = this.prefixSession?.resolveDisabledTool(tc.name) ?? null
+    if (disabledReason !== null) {
+      return { content: disabledReason, isError: true }
     }
     const res = await scopedTools.invoke(tc.id, tc.name, tc.arguments, {
       signal: bubble.controller.signal,

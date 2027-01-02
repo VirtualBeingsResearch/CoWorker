@@ -81,25 +81,6 @@ export interface BatchToolCall {
 }
 
 /**
- * Optional prompt-prefix stability hooks a tool can declare so `PromptPrefixGate`
- * can announce runtime configuration updates or custom disabled notices without
- * invalidating the frozen prompt/tool prefix.
- */
-export interface ToolPrefixHooks {
-  /**
-   * Concise runtime-state summary (in the active locale) for tools whose
-   * runtime configuration can change without altering their frozen schema.
-   * Return `null` to omit a state summary.
-   */
-  readonly describeRuntimeState?: () => string | null
-  /**
-   * Optional error message returned when the model invokes this tool after it
-   * has been unregistered while its schema remains in the frozen prefix.
-   */
-  readonly disabledMessage?: () => string
-}
-
-/**
  * Deterministic ordering tier used by `ToolRegistry` to stabilize tool order
  * across async plugin startup, disable/enable cycles, and reloads:
  * - `0`: Core built-in tools (default)
@@ -123,8 +104,13 @@ export interface Tool {
    * still logged and appended in the original call order.
    */
   readonly concurrencySafe?: boolean
-  /** Optional hooks consumed by `PromptPrefixGate` to stabilize prompt prefixes. */
-  readonly prefixHooks?: ToolPrefixHooks
+  /**
+   * Optional concise runtime-state summary (in the active locale) for tools
+   * whose live configuration can change without mutating their static schema.
+   * Rendered in `[TOOL_STATE]` at epoch lock and diffed via `capability_delta`
+   * mid-epoch. Return `null` to omit.
+   */
+  readonly runtimeState?: () => string | null
   execute(args: Record<string, unknown>, context: ToolContext): Promise<ToolExecuteOutput>
   /**
    * Told which calls the agent loop will execute in the current batch, before

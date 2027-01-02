@@ -1372,7 +1372,7 @@ export async function createRuntimeFromConfig(
           // A bubble runs code jobs in a runner of its own, bound like the main thread's.
           codeHardTimeoutMs,
           shortTermOptions: bubbleShortTermOptions,
-          prefixGate: runtime.prefixGate,
+          prefixSession: runtime.prefixSession,
           waitForPluginSettled,
         })
       : []),
@@ -1413,7 +1413,6 @@ export async function createRuntimeFromConfig(
     imageMaxDimension,
     codeHardTimeoutMs,
     shortTermOptions: bubbleShortTermOptions,
-    prefixGate: runtime.prefixGate,
     waitForPluginSettled,
   })
   runtime.setSubconscious(subconscious)

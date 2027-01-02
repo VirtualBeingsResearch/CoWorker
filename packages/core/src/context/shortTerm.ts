@@ -1,6 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import type { WireMessage } from '@coworker/contracts'
+import {
+  PrefixEpochSnapshotSchema,
+  type PrefixEpochSnapshot,
+  type WireMessage,
+} from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { Brain } from '../brain.js'
 import type { InteractionLogEntry, InteractionLogStore } from './interactionLog.js'
@@ -32,6 +36,8 @@ export interface PinnedItem {
   created_at: string
   system_managed?: boolean
 }
+
+export type ContextResetReason = 'clear' | 'recovery' | 'compression'
 
 export interface ContextBudgetSnapshotLike {
   window_tokens: number
@@ -219,12 +225,13 @@ export class ShortTermMemory {
   private activeModel = ''
   private preferredProvider = ''
   private preferredModel = ''
+  private prefixEpoch: PrefixEpochSnapshot | null = null
   private earliestTs: string | null = null
   private readonly filePath: string | null
   private _compressGeneration = 0
   private _compressing = false
   private beforeCompressHook: ((info: BeforeCompressInfo) => void | Promise<void>) | null = null
-  private readonly contextResetHooks = new Set<() => void>()
+  private readonly contextResetHooks = new Set<(reason: ContextResetReason) => void>()
   private treeLock: Promise<unknown> = Promise.resolve()
   private readonly logStore: InteractionLogStore | null
   contextBudget: ContextBudgetSnapshotLike | null = null
@@ -344,6 +351,14 @@ export class ShortTermMemory {
         }
         if (typeof data['preferred_model'] === 'string')
           this.preferredModel = data['preferred_model']
+        if (data['prefix_epoch'] !== undefined && data['prefix_epoch'] !== null) {
+          const parsedEpoch = PrefixEpochSnapshotSchema.safeParse(data['prefix_epoch'])
+          if (parsedEpoch.success) {
+            this.prefixEpoch = parsedEpoch.data
+          } else {
+            log.warn('Ignoring invalid prefix_epoch in short-term snapshot')
+          }
+        }
         const rawTree = data['tree']
         if (rawTree && typeof rawTree === 'object' && !Array.isArray(rawTree)) {
           this.tree.load(rawTree as { nodes?: unknown[] })
@@ -413,6 +428,7 @@ export class ShortTermMemory {
     active_model: string
     preferred_provider: string
     preferred_model: string
+    prefix_epoch: PrefixEpochSnapshot | null
     tree: { nodes: MemoryTreeNode[] }
   } {
     return {
@@ -423,8 +439,18 @@ export class ShortTermMemory {
       active_model: this.activeModel,
       preferred_provider: this.preferredProvider,
       preferred_model: this.preferredModel,
+      prefix_epoch: this.prefixEpoch ? structuredClone(this.prefixEpoch) : null,
       tree: this.tree.serialize(),
     }
+  }
+
+  getPrefixEpoch(): PrefixEpochSnapshot | null {
+    return this.prefixEpoch ? structuredClone(this.prefixEpoch) : null
+  }
+
+  setPrefixEpoch(epoch: PrefixEpochSnapshot | null): void {
+    this.prefixEpoch = epoch ? structuredClone(epoch) : null
+    this.persist()
   }
 
   private persist(): void {
@@ -436,15 +462,15 @@ export class ShortTermMemory {
     return this._compressGeneration
   }
 
-  onContextReset(listener: () => void): () => void {
+  onContextReset(listener: (reason: ContextResetReason) => void): () => void {
     this.contextResetHooks.add(listener)
     return () => this.contextResetHooks.delete(listener)
   }
 
-  private notifyContextReset(): void {
+  private notifyContextReset(reason: ContextResetReason): void {
     for (const listener of this.contextResetHooks) {
       try {
-        listener()
+        listener(reason)
       } catch (err) {
         log.warn(`Context reset listener failed: ${String(err)}`)
       }
@@ -506,7 +532,8 @@ export class ShortTermMemory {
 
   setMessages(messages: WireMessage[]): void {
     this.messages = [...messages]
-    this.notifyContextReset()
+    this.prefixEpoch = null
+    this.notifyContextReset('clear')
     this.persist()
   }
 
@@ -845,7 +872,8 @@ export class ShortTermMemory {
         : []
     const removed = this.messages.length - keepTail.length
     this.messages = keepTail
-    this.notifyContextReset()
+    this.prefixEpoch = null
+    this.notifyContextReset('clear')
     this.persist()
     return removed
   }
@@ -1064,9 +1092,10 @@ export class ShortTermMemory {
         content: tr('memory.legacy_anchor', { summary: summary.content }),
         source: 'memory_summary',
       })
+      this.prefixEpoch = null
       this.persist()
       this._compressGeneration += 1
-      this.notifyContextReset()
+      this.notifyContextReset('compression')
       log.info(
         fullPass
           ? `Compressed all ${slice.length} live messages to summary anchor`
@@ -1134,9 +1163,10 @@ export class ShortTermMemory {
     // Atomic replace: there is no await between here and the splice.
     this.tree.nodes = temp.nodes
     this.messages.splice(0, cutoff)
+    this.prefixEpoch = null
     this.persist()
     this._compressGeneration += 1
-    this.notifyContextReset()
+    this.notifyContextReset('compression')
     log.info(
       fullPass
         ? `Promoted all ${slice.length} live messages; tree now ${this.tree.nodes.length} node(s), ~${this.tree.spineTokens()} spine tokens`
@@ -1252,6 +1282,7 @@ export class ShortTermMemory {
           }
         }
         this.tree.nodes = temp.nodes
+        this.prefixEpoch = null
         this.persist()
         this._compressGeneration += 1
       })
@@ -1288,6 +1319,7 @@ export class ShortTermMemory {
       const applied = await this.withTreeLock(() => {
         if (this._compressGeneration !== snapshot.generation) return false
         this.tree.nodes = snapshot.temp.nodes
+        this.prefixEpoch = null
         this.persist()
         this._compressGeneration += 1
         return true
@@ -1327,7 +1359,8 @@ export class ShortTermMemory {
 
   resetForRecovery(): void {
     this.messages = []
-    this.notifyContextReset()
+    this.prefixEpoch = null
+    this.notifyContextReset('recovery')
     this.persist()
   }
 

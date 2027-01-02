@@ -636,6 +636,7 @@ bound_invalid = "Bubble call_client_tool 参数与泡泡绑定对象不匹配：
 [prefix]
 header = "[能力更新]"
 none = "无"
+tool_state_intro = "以下工具的当前运行时配置（若后续对话中有更新通知，以最新通知为准）："
 switch_model_state = "可用 provider：{{providers}}"
 channel_progress_label = "处理中占位回复"
 tool_added_text = "- 新增工具：{{names}}。现已启用，可按常规方式调用（若当前模型接口限制仅能调用工具声明中已列出的工具，则在工具声明更新后可直接原生调用）。工具定义：\n{{schemas}}"
