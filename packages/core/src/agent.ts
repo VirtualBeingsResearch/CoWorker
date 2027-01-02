@@ -1,10 +1,16 @@
 import { getLogger } from './logger.js'
 import path from 'node:path'
-import type { ContentBlock, MemoryRecord } from '@coworker/contracts'
+import type { ContentBlock, MemoryRecord, PrefixEpochSnapshot } from '@coworker/contracts'
 import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import type { GraphEdge, MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
-import { ModelCallSuspendedError, type Brain, type LlmUsageEvent } from './brain.js'
+import {
+  ModelCallInterruptedError,
+  ModelCallSuspendedError,
+  type Brain,
+  type LLMResponse,
+  type LlmUsageEvent,
+} from './brain.js'
 import {
   classifyCycleError,
   type ClassifiedCycleError,
@@ -30,9 +36,10 @@ import type { InboundInterceptor } from './runtime/inboxWatcher.js'
 import type { BubbleManager } from './subconscious/subconscious.js'
 import type { SubconsciousScheduler } from './subconscious/subconsciousScheduler.js'
 import { TICK_TAG, type SystemPromptBuilder } from './context/systemPrompt.js'
+import { PrefixSession, type PreparedTurnPrefix } from './context/prefixSession.js'
 import type { TaskChangeEvent, TaskRecord, TaskStore } from './runtime/taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
-import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
+import { RestartRequestedError, ToolRegistry, type ToolDefinition } from './tools/registry.js'
 import { TriggerEngine } from './triggers/engine.js'
 import { CommandProbeTriggerSource } from './triggers/commandProbeSource.js'
 import { HttpPollTriggerSource } from './triggers/httpPollSource.js'
@@ -99,6 +106,7 @@ const INTERNAL_EVENT_SOURCES = new Set([
   'auto_recall',
   'concurrency_hint',
   'sleep_interrupt',
+  'capability_change',
 ])
 
 function isExternalUserParticipant(participantId: string, source?: string): boolean {
@@ -268,6 +276,10 @@ export interface AgentRuntimeOptions {
   startupReason?: 'start' | 'restart' | 'bootstrap'
   onRestartRequested?: () => void
   onUserErrorNotice?: (notice: UserErrorNotice) => Promise<void> | void
+  /** Optional bounded barrier awaiting in-flight plugin host mutations before turn prefix prep. */
+  waitForPluginSettled?: (options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>
+  /** Optional label included in PrefixSession structured hash logs (e.g. `'main'` or `'sprite:id'`). */
+  prefixScopeLabel?: string
 }
 
 export class AgentRuntime {
@@ -275,6 +287,7 @@ export class AgentRuntime {
   readonly memory: MemoryAccess
   readonly tools: ToolRegistry
   readonly systemPromptBuilder: SystemPromptBuilder | null
+  readonly prefixSession: PrefixSession | null
   readonly shortTerm: ShortTermMemory
   readonly inboxWatcher: InboxWatcher
   readonly identity: { name: string }
@@ -352,6 +365,9 @@ export class AgentRuntime {
   private errorBackoffResolvers = new Set<() => void>()
   private unsubscribeBrainUsage: (() => void) | null = null
   private unsubscribeBrainModelChange: (() => void) | null = null
+  private unsubscribeContextReset: (() => void) | null = null
+  private readonly waitForPluginSettledFn:
+    ((options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>) | null
   private onRestartRequestedCallback: (() => void) | null = null
   private onUserErrorNoticeCallback: ((notice: UserErrorNotice) => Promise<void> | void) | null =
     null
@@ -377,6 +393,7 @@ export class AgentRuntime {
     this.memory = options.memory
     this.tools = options.tools ?? new ToolRegistry()
     this.systemPromptBuilder = options.systemPromptBuilder ?? null
+    this.waitForPluginSettledFn = options.waitForPluginSettled ?? null
     this.shortTerm = new ShortTermMemory(options.shortTermDbPath, {
       maxTokens: options.shortTermMaxTokens,
       compressRatio: options.compressRatio,
@@ -501,6 +518,9 @@ export class AgentRuntime {
     // (`application.py`: `short_term.unpin("codex_registry")`).
     this.shortTerm.unpin(LEGACY_STARTUP_PIN_ID)
     this.lastCompressGeneration = this.shortTerm.compressGeneration
+    this.unsubscribeContextReset = this.shortTerm.onContextReset((reason) => {
+      this.prefixSession?.requestRefresh(reason)
+    })
     this.onRestartRequestedCallback = options.onRestartRequested ?? null
     this.tasks = options.tasks ?? null
     this.unsubscribeTaskChanges =
@@ -561,6 +581,44 @@ export class AgentRuntime {
       }
     }
     this.restoredSnapshotModel = restoredSnapshotModel
+    const savedPrefixEpoch = this.shortTerm.getPrefixEpoch()
+    const savedModelState = this.shortTerm.getModelState()
+    const hasRestoredHistory =
+      this.shortTerm.all().length > 0 || this.shortTerm.listTreeNodes().length > 0
+    const sameModelAcrossRestart =
+      !savedModelState.activeProvider ||
+      !savedModelState.activeModel ||
+      (savedModelState.activeProvider === this.brain.currentProvider &&
+        savedModelState.activeModel === this.brain.currentModel)
+    let initialPrefixEpoch: PrefixEpochSnapshot | null =
+      this.snapshotRestored && hasRestoredHistory && sameModelAcrossRestart
+        ? savedPrefixEpoch
+        : null
+    if (
+      initialPrefixEpoch !== null &&
+      this.systemPromptBuilder &&
+      initialPrefixEpoch.static_prompt_hash !== undefined
+    ) {
+      const currentStaticHash = this.systemPromptBuilder.buildDocument().staticPromptHash
+      if (currentStaticHash !== initialPrefixEpoch.static_prompt_hash) {
+        log.info(
+          `Static system prompt changed across restart (saved=${initialPrefixEpoch.static_prompt_hash}, current=${currentStaticHash}); rotating prefix epoch`,
+        )
+        initialPrefixEpoch = null
+      }
+    }
+    this.prefixSession = this.systemPromptBuilder
+      ? new PrefixSession({
+          promptBuilder: this.systemPromptBuilder,
+          tools: this.tools,
+          scopeLabel:
+            options.prefixScopeLabel ??
+            (options.identityName ? `runtime:${options.identityName}` : 'main'),
+          emitDeltas: true,
+          initialEpoch: initialPrefixEpoch,
+          onEpochChange: (epoch) => this.shortTerm.setPrefixEpoch(epoch),
+        })
+      : null
     // A conversation handed to a sprite is claimed before any bubble sees it,
     // so the sprite router always runs first.
     this.inboxWatcher.addInterceptor((event) => this.spriteInboundRouter?.(event) ?? false)
@@ -843,6 +901,13 @@ export class AgentRuntime {
 
   refreshSystemPrompt(): void {
     this.systemPromptBuilder?.refresh()
+    this.prefixSession?.requestRefresh('manual')
+    // Clear the persisted snapshot so a restart before the next turn does not
+    // restore the pre-refresh prompt, while keeping the in-memory active epoch
+    // intact for any in-flight turn or synchronous full-bubble fork.
+    if (this.prefixSession) {
+      this.shortTerm.setPrefixEpoch(null)
+    }
   }
 
   updateHotConfig(patch: {
@@ -1243,13 +1308,13 @@ export class AgentRuntime {
    * (`loop.py:438-466`). The wording separates a failure fallback from the
    * automatic switch-back and from a manual `switch_model`.
    */
-  private announceModelSwitch(): void {
+  private announceModelSwitch(): { switched: boolean; manual: boolean } {
     const current = { provider: this.brain.currentProvider, model: this.brain.currentModel }
     if (
       current.provider === this.announcedModel.provider &&
       current.model === this.announcedModel.model
     ) {
-      return
+      return { switched: false, manual: false }
     }
     this.announcedModel = current
     this.state.current_provider = current.provider
@@ -1266,6 +1331,7 @@ export class AgentRuntime {
       content: tr(noticeKey, { provider: current.provider, model: current.model }),
       source: 'model_switch',
     })
+    return { switched: true, manual: cause === null }
   }
 
   private injectPersonaCards(batch: IncomingEvent[]): void {
@@ -1566,84 +1632,144 @@ export class AgentRuntime {
       this.taskReminderInjectedSinceSuccess = true
     }
 
-    if (this.shortTerm.compressGeneration !== this.lastCompressGeneration) {
-      this.lastCompressGeneration = this.shortTerm.compressGeneration
-      this.systemPromptBuilder?.refresh()
-    }
-    const systemPrompt = this.systemPromptBuilder?.build() ?? ''
-    this.contextBudget?.onCycle()
-    // Skills that failed to load are still listed nowhere, but the model may
-    // remember them from earlier cycles; say so once instead of letting it
-    // assume they are available (`loop.py:405-415`).
-    const skillWarnings = this.systemPromptBuilder?.consumeSkillLoadWarnings() ?? []
-    if (skillWarnings.length > 0) {
-      this.shortTerm.append({
-        role: 'user',
-        content: [
-          tr('loop.skill_warning_title'),
-          ...skillWarnings.map((warning) => `- ${warning}`),
-          tr('loop.skill_warning_tail'),
-        ].join('\n'),
-        source: 'skill_warning',
-      })
-      log.warn(`Injected ${skillWarnings.length} skill load warning(s) into model context`)
+    // Loop when an explicit `switch_model` interrupts an in-flight `brain.think()`
+    // so we immediately re-announce the switch, rotate the PrefixSession epoch
+    // (recomputing vision-filtered tools & `[TOOL_STATE]`), and retry on the new model.
+    // Automatic temporary fallback and recovery remain inside `Brain.think()`,
+    // keeping the primary model's warm prefix intact.
+    const MAX_CYCLE_MODEL_SWITCH_INTERRUPTS = 8
+    let modelSwitchInterrupts = 0
+    let systemPrompt!: string
+    let toolDefs!: ToolDefinition[]
+    let response!: LLMResponse
+    let thinkingEffort!: string | null
+    let durationMs!: number
+
+    for (;;) {
+      if (this.waitForPluginSettledFn) {
+        await this.waitForPluginSettledFn({ signal })
+      }
+
+      const modelSwitch = this.announceModelSwitch()
+      if (modelSwitch.manual) {
+        this.prefixSession?.requestRefresh('model_switch')
+      }
+      if (this.shortTerm.compressGeneration !== this.lastCompressGeneration) {
+        this.lastCompressGeneration = this.shortTerm.compressGeneration
+        this.prefixSession?.requestRefresh('compression')
+      }
+      if (!this.prefixSession && modelSwitch.manual) {
+        this.systemPromptBuilder?.refresh()
+      }
+
+      const preparedPrefix: PreparedTurnPrefix | null = this.prefixSession
+        ? this.prefixSession.prepareTurn({ modelHasVision: this.brain.currentModelHasVision })
+        : null
+      systemPrompt = preparedPrefix?.systemPrompt ?? this.systemPromptBuilder?.build() ?? ''
+      toolDefs =
+        preparedPrefix?.toolDefs ??
+        this.tools.definitions({ modelHasVision: this.brain.currentModelHasVision })
+
+      if (modelSwitchInterrupts === 0) {
+        this.contextBudget?.onCycle()
+      }
+      // Skills that failed to load are still listed nowhere, but the model may
+      // remember them from earlier cycles; say so once instead of letting it
+      // assume they are available (`loop.py:405-415`).
+      const skillWarnings = this.systemPromptBuilder?.consumeSkillLoadWarnings() ?? []
+      if (skillWarnings.length > 0) {
+        this.shortTerm.append({
+          role: 'user',
+          content: [
+            tr('loop.skill_warning_title'),
+            ...skillWarnings.map((warning) => `- ${warning}`),
+            tr('loop.skill_warning_tail'),
+          ].join('\n'),
+          source: 'skill_warning',
+        })
+        log.warn(`Injected ${skillWarnings.length} skill load warning(s) into model context`)
+      }
+
+      // Idle heartbeat tick when continuous loop wakes with no events and no open tool chain
+      if (modelSwitchInterrupts === 0) {
+        const allMsgs = this.shortTerm.all()
+        const lastAssistant = [...allMsgs].reverse().find((m) => m.role === 'assistant')
+        const lastMsg = allMsgs.at(-1)
+        if (
+          continuousMode &&
+          (this.state.tick || manualTick) &&
+          batch.length === 0 &&
+          reinjectedPins.length === 0 &&
+          (!lastAssistant || lastAssistant.stop_reason !== 'tool_use') &&
+          (!lastMsg || lastMsg.role !== 'user')
+        ) {
+          this.shortTerm.append({
+            role: 'user',
+            content: `<${TICK_TAG}>`,
+            source: 'tick',
+          })
+          this.interactionLog?.logMessageTick(`<${TICK_TAG}>`)
+        }
+      }
+
+      if (preparedPrefix?.deltaMessage) {
+        this.shortTerm.append(preparedPrefix.deltaMessage)
+      }
+
+      if (systemPrompt) {
+        this.interactionLog?.logSystemPrompt(systemPrompt)
+      }
+
+      const brainSnap = this.brain.modelConfigSnapshot()
+      thinkingEffort = brainSnap.thinking_effort
+      this.interactionLog?.logThinkingStart(
+        this.state.cycle_count,
+        thinkingEffort !== null,
+        thinkingEffort,
+      )
+      const startedAt = Date.now()
+      this._isThinking = true
+      try {
+        response = await this.brain.think(
+          this.shortTerm.buildContext(),
+          systemPrompt,
+          signal,
+          toolDefs.length > 0 ? toolDefs : undefined,
+          'main',
+          {
+            propagateModelSwitchInterrupt: true,
+            ...(preparedPrefix
+              ? { prefixEpochId: preparedPrefix.epochId, prefixLocale: preparedPrefix.locale }
+              : {}),
+          },
+        )
+        durationMs = Math.max(0, Date.now() - startedAt)
+        break
+      } catch (err) {
+        if (err instanceof ModelCallInterruptedError) {
+          modelSwitchInterrupts += 1
+          if (modelSwitchInterrupts > MAX_CYCLE_MODEL_SWITCH_INTERRUPTS) {
+            this.onActivityInterruptedCallback?.({ kind: 'thinking' })
+            throw err
+          }
+          log.info(
+            tr('brain.switch.retry_with_active', {
+              provider: err.provider,
+              model: err.model,
+            }),
+          )
+          continue
+        }
+        this.onActivityInterruptedCallback?.({ kind: 'thinking' })
+        throw err
+      } finally {
+        this._isThinking = false
+      }
     }
 
-    // Idle heartbeat tick when continuous loop wakes with no events and no open tool chain
-    const allMsgs = this.shortTerm.all()
-    const lastAssistant = [...allMsgs].reverse().find((m) => m.role === 'assistant')
-    const lastMsg = allMsgs.at(-1)
-    if (
-      continuousMode &&
-      (this.state.tick || manualTick) &&
-      batch.length === 0 &&
-      reinjectedPins.length === 0 &&
-      (!lastAssistant || lastAssistant.stop_reason !== 'tool_use') &&
-      (!lastMsg || lastMsg.role !== 'user')
-    ) {
-      this.shortTerm.append({
-        role: 'user',
-        content: `<${TICK_TAG}>`,
-        source: 'tick',
-      })
-      this.interactionLog?.logMessageTick(`<${TICK_TAG}>`)
-    }
-
-    if (systemPrompt) {
-      this.interactionLog?.logSystemPrompt(systemPrompt)
-    }
-
-    const toolDefs = this.tools.definitions({ modelHasVision: this.brain.currentModelHasVision })
     const hasCommunicateTool = toolDefs.some((d) => d.name === 'communicate')
     const enforceToolRequired =
       this.enforceToolRequiredOption ?? (hasCommunicateTool || continuousMode)
-    this.announceModelSwitch()
-
-    const brainSnap = this.brain.modelConfigSnapshot()
-    const thinkingEffort = brainSnap.thinking_effort
-    this.interactionLog?.logThinkingStart(
-      this.state.cycle_count,
-      thinkingEffort !== null,
-      thinkingEffort,
-    )
-    const startedAt = Date.now()
-    let response
-    this._isThinking = true
-    try {
-      response = await this.brain.think(
-        this.shortTerm.buildContext(),
-        systemPrompt,
-        signal,
-        toolDefs.length > 0 ? toolDefs : undefined,
-        'main',
-      )
-    } catch (err) {
-      this.onActivityInterruptedCallback?.({ kind: 'thinking' })
-      throw err
-    } finally {
-      this._isThinking = false
-    }
-    const durationMs = Math.max(0, Date.now() - startedAt)
     this.state.current_provider = response.provider
     this.state.current_model = response.model
     this.interactionLog?.logLlmResponse({
@@ -1704,11 +1830,17 @@ export class AgentRuntime {
             })
             isError = true
           } else {
-            const result = await this.tools.invoke(tc.id, tc.name, tc.arguments, { signal })
-            resultContent = result.content
-            resultBlocks = result.content_blocks
-            isError = result.is_error
-            recalledMemoryIds = result.recalled_memory_ids
+            const disabledReason = this.prefixSession?.resolveDisabledTool(tc.name) ?? null
+            if (disabledReason !== null) {
+              resultContent = disabledReason
+              isError = true
+            } else {
+              const result = await this.tools.invoke(tc.id, tc.name, tc.arguments, { signal })
+              resultContent = result.content
+              resultBlocks = result.content_blocks
+              isError = result.is_error
+              recalledMemoryIds = result.recalled_memory_ids
+            }
           }
         } catch (err) {
           this.onActivityInterruptedCallback?.({ kind: 'tool_call', id: tc.id, name: tc.name })
@@ -2089,7 +2221,8 @@ export class AgentRuntime {
     }
     this.overflowRecoveryAttempts += 1
     this.recordErrorState(classified, this.overflowRecoveryAttempts, 0, 'compressing')
-    const systemPrompt = this.systemPromptBuilder?.build() ?? ''
+    const systemPrompt =
+      this.prefixSession?.currentFrozenSystemPrompt() ?? this.systemPromptBuilder?.build() ?? ''
     try {
       let compressed = await this.shortTerm.compressMessages(this.brain, {
         trigger: 'automatic',
@@ -2337,6 +2470,8 @@ export class AgentRuntime {
     this.unsubscribeBrainModelChange = null
     this.unsubscribeTaskChanges?.()
     this.unsubscribeTaskChanges = null
+    this.unsubscribeContextReset?.()
+    this.unsubscribeContextReset = null
     this.wakeErrorBackoff(false)
     this.inboxWatcher.stop()
     this.triggerEngine?.stop()

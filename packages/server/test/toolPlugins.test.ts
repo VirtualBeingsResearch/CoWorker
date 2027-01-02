@@ -195,17 +195,24 @@ describe('builtin tool plugins (browser / code-exec / script / web-search)', () 
     expect(spriteToolNames()).toContain('browser_open')
 
     // Web search config bridges through SDK v2 host.updateConfig: live update updates
-    // search_web provider choices immediately while active, and queues while disabled.
+    // search_web runtimeState immediately while keeping its JSON schema byte-static,
+    // and queues updates while disabled.
+    const initialSchemaJson = JSON.stringify(
+      booted.runtime.tools.definitions().find((d) => d.name === 'search_web'),
+    )
     await booted.pluginHost.updateConfig(TOOL_WEB_SEARCH_PLUGIN_ID, {
       strategy: 'auto',
       tavilyApiKey: 'tvly-live-1',
     })
     const activeSchema = booted.runtime.tools.definitions().find((d) => d.name === 'search_web')
-      ?.parameters as {
-      properties?: { provider?: { enum?: string[] } }
-    }
-    expect(activeSchema?.properties?.provider?.enum).toContain('tavily')
-    expect(activeSchema?.properties?.provider?.enum).not.toContain('bocha')
+    expect(JSON.stringify(activeSchema)).toBe(initialSchemaJson)
+    expect(
+      (activeSchema?.parameters as { properties?: { provider?: Record<string, unknown> } })
+        ?.properties?.provider,
+    ).not.toHaveProperty('enum')
+    const activeState = booted.runtime.tools.get('search_web')?.runtimeState?.() ?? ''
+    expect(activeState).toContain('tavily')
+    expect(activeState).not.toContain('bocha')
 
     await booted.pluginHost.disable(TOOL_WEB_SEARCH_PLUGIN_ID)
     expect(mainToolNames()).not.toContain('search_web')
@@ -222,11 +229,10 @@ describe('builtin tool plugins (browser / code-exec / script / web-search)', () 
     expect(mainToolNames()).toContain('search_web')
     expect(spriteToolNames()).toContain('search_web')
     const restoredSchema = booted.runtime.tools.definitions().find((d) => d.name === 'search_web')
-      ?.parameters as {
-      properties?: { provider?: { enum?: string[] } }
-    }
-    expect(restoredSchema?.properties?.provider?.enum).toContain('bocha')
-    expect(restoredSchema?.properties?.provider?.enum).not.toContain('tavily')
+    expect(JSON.stringify(restoredSchema)).toBe(initialSchemaJson)
+    const restoredState = booted.runtime.tools.get('search_web')?.runtimeState?.() ?? ''
+    expect(restoredState).toContain('bocha')
+    expect(restoredState).not.toContain('tavily')
   })
 
   it('tears down builtin:tool-browser in LIFO order inside CoworkerPluginHost (tools unregistered before store stop)', async () => {

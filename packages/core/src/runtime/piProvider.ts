@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { ContentBlock, ToolCall, WireMessage } from '@coworker/contracts'
-import { tr } from '@coworker/i18n'
+import type { ContentBlock, SupportedLocale, ToolCall, WireMessage } from '@coworker/contracts'
+import { currentLocale, tr } from '@coworker/i18n'
 import {
   createModels,
   createProvider,
@@ -17,6 +17,7 @@ import {
   type Provider,
   type ProviderStreams,
   type SimpleStreamOptions,
+  type SystemMessage,
   type TextContent,
   type ThinkingLevel,
   type ToolCall as PiToolCall,
@@ -38,12 +39,16 @@ import type {
   LLMCompleteRequest,
   LLMProvider,
   LLMResponse,
+  LLMToolSpec,
   ModelCapabilityDeclaration,
 } from '../brain.js'
 import { DEFAULT_PROVIDER_BASE_URLS, DEFAULT_PROVIDER_MODELS } from './config.js'
 import { classifyProviderResponseError, LLMRequestError, parseRetryAfterMs } from './errors.js'
 import { getLogger } from '../logger.js'
+import { formatCapabilityDelta, type ToolDeltaWireMode } from '../context/prefixSession.js'
 import { coworkerVersion } from './version.js'
+
+export type { ToolDeltaWireMode }
 
 const log = getLogger('core.piProvider')
 
@@ -321,6 +326,70 @@ const BUILTIN_PROVIDERS_BY_ID: Map<string, Provider> = (() => {
   }
   return map
 })()
+
+/**
+ * Selects the wire-level mid-conversation tool-delta compilation tier supported
+ * natively by `@earendil-works/pi-ai` for a resolved model and frozen tool list:
+ * - `changes`: native mid-convo additions, updates, removals, and re-enablements
+ *   (Anthropic Claude 4.8/5.x, OpenAI Responses `additional_tools`)
+ * - `additions`: additive-only native tool loading without removals or duplicate names
+ *   (Kimi K3, OpenAI Responses `tool_search`)
+ * - `text_fallback`: universal cache-safe fallback (frozen top-level `tools[]` +
+ *   self-consistent `user` text & lossless compact JSON; never emits mid-convo `SystemMessage`)
+ */
+export function resolveToolDeltaMode(
+  model: Model<Api>,
+  topLevelToolCount: number,
+): ToolDeltaWireMode {
+  // Providers reject tool arrays where every tool is deferred; require at least
+  // one non-deferred anchor tool in the frozen prefix before enabling native deltas.
+  if (topLevelToolCount <= 0) return 'text_fallback'
+
+  const api = String(model.api)
+  const compat = (model.compat ?? {}) as Record<string, unknown>
+
+  if (api === 'anthropic-messages') {
+    if (
+      compat['supportsMidConvoSystemMessages'] === true &&
+      compat['supportsMidConvoToolChanges'] === true
+    ) {
+      return 'changes'
+    }
+    return 'text_fallback'
+  }
+
+  if (
+    api === 'openai-responses' ||
+    api === 'azure-openai-responses' ||
+    api === 'openai-codex-responses'
+  ) {
+    if (
+      compat['supportsMidConvoSystemMessages'] === true &&
+      compat['supportsAdditionalTools'] === true
+    ) {
+      return 'changes'
+    }
+    if (
+      compat['supportsMidConvoSystemMessages'] === true &&
+      compat['supportsToolSearch'] === true
+    ) {
+      return 'additions'
+    }
+    return 'text_fallback'
+  }
+
+  if (api === 'openai-completions') {
+    if (
+      compat['supportsMidConvoSystemMessages'] === true &&
+      compat['supportsMidConvoToolAdditions'] === true
+    ) {
+      return 'additions'
+    }
+    return 'text_fallback'
+  }
+
+  return 'text_fallback'
+}
 
 interface AliasResolution {
   catalogProviderId: string | null
@@ -965,10 +1034,25 @@ export class PiAIProvider implements LLMProvider {
     model: Model<Api>,
     hasVision: boolean,
     hasVideo: boolean,
-  ): { piMessages: PiMessage[]; payloadReplacements: Map<string, unknown> } {
+    options: {
+      topLevelTools: readonly LLMToolSpec[]
+      prefixEpochId?: string
+      prefixLocale?: SupportedLocale
+      toolDeltaMode: ToolDeltaWireMode
+    },
+  ): {
+    piMessages: PiMessage[]
+    payloadReplacements: Map<string, unknown>
+  } {
     const piMessages: PiMessage[] = []
     const payloadReplacements = new Map<string, unknown>()
     const toolCallNames = new Map<string, string>()
+    const frozenToolNames = new Set<string>(options.topLevelTools.map((t) => t.name))
+    const declaredToolNames = new Set<string>(frozenToolNames)
+    const knownToolDefs = new Map<string, LLMToolSpec>(
+      options.topLevelTools.map((t) => [t.name, t]),
+    )
+    const deltaLocale = options.prefixLocale ?? currentLocale()
     let sentinelCounter = 0
     const nextSentinel = (kind: string) => `__COWORKER_${kind}_${++sentinelCounter}__`
 
@@ -1083,6 +1167,91 @@ export class PiAIProvider implements LLMProvider {
       const parsedTs = msg.timestamp ? Date.parse(msg.timestamp) : NaN
       const ts = Number.isFinite(parsedTs) ? parsedTs : Date.now()
 
+      const isActiveNativeDelta =
+        options.toolDeltaMode !== 'text_fallback' &&
+        Boolean(msg.capability_delta) &&
+        Boolean(options.prefixEpochId) &&
+        msg.prefix_epoch_id === options.prefixEpochId
+
+      if (isActiveNativeDelta && msg.capability_delta) {
+        const delta = msg.capability_delta
+
+        if (options.toolDeltaMode === 'changes') {
+          const addedByName = new Map<string, LLMToolSpec>()
+          for (const spec of delta.added_tools ?? []) {
+            knownToolDefs.set(spec.name, spec)
+            declaredToolNames.add(spec.name)
+            addedByName.set(spec.name, spec)
+          }
+          for (const spec of delta.updated_tools ?? []) {
+            knownToolDefs.set(spec.name, spec)
+            declaredToolNames.add(spec.name)
+            addedByName.set(spec.name, spec)
+          }
+          for (const name of delta.re_enabled_tools ?? []) {
+            if (!addedByName.has(name)) {
+              const known = knownToolDefs.get(name)
+              if (known) addedByName.set(name, known)
+            }
+          }
+          const toolsAdded = [...addedByName.values()]
+          const toolsRemoved = (delta.removed_tools ?? [])
+            .filter((name) => !addedByName.has(name))
+            .map((name) => ({ name }))
+          const supplement = formatCapabilityDelta(delta, 'changes', deltaLocale, frozenToolNames)
+          if (toolsAdded.length > 0 || toolsRemoved.length > 0 || supplement.length > 0) {
+            const sysMsg: SystemMessage = {
+              role: 'system',
+              content: supplement,
+              ...(toolsAdded.length > 0 ? { toolsAdded } : {}),
+              ...(toolsRemoved.length > 0 ? { toolsRemoved } : {}),
+              timestamp: ts,
+            }
+            piMessages.push(sysMsg)
+          }
+          continue
+        }
+
+        if (options.toolDeltaMode === 'additions') {
+          const toolsAdded: LLMToolSpec[] = []
+          for (const spec of delta.added_tools ?? []) {
+            if (declaredToolNames.has(spec.name)) continue
+            declaredToolNames.add(spec.name)
+            knownToolDefs.set(spec.name, spec)
+            toolsAdded.push(spec)
+          }
+          const supplement = formatCapabilityDelta(delta, 'additions', deltaLocale, frozenToolNames)
+          if (toolsAdded.length > 0 || supplement.length > 0) {
+            const sysMsg: SystemMessage = {
+              role: 'system',
+              content: supplement,
+              ...(toolsAdded.length > 0 ? { toolsAdded } : {}),
+              timestamp: ts,
+            }
+            piMessages.push(sysMsg)
+          }
+          continue
+        }
+      }
+
+      if (
+        options.toolDeltaMode === 'text_fallback' &&
+        msg.capability_delta &&
+        typeof msg.content === 'string' &&
+        msg.content.trim().length === 0
+      ) {
+        const rendered = formatCapabilityDelta(
+          msg.capability_delta,
+          'text_fallback',
+          deltaLocale,
+          frozenToolNames,
+        )
+        if (rendered) {
+          piMessages.push({ role: 'user', content: rendered, timestamp: ts })
+        }
+        continue
+      }
+
       if (msg.role === 'user' || msg.role === 'system') {
         const converted: UserMessage =
           typeof msg.content === 'string'
@@ -1151,7 +1320,10 @@ export class PiAIProvider implements LLMProvider {
       }
     }
 
-    return { piMessages, payloadReplacements }
+    return {
+      piMessages,
+      payloadReplacements,
+    }
   }
 
   async complete(request: LLMCompleteRequest): Promise<LLMResponse> {
@@ -1159,12 +1331,20 @@ export class PiAIProvider implements LLMProvider {
     const model = this.resolveModel(modelId)
     const hasVision = this.canUseVision(modelId)
     const hasVideo = this.canUseVideo(modelId)
+    const topLevelTools = request.tools ?? []
+    const toolDeltaMode = resolveToolDeltaMode(model, topLevelTools.length)
 
     const { piMessages, payloadReplacements } = this.convertWireMessages(
       request.messages,
       model,
       hasVision,
       hasVideo,
+      {
+        topLevelTools,
+        prefixEpochId: request.prefixEpochId,
+        prefixLocale: request.prefixLocale,
+        toolDeltaMode,
+      },
     )
 
     const context: Context = {

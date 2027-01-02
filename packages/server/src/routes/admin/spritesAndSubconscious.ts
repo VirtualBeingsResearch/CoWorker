@@ -263,7 +263,7 @@ export function registerSpritesAndSubconsciousRoutes(app: Hono, ctx: AdminContex
           typeof body['current_location'] === 'string' ? body['current_location'] : body['location']
         if (typeof location === 'string') patch.current_location = location
         new Identity(spriteIdentityDir(config.dataDir, id)).update(patch)
-        sprites.get(id)?.runtime.systemPromptBuilder?.refresh()
+        sprites.get(id)?.runtime.refreshSystemPrompt()
       }
       audit(c, 'sprite.identity', id)
       return c.json(spriteIdentityView(updated))

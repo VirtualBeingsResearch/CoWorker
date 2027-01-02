@@ -1569,7 +1569,6 @@ async function patchAdminConfig(
   ) {
     const enabled = desiredAgent['channel_progress_enabled']
     runtime.systemPromptBuilder?.setChannelProgressEnabled(enabled)
-    runtime.refreshSystemPrompt()
     const coordinator = hooks.progressCoordinator ?? hooks.channels?.progress
     coordinator?.configure({ enabled })
     appliedNow.push('agent.channel_progress_enabled')

@@ -1,4 +1,8 @@
-import { PROMPT_INSTRUCTIONS_EXTENSION_POINT, coworkerVersion } from '@coworker/core'
+import {
+  PROMPT_INSTRUCTIONS_EXTENSION_POINT,
+  coworkerVersion,
+  type ResolvedPromptInstructionEntry,
+} from '@coworker/core'
 import path from 'node:path'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import {
@@ -134,6 +138,68 @@ export class ServerPluginDispatchers {
   getReservedPrimaryHosts(): readonly string[] {
     return this.resolveReservedPrimaryHosts()
   }
+}
+
+/**
+ * Resolves all active `core:prompt.instructions` contributions as structured
+ * entries (`pluginId`, `key`, `id`, `label`, `text`) in deterministic order
+ * (`priority` desc, `pluginId` asc, `key` asc) for `SystemPromptBuilder` and
+ * `PrefixSession`.
+ */
+export function resolvePromptInstructionEntries(
+  pluginHost: CoworkerPluginHost,
+  logger?: PluginLogger,
+): ResolvedPromptInstructionEntry[] {
+  const entries = pluginHost.extensionPoints.listEntries(PROMPT_INSTRUCTIONS_EXTENSION_POINT)
+  const resolved: ResolvedPromptInstructionEntry[] = []
+  for (const entry of entries) {
+    try {
+      const raw = entry.contribution.resolve()
+      const blocks: string[] = []
+      if (typeof raw === 'string') {
+        const trimmed = raw.trim()
+        if (trimmed) blocks.push(trimmed)
+      } else if (Array.isArray(raw)) {
+        for (const item of raw) {
+          if (typeof item === 'string') {
+            const trimmed = item.trim()
+            if (trimmed) blocks.push(trimmed)
+          }
+        }
+      }
+      if (blocks.length === 0) continue
+      let label = entry.contribution.id || entry.key
+      if (typeof entry.contribution.label === 'function') {
+        try {
+          const computed = entry.contribution.label().trim()
+          if (computed) label = computed
+        } catch (labelErr) {
+          logger?.warn(
+            `Prompt instruction label resolver "${entry.pluginId}" (key="${entry.key}") failed:`,
+            labelErr,
+          )
+        }
+      } else if (
+        typeof entry.contribution.label === 'string' &&
+        entry.contribution.label.trim().length > 0
+      ) {
+        label = entry.contribution.label.trim()
+      }
+      resolved.push({
+        pluginId: entry.pluginId,
+        key: entry.key,
+        id: entry.contribution.id,
+        label,
+        text: blocks.join('\n\n'),
+      })
+    } catch (error) {
+      logger?.warn(
+        `Prompt instruction contributor "${entry.pluginId}" (key="${entry.key}") failed:`,
+        error,
+      )
+    }
+  }
+  return resolved
 }
 
 /**

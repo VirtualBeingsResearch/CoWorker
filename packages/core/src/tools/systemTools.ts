@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import { getLogger } from '../logger.js'
-import type { Brain } from '../brain.js'
+import { ProviderNotFoundError, type Brain } from '../brain.js'
 import type { InboxWatcher } from '../runtime/inboxWatcher.js'
 import type { ShortTermMemory } from '../context/shortTerm.js'
 import type { MarkdownAssetLoader } from '../runtime/assets.js'
@@ -11,7 +11,7 @@ import type { AgentState } from '../agent.js'
 import { isSleepState, type SleepExitOutcome, type SleepState } from '../attention/types.js'
 import { estimateTextTokens } from '../context/tokenUtils.js'
 import { nowFormatted, shortLocalTime } from '../runtime/localTime.js'
-import { RestartRequestedError, type Tool, type ToolDefinition } from './registry.js'
+import { RestartRequestedError, type Tool } from './registry.js'
 
 const MAX_SINGLE_PIN_TOKENS = 5_000
 const MAX_TOTAL_PINNED_TOKENS = 15_000
@@ -279,71 +279,87 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
   }
 
   const switchModelTool: Tool = {
-    // A getter keeps the provider list current: providers can be registered after startup.
-    get definition(): ToolDefinition {
+    runtimeState: () => {
       const providers = brain.listProviders()
-      return {
-        name: 'switch_model',
-        description: '热切换 LLM 模型，立即生效无需重启。',
-        parameters: {
-          type: 'object',
-          properties: {
-            provider: {
-              type: 'string',
-              ...(providers.length > 0
-                ? { enum: options.onSwitchSpriteModel ? ['', ...providers] : providers }
-                : {}),
-              description: options.onSwitchSpriteModel
-                ? 'LLM 提供商实例名；切换精灵时留空表示让它跟随主线'
-                : 'LLM 提供商实例名',
-            },
-            model_id: {
-              type: 'string',
-              description: '模型 ID；省略则使用该 provider 的默认模型',
-            },
-            ...(options.onSwitchSpriteModel
-              ? {
-                  sprite_id: {
-                    type: 'string',
-                    description:
-                      '主线专用：要切换模型的精灵 ID（spr_... 或 sprite:spr_...）；省略则切换主线自己',
-                  },
-                }
-              : {}),
+      return tr('prefix.switch_model_state', {
+        providers: providers.length > 0 ? providers.join(', ') : tr('prefix.none'),
+      })
+    },
+    // Static schema: available provider instances are surfaced via `runtimeState`
+    // (`[TOOL_STATE]` at epoch lock + `[Capability Update]` mid-epoch) so adding
+    // or removing providers never mutates the frozen tool prefix.
+    definition: {
+      name: 'switch_model',
+      description: '热切换 LLM 模型，立即生效无需重启。',
+      parameters: {
+        type: 'object',
+        properties: {
+          provider: {
+            type: 'string',
+            description: options.onSwitchSpriteModel
+              ? 'LLM 提供商实例名；切换精灵时留空表示让它跟随主线'
+              : 'LLM 提供商实例名',
           },
-          required: ['provider'],
+          model_id: {
+            type: 'string',
+            description: '模型 ID；省略则使用该 provider 的默认模型',
+          },
+          ...(options.onSwitchSpriteModel
+            ? {
+                sprite_id: {
+                  type: 'string',
+                  description:
+                    '主线专用：要切换模型的精灵 ID（spr_... 或 sprite:spr_...）；省略则切换主线自己',
+                },
+              }
+            : {}),
         },
-      }
+        required: ['provider'],
+      },
     },
     async execute(args) {
       const provider = String(args['provider'] ?? '').trim()
       const modelId = typeof args['model_id'] === 'string' ? args['model_id'] : ''
       const requestedSprite = String(args['sprite_id'] ?? '').trim()
-      if (requestedSprite) {
-        if (!options.onSwitchSpriteModel) {
-          throw new Error(tr('tool_result.system.sprite_model_forbidden'))
+      try {
+        if (requestedSprite) {
+          if (!options.onSwitchSpriteModel) {
+            throw new Error(tr('tool_result.system.sprite_model_forbidden'))
+          }
+          const spriteId = requestedSprite.startsWith('sprite:')
+            ? requestedSprite.slice('sprite:'.length)
+            : requestedSprite
+          const result = options.onSwitchSpriteModel(spriteId, provider, modelId)
+          return tr(
+            provider
+              ? 'tool_result.system.sprite_model_switched'
+              : 'tool_result.system.sprite_model_inherited',
+            {
+              name: result.name,
+              sprite: `sprite:${result.spriteId}`,
+              provider: result.provider,
+              model: result.model,
+            },
+          )
         }
-        const spriteId = requestedSprite.startsWith('sprite:')
-          ? requestedSprite.slice('sprite:'.length)
-          : requestedSprite
-        const result = options.onSwitchSpriteModel(spriteId, provider, modelId)
-        return tr(
-          provider
-            ? 'tool_result.system.sprite_model_switched'
-            : 'tool_result.system.sprite_model_inherited',
-          {
-            name: result.name,
-            sprite: `sprite:${result.spriteId}`,
-            provider: result.provider,
-            model: result.model,
-          },
-        )
+        brain.switchModel(provider, modelId)
+        state.current_provider = brain.currentProvider
+        state.current_model = brain.currentModel
+        options.onModelSwitched?.(brain.currentProvider, brain.currentModel)
+        return `Switched to ${brain.currentProvider}/${brain.currentModel}`
+      } catch (err) {
+        if (err instanceof ProviderNotFoundError) {
+          const providers = brain.listProviders()
+          throw new Error(
+            tr('tool_result.system.switch_model_provider_not_found', {
+              provider: err.provider,
+              available: providers.length > 0 ? providers.join(', ') : tr('prefix.none'),
+            }),
+            { cause: err },
+          )
+        }
+        throw err
       }
-      brain.switchModel(provider, modelId)
-      state.current_provider = brain.currentProvider
-      state.current_model = brain.currentModel
-      options.onModelSwitched?.(brain.currentProvider, brain.currentModel)
-      return `Switched to ${brain.currentProvider}/${brain.currentModel}`
     },
   }
 

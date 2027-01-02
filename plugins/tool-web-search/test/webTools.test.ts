@@ -350,6 +350,21 @@ describe('search_web falls back to the next configured backend in auto mode (T4)
     expect(text(await search!.execute({ query: 'a', provider: 'tavily' }, {}))).toBe(TAVILY_RESULT)
     expect(calls).toHaveLength(1)
 
+    // In fixed strategy, the pinned backend wins even if the caller passes another provider.
+    const fixedBoth: WebSearchProviderConfig = {
+      strategy: 'fixed',
+      provider: 'tavily',
+      providerOrder: ['bocha', 'tavily'],
+      tavilyApiKey: 'k',
+      bochaApiKey: 'b',
+    }
+    const fixedFetch = fakeFetch(tavilyHits)
+    const [fixedSearch] = createWebTools(fixedBoth, fixedFetch.fetchImpl)
+    expect(text(await fixedSearch!.execute({ query: 'fixed-win', provider: 'bocha' }, {}))).toBe(
+      TAVILY_RESULT,
+    )
+    expect(new URL(fixedFetch.calls[0]!.url).host).toBe('api.tavily.com')
+
     // A pinned backend without its key gives way to the configured ones.
     const pinned: WebSearchProviderConfig = {
       strategy: 'fixed',
@@ -372,21 +387,22 @@ describe('search_web falls back to the next configured backend in auto mode (T4)
       writeConsole: (line) => lines.push(line),
     })
     try {
-      // A requested and a pinned backend that are not configured both give way to Tavily.
+      // An unavailable requested backend in auto mode falls back to Tavily.
       const { fetchImpl } = fakeFetch(tavilyHits)
-      const config: WebSearchProviderConfig = {
-        strategy: 'fixed',
-        provider: 'searxng',
-        providerOrder: ['tavily'],
-        tavilyApiKey: 'k',
-      }
-      const result = await executeWebSearch('x'.repeat(80), config, {
-        maxResults: 8,
-        freshness: 'oneWeek',
-        provider: 'serply',
-        fetchImpl,
-      })
-      expect(result.provider).toBe('tavily')
+      const autoResult = await executeWebSearch(
+        'x'.repeat(80),
+        { strategy: 'auto', providerOrder: ['tavily'], tavilyApiKey: 'k' },
+        { maxResults: 8, freshness: 'oneWeek', provider: 'serply', fetchImpl },
+      )
+      expect(autoResult.provider).toBe('tavily')
+
+      // An unavailable pinned backend in fixed mode falls back to Tavily.
+      const pinnedResult = await executeWebSearch(
+        'pinned-q',
+        { strategy: 'fixed', provider: 'searxng', providerOrder: ['tavily'], tavilyApiKey: 'k' },
+        { fetchImpl },
+      )
+      expect(pinnedResult.provider).toBe('tavily')
 
       // AnySearch takes neither a time window nor the summary request.
       const anysearch = fakeFetch(okJson({ code: 0, data: { results: [] } }))
@@ -401,8 +417,9 @@ describe('search_web falls back to the next configured backend in auto mode (T4)
     // One line per request; a long query reaches the log only as a short preview.
     expect(searchConsoleLines(lines)).toEqual([
       'WARNING search_web requested provider serply is unavailable',
-      'WARNING search_web pinned provider searxng is unavailable; falling back',
       `INFO search_web provider=tavily reason=auto-fallback query='${'x'.repeat(57)}...' count=8 freshness=oneWeek`,
+      'WARNING search_web pinned provider searxng is unavailable; falling back',
+      "INFO search_web provider=tavily reason=auto-fallback query='pinned-q' count=5 freshness=noLimit",
       "INFO search_web provider=anysearch reason=fixed-strategy query='q' count=5 freshness=oneDay",
       "WARNING anysearch ignores freshness='oneDay'",
       'WARNING anysearch ignores summary',
@@ -444,17 +461,12 @@ describe('search_web falls back to the next configured backend in auto mode (T4)
     expect(providerChoices(null)).toBeNull()
   })
 
-  it('exposes freshness, summary and the live provider list in its schema', () => {
+  it('keeps a static schema across config updates while exposing live providers via runtimeState', () => {
     let config: WebSearchProviderConfig = {}
     const [search] = createWebTools(() => config)
     const properties = () =>
       search!.definition.parameters['properties'] as Record<string, Record<string, unknown>>
-    expect(Object.keys(properties())).toEqual(['query', 'max_results', 'freshness', 'summary'])
-    expect(properties()['freshness']?.['default']).toBe('noLimit')
-    expect(search!.definition.parameters['required']).toEqual(['query'])
-
-    // The list follows the configuration, which can change while the runtime is up.
-    config = { tavilyApiKey: 'k', bochaApiKey: 'b' }
+    const beforeSchema = JSON.stringify(search!.definition)
     expect(Object.keys(properties())).toEqual([
       'query',
       'max_results',
@@ -462,7 +474,20 @@ describe('search_web falls back to the next configured backend in auto mode (T4)
       'summary',
       'provider',
     ])
-    expect(properties()['provider']?.['enum']).toEqual(['bocha', 'tavily', 'ddgs'])
+    expect(properties()['freshness']?.['default']).toBe('noLimit')
+    expect(properties()['provider']).not.toHaveProperty('enum')
+    expect(search!.definition.parameters['required']).toEqual(['query'])
+    expect(search!.runtimeState?.()).toContain('ddgs')
+
+    // Hot config changes keep the schema byte-identical and update runtimeState instead.
+    config = { tavilyApiKey: 'k', bochaApiKey: 'b' }
+    expect(JSON.stringify(search!.definition)).toBe(beforeSchema)
+    expect(search!.runtimeState?.()).toContain('bocha, tavily, ddgs')
+
+    config = { strategy: 'fixed', provider: 'tavily', tavilyApiKey: 'k', bochaApiKey: 'b' }
+    expect(JSON.stringify(search!.definition)).toBe(beforeSchema)
+    expect(search!.runtimeState?.()).toContain('fixed')
+    expect(search!.runtimeState?.()).toContain('tavily')
   })
 
   it('describes the new parameters in the active language through the tool_schema catalog', () => {

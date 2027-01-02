@@ -16,6 +16,7 @@ import type { InboxWatcher } from '../runtime/inboxWatcher.js'
 import type { InteractionLogger } from '../context/interactionLog.js'
 import { getLogger } from '../logger.js'
 import { SubconsciousModeLoader, type SubconsciousMode } from './subconsciousMode.js'
+import type { PrefixSession } from '../context/prefixSession.js'
 import type { SystemPromptBuilder } from '../context/systemPrompt.js'
 import type { TaskStore } from '../runtime/taskStore.js'
 import type { ToolScopeRegistry } from '../tools/registry.js'
@@ -170,6 +171,10 @@ export interface SubconsciousSchedulerOptions {
   shortTermOptions?: BubbleShortTermOptions
   /** Inline character budget for one mode-bubble tool result; `<= 0` disables folding. */
   toolResultFoldChars?: number
+  /** Owning scope's `PrefixSession` so non-`fresh_start` (`full`) mode bubbles CoW-inherit parent's KV cache epoch. */
+  prefixSession?: PrefixSession | null
+  /** Optional bounded barrier awaiting in-flight plugin host mutations before each turn. */
+  waitForPluginSettled?: (options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>
 }
 
 /**
@@ -196,6 +201,9 @@ export class SubconsciousScheduler {
   private readonly codeHardTimeoutMs: number | undefined
   private readonly shortTermOptions: BubbleShortTermOptions
   private readonly toolResultFoldChars: number | undefined
+  private readonly prefixSession: PrefixSession | null
+  private readonly waitForPluginSettledFn:
+    ((options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>) | undefined
 
   private thinking: boolean
   private summarizeBeforeCompress: boolean
@@ -228,6 +236,8 @@ export class SubconsciousScheduler {
     this.brain = options.brain
     this.tools = options.toolRegistry
     this.promptBuilder = options.promptBuilder
+    this.prefixSession = options.prefixSession ?? null
+    this.waitForPluginSettledFn = options.waitForPluginSettled
     this.inbox = options.inbox
     this.logsDir = options.logsDir
     this.ilog = options.interactionLog ?? null
@@ -502,6 +512,12 @@ export class SubconsciousScheduler {
       thinking: this.thinking,
     })
 
+    const inheritedPrefixEpoch = !freshStart
+      ? (this.prefixSession?.captureInheritedEpoch({
+          modelHasVision: bubble.brain.currentModelHasVision,
+        }) ?? null)
+      : null
+
     const miniLoop = new SubconsciousMiniLoop({
       mode: mode.name,
       identityBody: mode.body,
@@ -509,7 +525,7 @@ export class SubconsciousScheduler {
       bubble,
       brain: bubble.brain,
       toolRegistry: this.tools,
-      systemPrompt: this.promptBuilder.build(),
+      systemPrompt: inheritedPrefixEpoch?.system_prompt ?? this.promptBuilder.build(),
       bubbleStore: this.bubbleStore,
       inboxWatcher: this.inbox,
       logsDir: path.join(this.logsDir, 'subconscious'),
@@ -524,6 +540,9 @@ export class SubconsciousScheduler {
       toolResultFoldChars: this.toolResultFoldChars,
       allowedCommunicateAddresses:
         mode.allow_communicate.length > 0 ? [...mode.allow_communicate] : undefined,
+      promptBuilder: this.promptBuilder,
+      initialPrefixEpoch: inheritedPrefixEpoch,
+      waitForPluginSettled: this.waitForPluginSettledFn,
     })
 
     this.activeByMode.set(mode.name, bubble.id)

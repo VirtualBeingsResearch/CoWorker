@@ -18,6 +18,7 @@ import { SubconsciousModeLoader } from '../subconscious/subconsciousMode.js'
 import { SubconsciousScheduler } from '../subconscious/subconsciousScheduler.js'
 import type { RunningBuildDescription } from '../runtime/envSnapshot.js'
 import { Identity } from '../context/identity.js'
+import type { ResolvedPromptInstructionEntry } from '../context/systemPrompt.js'
 import type { IncomingAttachment } from '../context/incomingContent.js'
 import { InteractionLogger } from '../context/interactionLog.js'
 import { getLogger } from '../logger.js'
@@ -192,6 +193,10 @@ export interface SpriteManagerOptions {
   channelMeta?: ChannelMetadataQuery
   /** The channels' stable instructions, the same the main line's prompt carries. */
   channelInstructions?: () => string[]
+  /** Structured `[CHANNELS]` entries with stable keys and labels for prefix diffing. */
+  promptInstructionEntries?: () => readonly ResolvedPromptInstructionEntry[]
+  /** Optional bounded barrier awaiting in-flight plugin host mutations before each turn. */
+  waitForPluginSettled?: (options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>
   /** Start the passive event loop immediately; tests may turn this off. */
   startLoops?: boolean
 }
@@ -633,6 +638,7 @@ export class SpriteManager {
       }
       entry.manifest = updated
       entry.promptBuilder.setManifest(updated)
+      entry.runtime.refreshSystemPrompt()
     } else if (name !== stored.name) {
       new Identity(spriteIdentityDir(this.dataDir, id)).update({ name })
     }
@@ -988,6 +994,7 @@ export class SpriteManager {
     if (entry) {
       entry.manifest = updated
       entry.promptBuilder.setManifest(updated)
+      entry.runtime.refreshSystemPrompt()
     }
     return updated
   }
@@ -1039,6 +1046,7 @@ export class SpriteManager {
       skills: this.options.skills,
       palaces: this.options.palaces,
       channelInstructions: this.options.channelInstructions,
+      promptInstructionEntries: this.options.promptInstructionEntries,
       locale: this.options.locale,
       gitCommit: this.options.gitCommit,
       build: this.options.build,
@@ -1157,6 +1165,7 @@ export class SpriteManager {
     if (entry) {
       entry.manifest = updated
       entry.promptBuilder.setManifest(updated)
+      entry.runtime.refreshSystemPrompt()
     }
     log.info(`Sprite ${id} took over ${describeSpriteConversation(requested)}`)
     this.deliverHandoverNote(entry ?? null, requested, options.handoverNote)
@@ -1198,6 +1207,7 @@ export class SpriteManager {
     if (entry) {
       entry.manifest = updated
       entry.promptBuilder.setManifest(updated)
+      entry.runtime.refreshSystemPrompt()
     }
     if (options.announce !== false) {
       for (const binding of released) await this.announceHandover(updated, binding, 'end')
@@ -1505,6 +1515,8 @@ export class SpriteManager {
         codeHardTimeoutMs: this.options.codeHardTimeoutMs,
         // A sprite's bubbles report to the sprite, not to the main line.
         ownerAddress: spriteParticipantId(manifest.id),
+        prefixSession: runtime.prefixSession,
+        waitForPluginSettled: this.options.waitForPluginSettled,
       }),
     ]
   }
@@ -1596,7 +1608,32 @@ export class SpriteManager {
       tick: manifest.allow_tick,
       passiveMode: true,
       paused: false,
+      waitForPluginSettled: this.options.waitForPluginSettled,
+      prefixScopeLabel: `sprite:${id}`,
     })
+    const context: SpriteToolContext = {
+      manifest,
+      directory,
+      runtime,
+      brain,
+      memory,
+      alarms,
+      tasks,
+      bubbles,
+      skills: this.options.skills ?? null,
+      palaces: this.options.palaces ?? null,
+      workspaceRoot: workspacePath,
+    }
+    // Register sprite core tools BEFORE opening the shared tool scope so
+    // `scope.toolNames()` matches startup boot order (`loadAll()` before
+    // `pluginHost.start()`) and core tools are always present before plugin
+    // factories inspect the scope.
+    for (const tool of this.defaultTools(context)) {
+      if (SPRITE_FORBIDDEN_TOOLS.has(tool.definition.name)) continue
+      if (registry.get(tool.definition.name)) continue
+      registry.register(tool)
+    }
+
     // Web, code, and browser tools arrive from business plugins through the
     // shared scope registry and die with this scope when the sprite unloads.
     const toolScope =
@@ -1617,32 +1654,16 @@ export class SpriteManager {
       ) ?? null
 
     try {
-      const context: SpriteToolContext = {
-        manifest,
-        directory,
-        runtime,
-        brain,
-        memory,
-        alarms,
-        tasks,
-        bubbles,
-        skills: this.options.skills ?? null,
-        palaces: this.options.palaces ?? null,
-        workspaceRoot: workspacePath,
-      }
-      const tools = new Map<string, Tool>()
-      for (const tool of this.defaultTools(context)) {
-        tools.set(tool.definition.name, tool)
-      }
       if (this.options.toolFactory) {
+        const extraTools = new Map<string, Tool>()
         for (const tool of this.options.toolFactory(context)) {
-          tools.set(tool.definition.name, tool)
+          extraTools.set(tool.definition.name, tool)
         }
-      }
-      for (const tool of tools.values()) {
-        if (SPRITE_FORBIDDEN_TOOLS.has(tool.definition.name)) continue
-        if (registry.get(tool.definition.name)) continue
-        registry.register(tool)
+        for (const tool of extraTools.values()) {
+          if (SPRITE_FORBIDDEN_TOOLS.has(tool.definition.name)) continue
+          if (registry.get(tool.definition.name)) continue
+          registry.register(tool)
+        }
       }
 
       const subconscious = new SubconsciousScheduler({
@@ -1666,6 +1687,8 @@ export class SpriteManager {
         toolScopes: this.options.toolScopes ?? null,
         imageMaxDimension: this.options.imageMaxDimension,
         codeHardTimeoutMs: this.options.codeHardTimeoutMs,
+        prefixSession: runtime.prefixSession,
+        waitForPluginSettled: this.options.waitForPluginSettled,
         shortTermOptions: {
           maxTokens: this.options.shortTermMaxTokens,
           compressRatio: this.options.compressRatio,

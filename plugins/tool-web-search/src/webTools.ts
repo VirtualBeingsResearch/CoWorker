@@ -9,7 +9,6 @@ import {
   paginateText,
   type Tool,
   type ToolContext,
-  type ToolDefinition,
   type ToolExecuteOutput,
 } from '@coworker/core'
 import type { WebSearchProviderConfig } from './config.js'
@@ -1065,16 +1064,17 @@ function resolveCandidates(
   requested?: string,
 ): { candidates: string[]; reason: SearchReason } {
   const available = configuredProviders(config)
-  if (requested) {
+  if ((config.strategy ?? 'auto') === 'fixed' && config.provider) {
+    const pinned = config.provider.trim().toLowerCase()
+    // A fixed strategy pins the administrator-selected backend; caller-supplied
+    // `provider` hints do not override it. If the pinned backend is not
+    // configured, fall back to the remaining configured backends.
+    if (available.includes(pinned)) return { candidates: [pinned], reason: 'fixed-strategy' }
+    log.warn(`search_web pinned provider ${config.provider} is unavailable; falling back`)
+  } else if (requested) {
     const name = requested.trim().toLowerCase()
     if (available.includes(name)) return { candidates: [name], reason: 'caller-requested' }
     log.warn(`search_web requested provider ${requested} is unavailable`)
-  }
-  if ((config.strategy ?? 'auto') === 'fixed' && config.provider) {
-    const pinned = config.provider.trim().toLowerCase()
-    // A pinned backend that is not configured falls back to the remaining ones.
-    if (available.includes(pinned)) return { candidates: [pinned], reason: 'fixed-strategy' }
-    log.warn(`search_web pinned provider ${config.provider} is unavailable; falling back`)
   }
   if (available.length === 0) {
     throw new WebSearchError(tr('tool_result.web_search.none_available'))
@@ -1404,26 +1404,40 @@ export function createWebTools(
 
   const searchWebTool: Tool = {
     concurrencySafe: true,
-    // A getter keeps the provider choices in step with the live configuration.
-    get definition(): ToolDefinition {
-      const choices = providerChoices(resolveConfig())
-      return {
-        name: 'search_web',
-        activityKind: 'explore',
-        description:
-          'Search the web via configured search backend (Tavily, SearXNG, Bocha, Zhipu).',
-        parameters: {
-          type: 'object',
-          properties: {
-            query: { type: 'string' },
-            max_results: { type: 'integer', default: 5 },
-            freshness: { type: 'string', default: 'noLimit' },
-            summary: { type: 'boolean', default: false },
-            ...(choices ? { provider: { type: 'string', enum: choices } } : {}),
-          },
-          required: ['query'],
-        },
+    runtimeState: () => {
+      const cfg = resolveConfig()
+      const strategy = cfg.strategy ?? 'auto'
+      const available = configuredProviders(cfg)
+      const providersText =
+        available.length > 0 ? available.join(', ') : tr('tool_state.web_search.none')
+      if (strategy === 'fixed') {
+        const pinned = cfg.provider?.trim().toLowerCase() || ''
+        const active = pinned && available.includes(pinned) ? pinned : (available[0] ?? '')
+        return tr('tool_state.web_search.fixed', {
+          provider: active || tr('tool_state.web_search.none'),
+          providers: providersText,
+        })
       }
+      return tr('tool_state.web_search.auto', { providers: providersText })
+    },
+    // Static schema: live strategy & available providers are surfaced via `runtimeState`
+    // (`[TOOL_STATE]` at epoch lock + `[Capability Update]` mid-epoch) so hot config
+    // updates never invalidate the frozen tool prefix.
+    definition: {
+      name: 'search_web',
+      activityKind: 'explore',
+      description: 'Search the web via configured search backend (Tavily, SearXNG, Bocha, Zhipu).',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string' },
+          max_results: { type: 'integer', default: 5 },
+          freshness: { type: 'string', default: 'noLimit' },
+          summary: { type: 'boolean', default: false },
+          provider: { type: 'string' },
+        },
+        required: ['query'],
+      },
     },
     async execute(args, ctx) {
       const query = String(args['query'] ?? '').trim()

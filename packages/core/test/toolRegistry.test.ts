@@ -49,8 +49,8 @@ describe('ToolRegistry intercepts only affect execution, like Python (T11)', () 
 
     expect(view.definitions({ modelHasVision: true }).map((d) => d.name)).toEqual(['echo', 'see'])
     expect(view.definitions({ modelHasVision: false }).map((d) => d.name)).toEqual([
-      'echo',
       'describe',
+      'echo',
     ])
   })
 })
@@ -117,7 +117,7 @@ describe('ToolRegistry registration validation (T12)', () => {
     expect((await child.invoke('1', 'sleep', {})).content).toBe('no sleeping')
     expect((await child.invoke('2', 'write_file', {})).content).toBe('still no writing')
     expect((await child.invoke('3', 'echo', {})).content).toBe('new')
-    expect(child.definitions().map((d) => d.name)).toEqual(['sleep', 'write_file', 'echo'])
+    expect(child.definitions().map((d) => d.name)).toEqual(['echo', 'sleep', 'write_file'])
 
     // Without new intercepts the parent's set is carried over unchanged.
     const plain = registry.scoped()
@@ -670,5 +670,63 @@ describe('scoped nested tool invocation', () => {
     expect(observed).toEqual(['explore'])
     await handle.dispose()
     await remove()
+  })
+
+  it('sorts tools deterministically by (tier, ownerId, name) across disable/enable/reload and preserves parent slots in scoped()', () => {
+    const registry = new ToolRegistry()
+    // Register out of order across tiers and owners.
+    registry.register(echoTool('ext_b'), { tier: 2, ownerId: 'local:z-plugin' })
+    registry.register(echoTool('builtin_z'), { tier: 1, ownerId: 'builtin:b-plugin' })
+    registry.register(echoTool('core_z'))
+    registry.register(echoTool('ext_a'), { tier: 2, ownerId: 'local:a-plugin' })
+    registry.register(echoTool('builtin_a'), { tier: 1, ownerId: 'builtin:a-plugin' })
+    registry.register(echoTool('core_a'))
+    registry.register(echoTool('builtin_b'), { tier: 1, ownerId: 'builtin:a-plugin' })
+
+    const expectedOrder = [
+      'core_a',
+      'core_z',
+      'builtin_a',
+      'builtin_b',
+      'builtin_z',
+      'ext_a',
+      'ext_b',
+    ]
+    expect(registry.definitions().map((d) => d.name)).toEqual(expectedOrder)
+
+    // Unregistering and re-registering a middle builtin tool restores the exact slot.
+    registry.unregister('builtin_a')
+    registry.register(echoTool('builtin_a', 'reloaded'), { tier: 1, ownerId: 'builtin:a-plugin' })
+    expect(registry.definitions().map((d) => d.name)).toEqual(expectedOrder)
+
+    // `scoped({ replacements })` inherits the parent's (tier, ownerId) slot so a child
+    // override stays byte-identical in order to the parent registry.
+    const child = registry.scoped({
+      replacements: [echoTool('builtin_z', 'scoped-override'), echoTool('ext_a', 'scoped-ext')],
+    })
+    expect(child.definitions().map((d) => d.name)).toEqual(expectedOrder)
+
+    // ToolScopeRegistry propagates (tier, ownerId) metadata regardless of attach order.
+    const scopes = new ToolScopeRegistry()
+    const regA = new ToolRegistry()
+    const regB = new ToolRegistry()
+    const hA = scopes.openScope({ kind: 'main', scopeId: 'a' }, regA)
+    const unreg2 = scopes.registerFactory(() => ({ tools: [echoTool('p_two')] }), {
+      tier: 2,
+      ownerId: 'local:two',
+    })
+    const unreg1 = scopes.registerFactory(() => ({ tools: [echoTool('p_one')] }), {
+      tier: 1,
+      ownerId: 'builtin:one',
+    })
+    regA.register(echoTool('c_core'))
+
+    regB.register(echoTool('c_core'))
+    const hB = scopes.openScope({ kind: 'sprite', scopeId: 'b' }, regB)
+
+    expect(regA.definitions().map((d) => d.name)).toEqual(['c_core', 'p_one', 'p_two'])
+    expect(regB.definitions().map((d) => d.name)).toEqual(['c_core', 'p_one', 'p_two'])
+
+    void Promise.all([hA.dispose(), hB.dispose(), unreg1(), unreg2()])
   })
 })

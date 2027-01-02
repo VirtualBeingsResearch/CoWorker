@@ -97,6 +97,7 @@ import {
   ServerPluginDispatchers,
   buildReleaseInfoFromEntry,
   resolvePluginDataDir,
+  resolvePromptInstructionEntries,
   resolvePromptInstructions,
 } from './plugins/index.js'
 import { IM_PLUGIN_ID, runImCliCommand } from '@coworker/plugin-im'
@@ -871,11 +872,16 @@ export async function createRuntimeFromConfig(
   // Every channel contributes its [CHANNELS] instructions through the single
   // `core:prompt.instructions` rail; there is no per-adapter second track.
   const channelInstructions = () => (pluginHostRef ? resolvePromptInstructions(pluginHostRef) : [])
+  const promptInstructionEntries = () =>
+    pluginHostRef ? resolvePromptInstructionEntries(pluginHostRef) : []
+  const waitForPluginSettled = (opts?: { signal?: AbortSignal; timeoutMs?: number }) =>
+    pluginHostRef ? pluginHostRef.waitForSettled(opts) : Promise.resolve()
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
     skills: skillsLoader,
     palaces: palacesLoader,
     channelInstructions,
+    promptInstructionEntries,
     thinkingPath: path.join(config.dataDir, 'thinking.md'),
     gitCommit: envSnapshot.current.git_commit ?? null,
     build: envSnapshot.runningBuild,
@@ -929,6 +935,8 @@ export async function createRuntimeFromConfig(
     memory,
     tools: new ToolRegistry(),
     systemPromptBuilder,
+    waitForPluginSettled,
+    prefixScopeLabel: 'main',
     identityName: identity.name,
     // Descriptor-driven channel metadata for `[from …]` source labels.
     channelMeta,
@@ -1364,6 +1372,8 @@ export async function createRuntimeFromConfig(
           // A bubble runs code jobs in a runner of its own, bound like the main thread's.
           codeHardTimeoutMs,
           shortTermOptions: bubbleShortTermOptions,
+          prefixSession: runtime.prefixSession,
+          waitForPluginSettled,
         })
       : []),
   ]) {
@@ -1403,6 +1413,8 @@ export async function createRuntimeFromConfig(
     imageMaxDimension,
     codeHardTimeoutMs,
     shortTermOptions: bubbleShortTermOptions,
+    prefixSession: runtime.prefixSession,
+    waitForPluginSettled,
   })
   runtime.setSubconscious(subconscious)
 
@@ -1436,6 +1448,8 @@ export async function createRuntimeFromConfig(
     },
     // The same channel rules the main line's prompt carries.
     channelInstructions,
+    promptInstructionEntries,
+    waitForPluginSettled,
     maxActiveSprites:
       typeof effAgent['max_active_sprites'] === 'number'
         ? effAgent['max_active_sprites']

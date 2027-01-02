@@ -80,6 +80,20 @@ export interface BatchToolCall {
   arguments?: Record<string, unknown>
 }
 
+/**
+ * Deterministic ordering tier used by `ToolRegistry` to stabilize tool order
+ * across async plugin startup, disable/enable cycles, and reloads:
+ * - `0`: Core built-in tools (default)
+ * - `1`: Built-in plugin tools (`trustTier === 'builtin'`)
+ * - `2`: Local / third-party plugin tools (`trustTier === 'local'`)
+ */
+export type ToolOrderTier = 0 | 1 | 2
+
+export interface ToolRegistrationMetadata {
+  readonly tier?: ToolOrderTier
+  readonly ownerId?: string
+}
+
 export interface Tool {
   readonly definition: ToolDefinition
   readonly visionModelOnly?: boolean
@@ -90,6 +104,13 @@ export interface Tool {
    * still logged and appended in the original call order.
    */
   readonly concurrencySafe?: boolean
+  /**
+   * Optional concise runtime-state summary (in the active locale) for tools
+   * whose live configuration can change without mutating their static schema.
+   * Rendered in `[TOOL_STATE]` at epoch lock and diffed via `capability_delta`
+   * mid-epoch. Return `null` to omit.
+   */
+  readonly runtimeState?: () => string | null
   execute(args: Record<string, unknown>, context: ToolContext): Promise<ToolExecuteOutput>
   /**
    * Told which calls the agent loop will execute in the current batch, before
@@ -131,8 +152,27 @@ function isToolLike(value: unknown): value is Tool {
   )
 }
 
+interface RegisteredToolEntry {
+  readonly tool: Tool
+  readonly tier: ToolOrderTier
+  readonly ownerId: string
+}
+
+function compareCodePoint(a: string, b: string): number {
+  if (a === b) return 0
+  return a < b ? -1 : 1
+}
+
+function compareToolEntries(a: RegisteredToolEntry, b: RegisteredToolEntry): number {
+  return (
+    a.tier - b.tier ||
+    compareCodePoint(a.ownerId, b.ownerId) ||
+    compareCodePoint(a.tool.definition.name, b.tool.definition.name)
+  )
+}
+
 export class ToolRegistry {
-  private readonly tools = new Map<string, Tool>()
+  private readonly tools = new Map<string, RegisteredToolEntry>()
   private readonly intercepts = new Map<string, string>()
   private readonly parent: ToolRegistry | null
   /**
@@ -152,18 +192,22 @@ export class ToolRegistry {
     }
   }
 
-  register(tool: Tool): void {
-    this.commit(this.validatedEntries([tool], 'tool'))
+  register(tool: Tool, meta?: ToolRegistrationMetadata): void {
+    this.commit(this.validatedEntries([tool], 'tool'), meta)
   }
 
   /** Registers several tools atomically: a problem in any of them registers none. */
-  registerMany(tools: Iterable<Tool>, options?: { allowParentOverride?: boolean }): void {
+  registerMany(
+    tools: Iterable<Tool>,
+    options?: { allowParentOverride?: boolean } & ToolRegistrationMetadata,
+  ): void {
     this.commit(
       this.validatedEntries(
         [...tools],
         'tool batch',
         options?.allowParentOverride ? 'forbid_local' : 'forbid_all',
       ),
+      options,
     )
   }
 
@@ -222,15 +266,21 @@ export class ToolRegistry {
    * instead, which is only safe when the view has no prompt prefix to reuse.
    */
   definitions(options?: { modelHasVision?: boolean }): ToolDefinition[] {
+    return this.listTools(options).map((t) => localizeToolDefinition(t.definition))
+  }
+
+  /**
+   * Live active tools visible under the given capability flags, in
+   * deterministic `(tier, ownerId, name)` code-point ascending order.
+   */
+  listTools(options?: { modelHasVision?: boolean }): Tool[] {
     const modelHasVision = options?.modelHasVision ?? true
-    return this.listEffectiveTools()
-      .filter((t) => {
-        if (t.textModelOnly && modelHasVision) return false
-        if (t.visionModelOnly && !modelHasVision) return false
-        if (this.hideIntercepted && this.intercepts.has(t.definition.name)) return false
-        return true
-      })
-      .map((t) => localizeToolDefinition(t.definition))
+    return this.listEffectiveTools().filter((t) => {
+      if (t.textModelOnly && modelHasVision) return false
+      if (t.visionModelOnly && !modelHasVision) return false
+      if (this.hideIntercepted && this.intercepts.has(t.definition.name)) return false
+      return true
+    })
   }
 
   /**
@@ -271,7 +321,12 @@ export class ToolRegistry {
       // Replacing an inherited tool of the same name is the point of `scoped()`.
       'allow_all',
     )) {
-      view.tools.set(name, tool)
+      const inherited = this.resolveEntry(name)
+      view.tools.set(name, {
+        tool,
+        tier: inherited?.tier ?? 0,
+        ownerId: inherited?.ownerId ?? '',
+      })
     }
     return view
   }
@@ -402,29 +457,48 @@ export class ToolRegistry {
     return names
   }
 
-  private resolveTool(name: string): Tool | undefined {
+  private resolveEntry(name: string): RegisteredToolEntry | undefined {
     const local = this.tools.get(name)
     if (local !== undefined) return local
-    return this.parent?.resolveTool(name)
+    return this.parent?.resolveEntry(name)
+  }
+
+  private resolveTool(name: string): Tool | undefined {
+    return this.resolveEntry(name)?.tool
+  }
+
+  private listEffectiveEntries(): RegisteredToolEntry[] {
+    if (!this.parent) {
+      return [...this.tools.values()].sort(compareToolEntries)
+    }
+    const merged = new Map<string, RegisteredToolEntry>()
+    for (const entry of this.parent.listEffectiveEntries()) {
+      merged.set(entry.tool.definition.name, entry)
+    }
+    for (const [name, entry] of this.tools.entries()) {
+      const inherited = merged.get(name)
+      merged.set(
+        name,
+        inherited ? { tool: entry.tool, tier: inherited.tier, ownerId: inherited.ownerId } : entry,
+      )
+    }
+    return [...merged.values()].sort(compareToolEntries)
   }
 
   private listEffectiveTools(): Tool[] {
-    if (!this.parent) {
-      return [...this.tools.values()]
-    }
-    const merged = new Map<string, Tool>()
-    for (const tool of this.parent.listEffectiveTools()) {
-      merged.set(tool.definition.name, tool)
-    }
-    for (const [name, tool] of this.tools.entries()) {
-      merged.set(name, tool)
-    }
-    return [...merged.values()]
+    return this.listEffectiveEntries().map((entry) => entry.tool)
   }
 
-  private commit(entries: Array<[string, Tool]>): void {
+  private commit(entries: Array<[string, Tool]>, meta?: ToolRegistrationMetadata): void {
+    const tier: ToolOrderTier = meta?.tier ?? 0
+    const ownerId = meta?.ownerId ?? ''
     for (const [name, tool] of entries) {
-      this.tools.set(name, tool)
+      const inherited = this.parent?.resolveEntry(name)
+      this.tools.set(name, {
+        tool,
+        tier: inherited ? inherited.tier : tier,
+        ownerId: inherited ? inherited.ownerId : ownerId,
+      })
       log.debug(`Registered tool: ${name}`)
     }
   }
@@ -600,19 +674,28 @@ interface ActiveScopeEntry {
  * bound to BOTH the plugin lifecycle and the business scope lifecycle with
  * idempotent teardown regardless of which side closes first.
  */
+interface RegisteredScopedFactory {
+  readonly factory: ScopedToolFactory
+  readonly meta?: ToolRegistrationMetadata
+}
+
 export class ToolScopeRegistry {
-  private readonly factories = new Map<number, ScopedToolFactory>()
+  private readonly factories = new Map<number, RegisteredScopedFactory>()
   private readonly scopes = new Map<string, ActiveScopeEntry>()
   private readonly inFlightByFactory = new Map<number, Set<Promise<void>>>()
   private nextFactoryId = 1
 
-  registerFactory(factory: ScopedToolFactory): () => Promise<void> {
+  registerFactory(
+    factory: ScopedToolFactory,
+    meta?: ToolRegistrationMetadata,
+  ): () => Promise<void> {
     const factoryId = this.nextFactoryId++
+    const registered: RegisteredScopedFactory = meta ? { factory, meta } : { factory }
     const attached: Array<{ entry: ActiveScopeEntry; binding: ActiveFactoryBinding }> = []
     try {
       for (const entry of this.scopes.values()) {
         if (!entry.closed) {
-          const binding = this.attachFactoryToScope(factoryId, factory, entry)
+          const binding = this.attachFactoryToScope(factoryId, registered, entry)
           if (binding) attached.push({ entry, binding })
         }
       }
@@ -626,7 +709,7 @@ export class ToolScopeRegistry {
       }
       throw error
     }
-    this.factories.set(factoryId, factory)
+    this.factories.set(factoryId, registered)
     let factoryDisposePromise: Promise<void> | null = null
     return () => {
       if (factoryDisposePromise) return factoryDisposePromise
@@ -710,7 +793,7 @@ export class ToolScopeRegistry {
 
   private attachFactoryToScope(
     factoryId: number,
-    factory: ScopedToolFactory,
+    registered: RegisteredScopedFactory,
     entry: ActiveScopeEntry,
   ): ActiveFactoryBinding | undefined {
     const controller = new AbortController()
@@ -719,7 +802,7 @@ export class ToolScopeRegistry {
       : controller.signal
     let bundle: ScopedToolBundle | null | undefined
     try {
-      bundle = factory({
+      bundle = registered.factory({
         ...entry.scope,
         signal,
         tools: createScopedToolInvoker(entry.target, entry.scope.toolObserver, signal),
@@ -745,7 +828,10 @@ export class ToolScopeRegistry {
     const guardedTools = bundle.tools.map((tool) => guardScopeToolLiveness(tool, entry, binding))
     if (names.length > 0) {
       try {
-        entry.target.registerMany(guardedTools, { allowParentOverride: true })
+        entry.target.registerMany(guardedTools, {
+          allowParentOverride: true,
+          ...registered.meta,
+        })
       } catch (error) {
         binding.disposed = true
         controller.abort()

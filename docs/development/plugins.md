@@ -183,9 +183,11 @@ v1 插件清单与 v2 不兼容，宿主会在 `apply()` 执行前拒载 `apiVer
 
 ## 模型可见改动说明
 
-- **`core:prompt.instructions` 确定性拼装**：主线与精灵的 `[CHANNELS]` 段落按 `priority` 降序 → `pluginId` 升序 → `key` 码点升序稳定输出，插件乱序启停或重载后不破坏 Prompt Cache 前缀。
-- **动态工具集可见性**：`browser_*`、`execute_code`/`get_code_result`/`kill_code_job`、`search_web`/`fetch_url`、`call_client_tool`、`tool_script`、`hosted_service` 与 IM 工具随对应插件启停在主线、精灵与泡泡作用域实时增删；停用插件不会移除纯进程原语，也不会破坏 `CommandProbeTriggerSource`。
-- **泡泡客户端工具停用提示**：当泡泡运行期间 `builtin:channel-openai-compat` 被停用导致继承的 `call_client_tool` 不可用时，模型会收到双语提示 `bubble.client_tool_unavailable`（`packages/i18n/catalogs/{zh-CN,en}/runtime.toml`）。
+- **分层确定性工具排序与 `core:prompt.instructions` 排序**：`ToolRegistry` 按 `(tier, ownerId, name)` 码点升序确定性输出工具声明（Core 内置工具 `tier=0` → 内置插件 `tier=1` → 外部本地插件 `tier=2`），`scoped()` 替换继承父槽位；`[CHANNELS]` 指令按 `priority` 降序 → `pluginId` 升序 → `key` 码点升序稳定输出。异步启动乱序、精灵启动恢复与运行时新建、以及插件启停重载均产出字节一致的声明顺序。
+- **统一前缀会话（`PrefixSession`）与纯数据持久纪元**：主线、各精灵、泡泡与嵌套泡泡共用同一 `PrefixSession` 抽象，持有纯 JSON 可序列化的 `PrefixEpoch`（随 `short_term_snapshot.json` 持久化并记录模板与静态段落的 `static_prompt_hash` 及哈希完整性校验：优雅重启在同模型/同语言且静态身份/模板/技能/宫殿/构建版本未变时直接续用暖缓存，离线修改静态内容、`refreshSystemPrompt()` 后重启或快照损坏均自动轮换干净新纪元；外部刷新请求一律入队并在轮次边界消费，绝不在轮次飞行中清空活跃纪元）。当前纪元内发往模型的 `(systemPrompt, tools[])` 保持字节冻结（`enable` / `disable` / `reload` / 热配置均为 0 破缓存，仅在压缩、记忆树回填/重平衡、清空/恢复、显式手动 `switch_model` 或手动刷新时轮换新 UUID 纪元并记录 `(epoch, toolsHash, promptHash)` 日志）。纪元内变更以纯语义 `CapabilityDelta` 合并写入 `source: 'capability_change'` 尾部消息（每轮先经 `CoworkerPluginHost.waitForSettled()` 落稳），停用但仍在冻结前缀中的工具调用会被安全拦截并返回双语停用提示。
+- **静态 Tool Schema 与 `[TOOL_STATE]` 运行时状态分离**：工具 `definition` 严格保持静态形状（`switch_model`、`search_web`、`tool_script` 移除动态 `enum`/易变 `default`，确保热配置不破坏冻结 Schema），通过极简 `Tool.runtimeState()` 钩子在纪元锁定时以 `[TOOL_STATE]` 段落追加在冻结系统提示词尾部（紧邻 `tools[]`），并在纪元内与 `core:prompt.instructions` 共用统一上下文 diff 机制增量同步（含运行时状态清除通知 `prefix.tool_state_cleared`）；`PromptInstructionContribution` 支持可选 `label` 提供本地化增量标题（渠道提供者与 `service-host` 已接入）。
+- **纯 `pi-ai` 三档无状态 Wire 编译**：`PiAIProvider` 仅基于 `@earendil-works/pi-ai` 原生能力将活跃纪元的纯语义 `capability_delta` 按目标模型无状态编译为三档：`changes`（Anthropic Claude 4.8/5.x 原生 `tool_addition`/`tool_removal` 及停用后重启用补发、OpenAI Responses `additional_tools`）、`additions`（Kimi K3 / OpenAI `tool_search` 仅首次新增原生追加，避免非增量折叠破缓存）以及 `text_fallback`（其余模型与空初始工具表的 0 破缓存紧凑 JSON 尾注兜底）。因编译无状态，异构自动 fallback 往返恢复主模型时历史 Wire 字节完全一致，保活主模型暖缓存。
+- **动态工具集与泡泡同步 CoW 继承**：`browser_*`、`execute_code`/`get_code_result`/`kill_code_job`、`search_web`/`fetch_url`、`call_client_tool`、`tool_script`、`hosted_service` 与 IM 工具随对应插件启停在实时层立即生效与回收；新建同模型 `full` 模式泡泡（含非 `fresh_start` 潜意识泡泡）在拷贝上下文的同一同步时机 CoW 继承直接父级（主线、精灵或父泡泡）的冻结 `PrefixEpoch` 以命中父级 KV 缓存，续跑、`participant`/`fresh`、跨模型、`fresh_start` 潜意识及内部压缩/手动切模型后的泡泡自动轮换独立新 UUID 纪元；泡泡内 `call_client_tool` 失效时继续返回双语提示 `bubble.client_tool_unavailable`（`packages/i18n/catalogs/{zh-CN,en}/runtime.toml`）。
 
 ## 外部本地插件安全边界
 

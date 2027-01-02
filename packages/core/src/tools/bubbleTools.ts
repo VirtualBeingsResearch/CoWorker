@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { MemoryRecord, WireMessage } from '@coworker/contracts'
+import type { MemoryRecord, PrefixEpochSnapshot, WireMessage } from '@coworker/contracts'
 import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import type { MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
@@ -37,6 +37,7 @@ import {
   parseBubbleParticipantId,
 } from '../sprite/spriteMessaging.js'
 import type { SystemPromptBuilder } from '../context/systemPrompt.js'
+import type { PrefixSession } from '../context/prefixSession.js'
 import type { UsageStatsStore } from '../runtime/usageStats.js'
 import { RootResolver } from './builtin.js'
 import type { Tool, ToolRegistry, ToolScopeRegistry } from './registry.js'
@@ -654,6 +655,13 @@ export interface BubbleToolsOptions {
    * memory and workspace, and only its descendants may be waited on or
    * cancelled.
    */
+  /**
+   * Owning scope's `PrefixSession` (or lazy getter for nested parent bubbles)
+   * used to synchronously CoW-fork the parent epoch at `bubble_spawn` time.
+   */
+  prefixSession?: PrefixSession | null | (() => PrefixSession | null)
+  /** Optional bounded barrier awaiting in-flight plugin host mutations before each bubble turn. */
+  waitForPluginSettled?: (options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>
   scope?: BubbleToolsScope
 }
 
@@ -704,6 +712,10 @@ export function startBubbleMiniLoop(
     nestedTools?: BubbleNestedToolsFactory | null
     /** Internal address the bubbles report to; defaults to `main`. */
     ownerAddress?: string
+    /** Prompt builder forwarded only when the owning scope uses a PrefixSession. */
+    usePromptBuilderForPrefix?: boolean
+    initialPrefixEpoch?: PrefixEpochSnapshot | null
+    waitForPluginSettled?: (options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<void>
   },
 ): void {
   if (!bubble.brain) {
@@ -713,7 +725,9 @@ export function startBubbleMiniLoop(
     bubble,
     brain: bubble.brain,
     toolRegistry: options.fullRegistry,
-    systemPrompt: options.systemPromptBuilder.build(),
+    systemPrompt: options.initialPrefixEpoch?.system_prompt ?? options.systemPromptBuilder.build(),
+    promptBuilder: options.usePromptBuilderForPrefix ? options.systemPromptBuilder : null,
+    initialPrefixEpoch: options.initialPrefixEpoch ?? null,
     bubbleStore: options.store,
     inboxWatcher: options.inbox,
     logsDir: options.logsDir,
@@ -730,6 +744,7 @@ export function startBubbleMiniLoop(
     toolResultFoldChars: options.toolResultFoldChars,
     nestedTools: options.nestedTools,
     ownerAddress: options.ownerAddress,
+    waitForPluginSettled: options.waitForPluginSettled,
   })
   bubble.promise = miniLoop.run()
 }
@@ -738,12 +753,14 @@ export function startBubbleMiniLoop(
  * Rebuilds the orchestration tools a bubble uses for its own children. The
  * spawn, wait, cancel, and control tools keep the main line's definitions byte
  * for byte (so a forked bubble still reuses the prompt prefix cache) but are
- * bound to the parent bubble's live short-term memory, brain, and workspace.
+ * bound to the parent bubble's live short-term memory, brain, prefix session,
+ * and workspace.
  */
 export function createScopedBubbleTools(
   options: BubbleToolsOptions,
   parentBubble: Bubble,
   parentShortTerm: ShortTermMemory,
+  getParentPrefixSession?: () => PrefixSession | null,
 ): Tool[] {
   const scopedNames = new Set(['bubble_spawn', 'bubble_wait', 'bubble_cancel', 'bubble_control'])
   return createBubbleTools({
@@ -751,6 +768,7 @@ export function createScopedBubbleTools(
     shortTerm: parentShortTerm,
     parentBrain: parentBubble.brain ?? options.parentBrain,
     workspaceRoot: options.workspaceRoot,
+    ...(getParentPrefixSession ? { prefixSession: getParentPrefixSession } : {}),
     scope: { parentBubble },
   }).filter(
     (tool) =>
@@ -790,7 +808,15 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     shortTermOptions,
     toolResultFoldChars,
     ownerAddress,
+    prefixSession: prefixSessionOption,
+    waitForPluginSettled,
   } = options
+  const resolveParentPrefixSession = (): PrefixSession | null =>
+    typeof prefixSessionOption === 'function'
+      ? prefixSessionOption()
+      : (prefixSessionOption ?? null)
+  const hasPrefixSessionAuthority =
+    prefixSessionOption !== undefined && prefixSessionOption !== null
   const bubbleShortTermOptions = shortTermOptions ?? bubbleShortTermOptionsFrom(shortTerm)
   const handoffMatcher = options.handoffMatcher ?? new DefaultHandoffMatcher()
   const parentBubble = options.scope?.parentBubble ?? null
@@ -801,9 +827,13 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     parentBubble?.workspace_path && existsSync(parentBubble.workspace_path)
       ? parentBubble.workspace_path
       : workspaceRoot
-  const nestedToolsFactory: BubbleNestedToolsFactory = (childBubble, childShortTerm) => {
+  const nestedToolsFactory: BubbleNestedToolsFactory = (
+    childBubble,
+    childShortTerm,
+    getChildPrefixSession,
+  ) => {
     if (childBubble.mode || childBubble.depth >= BUBBLE_MAX_DEPTH) return []
-    return createScopedBubbleTools(options, childBubble, childShortTerm)
+    return createScopedBubbleTools(options, childBubble, childShortTerm, getChildPrefixSession)
   }
 
   const shouldUseHandoffTransparency = (participantId: string): boolean => {
@@ -1107,6 +1137,9 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             toolResultFoldChars,
             nestedTools: nestedToolsFactory,
             ownerAddress,
+            usePromptBuilderForPrefix: hasPrefixSessionAuthority,
+            initialPrefixEpoch: null,
+            waitForPluginSettled,
           })
         } catch (err) {
           resumed.status = 'error'
@@ -1244,6 +1277,18 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
           : contextMode === 'fresh'
             ? pinnedContext
             : [...pinnedContext, ...participantContext]
+      const sameModelAsParent =
+        resolved.provider === parentBrain.currentProvider &&
+        resolved.model === parentBrain.currentModel
+      // Synchronously CoW-capture the parent's active PrefixEpoch at the exact
+      // instant `forkedContext` is cloned so async `await`s (palaces/workspace/
+      // waitForPluginSettled) can never race against a later parent rotation.
+      const inheritedPrefixEpoch =
+        contextMode === 'full' && !freshStart && sameModelAsParent
+          ? (resolveParentPrefixSession()?.captureInheritedEpoch({
+              modelHasVision: parentBrain.canUseVision(resolved.provider, resolved.model),
+            }) ?? null)
+          : null
 
       const created = store.create({
         goal,
@@ -1364,6 +1409,9 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         toolResultFoldChars,
         nestedTools: nestedToolsFactory,
         ownerAddress,
+        usePromptBuilderForPrefix: hasPrefixSessionAuthority,
+        initialPrefixEpoch: inheritedPrefixEpoch,
+        waitForPluginSettled,
       })
 
       const contextDesc =

@@ -61,9 +61,7 @@
                 }
               }
             },
-            "required": [
-              "url"
-            ]
+            "required": ["url"]
           },
           "activityKind": "explore"
         },
@@ -87,9 +85,7 @@
                 "description": "可选截图文件名"
               }
             },
-            "required": [
-              "session_id"
-            ]
+            "required": ["session_id"]
           },
           "activityKind": "explore"
         },
@@ -141,10 +137,7 @@
                 "default": 1000
               }
             },
-            "required": [
-              "session_id",
-              "action"
-            ]
+            "required": ["session_id", "action"]
           },
           "activityKind": "explore"
         },
@@ -160,10 +153,7 @@
               },
               "fmt": {
                 "type": "string",
-                "enum": [
-                  "text",
-                  "html"
-                ],
+                "enum": ["text", "html"],
                 "default": "text",
                 "description": "输出格式：text（默认，可见文本）或 html（原始 HTML）。"
               },
@@ -177,9 +167,7 @@
                 "description": "分页起始字符偏移量，默认 0。"
               }
             },
-            "required": [
-              "session_id"
-            ]
+            "required": ["session_id"]
           },
           "activityKind": "explore"
         },
@@ -194,9 +182,7 @@
                 "description": "要关闭的 session_id。"
               }
             },
-            "required": [
-              "session_id"
-            ]
+            "required": ["session_id"]
           },
           "activityKind": "explore"
         },
@@ -221,9 +207,7 @@
                 "description": "是否使用原始分辨率而不缩放，默认 false。"
               }
             },
-            "required": [
-              "session_id"
-            ]
+            "required": ["session_id"]
           },
           "activityKind": "explore"
         },
@@ -297,9 +281,7 @@
                 }
               }
             },
-            "required": [
-              "url"
-            ]
+            "required": ["url"]
           },
           "activityKind": "explore"
         },
@@ -323,9 +305,7 @@
                 "description": "可选截图文件名"
               }
             },
-            "required": [
-              "session_id"
-            ]
+            "required": ["session_id"]
           },
           "activityKind": "explore"
         },
@@ -377,10 +357,7 @@
                 "default": 1000
               }
             },
-            "required": [
-              "session_id",
-              "action"
-            ]
+            "required": ["session_id", "action"]
           },
           "activityKind": "explore"
         },
@@ -396,10 +373,7 @@
               },
               "fmt": {
                 "type": "string",
-                "enum": [
-                  "text",
-                  "html"
-                ],
+                "enum": ["text", "html"],
                 "default": "text",
                 "description": "Output format: text (visible text, default) or html (raw HTML)."
               },
@@ -413,9 +387,7 @@
                 "description": "Starting character offset for pagination; defaults to 0."
               }
             },
-            "required": [
-              "session_id"
-            ]
+            "required": ["session_id"]
           },
           "activityKind": "explore"
         },
@@ -430,9 +402,7 @@
                 "description": "session_id to close."
               }
             },
-            "required": [
-              "session_id"
-            ]
+            "required": ["session_id"]
           },
           "activityKind": "explore"
         },
@@ -457,9 +427,7 @@
                 "description": "Whether to preserve original resolution without scaling; defaults to false."
               }
             },
-            "required": [
-              "session_id"
-            ]
+            "required": ["session_id"]
           },
           "activityKind": "explore"
         },
@@ -484,11 +452,7 @@
             "properties": {
               "language": {
                 "type": "string",
-                "enum": [
-                  "node",
-                  "shell",
-                  "python"
-                ],
+                "enum": ["node", "shell", "python"],
                 "default": "node",
                 "description": "代码语言：node、shell 或 python；shell 在 Windows 上是 PowerShell，其他系统上是 /bin/sh，需要 cmd 语法时可用 cmd /c。"
               },
@@ -514,9 +478,7 @@
                 "description": "是否阻塞等待结束，默认 false；仅泡泡上下文会执行阻塞等待。"
               }
             },
-            "required": [
-              "code"
-            ]
+            "required": ["code"]
           },
           "activityKind": "explore"
         },
@@ -540,9 +502,7 @@
                 "description": "最多返回的字符数；传 0 表示尽量多取一页，更多内容用 offset 翻页。"
               }
             },
-            "required": [
-              "job_id"
-            ]
+            "required": ["job_id"]
           },
           "activityKind": "explore"
         },
@@ -557,9 +517,7 @@
                 "description": "execute_code 返回的 job_id。"
               }
             },
-            "required": [
-              "job_id"
-            ]
+            "required": ["job_id"]
           }
         }
       ],
@@ -572,11 +530,7 @@
             "properties": {
               "language": {
                 "type": "string",
-                "enum": [
-                  "node",
-                  "shell",
-                  "python"
-                ],
+                "enum": ["node", "shell", "python"],
                 "default": "node",
                 "description": "Language of the code: node, shell, or python. shell is PowerShell on Windows and /bin/sh elsewhere; use cmd /c when cmd syntax is needed."
               },
@@ -602,9 +556,7 @@
                 "description": "Whether to block until completion; defaults to false and is honored only in bubble contexts."
               }
             },
-            "required": [
-              "code"
-            ]
+            "required": ["code"]
           },
           "activityKind": "explore"
         },
@@ -628,9 +580,7 @@
                 "description": "Maximum characters to return; 0 requests the largest page, and offset retrieves later pages."
               }
             },
-            "required": [
-              "job_id"
-            ]
+            "required": ["job_id"]
           },
           "activityKind": "explore"
         },
@@ -645,9 +595,7 @@
                 "description": "job_id returned by execute_code."
               }
             },
-            "required": [
-              "job_id"
-            ]
+            "required": ["job_id"]
           }
         }
       ]
@@ -662,10 +610,7 @@
             "properties": {
               "language": {
                 "type": "string",
-                "enum": [
-                  "js",
-                  "python"
-                ],
+                "enum": ["js", "python"],
                 "default": "js",
                 "description": "脚本语言：js（Node.js）或 python；默认 js。"
               },
@@ -679,22 +624,16 @@
               },
               "output_limit": {
                 "type": "integer",
-                "default": 8000,
-                "description": "主体输出最多保留的字符数，默认 8000，范围 1-10000；执行摘要始终附在工具回复末尾。超过上限的输出会按流完整保存到工作区时间戳短目录（含 meta.json 及各输出文件），截断提示中会给出路径与文件清单。"
+                "description": "主体输出最多保留的字符数，默认 8000，范围 1-10000；管理员插件设置可覆盖默认值，对下一次执行生效。执行摘要始终附在工具回复末尾。超过上限的输出会按流完整保存到工作区时间戳短目录（含 meta.json 及各输出文件），截断提示中会给出路径与文件清单。"
               },
               "on_error": {
                 "type": "string",
-                "enum": [
-                  "throw",
-                  "return"
-                ],
+                "enum": ["throw", "return"],
                 "default": "throw",
                 "description": "子调用失败时的默认行为：抛出异常并中止脚本；设为 return 则返回 {ok:false, is_error:true}。tools.require 始终抛出。被拒绝的调用仍会计入摘要的 blocked=。"
               }
             },
-            "required": [
-              "code"
-            ]
+            "required": ["code"]
           },
           "activityKind": "explore"
         }
@@ -708,10 +647,7 @@
             "properties": {
               "language": {
                 "type": "string",
-                "enum": [
-                  "js",
-                  "python"
-                ],
+                "enum": ["js", "python"],
                 "default": "js",
                 "description": "Script language: js (Node.js) or python; js by default."
               },
@@ -725,22 +661,16 @@
               },
               "output_limit": {
                 "type": "integer",
-                "default": 8000,
-                "description": "Maximum characters of body output to keep, default 8000, range 1-10000; the execution summary is always appended to the tool reply. Over-limit output is saved in full to a timestamped run directory split by stream (meta.json plus payload files), and the truncation notice lists its path and files."
+                "description": "Maximum characters of body output to keep, default 8000, range 1-10000; administrator plugin settings override the default for the next invocation. The execution summary is always appended to the tool reply. Over-limit output is saved in full to a timestamped run directory split by stream (meta.json plus payload files), and the truncation notice lists its path and files."
               },
               "on_error": {
                 "type": "string",
-                "enum": [
-                  "throw",
-                  "return"
-                ],
+                "enum": ["throw", "return"],
                 "default": "throw",
                 "description": "What a failed child call does by default: throw and abort the script, or, with return, give it back as {ok:false, is_error:true}. tools.require always throws. Refused calls are still counted under blocked= in the summary."
               }
             },
-            "required": [
-              "code"
-            ]
+            "required": ["code"]
           },
           "activityKind": "explore"
         }
@@ -772,11 +702,13 @@
                 "type": "boolean",
                 "default": false,
                 "description": "是否为每条结果附带更长摘要，默认 false。仅部分后端支持。"
+              },
+              "provider": {
+                "type": "string",
+                "description": "可选的搜索后端。仅在自动模式且配置了多个后端时生效。"
               }
             },
-            "required": [
-              "query"
-            ]
+            "required": ["query"]
           },
           "activityKind": "explore"
         },
@@ -792,12 +724,7 @@
               },
               "fmt": {
                 "type": "string",
-                "enum": [
-                  "text_markdown",
-                  "text_plain",
-                  "text_rich",
-                  "text"
-                ],
+                "enum": ["text_markdown", "text_plain", "text_rich", "text"],
                 "default": "text_markdown",
                 "description": "输出格式：text_markdown（默认）、text_plain、text_rich 或 text（原始 HTML）。"
               },
@@ -811,9 +738,7 @@
                 "description": "最多返回的字符数；更多内容用 offset 翻页。"
               }
             },
-            "required": [
-              "url"
-            ]
+            "required": ["url"]
           },
           "activityKind": "explore"
         }
@@ -843,11 +768,13 @@
                 "type": "boolean",
                 "default": false,
                 "description": "Whether to attach a longer summary to each result; defaults to false. Only some backends support it."
+              },
+              "provider": {
+                "type": "string",
+                "description": "Optional search backend. Used only in auto mode when more than one backend is configured."
               }
             },
-            "required": [
-              "query"
-            ]
+            "required": ["query"]
           },
           "activityKind": "explore"
         },
@@ -863,12 +790,7 @@
               },
               "fmt": {
                 "type": "string",
-                "enum": [
-                  "text_markdown",
-                  "text_plain",
-                  "text_rich",
-                  "text"
-                ],
+                "enum": ["text_markdown", "text_plain", "text_rich", "text"],
                 "default": "text_markdown",
                 "description": "Output format: text_markdown (default), text_plain, text_rich, or text (raw HTML)."
               },
@@ -882,9 +804,7 @@
                 "description": "Maximum characters to return; use offset for later pages."
               }
             },
-            "required": [
-              "url"
-            ]
+            "required": ["url"]
           },
           "activityKind": "explore"
         }
@@ -915,10 +835,7 @@
                 "description": "传给该客户端函数的参数对象。"
               }
             },
-            "required": [
-              "participant_id",
-              "name"
-            ]
+            "required": ["participant_id", "name"]
           }
         }
       ],
@@ -946,10 +863,7 @@
                 "description": "Arguments object passed to that client function."
               }
             },
-            "required": [
-              "participant_id",
-              "name"
-            ]
+            "required": ["participant_id", "name"]
           }
         }
       ]
@@ -1426,8 +1340,8 @@
         "en": "What a failed child call does by default: throw and abort the script, or, with return, give it back as {ok:false, is_error:true}. tools.require always throws. Refused calls are still counted under blocked= in the summary."
       },
       "tool_schema.parameter.tool_script.output_limit": {
-        "zh-CN": "主体输出最多保留的字符数，默认 8000，范围 1-10000；执行摘要始终附在工具回复末尾。超过上限的输出会按流完整保存到工作区时间戳短目录（含 meta.json 及各输出文件），截断提示中会给出路径与文件清单。",
-        "en": "Maximum characters of body output to keep, default 8000, range 1-10000; the execution summary is always appended to the tool reply. Over-limit output is saved in full to a timestamped run directory split by stream (meta.json plus payload files), and the truncation notice lists its path and files."
+        "zh-CN": "主体输出最多保留的字符数，默认 8000，范围 1-10000；管理员插件设置可覆盖默认值，对下一次执行生效。执行摘要始终附在工具回复末尾。超过上限的输出会按流完整保存到工作区时间戳短目录（含 meta.json 及各输出文件），截断提示中会给出路径与文件清单。",
+        "en": "Maximum characters of body output to keep, default 8000, range 1-10000; administrator plugin settings override the default for the next invocation. The execution summary is always appended to the tool reply. Over-limit output is saved in full to a timestamped run directory split by stream (meta.json plus payload files), and the truncation notice lists its path and files."
       },
       "tool_schema.parameter.tool_script.timeout_seconds": {
         "zh-CN": "脚本最长运行秒数，最小 1 秒。所有作用域默认 60 秒、最长 300 秒；管理员插件设置可覆盖默认值和上限，对下一次执行生效。",

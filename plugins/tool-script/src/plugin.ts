@@ -10,7 +10,11 @@ import {
   type ToolScriptConfig,
 } from './config.js'
 import { TOOL_SCRIPT_I18N_NAMESPACE, TOOL_SCRIPT_RUNTIME_LOCALES } from './i18n.js'
-import { createToolScriptTool } from './toolScriptTools.js'
+import {
+  buildToolScriptDefinition,
+  createToolScriptTool,
+  describeToolScriptRuntimeState,
+} from './toolScriptTools.js'
 
 export const TOOL_SCRIPT_PLUGIN_ID = 'builtin:tool-script'
 
@@ -50,8 +54,9 @@ export function createToolScriptScopeFactory(
       })
     const tool: Tool = {
       get definition() {
-        return createScript().definition
+        return buildToolScriptDefinition()
       },
+      runtimeState: () => describeToolScriptRuntimeState(getConfig()),
       execute(args, context) {
         const execution = createScript().execute(args, {
           ...context,

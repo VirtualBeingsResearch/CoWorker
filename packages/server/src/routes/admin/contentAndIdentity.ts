@@ -336,8 +336,9 @@ export function registerContentAndIdentityRoutes(app: Hono, ctx: AdminContext): 
       : []
 
     if (runtime.systemPromptBuilder) {
-      const content = runtime.systemPromptBuilder.build()
-      const sections = runtime.systemPromptBuilder.sectionPreviews()
+      const doc = runtime.systemPromptBuilder.buildDocument()
+      const content = doc.prompt
+      const sections = runtime.systemPromptBuilder.sectionPreviews(doc.sections)
       const activeTemplate = runtime.systemPromptBuilder.activeTemplate
       return c.json({
         template: runtime.systemPromptBuilder.rawTemplate,

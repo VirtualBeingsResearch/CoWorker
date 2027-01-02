@@ -7,8 +7,11 @@ import type { Identity } from '../context/identity.js'
 import { describeSpriteConversation, type SpriteManifest } from './sprite.js'
 import { MAIN_PARTICIPANT_ID, spriteParticipantId } from './spriteMessaging.js'
 import {
+  computeStaticPromptHash,
   createPromptTemplateToolkit,
+  type PromptDocument,
   type PromptTemplateToolkit,
+  type ResolvedPromptInstructionEntry,
   SystemPromptBuilder,
 } from '../context/systemPrompt.js'
 
@@ -117,6 +120,9 @@ export interface SpriteSystemPromptBuilderOptions {
   palaces?: MarkdownAssetLoader | null
   /** The channels' stable instructions, the same the main line's prompt carries. */
   channelInstructions?: string[] | (() => string[])
+  /** Structured `[CHANNELS]` entries with stable keys and labels for prefix diffing. */
+  promptInstructionEntries?:
+    readonly ResolvedPromptInstructionEntry[] | (() => readonly ResolvedPromptInstructionEntry[])
   locale?: SupportedLocale
   gitCommit?: string | null
   build?: RunningBuildDescription | null
@@ -131,10 +137,6 @@ export interface SpriteSystemPromptBuilderOptions {
 export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
   private readonly spriteOptions: SpriteSystemPromptBuilderOptions
   private readonly baseBuilder: SystemPromptBuilder
-  private spriteCachedPrompt: string | null = null
-  private spriteCachedSections: Record<string, string> | null = null
-  private spriteCachedTemplate: string | null = null
-  private spriteCachedChannelInstructionsKey: string | null = null
 
   constructor(options: SpriteSystemPromptBuilderOptions) {
     super({
@@ -146,6 +148,10 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
       build: options.build ?? null,
       locale: options.locale ?? currentLocale(),
       workingDirectory: options.workspacePath,
+      channelInstructions: options.channelInstructions ?? [],
+      ...(options.promptInstructionEntries !== undefined
+        ? { promptInstructionEntries: options.promptInstructionEntries }
+        : {}),
     })
     const locale = options.locale ?? currentLocale()
     this.spriteOptions = { ...options, locale }
@@ -160,19 +166,23 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
       locale,
       workingDirectory: options.workspacePath,
       channelInstructions: options.channelInstructions ?? [],
+      ...(options.promptInstructionEntries !== undefined
+        ? { promptInstructionEntries: options.promptInstructionEntries }
+        : {}),
     })
+  }
+
+  override setChannelProgressEnabled(enabled: boolean): void {
+    super.setChannelProgressEnabled(enabled)
+    this.baseBuilder.setChannelProgressEnabled(enabled)
   }
 
   override refresh(): void {
     super.refresh()
     this.baseBuilder.refresh()
-    this.spriteCachedPrompt = null
-    this.spriteCachedSections = null
-    this.spriteCachedTemplate = null
-    this.spriteCachedChannelInstructionsKey = null
   }
 
-  /** Replaces the manifest source and drops the cached prompt, e.g. after an authorization change. */
+  /** Replaces the manifest source and refreshes identity, e.g. after an authorization change. */
   setManifest(manifest: SpriteManifest): void {
     this.spriteOptions.manifest = manifest
     this.refresh()
@@ -180,7 +190,7 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
 
   /** The template in use: the sprite's own, or the default layout when it has none. */
   override get activeTemplate(): string {
-    return this.spriteCachedTemplate ?? this.resolveTemplate()
+    return this.resolveTemplate()
   }
 
   /** The sprite's template as stored; `''` means the default layout. */
@@ -197,41 +207,38 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
     return validateSpritePromptTemplate(this.rawTemplate) || DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE
   }
 
-  override build(): string {
+  override buildDocument(): PromptDocument {
     const locale = this.spriteOptions.locale ?? currentLocale()
     return withLocale(locale, () => {
-      const channelInstructions =
-        typeof this.spriteOptions.channelInstructions === 'function'
-          ? this.spriteOptions.channelInstructions()
-          : (this.spriteOptions.channelInstructions ?? [])
-      const channelInstructionsKey = channelInstructions.join('\0')
-      if (
-        this.spriteCachedPrompt !== null &&
-        this.spriteCachedChannelInstructionsKey === channelInstructionsKey
-      ) {
-        return this.spriteCachedPrompt
-      }
       const template = this.resolveTemplate()
       // A custom layout that leaves no room for the overlay still keeps it:
       // the main line wrote it for this sprite, so it moves into the identity.
       const overlayInTemplate = /\{\{OVERLAY(_CONTENT)?\}\}/.test(template)
-      const sections = this.buildSectionsUncached(overlayInTemplate)
+      const baseDoc = this.baseBuilder.buildDocument()
+      const sections = this.composeSpriteSections(overlayInTemplate, baseDoc.sections)
       const prompt = SPRITE_PROMPT_TOOLKIT.render(template, sections)
-      this.spriteCachedTemplate = template
-      this.spriteCachedSections = sections
-      this.spriteCachedPrompt = prompt
-      this.spriteCachedChannelInstructionsKey = channelInstructionsKey
-      return prompt
+      return {
+        prompt,
+        sections,
+        instructions: baseDoc.instructions,
+        staticPromptHash: computeStaticPromptHash(template, sections),
+      }
     })
+  }
+
+  override build(): string {
+    return this.buildDocument().prompt
   }
 
   /** Section values of the sprite's prompt, keyed by sprite variable. */
   override buildSections(): Record<string, string> {
-    this.build()
-    return { ...(this.spriteCachedSections ?? {}) }
+    return { ...this.buildDocument().sections }
   }
 
-  private buildSectionsUncached(overlayInTemplate: boolean): Record<string, string> {
+  private composeSpriteSections(
+    overlayInTemplate: boolean,
+    base: Record<string, string>,
+  ): Record<string, string> {
     const manifest = this.spriteOptions.manifest
     const hostName = this.spriteOptions.hostName?.trim() || tr('sprite.prompt.main_unnamed')
     const overlay = manifest.system_prompt_overlay.trim()
@@ -314,7 +321,6 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
     const thinkingPath = this.spriteOptions.thinkingPath
     const thinkingText = existsSync(thinkingPath) ? readFileSync(thinkingPath, 'utf8').trim() : ''
 
-    const base = this.baseBuilder.buildSections()
     return {
       OVERLAY: overlay,
       IDENTITY: identityLines.join('\n'),
@@ -335,7 +341,7 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
    * `missing` marking a mandatory section a custom template left out (which
    * `validateSpritePromptTemplate` rejects before a build ever gets here).
    */
-  override sectionPreviews(): Array<{
+  override sectionPreviews(sections?: Record<string, string>): Array<{
     name: string
     variable: string
     content_variable: string
@@ -344,8 +350,9 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
     available: boolean
     lines: number
   }> {
-    const sections = this.buildSections()
-    const values = SPRITE_PROMPT_TOOLKIT.buildVariableValues(sections)
+    const values = SPRITE_PROMPT_TOOLKIT.buildVariableValues(
+      sections ?? this.buildDocument().sections,
+    )
     return SPRITE_SYSTEM_PROMPT_VARIABLES.map((name) => {
       const full = values[name] ?? ''
       return {

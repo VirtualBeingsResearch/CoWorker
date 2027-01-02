@@ -31,6 +31,7 @@ const INTERNAL_SOURCES = new Set([
   'tick',
   'channel_upload',
   'web_async',
+  'capability_change',
 ])
 
 function isInternalParticipant(participantId: string): boolean {
