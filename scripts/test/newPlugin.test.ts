@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { afterEach, describe, expect, it } from 'vitest'
 import { checkVersions } from '../check_version.js'
-import { generatePluginScaffold, parseNewPluginArgs } from '../new-plugin.js'
+import { generatePluginScaffold, parseNewPluginArgs, usage } from '../new-plugin.js'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const REPO_VERSION = readFileSync(path.join(REPO_ROOT, 'VERSION'), 'utf8').trim()
@@ -200,6 +200,10 @@ describe('new plugin scaffold', () => {
     expect(() =>
       parseNewPluginArgs(['--slug', 'demo', '--tier', '1', '--category', 'bad cat']),
     ).toThrow(/category/)
+    const help = usage()
+    for (const category of ['channels', 'network', 'im', 'tools', 'other']) {
+      expect(help).toContain(category)
+    }
     const root = makeTempRoot()
     generatePluginScaffold(
       parseNewPluginArgs(['--slug', 'demo', '--tier', '1', '--category', 'tools'], root),

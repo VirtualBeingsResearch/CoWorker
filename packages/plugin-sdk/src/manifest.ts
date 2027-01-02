@@ -37,7 +37,12 @@ export interface PluginManifest {
   readonly target?: PluginTarget
   readonly displayName: string
   readonly description?: string
-  /** Optional coarse grouping identifier for host UIs (for example `channels` or `tools`). */
+  /**
+   * Optional coarse grouping identifier for host UIs (`/^[a-z][a-z0-9_-]*$/`).
+   * Standard console groups: `channels`, `network`, `im`, `tools`, `other`
+   * (`core` is reserved for critical system providers); custom lowercase
+   * identifiers are also accepted and rendered in their own group.
+   */
   readonly category?: string
   /** Optional localized display names keyed by locale (for example `zh-CN`, `en`). */
   readonly localizedDisplayName?: Readonly<Record<string, string>>

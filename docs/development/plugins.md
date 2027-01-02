@@ -91,7 +91,12 @@ _(注：所有内置业务插件均已迁入顶层 `plugins/<slug>` 独立工作
 pnpm plugin:new --slug <name> --tier <1|2> --category <category>
 ```
 
-生成物包含 `package.json`（`build` / `typecheck` / `test`）、`tsconfig`、带 `target: 'node'` 与双语文案的 `src/plugin.ts`（Tier 2 另含 `src/web/index.tsx`）、成对的 `locales/{zh-CN,en}.json` 与 `locales/runtime.{zh-CN,en}.json`、单测和双语 README；生成的 Node 入口会把 runtime 词条注册到 `I18N_SERVICE`。生成后先在仓库根目录执行 `pnpm install` 链接新工作区包并更新 `pnpm-lock.yaml`，再按命令打印的装配清单在 `packages/server/src/plugins/builtinAssembly.ts` 注册，并在本文件与英文 companion 的字母序索引表中各补一行。
+- `--category` 写入插件 `manifest.category`，用于管理台「插件管理」页分组。格式必须匹配 `/^[a-z][a-z0-9_-]*$/`（小写字母开头，可含数字、下划线、连字符）：
+  - **内置推荐分组**（管理台按此顺序显示双语标题）：`channels`（消息信道）、`network`（网络接入）、`im`（消息与协作）、`tools`（领域工具）、`other`（其他扩展）。
+  - **自定义分组**：允许传入其他合法小写标识符（例如 `integrations`），管理台会排在内置分组之后按字母序成组，并以原始字符串作为分组标题。
+  - **保留约定**：`core` 仅用于受保护的 `critical: true` 系统提供者与系统频道，普通业务插件不应使用。
+
+生成物包含 `package.json`（`build` / `typecheck` / `test`）、`tsconfig`、带 `target: 'node'` 与双语文案的 `src/plugin.ts`（Tier 2 另含 `src/web/index.tsx`）、`src/i18n.ts`、成对的 `locales/{zh-CN,en}.json` 与 `locales/runtime.{zh-CN,en}.json`、单测和双语 README；生成的 Node 入口会把 runtime 词条注册到 `I18N_SERVICE`。生成后先在仓库根目录执行 `pnpm install` 链接新工作区包并更新 `pnpm-lock.yaml`，再按命令打印的装配清单在 `packages/server/src/plugins/builtinAssembly.ts` 注册，并在本文件与英文 companion 的字母序索引表中各补一行。
 
 ### 开发、构建与测试外部全栈插件
 

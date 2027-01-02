@@ -53,7 +53,9 @@ export function parseNewPluginArgs(argv: readonly string[], root = ROOT): NewPlu
   if (tierRaw !== '1' && tierRaw !== '2') fail('--tier must be 1 or 2')
   const category = values['category']?.trim() ?? ''
   if (!category || !CATEGORY_RE.test(category)) {
-    fail('--category must be a lowercase category identifier (for example tools or channels)')
+    fail(
+      '--category must match /^[a-z][a-z0-9_-]*$/ (standard UI groups: channels, network, im, tools, other; or a custom lowercase identifier)',
+    )
   }
   return {
     root: values['root'] ? path.resolve(values['root']) : root,
@@ -514,6 +516,14 @@ export function usage(): string {
     '',
     'Generates plugins/<slug> with package.json, tsconfig, bilingual metadata,',
     'UI/runtime locale pairs, tests, and bilingual README files.',
+    '',
+    'Categories (/^[a-z][a-z0-9_-]*$/):',
+    '  channels  Messaging channels',
+    '  network   Network access',
+    '  im        Messaging & collaboration',
+    '  tools     Domain tools',
+    '  other     Other extensions (or pass any custom lowercase identifier;',
+    '            "core" is reserved for critical system providers)',
   ].join('\n')
 }
 

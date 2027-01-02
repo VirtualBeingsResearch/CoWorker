@@ -91,7 +91,12 @@ Run the generator from the repository root to create a compliant `plugins/<slug>
 pnpm plugin:new --slug <name> --tier <1|2> --category <category>
 ```
 
-The skeleton includes `package.json` (`build` / `typecheck` / `test`), `tsconfig`, `src/plugin.ts` with `target: 'node'` and bilingual metadata (plus `src/web/index.tsx` for Tier 2), paired `locales/{zh-CN,en}.json` and `locales/runtime.{zh-CN,en}.json`, a unit test, and bilingual READMEs; the generated Node entry registers its runtime strings with `I18N_SERVICE`. After generating it, run `pnpm install` at the repository root to link the new workspace package and update `pnpm-lock.yaml`, then follow the printed assembly checklist to register the plugin in `packages/server/src/plugins/builtinAssembly.ts` and add sorted rows to the index tables in this document and its Chinese companion.
+- `--category` sets `manifest.category`, which drives grouping in the Admin **Plugins** view. It must match `/^[a-z][a-z0-9_-]*$/` (lowercase identifier starting with a letter):
+  - **Built-in categories** (rendered in this order with localized headings): `channels` (Messaging channels), `network` (Network access), `im` (Messaging & collaboration), `tools` (Domain tools), `other` (Other extensions).
+  - **Custom categories**: any other valid lowercase identifier (such as `integrations`) is accepted; the console places custom groups alphabetically after the built-in groups using the raw identifier as the heading.
+  - **Reserved convention**: `core` is reserved for protected `critical: true` system providers and system channels; regular business plugins should not use it.
+
+The skeleton includes `package.json` (`build` / `typecheck` / `test`), `tsconfig`, `src/plugin.ts` with `target: 'node'` and bilingual metadata (plus `src/web/index.tsx` for Tier 2), `src/i18n.ts`, paired `locales/{zh-CN,en}.json` and `locales/runtime.{zh-CN,en}.json`, a unit test, and bilingual READMEs; the generated Node entry registers its runtime strings with `I18N_SERVICE`. After generating it, run `pnpm install` at the repository root to link the new workspace package and update `pnpm-lock.yaml`, then follow the printed assembly checklist to register the plugin in `packages/server/src/plugins/builtinAssembly.ts` and add sorted rows to the index tables in this document and its Chinese companion.
 
 ### Building & Testing External Full-Stack Plugins
 
