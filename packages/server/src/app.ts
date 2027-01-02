@@ -1447,6 +1447,13 @@ export function createApp(options: ServerAppOptions): Hono {
   })
 
   app.get('/api/debug/tasks', async (c) => {
+    if (tokens.isExplicit || isRelayRequest(c)) {
+      const authHeader = c.req.header('authorization')
+      const commAuth = requireCommunicationAuth(authHeader)
+      if (!commAuth.ok && !requireAdminAuth(authHeader).ok) {
+        return c.json({ detail: commAuth.detail }, commAuth.status)
+      }
+    }
     const result = buildRuntimeDiagnostics({
       runtime,
       channels: options.channels,

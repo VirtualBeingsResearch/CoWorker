@@ -11,6 +11,7 @@ import { TOOL_CODE_EXEC_PLUGIN_ID } from '@coworker/plugin-tool-code-exec'
 import { TOOL_WEB_SEARCH_PLUGIN_ID } from '@coworker/plugin-tool-web-search'
 import { createApp } from '../src/app.js'
 import { createRuntimeFromConfig } from '../src/cli.js'
+import { mergeRuntimeDiagnosticContributions } from '../src/runtimeDiagnostics.js'
 
 const ADMIN_TOKEN = 'plugin-diagnostics-admin-token'
 const AUTH = { authorization: `Bearer ${ADMIN_TOKEN}` }
@@ -156,5 +157,112 @@ describe('plugin runtime diagnostics contributions', () => {
         `${id} should be revoked`,
       ).toBe(false)
     }
+  })
+
+  it('resolves diagnostic entries concurrently and bounds stalled contributors with a timeout snapshot', async () => {
+    let releaseSlow: (() => void) | undefined
+    const slowPromise = new Promise<Record<string, unknown>>((resolve) => {
+      releaseSlow = () => resolve({ done: true })
+    })
+    const startedAt = Date.now()
+    const merged = await mergeRuntimeDiagnosticContributions(
+      { total: 0, pending: 0, tasks: [] },
+      [
+        {
+          contribution: {
+            id: 'test:slow',
+            category: 'slow',
+            resolve: () => slowPromise,
+          },
+        },
+        {
+          contribution: {
+            id: 'test:fast',
+            category: 'fast',
+            resolve: async () => ({ done: true, ok: true }),
+          },
+        },
+        {
+          contribution: {
+            id: 'test:broken',
+            category: 'broken',
+            resolve: async () => {
+              throw new Error('boom')
+            },
+          },
+        },
+      ],
+      { timeoutMs: 40 },
+    )
+    releaseSlow?.()
+    expect(Date.now() - startedAt).toBeLessThan(500)
+    expect(merged.total).toBe(2)
+    expect(merged.pending).toBe(0)
+    expect(merged.tasks.find((task) => task.name === 'test:fast')).toMatchObject({
+      done: true,
+      details: { done: true, ok: true },
+    })
+    expect(merged.tasks.find((task) => task.name === 'test:slow')).toMatchObject({
+      done: true,
+      waiting_at: 'slow:timeout',
+      details: { timed_out: true, timeout_ms: 40 },
+    })
+    expect(merged.tasks.find((task) => task.name === 'test:broken')).toBeUndefined()
+  })
+
+  it('requires auth on GET /api/debug/tasks when a communication token is explicit or relayed', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-debug-auth-'))
+    tempDirs.push(tmp)
+    const dataDir = path.join(tmp, 'data')
+    mkdirSync(dataDir, { recursive: true })
+    const commToken = 'debug-comm-token-999'
+    const config = loadConfig({
+      COWORKER_DATA_DIR: dataDir,
+      COWORKER_PROFILE: 'desktop',
+      COWORKER_ENABLE_MOCK_PROVIDER: '1',
+      MEMORY__BACKEND: 'file',
+      ADMIN__TOKEN: ADMIN_TOKEN,
+      API__COMMUNICATION_TOKEN: commToken,
+    })
+    const booted = await createRuntimeFromConfig(config)
+    cleanups.push(async () => {
+      await booted.close()
+    })
+    const app = createApp({
+      config,
+      inheritedConfig: booted.inheritedConfig,
+      runtime: booted.runtime,
+      tokens: booted.tokens,
+      streamHub: booted.streamHub,
+      channels: booted.channels,
+      pluginHost: booted.pluginHost,
+      pluginDispatchers: booted.pluginDispatchers,
+      pluginSectionBridges: booted.pluginSectionBridges,
+      legacyManagedConfigGroups: booted.legacyManagedConfigGroups,
+      adminToken: ADMIN_TOKEN,
+    })
+
+    expect((await app.request('/api/debug/tasks')).status).toBe(401)
+    expect(
+      (
+        await app.request('/api/debug/tasks', {
+          headers: { authorization: 'Bearer wrong-token' },
+        })
+      ).status,
+    ).toBe(401)
+    expect(
+      (
+        await app.request('/api/debug/tasks', {
+          headers: { authorization: `Bearer ${commToken}` },
+        })
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await app.request('/api/debug/tasks', {
+          headers: AUTH,
+        })
+      ).status,
+    ).toBe(200)
   })
 })

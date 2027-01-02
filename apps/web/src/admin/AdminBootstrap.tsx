@@ -80,7 +80,7 @@ function bootstrapFieldVisible(group: string, key: string) {
   return !(group === 'llm' && /_(api_key|base_url)$/.test(key))
 }
 
-const BOOTSTRAP_MANAGED_GROUPS_FALLBACK = ['admin', 'api', 'desktop_updates', 'llm']
+const BOOTSTRAP_MANAGED_GROUPS_FALLBACK = ['admin', 'api', 'desktop_updates', 'llm', 'plugins']
 
 function bootstrapConfigurationGroups(configuration: Json, managedGroups: ReadonlySet<string>) {
   const visible = Object.keys(configuration).filter((group) => !managedGroups.has(group))

@@ -499,4 +499,12 @@ describe('POST /api/admin/bootstrap', () => {
     expect(original).toContain('blocker')
     expect(original).not.toContain('startup_intent')
   })
+
+  it('includes plugins in managed_config_groups on GET /api/admin/bootstrap', async () => {
+    const { app } = await boot({ setupMode: true })
+    const res = await app.request('/api/admin/bootstrap', { headers: ADMIN })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { managed_config_groups?: string[] }
+    expect(body.managed_config_groups).toContain('plugins')
+  })
 })
