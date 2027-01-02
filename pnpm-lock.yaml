@@ -203,6 +203,9 @@ importers:
       '@coworker/core':
         specifier: workspace:*
         version: link:../core
+      '@coworker/im-runtime':
+        specifier: workspace:*
+        version: link:../im-runtime
       '@coworker/plugin-im':
         specifier: workspace:*
         version: link:../../plugins/im
@@ -325,9 +328,6 @@ importers:
       '@coworker/i18n':
         specifier: workspace:*
         version: link:../i18n
-      '@coworker/im-runtime':
-        specifier: workspace:*
-        version: link:../im-runtime
       '@coworker/memory':
         specifier: workspace:*
         version: link:../memory
