@@ -398,7 +398,8 @@ export class PromptPrefixGate {
         this.frozenSystemPrompt !== null &&
         this.frozenTools !== null &&
         this.frozenToolsHash !== null &&
-        this.frozenPromptHash !== null
+        this.frozenPromptHash !== null &&
+        this.frozenModelHasVision === modelHasVision
       ) {
         const toolDefs = options.hideIntercepted
           ? this.frozenTools
@@ -409,13 +410,20 @@ export class PromptPrefixGate {
         for (const [name, rec] of this.frozenToolsByName.entries()) {
           if (rec.disabledMessage) disabledMessages.set(name, rec.disabledMessage)
         }
+        const frozenToolNames = new Set(toolDefs.map((def) => def.name))
+        for (const [name, state] of this.announcedTools.entries()) {
+          if (!options.hideIntercepted || !options.scopedTools.isIntercepted(name)) {
+            frozenToolNames.add(name)
+          }
+          if (state.disabledMessage) disabledMessages.set(name, state.disabledMessage)
+        }
         return {
           systemPrompt: this.frozenSystemPrompt,
           toolDefs,
           prefixEpochId: this.epochId,
           toolsHash: options.hideIntercepted ? hashToolDefinitions(toolDefs) : this.frozenToolsHash,
           promptHash: this.frozenPromptHash,
-          frozenToolNames: new Set(toolDefs.map((def) => def.name)),
+          frozenToolNames,
           disabledMessages,
         }
       }
@@ -645,9 +653,11 @@ export class PromptPrefixGate {
             }
           } else {
             // Previously delivered, disabled, schema modified, then re-enabled.
+            // Use the plain re-enabled line (without "same definitions as earlier")
+            // alongside the updated schema notice so the two lines never contradict.
             this.deliveredToolSchemas.set(live.name, live.definitionHash)
             deltaUpdatedTools.push(live.wireSpec)
-            reEnabledEarlierNames.push(live.name)
+            reEnabledFrozenNames.push(live.name)
             schemaUpdatedNotices.push({ name: live.name, spec: live.wireSpec })
           }
         }

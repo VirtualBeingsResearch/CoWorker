@@ -237,6 +237,28 @@ describe('PromptPrefixGate state machine', () => {
     expect(String(t6.deltaMessage!.content)).toContain('same tool definitions as earlier')
     expect(String(t6.deltaMessage!.content)).not.toContain('"minimum":1')
 
+    // Disable `beta`, change its schema, then re-enable -> must emit updated definition WITHOUT contradicting "same tool definitions as earlier".
+    tools.unregister('beta')
+    gate.prepareTurnPrefix({ modelHasVision: true })
+    tools.register(
+      makeTool('beta', {
+        activityKind: 'explore',
+        description: 'Search beta v2',
+        parameters: {
+          type: 'object',
+          properties: { limit: { type: 'integer', default: 10, minimum: 1 } },
+          required: ['limit'],
+        },
+      }),
+      { tier: 1, ownerId: 'builtin:beta' },
+    )
+    const t6b = gate.prepareTurnPrefix({ modelHasVision: true })
+    expect(t6b.deltaMessage!.capability_delta?.updated_tools?.map((t) => t.name)).toEqual(['beta'])
+    expect(t6b.deltaMessage!.capability_delta?.re_enabled_tools).toBeUndefined()
+    expect(String(t6b.deltaMessage!.content)).toContain('Re-enabled tools (available again): beta.')
+    expect(String(t6b.deltaMessage!.content)).not.toContain('same tool definitions as earlier')
+    expect(String(t6b.deltaMessage!.content)).toContain('"default":10')
+
     // Disable frozen tool `alpha`, then re-enable it.
     tools.unregister('alpha')
     const t7 = gate.prepareTurnPrefix({ modelHasVision: true })
@@ -428,8 +450,15 @@ describe('PromptPrefixGate state machine', () => {
     const gate = new PromptPrefixGate({ promptBuilder: builder, tools })
 
     const parentTurn = gate.prepareTurnPrefix({ modelHasVision: true })
-    // Mutate live tools after parent froze.
-    tools.register(makeTool('gamma'), { tier: 1, ownerId: 'builtin:g' })
+    // Mutate live tools after parent froze, and record a mid-epoch added tool in parent's epoch.
+    tools.register(
+      makeTool('gamma', {
+        prefixHooks: { disabledMessage: () => 'gamma disabled in parent epoch' },
+      }),
+      { tier: 1, ownerId: 'builtin:g' },
+    )
+    tools.register(makeTool('text_helper', { textModelOnly: true }))
+    gate.prepareTurnPrefix({ modelHasVision: true })
 
     const scopedTools = tools.scoped({ intercepts: { beta: 'no beta in bubble' } })
     const inherited = gate.createBubbleSnapshot({
@@ -442,6 +471,19 @@ describe('PromptPrefixGate state machine', () => {
     expect(inherited.systemPrompt).toBe(parentTurn.systemPrompt)
     expect(inherited.toolDefs.map((d) => d.name)).toEqual(['alpha', 'beta'])
     expect(inherited.toolsHash).toBe(parentTurn.toolsHash)
+    // Mid-epoch parent tool `gamma` is tracked in frozenToolNames + disabledMessages for clean refusal if disabled mid-bubble.
+    expect(inherited.frozenToolNames.has('gamma')).toBe(true)
+    expect(inherited.disabledMessages.get('gamma')?.()).toBe('gamma disabled in parent epoch')
+
+    // Different modelHasVision must NOT inherit parent's vision-filtered frozen toolset.
+    const visionMismatch = gate.createBubbleSnapshot({
+      scopedTools,
+      hideIntercepted: false,
+      modelHasVision: false,
+      inheritParentEpoch: true,
+    })
+    expect(visionMismatch.prefixEpochId).not.toBe(parentTurn.epochId)
+    expect(visionMismatch.toolDefs.map((d) => d.name)).toContain('text_helper')
 
     const isolated = gate.createBubbleSnapshot({
       scopedTools,

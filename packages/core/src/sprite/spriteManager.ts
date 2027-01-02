@@ -638,6 +638,7 @@ export class SpriteManager {
       }
       entry.manifest = updated
       entry.promptBuilder.setManifest(updated)
+      entry.runtime.refreshSystemPrompt()
     } else if (name !== stored.name) {
       new Identity(spriteIdentityDir(this.dataDir, id)).update({ name })
     }
@@ -993,6 +994,7 @@ export class SpriteManager {
     if (entry) {
       entry.manifest = updated
       entry.promptBuilder.setManifest(updated)
+      entry.runtime.refreshSystemPrompt()
     }
     return updated
   }
@@ -1163,6 +1165,7 @@ export class SpriteManager {
     if (entry) {
       entry.manifest = updated
       entry.promptBuilder.setManifest(updated)
+      entry.runtime.refreshSystemPrompt()
     }
     log.info(`Sprite ${id} took over ${describeSpriteConversation(requested)}`)
     this.deliverHandoverNote(entry ?? null, requested, options.handoverNote)
@@ -1204,6 +1207,7 @@ export class SpriteManager {
     if (entry) {
       entry.manifest = updated
       entry.promptBuilder.setManifest(updated)
+      entry.runtime.refreshSystemPrompt()
     }
     if (options.announce !== false) {
       for (const binding of released) await this.announceHandover(updated, binding, 'end')

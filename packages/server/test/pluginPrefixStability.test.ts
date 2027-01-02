@@ -259,24 +259,29 @@ describe('plugin prompt-prefix stability end-to-end', () => {
     const requests: LLMCompleteRequest[] = []
     const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
     brain.registerProvider(
-      new MockLLMProvider('mock', 'm1', (req) => {
-        requests.push(req)
-        const text = req.messages.map((m) => String(m.content)).join('\n')
-        if (text.includes('bubble work')) {
-          return {
-            content: '',
-            toolCalls: [
-              { id: 'bd1', name: 'bubble_done', arguments: { result: 'bubble finished' } },
-            ],
-            stopReason: 'tool_use' as const,
-            model: 'm1',
-            provider: 'mock',
-            usage: { input_tokens: 10, output_tokens: 5 },
-            reasoningContent: null,
+      new MockLLMProvider(
+        'mock',
+        'm1',
+        (req) => {
+          requests.push(req)
+          const text = req.messages.map((m) => String(m.content)).join('\n')
+          if (text.includes('bubble work')) {
+            return {
+              content: '',
+              toolCalls: [
+                { id: 'bd1', name: 'bubble_done', arguments: { result: 'bubble finished' } },
+              ],
+              stopReason: 'tool_use' as const,
+              model: req.model ?? 'm1',
+              provider: 'mock',
+              usage: { input_tokens: 10, output_tokens: 5 },
+              reasoningContent: null,
+            }
           }
-        }
-        return 'ok'
-      }),
+          return 'ok'
+        },
+        { models: ['m1', 'm2'] },
+      ),
     )
 
     const tools = new ToolRegistry()
@@ -429,6 +434,21 @@ describe('plugin prompt-prefix stability end-to-end', () => {
     expect(resumedReq.prefixEpochId).not.toBe(epoch1)
     expect(resumedReq.tools?.map((d) => d.name)).toContain('extra_tool')
 
+    // Spawning a `full`-mode bubble on a DIFFERENT model mints an isolated epoch with live tools.
+    const spawnedOtherModel = await tools.invoke('sp3', 'bubble_spawn', {
+      goal: 'bubble work other model',
+      context_mode: 'full',
+      model: 'm2',
+    })
+    expect(spawnedOtherModel.is_error).toBe(false)
+    const otherModelBubble = bubbles.store
+      .listAll()
+      .find((b) => b.goal === 'bubble work other model')!
+    await otherModelBubble.promise
+    const otherModelReq = requests[5]!
+    expect(otherModelReq.prefixEpochId).not.toBe(epoch1)
+    expect(otherModelReq.tools?.map((d) => d.name)).toContain('extra_tool')
+
     // Refresh main line via shortTerm.clear() -> Turn 4 rotates epoch & includes `extra_tool` and `Guide v2`.
     runtime.shortTerm.clear()
     runtime.enqueue({
@@ -438,9 +458,49 @@ describe('plugin prompt-prefix stability end-to-end', () => {
       source: 'rest',
     })
     await runtime.stepOnce()
-    const t4 = requests[5]!
+    const t4 = requests[6]!
     expect(t4.prefixEpochId).not.toBe(epoch1)
     expect(t4.tools?.map((d) => d.name)).toContain('extra_tool')
     expect(t4.systemPrompt).toContain('Guide v2')
+
+    // Sprite manifest authorization update refreshes sprite's PromptPrefixGate on next turn.
+    const spriteRequests: LLMCompleteRequest[] = []
+    const spriteBrain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    spriteBrain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req) => {
+        spriteRequests.push(req)
+        return 'sprite ok'
+      }),
+    )
+    const spriteManager = new SpriteManager({
+      dataDir: makeTempDir('coworker-sprite-manifest-refresh-'),
+      workspaceRoot,
+      brain: spriteBrain,
+      memory,
+      startLoops: false,
+    })
+    const sprite = spriteManager.create({ name: 'Nova', role: 'Helper' })
+    cleanups.push(() => spriteManager.stopAll())
+    sprite.runtime.enqueue({
+      sender_id: 'main',
+      content: 's1',
+      conversation_id: null,
+      source: 'main',
+    })
+    await sprite.runtime.stepOnce()
+    const s1 = spriteRequests[0]!
+    expect(s1.systemPrompt).not.toContain('tg:default:42')
+
+    spriteManager.updateAuthorizedParticipants(sprite.manifest.id, ['tg:default:42'])
+    sprite.runtime.enqueue({
+      sender_id: 'main',
+      content: 's2',
+      conversation_id: null,
+      source: 'main',
+    })
+    await sprite.runtime.stepOnce()
+    const s2 = spriteRequests[1]!
+    expect(s2.prefixEpochId).not.toBe(s1.prefixEpochId)
+    expect(s2.systemPrompt).toContain('tg:default:42')
   })
 })

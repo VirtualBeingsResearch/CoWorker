@@ -1364,6 +1364,8 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         (sum, m) => sum + estimateMessageTokens(m),
         0,
       )
+      const sameModelAsParent =
+        bubble.provider === parentBrain.currentProvider && bubble.model === parentBrain.currentModel
       startBubbleMiniLoop(bubble, {
         parentBrain,
         fullRegistry,
@@ -1385,6 +1387,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         ownerAddress,
         prefixGate,
         waitForPluginSettled,
+        ...(sameModelAsParent ? {} : { inheritParentEpoch: false }),
       })
 
       const contextDesc =

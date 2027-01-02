@@ -194,11 +194,12 @@ export function applyThinkingPolicy(
     providerType: string
     api: string
     modelId: string
+    baseUrl?: string
     catalog: ThinkingCatalogFact | null
     request: ThinkingRequest
   },
 ): Record<string, unknown> {
-  const { providerType, api, modelId, catalog, request } = context
+  const { providerType, api, modelId, baseUrl, catalog, request } = context
   const id = modelId.toLowerCase()
   const effortKeys: readonly string[] = ['reasoning_effort', 'enable_thinking']
 
@@ -270,7 +271,9 @@ export function applyThinkingPolicy(
     return payload
   }
 
-  if (providerType === 'deepseek') {
+  const isDeepSeekAnthropicEndpoint =
+    api === 'anthropic-messages' && (baseUrl ?? '').toLowerCase().includes('api.deepseek.com')
+  if (providerType === 'deepseek' || isDeepSeekAnthropicEndpoint) {
     if (api === 'anthropic-messages') {
       dropKeys(payload, ['reasoning_effort', 'reasoning_split', 'reasoning', 'enable_thinking'])
       if (!DEEPSEEK_THINKING_MODELS.has(id) && !catalog?.reasoning) {
@@ -1628,6 +1631,7 @@ export class PiAIProvider implements LLMProvider {
           providerType: this.type.toLowerCase(),
           api: String(model.api),
           modelId,
+          baseUrl: model.baseUrl,
           catalog: catalogModel
             ? {
                 reasoning: Boolean(catalogModel.reasoning),

@@ -624,6 +624,45 @@ describe('4-tier capability_delta wire compilation', () => {
     expect(proBody['tools']).toHaveLength(1)
     expect(JSON.stringify(proBody['messages'])).not.toContain('tool_addition')
     expect(JSON.stringify(proBody['messages'])).toContain('dynamic_tool')
+
+    // `anthropic_compatible` targeting `https://api.deepseek.com/anthropic` also applies DeepSeek
+    // thinking effort mapping (`medium -> high`) and `deferred_refs`.
+    const compatDeepSeek = captureWire({
+      name: 'ds-compat',
+      type: 'anthropic_compatible',
+      defaultModel: 'deepseek-flash',
+      baseUrl: 'https://api.deepseek.com/anthropic',
+      sseKind: 'anthropic',
+    })
+    await compatDeepSeek.provider.complete({
+      systemPrompt: 'SYS',
+      tools: [baseTool],
+      prefixEpochId: epochId,
+      thinkingEffort: 'medium',
+      messages: [
+        { role: 'user', content: 'hi' },
+        {
+          role: 'user',
+          content: '[Capability Update]\n- Enabled tools: dynamic_tool',
+          source: 'capability_change',
+          prefix_epoch_id: epochId,
+          capability_delta: {
+            added_tools: [newTool],
+            native_supplement_text: '',
+            additive_supplement_text: '',
+          },
+        },
+      ],
+    })
+    const compatBody = compatDeepSeek.bodies[0]!
+    expect(compatBody).not.toHaveProperty('reasoning_effort')
+    expect(compatBody['thinking']).toEqual({ type: 'adaptive' })
+    expect(compatBody['output_config']).toEqual({ effort: 'high' })
+    expect(compatBody['tools']).toHaveLength(2)
+    expect((compatBody['tools'] as Array<Record<string, unknown>>)[1]).toMatchObject({
+      name: 'dynamic_tool',
+      defer_loading: true,
+    })
   })
 
   it('compiles Anthropic changes tier with tool_addition, tool_removal, and definition re-emission on re_enabled_tools', async () => {
