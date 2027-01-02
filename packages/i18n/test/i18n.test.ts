@@ -190,7 +190,15 @@ describe('@coworker/i18n (packages/i18n/catalogs)', () => {
     })
     expect(translate('greet', { name: 'B' })).toBe('已注册 B')
     expect(withLocale('en', () => translate('greet', { name: 'B' }))).toBe('Registered B')
+    const unregisterNewer = registerPluginCatalog(namespace, {
+      'zh-CN': { greet: '新注册 {{name}}' },
+      en: { greet: 'Newer {{name}}' },
+    })
+    // A stale disposer from an earlier registration must not wipe out a newer entry.
     unregister()
+    expect(translate('greet', { name: 'B' })).toBe('新注册 B')
+    expect(withLocale('en', () => translate('greet', { name: 'B' }))).toBe('Newer B')
+    unregisterNewer()
     expect(translate('greet', { name: 'B' })).toBe('你好 B')
   })
 

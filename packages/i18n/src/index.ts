@@ -135,12 +135,15 @@ export function registerPluginCatalog(
 ): () => void {
   const ns = namespace.trim()
   if (!ns) throw new Error('Plugin i18n namespace must be non-empty')
-  pluginCatalogs.set(ns, {
+  const entry = {
     'zh-CN': { ...dictionaries['zh-CN'] },
     en: { ...dictionaries.en },
-  })
+  }
+  pluginCatalogs.set(ns, entry)
   return () => {
-    pluginCatalogs.delete(ns)
+    if (pluginCatalogs.get(ns) === entry) {
+      pluginCatalogs.delete(ns)
+    }
   }
 }
 

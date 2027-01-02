@@ -1726,26 +1726,55 @@ async function patchAdminConfig(
     appliedNow.push('channel_access')
   }
 
-  // 7) Legacy section -> plugin config bridges. The legacy top-level sections
-  // stay the persisted surface; the assembly injects the section mappers
-  // (`pluginSectionBridges`) so hot patches flow through the generic
-  // plugin-config update path and report their per-plugin result.
+  // 7) Legacy section -> plugin config bridges & 8) explicit `plugins.config.<id>`.
+  // Both paths resolve against the same merged effective config
+  // (`{ ...legacySeed, ...explicitPluginConfig }`) that startup (`cli.ts`) uses,
+  // and each affected plugin is updated at most once per PATCH so legacy edits
+  // never clobber live `plugins.config` overrides or trigger duplicate reloads.
+  const desiredPlugins = isRecord(desiredEffective['plugins']) ? desiredEffective['plugins'] : {}
+  const desiredPluginConfigs = isRecord(desiredPlugins['config']) ? desiredPlugins['config'] : {}
+  const bridgesByPluginId = new Map<string, PluginSectionBridge>()
+  for (const bridge of hooks.pluginSectionBridges ?? []) {
+    if (!bridgesByPluginId.has(bridge.pluginId)) {
+      bridgesByPluginId.set(bridge.pluginId, bridge)
+    }
+  }
+  const appliedPluginIds = new Set<string>()
+  const applyMergedPluginConfig = async (
+    pluginId: string,
+    bridge?: PluginSectionBridge,
+  ): Promise<ConfigApplyResult | undefined> => {
+    if (appliedPluginIds.has(pluginId)) {
+      return pluginResults[pluginId]
+    }
+    if (!hooks.onPluginConfigChange) return undefined
+    const effectiveBridge = bridge ?? bridgesByPluginId.get(pluginId)
+    const legacySeed = effectiveBridge ? effectiveBridge.map(desiredEffective) : {}
+    const explicitCfg = desiredPluginConfigs[pluginId]
+    const nextCfg = {
+      ...(isRecord(legacySeed) ? legacySeed : {}),
+      ...(isRecord(explicitCfg) ? explicitCfg : {}),
+    }
+    const result = await hooks.onPluginConfigChange(pluginId, nextCfg)
+    appliedPluginIds.add(pluginId)
+    if (!result) return undefined
+    if (!result.accepted) {
+      throw new AdminConfigError(
+        422,
+        result.reason ?? `Invalid configuration for plugin "${pluginId}"`,
+      )
+    }
+    pluginResults[pluginId] = result
+    return result
+  }
+
   for (const bridge of hooks.pluginSectionBridges ?? []) {
     const label = bridge.label ?? bridge.triggers[0]!
     const triggered = bridge.triggers.some(
       (t) => changedPaths.has(t) || [...changedPaths].some((p) => p.startsWith(`${t}.`)),
     )
     if (!triggered) continue
-    const result = await hooks.onPluginConfigChange?.(bridge.pluginId, bridge.map(desiredEffective))
-    if (result && !result.accepted) {
-      throw new AdminConfigError(
-        422,
-        result.reason ?? `Invalid configuration for plugin "${bridge.pluginId}"`,
-      )
-    }
-    if (result) {
-      pluginResults[bridge.pluginId] = result
-    }
+    const result = await applyMergedPluginConfig(bridge.pluginId, bridge)
     if (result?.applied === true && isHotPath(label, hooks.pluginSectionBridges)) {
       appliedNow.push(label)
     }
@@ -1758,43 +1787,18 @@ async function patchAdminConfig(
   if (changedPluginConfigPaths.length > 0) {
     const prevPlugins = isRecord(beforeEffective['plugins']) ? beforeEffective['plugins'] : {}
     const prevPluginConfigs = isRecord(prevPlugins['config']) ? prevPlugins['config'] : {}
-    const desiredPlugins = isRecord(desiredEffective['plugins']) ? desiredEffective['plugins'] : {}
-    const pluginConfigs = isRecord(desiredPlugins['config']) ? desiredPlugins['config'] : {}
     const candidateIds = new Set<string>([
       ...Object.keys(prevPluginConfigs),
-      ...Object.keys(pluginConfigs),
+      ...Object.keys(desiredPluginConfigs),
     ])
     const changedPluginIds = [...candidateIds].filter(
-      (pluginId) => !deepEqual(prevPluginConfigs[pluginId], pluginConfigs[pluginId]),
+      (pluginId) => !deepEqual(prevPluginConfigs[pluginId], desiredPluginConfigs[pluginId]),
     )
     let allAppliedNow = changedPluginIds.length > 0 && Boolean(hooks.onPluginConfigChange)
     if (hooks.onPluginConfigChange) {
       for (const pluginId of changedPluginIds) {
-        const cfg = pluginConfigs[pluginId]
-        // Legacy section bridges double as the fallback seed for explicit
-        // plugins.config overlays: clearing an override restores the legacy
-        // env/admin_config value instead of resetting to schema defaults.
-        const bridge = (hooks.pluginSectionBridges ?? []).find(
-          (entry) => entry.pluginId === pluginId,
-        )
-        const legacySeed = bridge ? bridge.map(desiredEffective) : {}
-        const nextCfg = {
-          ...(isRecord(legacySeed) ? legacySeed : {}),
-          ...(isRecord(cfg) ? cfg : {}),
-        }
-        const res = await hooks.onPluginConfigChange(pluginId, nextCfg)
-        if (!res) {
-          allAppliedNow = false
-          continue
-        }
-        if (!res.accepted) {
-          throw new AdminConfigError(
-            422,
-            res.reason ?? `Invalid configuration for plugin "${pluginId}"`,
-          )
-        }
-        pluginResults[pluginId] = res
-        if (!res.applied) {
+        const res = await applyMergedPluginConfig(pluginId)
+        if (!res || !res.applied) {
           allAppliedNow = false
         }
       }

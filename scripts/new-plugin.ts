@@ -143,6 +143,8 @@ export function generatePluginScaffold(options: NewPluginOptions): NewPluginResu
           devDependencies: {
             '@coworker/plugin-build': 'workspace:*',
             '@coworker/web-contracts': 'workspace:*',
+            '@types/react': '^19.3.4',
+            react: '^19.3.1',
           },
         }
       : {}),
@@ -198,12 +200,16 @@ import {
   type PluginConfigSchema,
 } from '@coworker/plugin-sdk'
 import {
-  ${tier === 2 ? 'WEB_UI_EXTENSION_POINT,\n  resolvePluginWebBundle,\n' : 'WEB_UI_EXTENSION_POINT,\n'} from '@coworker/server-contracts'
+  ${tier === 2 ? 'WEB_UI_EXTENSION_POINT,\n  resolvePluginWebBundle,' : 'WEB_UI_EXTENSION_POINT,'}
+} from '@coworker/server-contracts'
 
 export const ${slug.replace(/-/g, '_').toUpperCase()}_PLUGIN_ID = '${pluginId}'
 
 const require = createRequire(import.meta.url)
-${tier === 2 ? `const UI_LOCALES = {\n  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,\n  en: require('../locales/en.json') as Record<string, string>,\n}\n` : `const UI_LOCALES = {\n  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,\n  en: require('../locales/en.json') as Record<string, string>,\n}\n`}
+const UI_LOCALES = {
+  'zh-CN': require('../locales/zh-CN.json') as Record<string, string>,
+  en: require('../locales/en.json') as Record<string, string>,
+}
 function pluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
@@ -291,10 +297,30 @@ export function create${title.replace(/\s+/g, '')}Plugin(): CoworkerPlugin<Recor
 
   if (tier === 2) {
     const webTsx = `import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import {
+  ADMIN_SETTINGS_PANEL_EP,
+  WEB_I18N_SERVICE,
+  WEB_SLOTS_SERVICE,
+  usePluginI18n,
+} from '@coworker/web-contracts'
+import zhCN from '../../locales/zh-CN.json' with { type: 'json' }
+import en from '../../locales/en.json' with { type: 'json' }
+
+const PLUGIN_ID = '${pluginId}'
+
+function SettingsPanel({ ctx }: { readonly ctx: Parameters<CoworkerPlugin['apply']>[0] }) {
+  const { t } = usePluginI18n(ctx, PLUGIN_ID)
+  return (
+    <section>
+      <h3>{t('title')}</h3>
+      <p>{t('description')}</p>
+    </section>
+  )
+}
 
 const plugin: CoworkerPlugin = {
   manifest: {
-    id: '${pluginId}',
+    id: PLUGIN_ID,
     version: '${version}',
     apiVersion: PLUGIN_API_VERSION,
     trustTier: 'builtin',
@@ -307,9 +333,24 @@ const plugin: CoworkerPlugin = {
       en: ${JSON.stringify(enDescription)},
     },
     docsUrl: 'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/${slug}/README.md',
+    requires: [WEB_I18N_SERVICE.id, WEB_SLOTS_SERVICE.id],
     defaultEnabled: true,
   },
-  apply() {},
+  apply(ctx) {
+    const i18n = ctx.services.require(WEB_I18N_SERVICE)
+    const slots = ctx.services.require(WEB_SLOTS_SERVICE)
+    i18n.register(PLUGIN_ID, { 'zh-CN': zhCN, en })
+    slots.registerKeyed(ADMIN_SETTINGS_PANEL_EP, {
+      key: '${slug}',
+      group: '${slug}',
+      settingsGroup: 'plugins',
+      navLabelKey: 'title',
+      descriptionKey: 'description',
+      namespace: PLUGIN_ID,
+      order: 100,
+      Component: () => <SettingsPanel ctx={ctx} />,
+    })
+  },
 }
 
 export default plugin

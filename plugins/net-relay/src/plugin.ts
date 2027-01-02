@@ -143,16 +143,26 @@ export function createNetRelayPlugin(
       defaultEnabled: true,
     },
     configSchema: relayConfigSchema,
+    initialConfig: {
+      enabled: Boolean(options.config.relay.enabled),
+      url: options.config.relay.url,
+      instance_id: options.config.relay.instanceId,
+      instance_private_key: options.config.relay.instancePrivateKey,
+      relay_public_key: options.config.relay.relayPublicKey,
+      auth_epoch: options.config.relay.authEpoch,
+    },
     async apply(ctx) {
       ctx.i18n?.register(NET_RELAY_I18N_NAMESPACE, RELAY_RUNTIME_LOCALES)
-      ctx.config.onUpdate((next) => {
+      const syncRelayConfig = (next: RelayPluginConfig) => {
         options.config.relay.enabled = Boolean(next.enabled)
         options.config.relay.url = next.url.trim().replace(/\/+$/, '')
         options.config.relay.instanceId = next.instance_id.trim()
         options.config.relay.instancePrivateKey = next.instance_private_key.trim()
         options.config.relay.relayPublicKey = next.relay_public_key.trim()
         options.config.relay.authEpoch = next.auth_epoch
-      })
+      }
+      syncRelayConfig(ctx.config.get())
+      ctx.config.onUpdate(syncRelayConfig)
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const relayClient =
         options.createRelayClient?.({ config: options.config }) ??

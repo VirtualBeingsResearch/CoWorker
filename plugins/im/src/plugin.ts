@@ -1,5 +1,4 @@
 import { createRequire } from 'node:module'
-import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { ATTENTION_SERVICE } from '@coworker/core'
 import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
@@ -35,6 +34,7 @@ import { ImToolService, isImDestination, type ImTrafficEvent } from './imTools.j
 import { ackImFramesRequest, receiveImFrameRequest, streamImFramesRequest } from './imRoutes.js'
 import { registerImAdminRoutes } from './imAdminRoutes.js'
 import { IM_I18N_NAMESPACE, IM_RUNTIME_LOCALES } from './i18n.js'
+import { resolveImStoragePaths } from './storage.js'
 
 export const IM_PLUGIN_ID = 'builtin:im'
 export const IM_RUNTIME_SERVICE = defineServiceToken<ImRuntime>('builtin:im.runtime')
@@ -58,13 +58,6 @@ const require = createRequire(import.meta.url)
 function imPluginVersion(): string {
   const pkg = require('../package.json') as { version?: unknown }
   return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0'
-}
-function hasExistingData(dir: string): boolean {
-  try {
-    return existsSync(dir) && readdirSync(dir).length > 0
-  } catch {
-    return false
-  }
 }
 
 export interface ImPluginOptions {
@@ -135,20 +128,15 @@ export function createImPlugin(options: ImPluginOptions = {}): CoworkerPlugin {
       const channels = ctx.services.require(CHANNEL_SERVICE)
       const attention = ctx.services.optional(ATTENTION_SERVICE)
       const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
-      let dataDir: string
-      if (options.imDataDir !== undefined) {
-        dataDir = options.imDataDir
-      } else if (hostEnv) {
-        const legacyImDir = path.join(hostEnv.dataDir, 'im')
-        if (hasExistingData(legacyImDir)) {
-          dataDir = hostEnv.dataDir
-          ctx.logger.info(`IM runtime uses legacy storage at ${legacyImDir}`)
-        } else {
-          dataDir = hostEnv.pluginDataDir || hostEnv.dataDir
-        }
-      } else {
-        dataDir = process.cwd()
+      const storage = resolveImStoragePaths({
+        imDataDir: options.imDataDir,
+        dataDir: hostEnv?.dataDir,
+        pluginDataDir: hostEnv?.pluginDataDir,
+      })
+      if (storage.legacy) {
+        ctx.logger.info(`IM runtime uses legacy storage at ${path.join(storage.dataDir, 'im')}`)
       }
+      const { dataDir } = storage
 
       const im = await createImRuntime({
         dataDir,

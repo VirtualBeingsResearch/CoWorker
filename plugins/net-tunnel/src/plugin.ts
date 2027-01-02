@@ -151,9 +151,17 @@ export function createNetTunnelPlugin(
       defaultEnabled: true,
     },
     configSchema: tunnelConfigSchema,
+    initialConfig: {
+      mode: options.config.tunnel.mode,
+      token: options.config.tunnel.token,
+      public_url: options.config.tunnel.publicUrl,
+      protocol: options.config.tunnel.protocol,
+      binary: options.config.tunnel.binary,
+      quick_allowed_emails: [...options.config.tunnel.quickAllowedEmails],
+    },
     async apply(ctx) {
       ctx.i18n?.register(NET_TUNNEL_I18N_NAMESPACE, TUNNEL_RUNTIME_LOCALES)
-      ctx.config.onUpdate((next) => {
+      const syncTunnelConfig = (next: TunnelPluginConfig) => {
         options.config.tunnel.mode = next.mode
         options.config.tunnel.token = next.token.trim()
         options.config.tunnel.publicUrl = next.public_url.trim().replace(/\/+$/, '')
@@ -162,7 +170,9 @@ export function createNetTunnelPlugin(
         options.config.tunnel.quickAllowedEmails = next.quick_allowed_emails
           .map((item) => item.trim())
           .filter(Boolean)
-      })
+      }
+      syncTunnelConfig(ctx.config.get())
+      ctx.config.onUpdate(syncTunnelConfig)
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const hostEnv = ctx.services.optional(NODE_HOST_ENV_SERVICE)
       const dataDir =

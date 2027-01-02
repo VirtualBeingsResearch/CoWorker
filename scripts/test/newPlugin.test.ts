@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import { afterEach, describe, expect, it } from 'vitest'
 import { checkVersions } from '../check_version.js'
 import { generatePluginScaffold, parseNewPluginArgs } from '../new-plugin.js'
@@ -36,6 +37,24 @@ function makeTempRoot(): string {
 
 function readJson(filePath: string): Record<string, unknown> {
   return JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>
+}
+
+function assertValidTypeScript(filePath: string): void {
+  const source = readFileSync(filePath, 'utf8')
+  const kind = filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  const sf = ts.createSourceFile(
+    path.basename(filePath),
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    kind,
+  )
+  const diagnostics =
+    (sf as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? []
+  expect(
+    diagnostics.map((diag) => ts.flattenDiagnosticMessageText(diag.messageText, ' ')),
+    `${filePath} should parse without syntax errors`,
+  ).toEqual([])
 }
 
 function assertLocalePair(dir: string, zhName: string, enName: string): void {
@@ -90,6 +109,9 @@ describe('new plugin scaffold', () => {
     expect(pluginTs).toContain('runtime.en.json')
     expect(pluginTs).not.toMatch(/locales\s*:\s*\{\s*['"]zh-CN['"]\s*:\s*\{/)
     expect((pkg.dependencies as Record<string, string>)['@coworker/i18n']).toBe('workspace:*')
+    assertValidTypeScript(path.join(result.pluginDir, 'src/plugin.ts'))
+    assertValidTypeScript(path.join(result.pluginDir, 'src/index.ts'))
+    assertValidTypeScript(path.join(result.pluginDir, 'test/plugin.test.ts'))
 
     assertLocalePair(result.pluginDir, 'zh-CN.json', 'en.json')
     assertLocalePair(result.pluginDir, 'runtime.zh-CN.json', 'runtime.en.json')
@@ -134,9 +156,19 @@ describe('new plugin scaffold', () => {
     expect(web).toContain('category: "tools"')
     expect(web).toContain('localizedDisplayName')
     expect(web).toContain('docsUrl')
+    expect(web).toContain('WEB_I18N_SERVICE')
+    expect(web).toContain('ADMIN_SETTINGS_PANEL_EP')
+    expect(web).toContain('../../locales/zh-CN.json')
+    expect(web).not.toContain('runtime.')
+    assertValidTypeScript(path.join(result.pluginDir, 'src/plugin.ts'))
+    assertValidTypeScript(path.join(result.pluginDir, 'src/index.ts'))
+    assertValidTypeScript(path.join(result.pluginDir, 'src/web/index.tsx'))
+    assertValidTypeScript(path.join(result.pluginDir, 'test/plugin.test.ts'))
     const pkg = readJson(path.join(result.pluginDir, 'package.json'))
     expect(pkg.coworker).toEqual({ web: { entry: 'src/web/index.tsx' } })
     expect((pkg.scripts as Record<string, string>).build).toContain('plugin-build')
+    expect((pkg.devDependencies as Record<string, string>)['react']).toBeTruthy()
+    expect((pkg.devDependencies as Record<string, string>)['@types/react']).toBeTruthy()
 
     const versionCheck = checkVersions({ root, env: {} })
     expect(versionCheck.ok, versionCheck.errors.join('\n')).toBe(true)

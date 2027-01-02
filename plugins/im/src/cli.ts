@@ -1,8 +1,11 @@
 import { createImRuntime, inspectPairingCode, type ImDiagnoseContext } from '@coworker/im-runtime'
+import { resolveImStoragePaths } from './storage.js'
 
 export interface ImCliCommandContext {
-  /** Instance data root where `im/` lives. */
+  /** Instance data root where legacy `im/` may live. */
   readonly dataDir: string
+  /** Isolated plugin data directory (`<dataDir>/plugins/builtin_im`) for fresh instances. */
+  readonly pluginDataDir?: string
   /** Public endpoints advertised by the node. */
   readonly endpoints?: readonly string[]
   /** Connectivity facts forwarded into `diagnose()` for `status` / `doctor`. */
@@ -34,8 +37,12 @@ export async function runImCliCommand(
   }
 
   if (sub === 'status' || sub === 'doctor') {
-    const imRuntime = await createImRuntime({
+    const storage = resolveImStoragePaths({
       dataDir: context.dataDir,
+      pluginDataDir: context.pluginDataDir,
+    })
+    const imRuntime = await createImRuntime({
+      dataDir: storage.dataDir,
       endpoints: [...(context.endpoints ?? [])],
     })
     try {

@@ -106,6 +106,7 @@ import {
 import {
   ServerPluginDispatchers,
   buildReleaseInfoFromEntry,
+  resolvePluginDataDir,
   resolvePromptInstructions,
 } from './plugins/index.js'
 import { IM_PLUGIN_ID, runImCliCommand } from '@coworker/plugin-im'
@@ -2341,6 +2342,7 @@ async function main(): Promise<void> {
 
   if (args[0] === 'im') {
     const sub = args[1] ?? ''
+    const imPluginDataDir = resolvePluginDataDir(config.dataDir, IM_PLUGIN_ID)
     if (sub === 'status' || sub === 'doctor') {
       const overrides = loadAdminOverrides(config.admin.configFile)
       const effectiveCfg = buildEffectiveConfig(config, '', process.env, {
@@ -2370,6 +2372,7 @@ async function main(): Promise<void> {
       const host = effHost === '0.0.0.0' || effHost === '::' ? '127.0.0.1' : effHost
       const exitCode = await runImCliCommand(args.slice(1), {
         dataDir: config.dataDir,
+        pluginDataDir: imPluginDataDir,
         endpoints: [...(publicEndpoint ? [publicEndpoint] : []), 'http://' + host + ':' + effPort],
         diagnoseContext: {
           tunnelUrl: configuredTunnelUrl || null,
@@ -2383,7 +2386,10 @@ async function main(): Promise<void> {
       if (exitCode !== 0) process.exitCode = exitCode
       return
     }
-    const exitCode = await runImCliCommand(args.slice(1), { dataDir: config.dataDir })
+    const exitCode = await runImCliCommand(args.slice(1), {
+      dataDir: config.dataDir,
+      pluginDataDir: imPluginDataDir,
+    })
     if (exitCode !== 0) process.exitCode = exitCode
     return
   }
