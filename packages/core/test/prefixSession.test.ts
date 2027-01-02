@@ -6,10 +6,14 @@ import { InMemoryMemoryStore, MemoryEngine, NoopEmbedder } from '@coworker/memor
 import {
   AgentRuntime,
   Brain,
+  BubbleStore,
   Identity,
+  InboxWatcher,
   MockLLMProvider,
   PrefixSession,
   ShortTermMemory,
+  SubconsciousMode,
+  SubconsciousScheduler,
   SystemPromptBuilder,
   ToolRegistry,
   configureLogging,
@@ -369,6 +373,62 @@ describe('PrefixSession steady-state diffing, [TOOL_STATE], and pure semantic Ca
     expect(t3.refreshed).toBe(true)
     expect(t3.epochId).not.toBe(t1.epochId)
   })
+
+  it('rejects corrupted persisted snapshots on hash mismatch and emits bilingual cleared notices when runtimeState becomes null', () => {
+    const { builder } = createBuilder({ locale: 'en', entries: () => [] })
+    const tools = new ToolRegistry()
+    let mode: string | null = 'mode=strict'
+    tools.register(makeTool('guard_tool', { runtimeState: () => mode }))
+
+    const session = new PrefixSession({ promptBuilder: builder, tools })
+    const t1 = session.prepareTurn({ modelHasVision: true })
+    expect(t1.systemPrompt).toContain('- guard_tool: mode=strict')
+
+    // Corrupted snapshot with tampered system_prompt vs prompt_hash is rejected cleanly.
+    const snap = session.exportSnapshot()!
+    const corrupted = { ...snap, system_prompt: `${snap.system_prompt}\nTAMPERED` }
+    const healingSession = new PrefixSession({
+      promptBuilder: builder,
+      tools,
+      initialEpoch: corrupted,
+    })
+    expect(healingSession.currentEpochId).toBeNull()
+    const healed = healingSession.prepareTurn({ modelHasVision: true })
+    expect(healed.refreshed).toBe(true)
+    expect(healed.epochId).not.toBe(t1.epochId)
+
+    // runtimeState transitioning non-null -> null emits `action: 'removed'` and bilingual cleared copy.
+    mode = null
+    const t2 = session.prepareTurn({ modelHasVision: true })
+    expect(t2.deltaMessage).not.toBeNull()
+    const clearedDelta = t2.deltaMessage!.capability_delta!
+    expect(clearedDelta.context_changes).toEqual([
+      expect.objectContaining({
+        kind: 'tool_state',
+        action: 'removed',
+        key: 'guard_tool',
+        in_frozen_prefix: true,
+      }),
+    ])
+    expect(formatCapabilityDelta(clearedDelta, 'changes', 'en')).toContain(
+      'Runtime config override for guard_tool has been cleared',
+    )
+    expect(formatCapabilityDelta(clearedDelta, 'changes', 'zh-CN')).toContain(
+      '工具 guard_tool 的运行时配置已清除',
+    )
+
+    // Transitioning null -> identical previous string re-announces because the model was told it cleared.
+    mode = 'mode=strict'
+    const t3 = session.prepareTurn({ modelHasVision: true })
+    expect(t3.deltaMessage?.capability_delta?.context_changes).toEqual([
+      expect.objectContaining({
+        kind: 'tool_state',
+        action: 'updated',
+        key: 'guard_tool',
+        text: 'mode=strict',
+      }),
+    ])
+  })
 })
 
 describe('AgentRuntime turn coordinator integration', () => {
@@ -519,5 +579,196 @@ describe('AgentRuntime turn coordinator integration', () => {
       runtime.close()
       memory.close()
     }
+  })
+
+  it('invalidates persisted prefix epoch on refreshSystemPrompt() or offline static prompt edits while staying warm across thinking.md changes', async () => {
+    const dir = makeTempDir('coworker-restart-freshness-')
+    const snapPath = path.join(dir, 'short_term_snapshot.json')
+    const identityDir = path.join(dir, 'identity')
+    const thinkingPath = path.join(dir, 'thinking.md')
+    mkdirSync(identityDir, { recursive: true })
+    writeFileSync(path.join(identityDir, 'name.txt'), 'Alice', 'utf8')
+    writeFileSync(path.join(identityDir, 'personality.md'), 'Initial persona.', 'utf8')
+    writeFileSync(thinkingPath, 'initial thoughts', 'utf8')
+
+    const makeRuntime = (captured: LLMCompleteRequest[]) => {
+      const memory = new MemoryEngine({
+        store: new InMemoryMemoryStore(),
+        embedder: new NoopEmbedder(),
+      })
+      const identity = new Identity(identityDir)
+      identity.load({ silent: true, ensureDir: false })
+      const builder = new SystemPromptBuilder({
+        identity,
+        thinkingPath,
+        locale: 'en',
+        promptInstructionEntries: () => [],
+      })
+      const tools = new ToolRegistry()
+      tools.register(makeTool('core_ping'))
+      const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+      brain.registerProvider(
+        new MockLLMProvider('mock', 'm1', (req) => {
+          captured.push(req)
+          return 'ok'
+        }),
+      )
+      const runtime = new AgentRuntime({
+        brain,
+        memory,
+        tools,
+        systemPromptBuilder: builder,
+        shortTermDbPath: snapPath,
+        enforceToolRequired: false,
+        autoRecallEnabled: false,
+      })
+      return { runtime, memory }
+    }
+
+    // Boot 1: lock epoch 1 and persist snapshot.
+    const reqs1: LLMCompleteRequest[] = []
+    const boot1 = makeRuntime(reqs1)
+    await boot1.memory.init()
+    boot1.runtime.enqueue({ sender_id: 'u1', content: 'hi', conversation_id: null, source: 'rest' })
+    await boot1.runtime.stepOnce()
+    const epoch1 = reqs1[0]!.prefixEpochId!
+    const prompt1 = reqs1[0]!.systemPrompt!
+    expect(prompt1).toContain('Initial persona.')
+    boot1.runtime.close()
+    boot1.memory.close()
+
+    // Boot 2: only `thinking.md` changed while offline -> static_prompt_hash still matches -> warm cache hit!
+    writeFileSync(thinkingPath, 'updated model thoughts', 'utf8')
+    const reqs2: LLMCompleteRequest[] = []
+    const boot2 = makeRuntime(reqs2)
+    await boot2.memory.init()
+    boot2.runtime.enqueue({
+      sender_id: 'u1',
+      content: 'hi2',
+      conversation_id: null,
+      source: 'rest',
+    })
+    await boot2.runtime.stepOnce()
+    expect(reqs2[0]!.prefixEpochId).toBe(epoch1)
+    expect(reqs2[0]!.systemPrompt).toBe(prompt1)
+
+    // Calling refreshSystemPrompt() keeps in-memory epoch intact for any in-flight turn
+    // while clearing the persisted snapshot so an immediate restart rotates cleanly.
+    expect(boot2.runtime.prefixSession!.currentEpochId).toBe(epoch1)
+    boot2.runtime.refreshSystemPrompt()
+    expect(boot2.runtime.prefixSession!.currentEpochId).toBe(epoch1)
+    expect(boot2.runtime.shortTerm.getPrefixEpoch()).toBeNull()
+    boot2.runtime.close()
+    boot2.memory.close()
+
+    // Boot 3: restarts after refreshSystemPrompt() -> rotates to epoch 2!
+    const reqs3: LLMCompleteRequest[] = []
+    const boot3 = makeRuntime(reqs3)
+    await boot3.memory.init()
+    boot3.runtime.enqueue({
+      sender_id: 'u1',
+      content: 'hi3',
+      conversation_id: null,
+      source: 'rest',
+    })
+    await boot3.runtime.stepOnce()
+    const epoch2 = reqs3[0]!.prefixEpochId!
+    expect(epoch2).not.toBe(epoch1)
+    expect(reqs3[0]!.systemPrompt).toContain('updated model thoughts')
+    boot3.runtime.close()
+    boot3.memory.close()
+
+    // Boot 4: offline edit to identity personality.md without calling refreshSystemPrompt() ->
+    // static_prompt_hash mismatch auto-rotates to epoch 3!
+    writeFileSync(path.join(identityDir, 'personality.md'), 'Updated offline persona.', 'utf8')
+    const reqs4: LLMCompleteRequest[] = []
+    const boot4 = makeRuntime(reqs4)
+    await boot4.memory.init()
+    boot4.runtime.enqueue({
+      sender_id: 'u1',
+      content: 'hi4',
+      conversation_id: null,
+      source: 'rest',
+    })
+    await boot4.runtime.stepOnce()
+    expect(reqs4[0]!.prefixEpochId).not.toBe(epoch2)
+    expect(reqs4[0]!.systemPrompt).toContain('Updated offline persona.')
+    boot4.runtime.close()
+    boot4.memory.close()
+  })
+
+  it('CoW-inherits parent PrefixEpoch in non-fresh_start subconscious bubbles while isolating fresh_start modes', async () => {
+    const dir = makeTempDir('coworker-subconscious-epoch-')
+    const { builder } = createBuilder({ locale: 'en', entries: () => [] })
+    const tools = new ToolRegistry()
+    tools.register(makeTool('core_ping'))
+
+    const mainReqs: LLMCompleteRequest[] = []
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req) => {
+        mainReqs.push(req)
+        return 'done'
+      }),
+    )
+
+    const parentSession = new PrefixSession({ promptBuilder: builder, tools, scopeLabel: 'main' })
+    const mainTurn1 = parentSession.prepareTurn({ modelHasVision: true })
+
+    // Mutate live tools mid-epoch (adding a plugin tool): parent's frozen epoch still has only `core_ping`.
+    tools.register(makeTool('late_plugin_tool'), { tier: 1, ownerId: 'builtin:late' })
+
+    const store = new BubbleStore({ stateDir: path.join(dir, 'bubbles') })
+    const inbox = new InboxWatcher()
+    const scheduler = new SubconsciousScheduler({
+      bubbleStore: store,
+      brain,
+      toolRegistry: tools,
+      promptBuilder: builder,
+      inbox,
+      logsDir: path.join(dir, 'logs'),
+      prefixSession: parentSession,
+      thinking: false,
+      summarizeBeforeCompress: false,
+    })
+
+    const fullMode = new SubconsciousMode({
+      name: 'reflect_full',
+      body: 'Reflect on context',
+      freshStart: false,
+      maxCycles: 1,
+    })
+    const freshMode = new SubconsciousMode({
+      name: 'reflect_fresh',
+      body: 'Reflect fresh',
+      freshStart: true,
+      maxCycles: 1,
+    })
+
+    const forkedContext = [{ role: 'user' as const, content: 'main history' }]
+    expect(await scheduler.spawn(fullMode, forkedContext)).toBe(true)
+    const fullBubble = store.listAll().find((b) => b.mode === 'reflect_full')!
+    await fullBubble.promise
+
+    const fullReq = mainReqs[0]!
+    expect(fullReq.prefixEpochId).toBe(mainTurn1.epochId)
+    expect(fullReq.systemPrompt).toBe(mainTurn1.systemPrompt)
+    expect(fullReq.tools?.map((t) => t.name)).toEqual(['core_ping'])
+
+    // Clear captured requests (autoSummarize may also issue a tool-less summary call on maxCycles)
+    // so index 0 below is guaranteed to be `freshMode`'s turn 1.
+    mainReqs.length = 0
+    expect(await scheduler.spawn(freshMode, forkedContext)).toBe(true)
+    const freshBubble = store.listAll().find((b) => b.mode === 'reflect_fresh')!
+    await freshBubble.promise
+
+    const freshReq = mainReqs[0]!
+    expect(freshReq.prefixEpochId).not.toBe(mainTurn1.epochId)
+    const freshToolNames = freshReq.tools?.map((t) => t.name) ?? []
+    expect(freshToolNames).toContain('core_ping')
+    expect(freshToolNames).toContain('late_plugin_tool')
+    expect(freshToolNames.indexOf('core_ping')).toBeLessThan(
+      freshToolNames.indexOf('late_plugin_tool'),
+    )
   })
 })

@@ -1413,6 +1413,7 @@ export async function createRuntimeFromConfig(
     imageMaxDimension,
     codeHardTimeoutMs,
     shortTermOptions: bubbleShortTermOptions,
+    prefixSession: runtime.prefixSession,
     waitForPluginSettled,
   })
   runtime.setSubconscious(subconscious)

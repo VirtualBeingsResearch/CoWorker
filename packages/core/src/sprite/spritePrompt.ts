@@ -7,6 +7,7 @@ import type { Identity } from '../context/identity.js'
 import { describeSpriteConversation, type SpriteManifest } from './sprite.js'
 import { MAIN_PARTICIPANT_ID, spriteParticipantId } from './spriteMessaging.js'
 import {
+  computeStaticPromptHash,
   createPromptTemplateToolkit,
   type PromptDocument,
   type PromptTemplateToolkit,
@@ -216,7 +217,12 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
       const baseDoc = this.baseBuilder.buildDocument()
       const sections = this.composeSpriteSections(overlayInTemplate, baseDoc.sections)
       const prompt = SPRITE_PROMPT_TOOLKIT.render(template, sections)
-      return { prompt, sections, instructions: baseDoc.instructions }
+      return {
+        prompt,
+        sections,
+        instructions: baseDoc.instructions,
+        staticPromptHash: computeStaticPromptHash(template, sections),
+      }
     })
   }
 

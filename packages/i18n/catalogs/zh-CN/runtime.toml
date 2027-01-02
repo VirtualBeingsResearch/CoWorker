@@ -645,6 +645,7 @@ tool_removed_unlisted = "- 以下工具已停用，不可调用：{{names}}，�
 tool_re_enabled_frozen = "- 以下工具已重新启用，恢复可用：{{names}}。"
 tool_re_enabled_earlier = "- 以下工具已重新启用，恢复可用：{{names}}（工具定义与前文一致）。"
 tool_state_updated = "- 工具 {{name}} 的运行时配置已更新：{{state}}。配置以本条及后续最新通知为准。"
+tool_state_cleared = "- 工具 {{name}} 的运行时配置已清除，恢复按默认工具声明行为执行，除非后续另有最新通知。"
 tool_schema_updated = "- 工具 {{name}} 的参数定义已更新（如与先前声明不一致，以本条及后续最新通知为准）：\n{{schema}}"
 tool_disabled_error = "工具 '{{name}}' 当前已停用，无法执行。"
 instruction_active = "- 频道/能力说明「{{label}}」（{{key}}）已生效（若与系统提示词 [CHANNELS] 不一致，以本条及后续最新通知为准）：\n{{body}}"

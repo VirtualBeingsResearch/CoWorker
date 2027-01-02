@@ -88,6 +88,8 @@ export const PrefixEpochSnapshotSchema = z.object({
   system_prompt: z.string(),
   prompt_hash: z.string(),
   tools_hash: z.string(),
+  /** Hash of template + static prompt sections (excluding CHANNELS, THINKING, and [TOOL_STATE]) for restart freshness checks. */
+  static_prompt_hash: z.string().optional(),
   /** Byte-frozen top-level tool definitions in deterministic registration order. */
   frozen_tools: z.array(PrefixEpochToolSchema),
   /** Per-tool active availability and last announced definition hash in this epoch. */

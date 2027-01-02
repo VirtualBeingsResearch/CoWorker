@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -20,6 +21,32 @@ export interface PromptDocument {
   readonly prompt: string
   readonly sections: Record<string, string>
   readonly instructions: ResolvedPromptInstructionEntry[]
+  /**
+   * Hash of the active template plus non-dynamic prompt sections (everything
+   * except `CHANNELS` and `THINKING`), used on startup restart to detect offline
+   * edits to identity, template, skills, palaces, or build metadata without
+   * invalidating cache on plugin toggles or model-authored `thinking.md`.
+   */
+  readonly staticPromptHash: string
+}
+
+const DYNAMIC_PROMPT_SECTIONS: ReadonlySet<string> = new Set(['CHANNELS', 'THINKING'])
+
+/**
+ * Computes a deterministic hash of the template plus static prompt sections
+ * (excluding dynamic `CHANNELS` and `THINKING`). Shared by main and sprite
+ * builders for graceful-restart cache freshness validation.
+ */
+export function computeStaticPromptHash(
+  template: string,
+  sections: Readonly<Record<string, string>>,
+): string {
+  const payload: Record<string, string> = { __template__: template }
+  for (const key of Object.keys(sections).sort((a, b) => (a === b ? 0 : a < b ? -1 : 1))) {
+    if (DYNAMIC_PROMPT_SECTIONS.has(key)) continue
+    payload[key] = sections[key] ?? ''
+  }
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 16)
 }
 
 export const TICK_TAG = 'heartbeat'
@@ -419,7 +446,12 @@ export class SystemPromptBuilder {
         this.template,
         buildSystemPromptVariableValues(sections),
       )
-      return { prompt, sections, instructions }
+      return {
+        prompt,
+        sections,
+        instructions,
+        staticPromptHash: computeStaticPromptHash(this.template, sections),
+      }
     })
   }
 

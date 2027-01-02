@@ -1687,6 +1687,7 @@ export class SpriteManager {
         toolScopes: this.options.toolScopes ?? null,
         imageMaxDimension: this.options.imageMaxDimension,
         codeHardTimeoutMs: this.options.codeHardTimeoutMs,
+        prefixSession: runtime.prefixSession,
         waitForPluginSettled: this.options.waitForPluginSettled,
         shortTermOptions: {
           maxTokens: this.options.shortTermMaxTokens,

@@ -645,6 +645,7 @@ tool_removed_unlisted = "- Disabled tools (do not call): {{names}}, unless a lat
 tool_re_enabled_frozen = "- Re-enabled tools (available again): {{names}}."
 tool_re_enabled_earlier = "- Re-enabled tools (available again): {{names}} (same tool definitions as earlier)."
 tool_state_updated = "- Runtime config updated for {{name}}: {{state}}. Follow this and any later config notices."
+tool_state_cleared = "- Runtime config override for {{name}} has been cleared; follow its default schema behavior unless a later notice says otherwise."
 tool_schema_updated = "- Tool definition updated for {{name}} (if earlier schemas differ, follow this and any later notice):\n{{schema}}"
 tool_disabled_error = "Tool '{{name}}' is currently disabled and cannot be executed."
 instruction_active = "- Active instructions \"{{label}}\" ({{key}}; if [CHANNELS] differs, follow this and any later notice):\n{{body}}"

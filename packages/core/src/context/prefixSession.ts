@@ -272,6 +272,8 @@ export function formatCapabilityDelta(
       if (item.kind === 'tool_state') {
         if ((item.action === 'added' || item.action === 'updated') && item.text) {
           lines.push(tr('prefix.tool_state_updated', { name: item.label, state: item.text }))
+        } else if (item.action === 'removed') {
+          lines.push(tr('prefix.tool_state_cleared', { name: item.label }))
         }
         continue
       }
@@ -313,6 +315,7 @@ export function lockPrefixEpoch(options: {
   readonly liveInstructions: readonly ResolvedPromptInstructionEntry[]
   readonly tools: ToolRegistry
   readonly epochId?: string
+  readonly staticPromptHash?: string
   /** Whether to append `[TOOL_STATE]` for tools declaring `runtimeState()`. Defaults to `true`. */
   readonly includeToolState?: boolean
 }): PrefixEpochSnapshot {
@@ -374,6 +377,7 @@ export function lockPrefixEpoch(options: {
       system_prompt: systemPrompt,
       prompt_hash: hashSystemPrompt(systemPrompt),
       tools_hash: hashToolDefinitions(frozenTools),
+      ...(options.staticPromptHash ? { static_prompt_hash: options.staticPromptHash } : {}),
       frozen_tools: frozenTools,
       active_tools: activeTools,
       delivered_tool_hashes: deliveredToolHashes,
@@ -535,15 +539,23 @@ export function diffPrefixEpoch(
         continue
       }
       const stateText = live.runtimeState.value
+      const frozenHash = epoch.frozen_context_hashes[ctxKey]
       if (stateText === null) {
         if (prev?.active) {
+          delete nextDeliveredContextHashes[ctxKey]
+          contextChanges.push({
+            kind: 'tool_state',
+            action: 'removed',
+            key: live.name,
+            label: live.name,
+            in_frozen_prefix: frozenHash !== undefined,
+          })
           nextActiveContext[ctxKey] = { ...prev, active: false }
           stateMutated = true
         }
         continue
       }
       const textHash = shortHash(stateText)
-      const frozenHash = epoch.frozen_context_hashes[ctxKey]
       const prevDeliveredHash = epoch.delivered_context_hashes[ctxKey]
 
       if (!prev) {
@@ -728,6 +740,19 @@ export class PrefixSession {
     const parsed = PrefixEpochSnapshotSchema.safeParse(raw)
     if (!parsed.success) {
       log.warn(`${this.scopeTag}Ignoring invalid persisted prefix epoch snapshot`)
+      return false
+    }
+    const actualPromptHash = hashSystemPrompt(parsed.data.system_prompt)
+    const actualToolsHash = hashToolDefinitions(parsed.data.frozen_tools)
+    if (
+      actualPromptHash !== parsed.data.prompt_hash ||
+      actualToolsHash !== parsed.data.tools_hash
+    ) {
+      log.warn(
+        `${this.scopeTag}Ignoring corrupted persisted prefix epoch snapshot ${parsed.data.id} ` +
+          `(expected promptHash=${parsed.data.prompt_hash} toolsHash=${parsed.data.tools_hash}, ` +
+          `got promptHash=${actualPromptHash} toolsHash=${actualToolsHash})`,
+      )
       return false
     }
     this.epoch = cloneJson(parsed.data)
@@ -927,6 +952,7 @@ export class PrefixSession {
       modelHasVision,
       basePrompt: doc ? doc.prompt : this.fallbackSystemPrompt,
       liveInstructions: doc ? doc.instructions : [],
+      ...(doc ? { staticPromptHash: doc.staticPromptHash } : {}),
       tools: this.tools,
       includeToolState: this.promptBuilder !== null,
     })

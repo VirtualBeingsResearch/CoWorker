@@ -1,6 +1,6 @@
 import { getLogger } from './logger.js'
 import path from 'node:path'
-import type { ContentBlock, MemoryRecord } from '@coworker/contracts'
+import type { ContentBlock, MemoryRecord, PrefixEpochSnapshot } from '@coworker/contracts'
 import type { ChannelMetadataQuery } from '@coworker/channel-contracts'
 import type { GraphEdge, MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
@@ -590,10 +590,23 @@ export class AgentRuntime {
       !savedModelState.activeModel ||
       (savedModelState.activeProvider === this.brain.currentProvider &&
         savedModelState.activeModel === this.brain.currentModel)
-    const initialPrefixEpoch =
+    let initialPrefixEpoch: PrefixEpochSnapshot | null =
       this.snapshotRestored && hasRestoredHistory && sameModelAcrossRestart
         ? savedPrefixEpoch
         : null
+    if (
+      initialPrefixEpoch !== null &&
+      this.systemPromptBuilder &&
+      initialPrefixEpoch.static_prompt_hash !== undefined
+    ) {
+      const currentStaticHash = this.systemPromptBuilder.buildDocument().staticPromptHash
+      if (currentStaticHash !== initialPrefixEpoch.static_prompt_hash) {
+        log.info(
+          `Static system prompt changed across restart (saved=${initialPrefixEpoch.static_prompt_hash}, current=${currentStaticHash}); rotating prefix epoch`,
+        )
+        initialPrefixEpoch = null
+      }
+    }
     this.prefixSession = this.systemPromptBuilder
       ? new PrefixSession({
           promptBuilder: this.systemPromptBuilder,
@@ -889,6 +902,12 @@ export class AgentRuntime {
   refreshSystemPrompt(): void {
     this.systemPromptBuilder?.refresh()
     this.prefixSession?.requestRefresh('manual')
+    // Clear the persisted snapshot so a restart before the next turn does not
+    // restore the pre-refresh prompt, while keeping the in-memory active epoch
+    // intact for any in-flight turn or synchronous full-bubble fork.
+    if (this.prefixSession) {
+      this.shortTerm.setPrefixEpoch(null)
+    }
   }
 
   updateHotConfig(patch: {
