@@ -1,6 +1,6 @@
 import { ac } from './adminStyles'
 import { useMemo, useState } from 'react'
-import { Power, RefreshCw, RotateCcw, Search, ShieldAlert } from 'lucide-react'
+import { BookOpen, Power, RefreshCw, RotateCcw, Search, ShieldAlert } from 'lucide-react'
 import { ConfirmDialog, NoticeBanner } from '@coworker/ui/patterns'
 import {
   Button,
@@ -21,6 +21,7 @@ import {
 } from './pluginRuntime'
 import type { UiManifestPluginEntry } from '@coworker/web-contracts'
 import { useWebPluginHost, useWebPluginHostSnapshot } from '../runtime/WebPluginHostContext'
+import { PluginDocsDrawer } from './PluginDocsDrawer'
 import { api, Loading, Panel, useLoad } from './primitives'
 
 function safeDocsUrl(raw: string | undefined): string | null {
@@ -160,6 +161,7 @@ export function PluginsPage() {
   const [busyId, setBusyId] = useState('')
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [confirmDisable, setConfirmDisable] = useState<PluginStatusItem | null>(null)
+  const [docsPlugin, setDocsPlugin] = useState<PluginStatusItem | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
 
@@ -274,14 +276,35 @@ export function PluginsPage() {
   const externalAllowed = Boolean(loaded.data?.external_allowed)
   const hostEnabled = loaded.data?.host_enabled !== false
 
+  function openDocs(plugin: PluginStatusItem, docsUrl: string) {
+    if (plugin.trustTier === 'builtin') {
+      setDocsPlugin(plugin)
+      return
+    }
+    window.open(docsUrl, '_blank', 'noopener,noreferrer')
+  }
+
   function renderActions(plugin: PluginStatusItem) {
     const isBusy = busyId.startsWith(`${plugin.id}:`)
     const isRejected = plugin.state === 'rejected'
+    const docsUrl = safeDocsUrl(plugin.docsUrl)
+    const docsAction = docsUrl ? (
+      <Button size="sm" variant="ghost" onClick={() => openDocs(plugin, docsUrl)}>
+        <BookOpen size={14} />
+        {t('plugins.view_documentation')}
+      </Button>
+    ) : null
     if (isRejected) {
-      return <Tag tone="danger">{t('plugins.cannot_enable')}</Tag>
+      return (
+        <>
+          {docsAction}
+          <Tag tone="danger">{t('plugins.cannot_enable')}</Tag>
+        </>
+      )
     }
     return (
       <>
+        {docsAction}
         {plugin.enabled && (
           <Button
             size="sm"
@@ -328,7 +351,6 @@ export function PluginsPage() {
 
   /** Meta facts as compact chips: identity, frontend mount state, lifecycle wiring, and impact hints. */
   function renderMeta(plugin: PluginStatusItem) {
-    const docsUrl = safeDocsUrl(plugin.docsUrl)
     const residualTasks = plugin.residualTasks ?? []
     const manifestEntries = webHostSnapshot.manifestPlugins.filter((item) => item.id === plugin.id)
     const runtimeRecord = webHostSnapshot.runtimeById.get(plugin.id)
@@ -438,16 +460,6 @@ export function PluginsPage() {
               })}
             </Tag>
           </span>
-        )}
-        {docsUrl && (
-          <a
-            className={ac('plugin-meta-item')}
-            href={docsUrl}
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            {t('plugins.view_documentation')}
-          </a>
         )}
       </div>
     )
@@ -600,6 +612,15 @@ export function PluginsPage() {
           )}
         </div>
       </Panel>
+
+      {docsPlugin && safeDocsUrl(docsPlugin.docsUrl) && (
+        <PluginDocsDrawer
+          pluginId={docsPlugin.id}
+          title={localizedPluginText(docsPlugin, language, 'displayName')}
+          docsUrl={safeDocsUrl(docsPlugin.docsUrl)!}
+          onDismiss={() => setDocsPlugin(null)}
+        />
+      )}
 
       {confirmDisable && (
         <ConfirmDialog

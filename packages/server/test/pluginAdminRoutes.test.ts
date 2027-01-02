@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -229,6 +229,123 @@ describe('plugin admin API and dynamic HTTP routing', () => {
     } finally {
       await host.shutdown()
       await harness.close()
+    }
+  })
+
+  it('serves builtin plugin docs from the workspace with language fallback and rewritten links', async () => {
+    const harness = await createHarness({ adminToken: ADMIN_TOKEN })
+    const workspace = mkdtempSync(path.join(os.tmpdir(), 'coworker-plugin-docs-'))
+    mkdirSync(path.join(workspace, 'plugins', 'demo-docs'), { recursive: true })
+    mkdirSync(path.join(workspace, 'docs'), { recursive: true })
+    writeFileSync(
+      path.join(workspace, 'plugins', 'demo-docs', 'README.md'),
+      [
+        '# 演示文档',
+        '',
+        '[English](README.en.md) · [指南](../../docs/guide.md)',
+        '',
+        '```md',
+        '[代码里的链接](README.en.md)',
+        '```',
+      ].join('\n'),
+    )
+    writeFileSync(
+      path.join(workspace, 'plugins', 'demo-docs', 'README.en.md'),
+      '# Demo Docs\n\n[中文](README.md)',
+    )
+    writeFileSync(path.join(workspace, 'docs', 'guide.md'), '# Guide')
+
+    const host = new CoworkerPluginHost({})
+    const docsPlugin = (
+      id: string,
+      docsUrl: string,
+      trustTier: 'builtin' | 'local' = 'builtin',
+    ): CoworkerPlugin => ({
+      manifest: {
+        id,
+        version: '0.6.1',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier,
+        displayName: id,
+        docsUrl,
+      },
+      apply() {},
+    })
+    host.register(
+      docsPlugin(
+        'builtin:demo-docs',
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/demo-docs/README.md',
+      ),
+    )
+    host.register(
+      docsPlugin(
+        'builtin:demo-docs-missing',
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/missing/README.md',
+      ),
+    )
+    host.register(
+      docsPlugin(
+        'local:demo-docs',
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/demo-docs/README.md',
+        'local',
+      ),
+    )
+    await host.start()
+    const app = mountApp(harness, { pluginHost: host, workspaceRoot: workspace })
+    try {
+      const zhRes = await app.request(
+        `/api/admin/plugins/${encodeURIComponent('builtin:demo-docs')}/docs?lang=zh`,
+        { headers: AUTH },
+      )
+      expect(zhRes.status).toBe(200)
+      const zhBody = (await zhRes.json()) as {
+        markdown: string
+        language: string
+        path: string
+      }
+      expect(zhBody.path).toBe('plugins/demo-docs/README.md')
+      expect(zhBody.language).toBe('zh')
+      expect(zhBody.markdown).toContain('# 演示文档')
+      expect(zhBody.markdown).toContain(
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/demo-docs/README.en.md',
+      )
+      expect(zhBody.markdown).toContain(
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/docs/guide.md',
+      )
+      expect(zhBody.markdown).toContain('[代码里的链接](README.en.md)')
+
+      const enRes = await app.request(
+        `/api/admin/plugins/${encodeURIComponent('builtin:demo-docs')}/docs?lang=en`,
+        { headers: AUTH },
+      )
+      expect(enRes.status).toBe(200)
+      const enBody = (await enRes.json()) as {
+        markdown: string
+        language: string
+        path: string
+      }
+      expect(enBody.path).toBe('plugins/demo-docs/README.en.md')
+      expect(enBody.language).toBe('en')
+      expect(enBody.markdown).toContain('# Demo Docs')
+      expect(enBody.markdown).toContain(
+        'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/demo-docs/README.md',
+      )
+
+      const missingRes = await app.request(
+        `/api/admin/plugins/${encodeURIComponent('builtin:demo-docs-missing')}/docs`,
+        { headers: AUTH },
+      )
+      expect(missingRes.status).toBe(404)
+
+      const localRes = await app.request(
+        `/api/admin/plugins/${encodeURIComponent('local:demo-docs')}/docs`,
+        { headers: AUTH },
+      )
+      expect(localRes.status).toBe(404)
+    } finally {
+      await host.shutdown()
+      await harness.close()
+      rmSync(workspace, { recursive: true, force: true })
     }
   })
 

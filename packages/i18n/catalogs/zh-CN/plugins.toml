@@ -2,3 +2,5 @@
 unavailable = "插件宿主未启用"
 not_found = "未找到插件：{{id}}"
 action_failed = "插件操作失败：{{error}}"
+docs_unavailable = "该插件没有可在应用内查看的文档"
+docs_not_found = "未找到该插件的文档文件"

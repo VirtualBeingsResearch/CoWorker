@@ -42,6 +42,10 @@ test('Admin Plugins page copy and IM disabled fallback have English catalog cove
     '领域工具',
     '其他扩展',
     '查看文档',
+    '插件文档',
+    '在浏览器中打开',
+    '关闭文档',
+    '暂时无法在应用内加载该插件的文档',
     'IM 插件未启用或暂不可用',
     '前往插件管理',
   ]) {
@@ -95,6 +99,7 @@ test(
 
       let disabled = false
       const calls = []
+      const docsRequests = []
       await page.route('http://plugins.test/**', async (route) => {
         const url = new URL(route.request().url())
         if (url.pathname === '/api/admin/plugins' && route.request().method() === 'GET') {
@@ -206,6 +211,18 @@ test(
           })
           return
         }
+        if (url.pathname === '/api/admin/plugins/builtin%3Aim/docs') {
+          docsRequests.push(`${url.pathname}${url.search}`)
+          await route.fulfill({
+            json: {
+              markdown:
+                '# IM 文档\n\n插件文档正文，见 [指南](../docs/guide.md)。\n\n| 列 | 值 |\n| --- | --- |\n| 协议 | A2A |',
+              language: url.searchParams.get('lang') === 'en' ? 'en' : 'zh',
+              path: 'plugins/im/README.md',
+            },
+          })
+          return
+        }
         if (
           url.pathname === '/api/admin/plugins/builtin%3Aim/disable' &&
           route.request().method() === 'POST'
@@ -240,15 +257,20 @@ test(
       await page.getByText('已拒载').waitFor()
       await page.getByText('不可启用').waitFor()
       await page.getByText('已关闭（仅内置插件）').waitFor()
-      const docsLink = page.locator(
-        'a[href="https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/im/README.md"]',
-      )
-      await docsLink.waitFor()
-      assert.equal(await docsLink.getAttribute('target'), '_blank')
-      const rel = (await docsLink.getAttribute('rel')) ?? ''
-      assert.match(rel, /\bnoopener\b/)
-      assert.match(rel, /\bnoreferrer\b/)
-      assert.equal(await docsLink.textContent(), '查看文档')
+      const docsButton = page.getByRole('button', { name: '查看文档' })
+      assert.equal(await docsButton.count(), 1)
+      const unsafeCard = page.locator('[class*="_plugin-card_"]').filter({ hasText: 'Unsafe Docs' })
+      assert.equal(await unsafeCard.getByRole('button', { name: '查看文档' }).count(), 0)
+
+      await docsButton.click()
+      const docsDialog = page.getByRole('dialog')
+      await docsDialog.getByRole('heading', { name: 'IM 文档' }).waitFor()
+      await docsDialog.getByText('插件文档正文，见').waitFor()
+      await docsDialog.getByText('A2A').waitFor()
+      await docsDialog.getByRole('button', { name: '在浏览器中打开' }).waitFor()
+      assert.deepEqual(docsRequests, ['/api/admin/plugins/builtin%3Aim/docs?lang=zh'])
+      await docsDialog.getByRole('button', { name: '关闭文档' }).click()
+      await docsDialog.waitFor({ state: 'hidden' })
 
       // Click the first "停用" button (builtin:im) — should open cascade ConfirmDialog
       await page.getByRole('button', { name: '停用' }).first().click()
@@ -276,7 +298,11 @@ test(
       await page
         .getByText('Provides local IM node messaging and collaboration network management')
         .waitFor()
-      await page.getByRole('link', { name: 'View documentation' }).waitFor()
+      await page.getByRole('button', { name: 'View documentation' }).click()
+      const docsDialogEn = page.getByRole('dialog')
+      await docsDialogEn.getByRole('heading', { name: 'IM 文档' }).waitFor()
+      await docsDialogEn.getByRole('button', { name: 'Open in browser' }).waitFor()
+      assert.equal(docsRequests.at(-1), '/api/admin/plugins/builtin%3Aim/docs?lang=en')
       assert.equal(await page.locator('a[href^="javascript:"]').count(), 0)
       assert.deepEqual(pageErrors, [])
     } finally {

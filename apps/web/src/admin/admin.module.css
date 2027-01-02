@@ -1879,6 +1879,9 @@ html:not([data-input-modality='pointer']) .transport-list-editor input:focus-vis
 .plugin-boundary-steps { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: var(--cw-alias-muted); font-size: 12px; line-height: 1.55; }
 .plugin-boundary-steps > li { overflow-wrap: anywhere; }
 .plugin-boundary .plugin-meta-chips > .plugin-meta-label { font-size: 12px; }
+.plugin-docs-source { color: var(--cw-alias-muted); font: 11px/1.5 var(--admin-data); }
+.plugin-docs-markdown { font-size: 13px; line-height: 1.6; }
+.plugin-docs-error-detail { display: block; margin-top: 4px; font-size: 12px; opacity: 0.85; }
 
 /* Channel access console: directory rail beside a 2×2 rule grid */
 .channel-console { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 24px; align-items: start; margin-top: 2px; }
