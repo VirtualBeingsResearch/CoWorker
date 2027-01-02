@@ -399,9 +399,9 @@ describe('scalar config migration into plugins.config', () => {
       last4: '9876',
     })
     expect(body.secret_status['llm.zhipu_api_key']).toEqual({ configured: true, last4: '4321' })
-    expect(body.secret_status[`plugins.config.${TOOL_WEB_SEARCH_PLUGIN_ID}.llmZhipuApiKey`]).toEqual(
-      { configured: true, last4: '4321' },
-    )
+    expect(
+      body.secret_status[`plugins.config.${TOOL_WEB_SEARCH_PLUGIN_ID}.llmZhipuApiKey`],
+    ).toEqual({ configured: true, last4: '4321' })
     // Projection is read-only and never pollutes sparse overrides.
     expect(body.overrides.plugins?.config?.[TOOL_CODE_EXEC_PLUGIN_ID]).toBeUndefined()
   })

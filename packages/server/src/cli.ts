@@ -2343,8 +2343,7 @@ async function main(): Promise<void> {
         diagnoseContext: {
           tunnelUrl: configuredTunnelUrl || null,
           relayConnected: false,
-          relayUrl:
-            relayBaseUrl && relayInstanceId ? `${relayBaseUrl}/i/${relayInstanceId}` : null,
+          relayUrl: relayBaseUrl && relayInstanceId ? `${relayBaseUrl}/i/${relayInstanceId}` : null,
         },
       })
       if (exitCode !== 0) process.exitCode = exitCode

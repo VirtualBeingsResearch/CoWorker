@@ -39,8 +39,7 @@ function tmpDir(prefix: string): string {
 }
 
 const failed = (channel: 'telegram' | 'wecom' | 'weixin', error: unknown) => {
-  const translate =
-    channel === 'telegram' ? trTelegram : channel === 'wecom' ? trWeCom : trWeixin
+  const translate = channel === 'telegram' ? trTelegram : channel === 'wecom' ? trWeCom : trWeixin
   return translate(`tool_result.communicate.${channel}_failed`, {
     error: error instanceof Error ? error.message : String(error),
   })

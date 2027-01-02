@@ -1008,7 +1008,10 @@ export class WeixinChannelManager {
       await this.sendItem(
         conn,
         userId,
-        { type: TEXT_ITEM_TYPE, text_item: { text: trCore('channel.access.inbound_denied_reply') } },
+        {
+          type: TEXT_ITEM_TYPE,
+          text_item: { text: trCore('channel.access.inbound_denied_reply') },
+        },
         contextToken || undefined,
       )
       traffic.record({

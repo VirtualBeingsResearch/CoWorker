@@ -24,8 +24,4 @@ export {
   webSearchInheritedSection,
 } from './config.js'
 export { createWebSearchLegacyBridge } from './legacyBridge.js'
-export {
-  TOOL_WEB_SEARCH_I18N_NAMESPACE,
-  WEB_SEARCH_RUNTIME_LOCALES,
-  trWebSearch,
-} from './i18n.js'
+export { TOOL_WEB_SEARCH_I18N_NAMESPACE, WEB_SEARCH_RUNTIME_LOCALES, trWebSearch } from './i18n.js'

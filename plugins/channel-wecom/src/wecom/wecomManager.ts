@@ -1945,7 +1945,9 @@ export class WeComChannelManager {
     }
     return {
       ok: true,
-      result: trWeCom('tool_result.communicate.wecom_sent', { participant: message.participant_id }),
+      result: trWeCom('tool_result.communicate.wecom_sent', {
+        participant: message.participant_id,
+      }),
     }
   }
 

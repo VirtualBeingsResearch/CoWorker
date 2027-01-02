@@ -254,7 +254,9 @@ describe('Telegram: known chats, shorthands, and no fallback to another Bot', ()
     await hear('alpha', 4242)
     expect(
       await registry.dispatch({ participant_id: 'tg:alpha:4242', message: 'hello' }),
-    ).toContain(trTelegram('tool_result.communicate.telegram_sent', { participant: 'tg:alpha:4242' }))
+    ).toContain(
+      trTelegram('tool_result.communicate.telegram_sent', { participant: 'tg:alpha:4242' }),
+    )
     expect(sent).toEqual([{ instance: 'alpha', chatId: '4242', text: 'hello' }])
 
     // A typo is refused with the known id next to it, and nothing is sent.
