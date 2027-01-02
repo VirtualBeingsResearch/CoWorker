@@ -126,6 +126,23 @@ export interface NetTunnelPluginOptions {
 export function createNetTunnelPlugin(
   options: NetTunnelPluginOptions,
 ): CoworkerPlugin<TunnelPluginConfig> {
+  // Tracks the last `ctx.config` snapshot applied to `options.config.tunnel`
+  // so reloading or re-enabling the plugin after `POST/DELETE /api/admin/tunnel`
+  // does not overwrite fresh runtime settings with a stale startup snapshot.
+  let lastObservedPluginConfig: TunnelPluginConfig | undefined
+  const cloneTunnelConfig = (cfg: TunnelPluginConfig): TunnelPluginConfig => ({
+    ...cfg,
+    quick_allowed_emails: [...cfg.quick_allowed_emails],
+  })
+  const sameTunnelConfig = (a: TunnelPluginConfig, b: TunnelPluginConfig): boolean =>
+    a.mode === b.mode &&
+    a.token === b.token &&
+    a.public_url === b.public_url &&
+    a.protocol === b.protocol &&
+    a.binary === b.binary &&
+    a.quick_allowed_emails.length === b.quick_allowed_emails.length &&
+    a.quick_allowed_emails.every((item, idx) => item === b.quick_allowed_emails[idx])
+
   return {
     manifest: {
       id: NET_TUNNEL_PLUGIN_ID,
@@ -171,9 +188,17 @@ export function createNetTunnelPlugin(
           .map((item) => item.trim())
           .filter(Boolean)
       }
-      syncTunnelConfig(ctx.config.get())
+      const currentPluginConfig = ctx.config.get()
+      if (
+        !lastObservedPluginConfig ||
+        !sameTunnelConfig(currentPluginConfig, lastObservedPluginConfig)
+      ) {
+        syncTunnelConfig(currentPluginConfig)
+        lastObservedPluginConfig = cloneTunnelConfig(currentPluginConfig)
+      }
       ctx.config.onUpdate((next, _prev, controls) => {
         syncTunnelConfig(next)
+        lastObservedPluginConfig = cloneTunnelConfig(next)
         controls.requestRestart()
       })
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)

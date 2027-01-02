@@ -13,6 +13,7 @@ import {
 import { NET_RELAY_PLUGIN_ID } from '@coworker/plugin-net-relay'
 import { NET_TUNNEL_PLUGIN_ID } from '@coworker/plugin-net-tunnel'
 import { TOOL_CODE_EXEC_PLUGIN_ID } from '@coworker/plugin-tool-code-exec'
+import { TOOL_WEB_SEARCH_PLUGIN_ID } from '@coworker/plugin-tool-web-search'
 import { createApp } from '../src/app.js'
 import { createRuntimeFromConfig } from '../src/cli.js'
 import { resolvePluginDataDir } from '../src/plugins/index.js'
@@ -355,6 +356,7 @@ describe('scalar config migration into plugins.config', () => {
         admin: { token: ADMIN_TOKEN },
         agent: { code_hard_timeout: 120 },
         api: { compat_timeout_seconds: 66, compat_tool_result_fold_chars: 1600 },
+        llm: { default_provider: 'zhipu', zhipu_api_key: 'zhipu-shared-key-4321' },
         tunnel: { mode: 'off', token: 'cf-secret-token-9876', public_url: 'https://t.example' },
       },
       {},
@@ -381,6 +383,7 @@ describe('scalar config migration into plugins.config', () => {
       secret_status: Record<string, { configured: boolean; last4: string }>
     }
     expect(JSON.stringify(body)).not.toContain('cf-secret-token-9876')
+    expect(JSON.stringify(body)).not.toContain('zhipu-shared-key-4321')
     expect(body.config.plugins?.config?.[TOOL_CODE_EXEC_PLUGIN_ID]).toEqual({
       codeHardTimeout: 120,
     })
@@ -389,11 +392,16 @@ describe('scalar config migration into plugins.config', () => {
       toolResultFoldChars: 1600,
     })
     expect(body.config.plugins?.config?.[NET_TUNNEL_PLUGIN_ID]?.['token']).toBe('')
+    expect(body.config.plugins?.config?.[TOOL_WEB_SEARCH_PLUGIN_ID]?.['llmZhipuApiKey']).toBe('')
     expect(body.secret_status['tunnel.token']).toEqual({ configured: true, last4: '9876' })
     expect(body.secret_status[`plugins.config.${NET_TUNNEL_PLUGIN_ID}.token`]).toEqual({
       configured: true,
       last4: '9876',
     })
+    expect(body.secret_status['llm.zhipu_api_key']).toEqual({ configured: true, last4: '4321' })
+    expect(body.secret_status[`plugins.config.${TOOL_WEB_SEARCH_PLUGIN_ID}.llmZhipuApiKey`]).toEqual(
+      { configured: true, last4: '4321' },
+    )
     // Projection is read-only and never pollutes sparse overrides.
     expect(body.overrides.plugins?.config?.[TOOL_CODE_EXEC_PLUGIN_ID]).toBeUndefined()
   })
@@ -475,6 +483,15 @@ describe('scalar config migration into plugins.config', () => {
       headers: ADMIN_HEADERS,
     })
     expect(delTunnel.status).toBe(204)
+
+    // Live reload after admin-route disconnect must not resurrect stale
+    // pre-disconnect plugin config back into live RuntimeConfig.
+    await booted.pluginHost.reload(NET_RELAY_PLUGIN_ID)
+    await booted.pluginHost.reload(NET_TUNNEL_PLUGIN_ID)
+    expect(config.relay.url).toBe('')
+    expect(config.relay.instanceId).toBe('')
+    expect(config.tunnel.mode).toBe('off')
+    expect(config.tunnel.publicUrl).toBe('')
 
     await booted.close()
     const restarted = await createRuntimeFromConfig(config)

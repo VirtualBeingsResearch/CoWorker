@@ -164,7 +164,7 @@ describe('per-plugin i18n guardrails', () => {
       expect(api).not.toMatch(/^\[api\.(relay|im|openai)\]/m)
       const runtime = readFileSync(path.join(CATALOGS_DIR, locale, 'runtime.toml'), 'utf8')
       expect(runtime).not.toMatch(/^\[channel\.(telegram|wecom|weixin|openai)\]/m)
-      expect(runtime).not.toMatch(/^\[config\.(telegram|wecom|web_search)\]/m)
+      expect(runtime).not.toMatch(/^\[config\.(telegram|wecom|web_search|tunnel)\]/m)
       expect(runtime).not.toMatch(/^label_(telegram|wecom|weixin)\s*=/m)
       const prompt = readFileSync(path.join(CATALOGS_DIR, locale, 'prompt.toml'), 'utf8')
       expect(prompt).not.toMatch(/^(im|telegram|weixin|wecom|openai)\s*=/m)

@@ -591,6 +591,26 @@ export function buildAdminConfigSnapshot(
 
   const statuses: Record<string, SecretStatus> = {}
 
+  // Project legacy-bridged effective values into the read-only `config.plugins.config`
+  // view BEFORE top-level secret redaction so shared secrets (such as
+  // `llm.zhipu_api_key` -> `builtin:tool-web-search.llmZhipuApiKey`) preserve
+  // accurate `secret_status` entries before `redactPluginSecretsInRoot` masks them.
+  const bridges = options?.pluginSectionBridges ?? []
+  if (bridges.length > 0) {
+    if (!isRecord(merged['plugins'])) merged['plugins'] = {}
+    const mergedPlugins = merged['plugins'] as JsonObject
+    if (!isRecord(mergedPlugins['config'])) mergedPlugins['config'] = {}
+    const mergedPluginConfigs = mergedPlugins['config'] as JsonObject
+    for (const bridge of bridges) {
+      const legacySeed = bridge.map(merged)
+      const explicit = mergedPluginConfigs[bridge.pluginId]
+      mergedPluginConfigs[bridge.pluginId] = {
+        ...(isRecord(legacySeed) ? deepClone(legacySeed) : {}),
+        ...(isRecord(explicit) ? explicit : {}),
+      }
+    }
+  }
+
   for (const p of TOP_LEVEL_SECRET_PATHS) {
     const val = getPath(merged, p)
     statuses[p] = secretStatus(val)
@@ -605,26 +625,6 @@ export function buildAdminConfigSnapshot(
     }
     if (getPath(redactedOverrides, p) !== undefined) {
       setPath(redactedOverrides, p, '')
-    }
-  }
-
-  // Project legacy-bridged effective values into the read-only `config.plugins.config`
-  // view using the same `{ ...legacySeed, ...explicitPluginConfig }` merge rule as
-  // startup (`cli.ts`) and hot-PATCH (`patchAdminConfig`), so Tier 1 `plugin_config`
-  // forms display inherited/legacy values accurately while `overrides` stays sparse.
-  const bridges = options?.pluginSectionBridges ?? []
-  if (bridges.length > 0) {
-    if (!isRecord(merged['plugins'])) merged['plugins'] = {}
-    const mergedPlugins = merged['plugins'] as JsonObject
-    if (!isRecord(mergedPlugins['config'])) mergedPlugins['config'] = {}
-    const mergedPluginConfigs = mergedPlugins['config'] as JsonObject
-    for (const bridge of bridges) {
-      const legacySeed = bridge.map(merged)
-      const explicit = mergedPluginConfigs[bridge.pluginId]
-      mergedPluginConfigs[bridge.pluginId] = {
-        ...(isRecord(legacySeed) ? deepClone(legacySeed) : {}),
-        ...(isRecord(explicit) ? explicit : {}),
-      }
     }
   }
 
@@ -1328,9 +1328,13 @@ export async function prepareAdminConfigPatch(
 
   // Secrets are typed `dict[str, str | None]`: anything else is a validation
   // error, and must never be coerced to "" (which would silently clear it).
+  const effectivePluginSecretDescriptors = mergePluginSecretDescriptors(
+    hooks.pluginSecretDescriptors,
+    hooks.pluginSectionBridges,
+  )
   const secretContext: WritableSecretContext = {
     legacySecretPaths,
-    pluginSecretDescriptors: hooks.pluginSecretDescriptors,
+    pluginSecretDescriptors: effectivePluginSecretDescriptors,
   }
   for (const [secretPath, value] of Object.entries(secrets)) {
     if (value !== null && typeof value !== 'string') {
@@ -1359,7 +1363,7 @@ export async function prepareAdminConfigPatch(
   const safeChanges = sanitizeIncomingChanges(
     rawChanges,
     current,
-    hooks.pluginSecretDescriptors,
+    effectivePluginSecretDescriptors,
     legacySecretPaths,
   )
   let next = deepClone(current)
@@ -1397,7 +1401,7 @@ export async function prepareAdminConfigPatch(
     } else if (secretPath.startsWith(PLUGIN_CONFIG_PREFIX)) {
       // Resolved per plugin object: the full path must never be dot-split,
       // or dotted plugin ids (`com.acme.alpha`) would land in the wrong place.
-      writePluginConfigValue(next, secretPath, hooks.pluginSecretDescriptors ?? [], val)
+      writePluginConfigValue(next, secretPath, effectivePluginSecretDescriptors, val)
     } else {
       setPath(next, secretPath, val)
     }
@@ -1875,7 +1879,11 @@ async function patchAdminConfig(
   }
 
   const redactedOverrides = deepClone(sparse)
-  redactPluginSecretsInRoot(redactedOverrides, hooks.pluginSecretDescriptors)
+  const effectivePluginSecretDescriptors = mergePluginSecretDescriptors(
+    hooks.pluginSecretDescriptors,
+    hooks.pluginSectionBridges,
+  )
+  redactPluginSecretsInRoot(redactedOverrides, effectivePluginSecretDescriptors)
   redactStandardSecretsInOverrides(redactedOverrides, bridgeSecretPaths(hooks.pluginSectionBridges))
 
   const requiresRestart = [...restartReasons].sort()

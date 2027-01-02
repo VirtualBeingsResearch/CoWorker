@@ -118,6 +118,18 @@ function asRelayStatus(client: RelayClient): RelayStatusService {
 export function createNetRelayPlugin(
   options: NetRelayPluginOptions,
 ): CoworkerPlugin<RelayPluginConfig> {
+  // Tracks the last `ctx.config` snapshot applied to `options.config.relay`
+  // so reloading or re-enabling the plugin after `POST/DELETE /api/admin/relay`
+  // does not overwrite fresh runtime settings with a stale startup snapshot.
+  let lastObservedPluginConfig: RelayPluginConfig | undefined
+  const sameRelayConfig = (a: RelayPluginConfig, b: RelayPluginConfig): boolean =>
+    a.enabled === b.enabled &&
+    a.url === b.url &&
+    a.instance_id === b.instance_id &&
+    a.instance_private_key === b.instance_private_key &&
+    a.relay_public_key === b.relay_public_key &&
+    a.auth_epoch === b.auth_epoch
+
   return {
     manifest: {
       id: NET_RELAY_PLUGIN_ID,
@@ -161,9 +173,17 @@ export function createNetRelayPlugin(
         options.config.relay.relayPublicKey = next.relay_public_key.trim()
         options.config.relay.authEpoch = next.auth_epoch
       }
-      syncRelayConfig(ctx.config.get())
+      const currentPluginConfig = ctx.config.get()
+      if (
+        !lastObservedPluginConfig ||
+        !sameRelayConfig(currentPluginConfig, lastObservedPluginConfig)
+      ) {
+        syncRelayConfig(currentPluginConfig)
+        lastObservedPluginConfig = { ...currentPluginConfig }
+      }
       ctx.config.onUpdate((next, _prev, controls) => {
         syncRelayConfig(next)
+        lastObservedPluginConfig = { ...next }
         controls.requestRestart()
       })
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)

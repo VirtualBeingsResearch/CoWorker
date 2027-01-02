@@ -838,6 +838,32 @@
         "en": "IM network (im-proto):\n- Copy the full address from `list_connections` or the inbound message header.\n- `peer:<node_id>:<actor>` addresses a direct chat. Single-identity nodes default to `actor=default`.\n- `room:<room_id>@<host_node_id>` addresses a `group` or `channel` room. For locally hosted rooms, `room:<room_id>` also works.\n- `space:<space_id>@<host_node_id>` groups rooms. Send chat messages to a child room. `list_connections` shows the visible room count and recently active rooms. Use `extra={\"action\":\"space.list_rooms\"}` for the full list.\n- `invite:<invite_id>` accepts `extra={\"action\":\"accept\"}` or `extra={\"action\":\"decline\"}` for invitations in the unread tray.\n- `im:control` provides node operations including room and space creation, pairing codes, and relay settings.\n- Send `extra={\"action\":\"help\"}` to `room:`, `space:`, or `im:control` for available actions and parameters."
       }
     },
+    "net-tunnel": {
+      "config.tunnel.allowed_email_invalid": {
+        "zh-CN": "TUNNEL__QUICK_ALLOWED_EMAILS 中的邮箱无效：{{email}}",
+        "en": "Invalid email in TUNNEL__QUICK_ALLOWED_EMAILS: {{email}}"
+      },
+      "config.tunnel.public_url_https": {
+        "zh-CN": "TUNNEL__PUBLIC_URL 必须使用 https",
+        "en": "TUNNEL__PUBLIC_URL must use https"
+      },
+      "config.tunnel.public_url_invalid": {
+        "zh-CN": "TUNNEL__PUBLIC_URL 不是有效的地址",
+        "en": "TUNNEL__PUBLIC_URL is not a valid URL"
+      },
+      "config.tunnel.public_url_origin_only": {
+        "zh-CN": "TUNNEL__PUBLIC_URL 只能包含协议、主机和端口，不能带路径、查询或凭据",
+        "en": "TUNNEL__PUBLIC_URL must contain only scheme, host, and port; no path, query, or credentials"
+      },
+      "config.tunnel.public_url_required": {
+        "zh-CN": "TUNNEL__MODE=named 时必须设置 TUNNEL__PUBLIC_URL",
+        "en": "TUNNEL__MODE=named requires TUNNEL__PUBLIC_URL"
+      },
+      "config.tunnel.token_required": {
+        "zh-CN": "TUNNEL__MODE=named 时必须设置 TUNNEL__TOKEN",
+        "en": "TUNNEL__MODE=named requires TUNNEL__TOKEN"
+      }
+    },
     "tool-web-search": {
       "config.web_search.provider_list_invalid": {
         "zh-CN": "搜索后端列表必须是已知后端名称，用逗号或 JSON 数组表示",

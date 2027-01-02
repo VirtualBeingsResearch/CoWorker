@@ -8,6 +8,7 @@ import { trWeCom } from '@coworker/plugin-channel-wecom'
 import { trWeixin } from '@coworker/plugin-channel-weixin'
 import { trOpenAiCompat } from '@coworker/plugin-channel-openai-compat'
 import { trIm } from '@coworker/plugin-im'
+import { trTunnel } from '@coworker/plugin-net-tunnel'
 import { trWebSearch } from '@coworker/plugin-tool-web-search'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -27,6 +28,7 @@ const TRANSLATORS: Record<string, PluginTranslator> = {
   'channel-weixin': trWeixin,
   'channel-openai-compat': trOpenAiCompat,
   im: trIm,
+  'net-tunnel': trTunnel,
   'tool-web-search': trWebSearch,
 }
 
