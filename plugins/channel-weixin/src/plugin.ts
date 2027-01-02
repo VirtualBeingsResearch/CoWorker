@@ -6,7 +6,7 @@ import {
   type ChannelDescriptor,
   CHANNEL_SERVICE,
 } from '@coworker/channel-contracts'
-import { tr } from '@coworker/i18n'
+import { I18N_SERVICE } from '@coworker/i18n'
 import {
   PLUGIN_API_VERSION,
   type CoworkerPlugin,
@@ -19,6 +19,7 @@ import {
   WEB_UI_EXTENSION_POINT,
 } from '@coworker/server-contracts'
 import { WEIXIN_PLUGIN_CONFIG_DEFAULTS, type WeixinPluginRuntimeConfig } from './config.js'
+import { WEIXIN_I18N_NAMESPACE, WEIXIN_RUNTIME_LOCALES, trWeixin } from './i18n.js'
 import { WeixinChannelManager } from './weixin/weixinManager.js'
 
 export { WEIXIN_PLUGIN_CONFIG_DEFAULTS, weixinConfigFromSection } from './config.js'
@@ -188,11 +189,12 @@ export function createWeixinPlugin(
       docsUrl:
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/channel-weixin/README.md',
       requires: [CHANNEL_SERVICE.id, ADMIN_HTTP_SERVICE.id],
-      optionalRequires: [NODE_HOST_ENV_SERVICE.id],
+      optionalRequires: [NODE_HOST_ENV_SERVICE.id, I18N_SERVICE.id],
       defaultEnabled: true,
     },
     configSchema: weixinConfigSchema,
     async apply(ctx) {
+      ctx.i18n?.register(WEIXIN_I18N_NAMESPACE, WEIXIN_RUNTIME_LOCALES)
       const channels = ctx.services.require(CHANNEL_SERVICE)
       const adminHttp = ctx.services.require(ADMIN_HTTP_SERVICE)
       const live = ctx.config.get()
@@ -219,7 +221,7 @@ export function createWeixinPlugin(
       // The channels provider wraps registration in a caller-bound effect, so
       // the adapter and its admin routes are revoked with this context.
       await channels.register(weixinDescriptor, manager, {
-        promptInstructions: () => tr('prompt.channel.weixin'),
+        promptInstructions: () => trWeixin('prompt.channel.weixin'),
       })
       ctx.config.onUpdate((next) => {
         manager.reconfigure(next)

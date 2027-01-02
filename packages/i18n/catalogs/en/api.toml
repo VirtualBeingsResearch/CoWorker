@@ -1,18 +1,3 @@
-[api.im]
-unavailable = "The IM runtime is unavailable."
-invalid_request = "Invalid IM request."
-payload_too_large = "The IM frame exceeds the size limit."
-forbidden = "This IM operation is forbidden."
-internal_error = "The IM request failed."
-pair_invite_invalid = "Invalid friend pairing invite parameters."
-pair_invite_limit = "Active pairing invite limit reached; revoke an unused invite first."
-pair_invite_expired = "This pairing invite has expired."
-pair_invite_rejected = "The remote node rejected this pairing invite (it may be expired, revoked, or already used)."
-pair_request_not_found = "Pending pairing request not found."
-pair_request_expired = "This pairing request has expired."
-pair_peer_disabled = "This peer is currently disabled and requires explicit confirmation to re-enable."
-pair_queue_full = "Pending pairing request queue is full."
-
 [api.state]
 agent_not_ready = "Agent is not ready"
 brain_not_ready = "Brain is not ready"
@@ -160,20 +145,6 @@ path_required = "attachments[].path must be a non-empty string."
 missing = "Attachment not found: {{path}}"
 too_large = "Attachment {{name}} ({{size}} bytes) exceeds the {{limit}} byte limit"
 participant_connected = "participant_id is already connected: {{participant}}"
-
-[api.openai]
-setup_required = "Coworker setup is not complete"
-invalid_request = "The chat completions request is invalid"
-user_message_required = "A chat completions request must include a user message with text or an image"
-busy_turn = "This OpenAI conversation already has an in-flight request"
-busy_tools = "This OpenAI conversation is waiting for tool results"
-timeout = "The OpenAI-compatible request timed out before a reply was ready"
-tool_followup_unexpected = "No OpenAI client-tool round-trip is waiting for these results"
-tool_results_missing = "A tool follow-up must include tool messages with tool_call_id"
-tool_results_incomplete = "Missing tool results for: {{ids}}"
-image_data_url_required = "OpenAI-compatible image parts must use a data:image/...;base64 URL"
-image_unsupported_media = "Unsupported image media type: {{media_type}}"
-image_invalid_data = "OpenAI-compatible image data URL is not valid Base64"
 
 [api.logs]
 query_integer = "{{param}} must be an integer"

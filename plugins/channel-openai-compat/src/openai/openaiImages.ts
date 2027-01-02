@@ -1,4 +1,5 @@
 import { tr, type IncomingAttachment } from '@coworker/core'
+import { trOpenAiCompat } from '../i18n.js'
 import { saveInboundAttachment } from '@coworker/channels'
 
 /** One chat-completions message as the channel reads it. */
@@ -51,17 +52,17 @@ function tooLarge(name: string, size: number): Error {
 export function dataUrlAttachment(url: string, index = 1): OpenAIImageDict {
   const match = DATA_URL_RE.exec(url.trim())
   if (!match) {
-    throw new Error(tr('api.openai.image_data_url_required'))
+    throw new Error(trOpenAiCompat('api.openai.image_data_url_required'))
   }
   const mediaType = match[1]!.toLowerCase()
   if (!SUPPORTED_IMAGE_MEDIA_TYPES.has(mediaType)) {
-    throw new Error(tr('api.openai.image_unsupported_media', { media_type: mediaType }))
+    throw new Error(trOpenAiCompat('api.openai.image_unsupported_media', { media_type: mediaType }))
   }
   const encoded = match[2]!.replace(/\s+/g, '')
   // `Buffer.from(..., 'base64')` is lenient, so the shape is checked first:
   // only the Base64 alphabet, correctly padded, like Python's `b64decode(validate=True)`.
   if (encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) {
-    throw new Error(tr('api.openai.image_invalid_data'))
+    throw new Error(trOpenAiCompat('api.openai.image_invalid_data'))
   }
   const raw = Buffer.from(encoded, 'base64')
   if (raw.byteLength > MAX_OPENAI_IMAGE_BYTES) {

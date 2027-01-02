@@ -4,7 +4,7 @@ import {
   type ChannelDescriptor,
   CHANNEL_SERVICE,
 } from '@coworker/channel-contracts'
-import { tr } from '@coworker/i18n'
+import { I18N_SERVICE } from '@coworker/i18n'
 import {
   PLUGIN_API_VERSION,
   type CoworkerPlugin,
@@ -12,6 +12,7 @@ import {
 } from '@coworker/plugin-sdk'
 import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { WECOM_PLUGIN_CONFIG_DEFAULTS, type WeComPluginRuntimeConfig } from './config.js'
+import { WECOM_I18N_NAMESPACE, WECOM_RUNTIME_LOCALES, trWeCom } from './i18n.js'
 import { WeComChannelManager, type WeComBotEntry } from './wecom/wecomManager.js'
 import { createWebSocketAdapter } from './wsAdapter.js'
 
@@ -88,12 +89,14 @@ export function createWeComChannelPlugin(
       docsUrl:
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/channel-wecom/README.md',
       requires: [CHANNEL_SERVICE.id],
+      optionalRequires: [I18N_SERVICE.id],
       secretConfigPaths: ['bots.*.secret'],
       atomicConfigPaths: ['bots'],
       defaultEnabled: true,
     },
     configSchema: wecomConfigSchema,
     async apply(ctx) {
+      ctx.i18n?.register(WECOM_I18N_NAMESPACE, WECOM_RUNTIME_LOCALES)
       const channels = ctx.services.require(CHANNEL_SERVICE)
       const live = ctx.config.get()
       const manager: ChannelAdapter & {
@@ -108,7 +111,7 @@ export function createWeComChannelPlugin(
       // the adapter is revoked with this context.
       await channels.register(wecomDescriptor, manager, {
         // The [CHANNELS] instruction rides the unified prompt rail now.
-        promptInstructions: () => tr('prompt.channel.wecom'),
+        promptInstructions: () => trWeCom('prompt.channel.wecom'),
       })
       // The host awaits update handlers, so a PATCH only reports the config as
       // applied once the supervisor sockets actually reloaded (and reports

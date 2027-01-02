@@ -4,7 +4,7 @@ import {
   CHANNEL_SERVICE,
   type ChannelAdapter,
 } from '@coworker/channel-contracts'
-import { tr } from '@coworker/i18n'
+import { I18N_SERVICE } from '@coworker/i18n'
 import {
   PLUGIN_API_VERSION,
   type CoworkerPlugin,
@@ -12,6 +12,7 @@ import {
 } from '@coworker/plugin-sdk'
 import { resolvePluginWebBundle, WEB_UI_EXTENSION_POINT } from '@coworker/server-contracts'
 import { TELEGRAM_PLUGIN_CONFIG_DEFAULTS, type TelegramPluginRuntimeConfig } from './config.js'
+import { TELEGRAM_I18N_NAMESPACE, TELEGRAM_RUNTIME_LOCALES, trTelegram } from './i18n.js'
 import { TelegramChannelManager, type TelegramBotEntry } from './telegram/telegramManager.js'
 
 export { TELEGRAM_PLUGIN_CONFIG_DEFAULTS, telegramConfigFromSection } from './config.js'
@@ -87,12 +88,14 @@ export function createTelegramChannelPlugin(
       docsUrl:
         'https://github.com/VirtualBeingsResearch/CoWorker/blob/main/plugins/channel-telegram/README.md',
       requires: [CHANNEL_SERVICE.id],
+      optionalRequires: [I18N_SERVICE.id],
       secretConfigPaths: ['bots.*.bot_token'],
       atomicConfigPaths: ['bots'],
       defaultEnabled: true,
     },
     configSchema: telegramConfigSchema,
     async apply(ctx) {
+      ctx.i18n?.register(TELEGRAM_I18N_NAMESPACE, TELEGRAM_RUNTIME_LOCALES)
       const channels = ctx.services.require(CHANNEL_SERVICE)
       const live = ctx.config.get()
       const manager: ChannelAdapter & {
@@ -103,7 +106,7 @@ export function createTelegramChannelPlugin(
       // the adapter is revoked (and its bots stopped) with this context.
       await channels.register(telegramDescriptor, manager, {
         // The [CHANNELS] instruction rides the unified prompt rail now.
-        promptInstructions: () => tr('prompt.channel.telegram'),
+        promptInstructions: () => trTelegram('prompt.channel.telegram'),
       })
       // The host awaits update handlers, so a PATCH only reports the config as
       // applied once the bots actually reloaded (and reports reconfigure

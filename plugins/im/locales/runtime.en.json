@@ -1,4 +1,17 @@
 {
+  "api.im.forbidden": "This IM operation is forbidden.",
+  "api.im.internal_error": "The IM request failed.",
+  "api.im.invalid_request": "Invalid IM request.",
+  "api.im.pair_invite_expired": "This pairing invite has expired.",
+  "api.im.pair_invite_invalid": "Invalid friend pairing invite parameters.",
+  "api.im.pair_invite_limit": "Active pairing invite limit reached; revoke an unused invite first.",
+  "api.im.pair_invite_rejected": "The remote node rejected this pairing invite (it may be expired, revoked, or already used).",
+  "api.im.pair_peer_disabled": "This peer is currently disabled and requires explicit confirmation to re-enable.",
+  "api.im.pair_queue_full": "Pending pairing request queue is full.",
+  "api.im.pair_request_expired": "This pairing request has expired.",
+  "api.im.pair_request_not_found": "Pending pairing request not found.",
+  "api.im.payload_too_large": "The IM frame exceeds the size limit.",
+  "api.im.unavailable": "The IM runtime is unavailable.",
   "im.action_ack": "Action succeeded [{{action}}, {{channel_id}}]: {{detail}}",
   "im.action_queued": "No upstream response after {{timeout}}. Action queued [action_id={{id}}]. It will retry automatically when the link recovers. Do not repeat the action.",
   "im.action_rejected": "Action rejected [error={{code}}]: {{detail}}",
@@ -56,5 +69,6 @@
   "im.space_tags_updated": "[Space permissions updated] Your tags in {{space}} are now {{tags}}. Visible child rooms: {{count}}.",
   "im.tray_invite_line": "- {{invite_id}}: “{{room}}” ({{kind}}, Host: {{host}}) · Invited by: {{inviter}} · Note: \"{{note}}\" · Expires: {{expires_local}}",
   "im.unavailable": "IM is unavailable in this runtime.",
-  "im.unreachable": "unreachable"
+  "im.unreachable": "unreachable",
+  "prompt.channel.im": "IM network (im-proto):\n- Copy the full address from `list_connections` or the inbound message header.\n- `peer:<node_id>:<actor>` addresses a direct chat. Single-identity nodes default to `actor=default`.\n- `room:<room_id>@<host_node_id>` addresses a `group` or `channel` room. For locally hosted rooms, `room:<room_id>` also works.\n- `space:<space_id>@<host_node_id>` groups rooms. Send chat messages to a child room. `list_connections` shows the visible room count and recently active rooms. Use `extra={\"action\":\"space.list_rooms\"}` for the full list.\n- `invite:<invite_id>` accepts `extra={\"action\":\"accept\"}` or `extra={\"action\":\"decline\"}` for invitations in the unread tray.\n- `im:control` provides node operations including room and space creation, pairing codes, and relay settings.\n- Send `extra={\"action\":\"help\"}` to `room:`, `space:`, or `im:control` for available actions and parameters."
 }

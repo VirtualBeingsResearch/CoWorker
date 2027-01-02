@@ -1,5 +1,5 @@
 import { getLogger } from '@coworker/logging'
-import { tr } from '@coworker/i18n'
+import { trTelegram as tr } from '../i18n.js'
 import {
   type ChannelAdapter,
   type ChannelRuntimeContext,

@@ -228,17 +228,8 @@ participant_similar = '''participant_id='{{participant}}' 不存在。以下已�
 connection_activity = "最近发送：{{sent}}，最近接收：{{received}}"
 connection_none = "无"
 connection_line = "  - {{participant}}（{{activity}}）{{display_name}}"
-wecom_sent = "消息已通过企业微信发送给 {{participant}}"
-wecom_sent_partial = "回复已部分送达 {{participant}}：正文 {{chunks_sent}}/{{chunks_total}} 块、附件 {{attachments_sent}}/{{attachments_total}} 个已发送，从 {{cut}} 起未送达。原因：{{error}}。不要重发已送达的部分，只补发缺失的内容。"
-wecom_failed = "消息通过企业微信发送失败: {{error}}"
-weixin_sent = "消息已通过微信发送给 {{participant}}"
-weixin_sent_partial = "回复已部分送达 {{participant}}：正文 {{chunks_sent}}/{{chunks_total}} 块、附件 {{attachments_sent}}/{{attachments_total}} 个已发送，从 {{cut}} 起未送达。原因：{{error}}。不要重发已送达的部分，只补发缺失的内容。"
 upload_started = "附件 {{filenames}} 已开始上传给 {{participant}}，当前操作不会等待上传结束，文件尚未送达。你之后会收到上传结果；不要把成功状态转述成新消息，也不要声称文件已经发出。上传失败时，聊天里会有一条失败说明，只在需要重试时补发失败的文件。"
 upload_rejected = "这些附件没有开始上传：{{details}}。不要重发已经发出的正文，也不要重发已经开始上传的附件。"
-weixin_failed = "消息通过微信发送失败: {{error}}"
-telegram_sent = "消息已通过 Telegram 发送给 {{participant}}"
-telegram_sent_partial = "回复已部分送达 {{participant}}：正文 {{chunks_sent}}/{{chunks_total}} 块、附件 {{attachments_sent}}/{{attachments_total}} 个已发送，从 {{cut}} 起未送达。原因：{{error}}。不要重发已送达的部分，只补发缺失的内容。"
-telegram_failed = "消息通过 Telegram 发送失败：{{error}}"
 channel_sent_partial = "回复已部分送达 {{participant}}：正文 {{chunks_sent}}/{{chunks_total}} 块、附件 {{attachments_sent}}/{{attachments_total}} 个已发送，从 {{cut}} 起未送达。原因：{{error}}。不要重发已送达的部分，只补发缺失的内容。"
 channel_failed = "消息通过 {{channel}} 发送失败：{{error}}"
 cut_at_text = "「{{preview}}」这段正文"
@@ -246,46 +237,6 @@ cut_at_attachment = "附件 {{filename}}"
 desktop_disconnected = "该通信目标未连接: {{participant}}"
 desktop_sent = "Desktop 请求已发送 request_id={{request_id}}{{conversation}}"
 desktop_conversation = "；conversation_id={{conversation}}"
-weixin_control_action = "weixin:control 不支持 action='{{action}}'。可用操作：connect、status、verify、remove。"
-weixin_control_failed = "微信 Claw 控制操作失败：{{error}}"
-weixin_control_session = "提交微信配对验证码时必须提供 session_id。"
-weixin_control_verify_code = "提交微信配对验证码时必须提供 verify_code。"
-weixin_control_no_pairing = "当前没有微信 Claw 配对会话。"
-weixin_control_instance = "移除微信 ClawBot 连接时必须提供 bot_instance_id。"
-weixin_control_started = '''微信 Claw 配对会话已创建。
-session_id={{session}}
-status={{status}}
-qrcode_path={{path}}
-二维码尚未发送给任何人。选择接收者后，通过 communicate 将 qrcode_path 作为 image 附件发送。'''
-weixin_control_status = "微信 Claw 配对会话 {{session}} 当前状态：{{status}}。"
-weixin_control_confirmed = "微信 Claw 配对会话 {{session}} 已确认，新连接 participant_id='{{participant}}'。"
-weixin_control_confirm_remove = "移除微信 ClawBot 实例 {{instance}} 会删除本地凭证并停止收发。仅在用户明确确认后使用相同 bot_instance_id 和 confirm=true 重试；微信侧授权不会被远程注销。"
-weixin_control_unknown_instance = "微信 ClawBot 实例 {{instance}} 不存在。"
-weixin_control_removed = "微信 ClawBot 实例 {{instance}} 已从 Coworker 移除并停止收发；微信侧授权未被远程注销。"
-openai_conversation_required = "当前有多个 OpenAI 窗口在等待，请传入 conversation_id。"
-openai_no_waiter = "没有等待中的 OpenAI 请求（{{participant}}）；HTTP 调用方已不在等待。"
-openai_late = "OpenAI HTTP waiter 已经结束，这条回复没有投递。"
-openai_sent = "已通过 OpenAI 窗口 {{conversation}} 回复 {{participant}}。"
-openai_updated = "已向 OpenAI 窗口 {{conversation}} 推送中间内容（{{participant}}）；本轮仍在等待 end_turn。"
-openai_ended = "已结束 OpenAI 窗口 {{conversation}} 本轮 HTTP（{{participant}}）。"
-openai_control_action = "openai:control 不支持 action='{{action}}'。可用操作：issue、rotate、revoke、list。"
-openai_token_exists = "额外通信令牌 '{{name}}' 已存在。"
-openai_token_missing = "额外通信令牌 '{{name}}' 不存在。"
-openai_issued = '''已签发额外令牌 '{{name}}'，地址为 {{participant}}。
-Bearer: {{token}}
-{{bind}}
-请通过已有信道把密钥交给对方一次；list_connections 不会列出密钥。'''
-openai_rotated = '''已轮换额外令牌 '{{name}}'（{{participant}}）。
-Bearer: {{token}}
-OpenAI 地址不变。'''
-openai_revoked = "已作废额外令牌 '{{name}}'（{{participant}}）。该令牌入站已停止；若不再需要 Persona 别名请自行 unbind。"
-openai_token_list_empty = "当前没有额外的 OpenAI 通信令牌。"
-openai_token_list = "额外 OpenAI 通信令牌（不含密钥）：\n{{items}}"
-openai_unbound = "未绑定到人物。"
-openai_persona_disabled = "Persona 未启用；令牌已签发但未绑定。"
-openai_bound_created = "已新建人物 {{name}}（{{person_id}}）并绑定 {{participant}}。"
-openai_bound = "已将 {{participant}} 绑定到 {{name}}（{{person_id}}）。"
-openai_control_unavailable = "当前运行时的额外 OpenAI 通信令牌未接入 HTTP 鉴权，无法在这里签发、轮换或作废令牌，只能列出。"
 
 [tool_result.bubble]
 needs_goal = "创建泡泡需要 goal；续跑超时泡泡请提供 bubble_id。"

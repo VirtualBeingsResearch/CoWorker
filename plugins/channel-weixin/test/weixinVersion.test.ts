@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { configureLogging, resetLogging, tr } from '@coworker/core'
+import { configureLogging, resetLogging } from '@coworker/core'
 import {
   WeixinChannelManager,
   CHANNEL_VERSION,
@@ -11,6 +11,7 @@ import {
   FALLBACK_WORKSPACE_VERSION,
   findWorkspaceVersion,
   resolveWorkspaceVersion,
+  trWeixin as tr,
   weixinClientVersion,
 } from '../src/index.js'
 

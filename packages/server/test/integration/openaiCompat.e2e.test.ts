@@ -5,13 +5,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { serve } from '@hono/node-server'
 import { afterEach, describe, expect, it } from 'vitest'
-import { tr } from '@coworker/i18n'
 import { ChannelRegistry } from '@coworker/channels'
 import {
   OPENAI_COMPAT_PLUGIN_ID,
   OpenAIChannel,
   createClientTool,
   createOpenAICompatService,
+  trOpenAiCompat,
 } from '@coworker/plugin-channel-openai-compat'
 import { ServerPluginDispatchers } from '../../src/plugins/index.js'
 import {
@@ -107,7 +107,7 @@ async function bootOpenAIE2E(options: { setupMode?: boolean; primaryToken?: stri
         return Response.json(
           {
             error: {
-              message: tr('api.openai.setup_required'),
+              message: trOpenAiCompat('api.openai.setup_required'),
               type: 'invalid_request_error',
               code: 'setup_required',
             },

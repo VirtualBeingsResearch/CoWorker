@@ -34,3 +34,4 @@ export {
   resolveWeixinMediaKey,
 } from './weixin/weixinMedia.js'
 export { weixinDescriptor } from './plugin.js'
+export { WEIXIN_I18N_NAMESPACE, WEIXIN_RUNTIME_LOCALES, trWeixin } from './i18n.js'

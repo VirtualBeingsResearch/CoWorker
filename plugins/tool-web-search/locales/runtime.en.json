@@ -1,4 +1,7 @@
 {
+  "config.web_search.provider_list_invalid": "Search backend lists must contain known backend names as a comma-separated list or a JSON array",
+  "config.web_search.provider_unknown": "Unknown search backend: {{provider}}",
+  "config.web_search.url_invalid": "Search service addresses must be http or https URLs",
   "tool_result.web_async.completed": "[{{tool}} asynchronous result] Request: {{request}}\n{{content}}",
   "tool_result.web_async.failed": "[{{tool}} asynchronous result] Request: {{request}} failed\n{{error}}",
   "tool_result.web_async.pending": "[{{tool}} running in background] Still running after {{seconds}}s, so it continues in the background; the result will arrive later as an asynchronous message. Continue with other work and do not repeat the same request; if that asynchronous result never arrives (for example after a service restart), you may start it once more.\nRequest: {{request}}",

@@ -12,9 +12,17 @@ import {
   type InboundChannelMessage,
   type OutboundChannelMessage,
 } from '@coworker/channels'
-import { TelegramChannelManager, type TelegramBotLike } from '@coworker/plugin-channel-telegram'
-import { WeComChannelManager, type WeComWebSocketLike } from '@coworker/plugin-channel-wecom'
-import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
+import {
+  TelegramChannelManager,
+  trTelegram,
+  type TelegramBotLike,
+} from '@coworker/plugin-channel-telegram'
+import {
+  WeComChannelManager,
+  trWeCom,
+  type WeComWebSocketLike,
+} from '@coworker/plugin-channel-wecom'
+import { WeixinChannelManager, trWeixin } from '@coworker/plugin-channel-weixin'
 
 const tmpDirs: string[] = []
 
@@ -30,10 +38,13 @@ function tmpDir(prefix: string): string {
   return dir
 }
 
-const failed = (channel: 'telegram' | 'wecom' | 'weixin', error: unknown) =>
-  tr(`tool_result.communicate.${channel}_failed`, {
+const failed = (channel: 'telegram' | 'wecom' | 'weixin', error: unknown) => {
+  const translate =
+    channel === 'telegram' ? trTelegram : channel === 'wecom' ? trWeCom : trWeixin
+  return translate(`tool_result.communicate.${channel}_failed`, {
     error: error instanceof Error ? error.message : String(error),
   })
+}
 
 /** The shared contract helper behind every channel's partial-delivery note. */
 const channelCutNote = (
@@ -51,13 +62,13 @@ describe('a failed send is reported in words', () => {
   it('wraps the reason with the channel’s text, once', () => {
     const error = new Error('socket closed')
     const wrapped = new ChannelDeliveryError(
-      tr('tool_result.communicate.wecom_failed', { error: error.message }),
+      trWeCom('tool_result.communicate.wecom_failed', { error: error.message }),
     )
     expect(wrapped).toBeInstanceOf(ChannelDeliveryError)
     expect(wrapped.message).toBe(failed('wecom', error))
     // Something the channel already described is passed on as is.
     expect(new ChannelDeliveryError(wrapped.message)).toBeInstanceOf(ChannelDeliveryError)
-    expect(tr('tool_result.communicate.weixin_failed', { error: 'ret=-14' })).toBe(
+    expect(trWeixin('tool_result.communicate.weixin_failed', { error: 'ret=-14' })).toBe(
       failed('weixin', 'ret=-14'),
     )
   })
@@ -90,7 +101,7 @@ describe('a failed send is reported in words', () => {
     )
     // The count includes the chunk that went into the placeholder.
     expect(
-      tr('tool_result.communicate.telegram_sent_partial', {
+      trTelegram('tool_result.communicate.telegram_sent_partial', {
         participant: 'tg:a:1',
         chunks_sent: 2,
         chunks_total: 3,
@@ -106,7 +117,7 @@ describe('a failed send is reported in words', () => {
         error: 'Boom',
       }),
     ).toBe(
-      tr('tool_result.communicate.telegram_sent_partial', {
+      trTelegram('tool_result.communicate.telegram_sent_partial', {
         participant: 'tg:a:1',
         chunks_sent: 2,
         chunks_total: 3,
@@ -207,12 +218,12 @@ describe('Telegram', () => {
     )
     // An address that names no Bot instance is reported the same way.
     await expect(manager.send({ participant_id: 'tg:other:5', content: 'hi' })).rejects.toThrow(
-      tr('channel.telegram.instance_unknown', { instance: 'other' }),
+      trTelegram('channel.telegram.instance_unknown', { instance: 'other' }),
     )
     // A stopped manager names its missing instance.
     await registry.stopAll()
     await expect(manager.send({ participant_id: 'tg:default:5', content: 'hi' })).rejects.toThrow(
-      tr('channel.telegram.instance_unknown', { instance: 'default' }),
+      trTelegram('channel.telegram.instance_unknown', { instance: 'default' }),
     )
   })
 
@@ -256,7 +267,7 @@ describe('Telegram', () => {
     expect(h.edited).toEqual([{ chatId: '7', messageId: 101, text: chunkA }])
     expect(h.replyMessages()).toEqual([])
     expect(result).toBe(
-      tr('tool_result.communicate.telegram_sent_partial', {
+      trTelegram('tool_result.communicate.telegram_sent_partial', {
         participant,
         chunks_sent: 1,
         chunks_total: 3,
@@ -300,7 +311,7 @@ describe('Telegram', () => {
     const result = await h.registry.dispatch({ participant_id: participant, message: longReply })
     expect(h.edited).toHaveLength(1)
     expect(h.replyMessages().map((m) => m.text)).toEqual([chunkB, chunkC])
-    expect(result).toBe(tr('tool_result.communicate.telegram_sent', { participant }))
+    expect(result).toBe(trTelegram('tool_result.communicate.telegram_sent', { participant }))
     await h.registry.stopAll()
   })
 
@@ -312,7 +323,7 @@ describe('Telegram', () => {
     expect(h.edited).toEqual([])
     expect(h.deleted).toEqual([{ chatId: '7', messageId: 101 }])
     expect(h.replyMessages().map((m) => m.text)).toEqual([chunkA, chunkB, chunkC])
-    expect(result).toBe(tr('tool_result.communicate.telegram_sent', { participant }))
+    expect(result).toBe(trTelegram('tool_result.communicate.telegram_sent', { participant }))
     await h.registry.stopAll()
   })
 
@@ -330,7 +341,7 @@ describe('Telegram', () => {
     ).rejects.toThrow(
       failed(
         'telegram',
-        `missing.png (${tr('channel.telegram.attachment_type_invalid', { type: 'voice' })})`,
+        `missing.png (${trTelegram('channel.telegram.attachment_type_invalid', { type: 'voice' })})`,
       ),
     )
     // The placeholder was closed with an empty finish and nothing else was sent.
@@ -410,7 +421,9 @@ describe('WeCom', () => {
     ).rejects.toThrow(failed('wecom', new Error('WeCom ack error (code=1): denied')))
     await expect(
       manager.send({ participant_id: 'wecom:none:single:bob', content: 'hi' }),
-    ).rejects.toThrow(failed('wecom', tr('channel.wecom.instance_unknown', { instance: 'none' })))
+    ).rejects.toThrow(
+      failed('wecom', trWeCom('channel.wecom.instance_unknown', { instance: 'none' })),
+    )
     await registry.stopAll()
   })
 
@@ -483,7 +496,7 @@ describe('WeCom', () => {
       markdowns.map((f) => (f.body?.['markdown'] as Record<string, unknown>)['content']),
     ).toEqual([paraB])
     expect(result).toBe(
-      tr('tool_result.communicate.wecom_sent_partial', {
+      trWeCom('tool_result.communicate.wecom_sent_partial', {
         participant,
         chunks_sent: 1,
         chunks_total: 3,
@@ -535,12 +548,12 @@ describe('Weixin', () => {
     // The transport failure is reported in words, without a URL or a token.
     await expect(
       manager.send({ participant_id: 'weixin:wx-bot-1', content: 'hi' }),
-    ).rejects.toThrow(failed('weixin', tr('channel.weixin.delivery_failed')))
+    ).rejects.toThrow(failed('weixin', trWeixin('channel.weixin.delivery_failed')))
     await expect(manager.send({ participant_id: 'weixin:ghost', content: 'hi' })).rejects.toThrow(
-      failed('weixin', tr('channel.weixin.connection_missing', { instance: 'ghost' })),
+      failed('weixin', trWeixin('channel.weixin.connection_missing', { instance: 'ghost' })),
     )
     const missing = path.join(tmpDir('coworker-wx-failed-att-'), 'missing.png')
-    const detail = `${path.basename(missing)} (${tr('channel.weixin.attachment_missing', { path: missing })})`
+    const detail = `${path.basename(missing)} (${trWeixin('channel.weixin.attachment_missing', { path: missing })})`
     // A send whose attachments were all refused is not wrapped a second time.
     await expect(
       manager.send({

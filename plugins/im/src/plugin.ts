@@ -2,7 +2,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { ATTENTION_SERVICE } from '@coworker/core'
 import { createImRuntime, type ImRuntime } from '@coworker/im-runtime'
-import { I18N_SERVICE, tr } from '@coworker/i18n'
+import { I18N_SERVICE } from '@coworker/i18n'
 import {
   type ChannelAdapter,
   type ChannelDescriptor,
@@ -33,7 +33,7 @@ import { ImAttentionBridge } from './attentionBridge.js'
 import { ImToolService, isImDestination, type ImTrafficEvent } from './imTools.js'
 import { ackImFramesRequest, receiveImFrameRequest, streamImFramesRequest } from './imRoutes.js'
 import { registerImAdminRoutes } from './imAdminRoutes.js'
-import { IM_I18N_NAMESPACE, IM_RUNTIME_LOCALES } from './i18n.js'
+import { IM_I18N_NAMESPACE, IM_RUNTIME_LOCALES, trIm } from './i18n.js'
 import { resolveImStoragePaths } from './storage.js'
 
 export const IM_PLUGIN_ID = 'builtin:im'
@@ -280,7 +280,7 @@ export function createImPlugin(options: ImPluginOptions = {}): CoworkerPlugin {
         listConnections: (context) => imTools.listConnections(context?.actor ?? 'main'),
       }
       await channels.register(imDescriptor, imAdapter, {
-        promptInstructions: () => tr('prompt.channel.im'),
+        promptInstructions: () => trIm('prompt.channel.im'),
         promptPriority: 100,
       })
 

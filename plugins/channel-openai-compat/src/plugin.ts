@@ -2,7 +2,7 @@ import { createRequire } from 'node:module'
 import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { type ChannelDescriptor, CHANNEL_SERVICE } from '@coworker/channel-contracts'
-import { I18N_SERVICE, tr } from '@coworker/i18n'
+import { I18N_SERVICE } from '@coworker/i18n'
 import {
   TOOL_SERVICE,
   type AgentRuntime,
@@ -28,7 +28,11 @@ import {
 import { OpenAIChannel, createClientTool } from './openai/openai.js'
 import type { ExtraTokenStore } from './openai/openaiTokens.js'
 import { createOpenAICompatService } from './openaiCompat.js'
-import { OPENAI_COMPAT_I18N_NAMESPACE, OPENAI_COMPAT_RUNTIME_LOCALES } from './i18n.js'
+import {
+  OPENAI_COMPAT_I18N_NAMESPACE,
+  OPENAI_COMPAT_RUNTIME_LOCALES,
+  trOpenAiCompat,
+} from './i18n.js'
 
 export { OPENAI_COMPAT_PLUGIN_CONFIG_DEFAULTS, openaiCompatConfigFromApiSection } from './config.js'
 export type { OpenAiCompatPluginRuntimeConfig } from './config.js'
@@ -237,7 +241,7 @@ export function createOpenAiCompatChannelPlugin(
       // The channels provider wraps registration in a caller-bound effect, so
       // the adapter is revoked with this context.
       await channels.register(openaiCompatDescriptor, channel, {
-        promptInstructions: () => tr('prompt.channel.openai'),
+        promptInstructions: () => trOpenAiCompat('prompt.channel.openai'),
       })
       ctx.config.onUpdate((next) => {
         channel.setTimeoutSeconds(next.timeoutSeconds)
@@ -264,7 +268,7 @@ export function createOpenAiCompatChannelPlugin(
             return Response.json(
               {
                 error: {
-                  message: tr('api.openai.setup_required'),
+                  message: trOpenAiCompat('api.openai.setup_required'),
                   type: 'invalid_request_error',
                   code: 'setup_required',
                 },

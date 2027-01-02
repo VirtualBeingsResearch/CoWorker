@@ -11,7 +11,12 @@ import {
   ChannelRegistry,
   createInMemoryChannelContext,
 } from '@coworker/channels'
-import { TelegramChannel, TelegramChannelManager, type TelegramBotLike } from '../src/index.js'
+import {
+  TelegramChannel,
+  TelegramChannelManager,
+  trTelegram,
+  type TelegramBotLike,
+} from '../src/index.js'
 
 const tmpDirs: string[] = []
 
@@ -25,7 +30,7 @@ afterEach(() => {
 
 // Every Telegram message now starts with the channel-owned chat header.
 const privateHeader = () =>
-  tr('channel.telegram.chat_header', { type: tr('channel.telegram.chat_private') })
+  trTelegram('channel.telegram.chat_header', { type: trTelegram('channel.telegram.chat_private') })
 
 describe('@coworker/plugin-channel-telegram', () => {
   it('wires TelegramChannel via grammy contract through ChannelRegistry', async () => {

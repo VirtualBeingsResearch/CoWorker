@@ -1,4 +1,7 @@
 {
+  "config.web_search.provider_list_invalid": "搜索后端列表必须是已知后端名称，用逗号或 JSON 数组表示",
+  "config.web_search.provider_unknown": "未知搜索后端：{{provider}}",
+  "config.web_search.url_invalid": "搜索服务地址必须是 http 或 https URL",
   "tool_result.web_async.completed": "[{{tool}} 异步结果] 请求：{{request}}\n{{content}}",
   "tool_result.web_async.failed": "[{{tool}} 异步结果] 请求：{{request}} 执行失败\n{{error}}",
   "tool_result.web_async.pending": "[{{tool}} 后台运行中] 已等待 {{seconds}} 秒仍未返回，已转入后台继续执行；结果完成后会自动作为异步消息送达。可先继续其他工作，不要重复发起同一请求；若长时间没有收到该异步结果（例如服务重启），可以重新发起一次。\n请求：{{request}}",

@@ -1,6 +1,6 @@
 import { isValidSpriteId, type AttentionControl } from '@coworker/core'
 import type { ImRuntime } from '@coworker/im-runtime'
-import { tr } from '@coworker/i18n'
+import { trIm as tr } from './i18n.js'
 import type { Dispose } from '@coworker/plugin-sdk'
 import {
   type NetworkEndpointCandidate,

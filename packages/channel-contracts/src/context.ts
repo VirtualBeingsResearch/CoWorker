@@ -94,6 +94,7 @@ export interface ChannelUploadContext {
     rejected: ReadonlyArray<readonly [string, string]>
     sentKey: string
     failedKey: string
+    translate?: (key: string, params?: Record<string, unknown>) => string
   }): { isError: boolean; content: string }
   pushStatus(options: {
     channel: string

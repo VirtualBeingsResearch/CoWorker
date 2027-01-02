@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { tr } from '@coworker/core'
+import { trOpenAiCompat as tr } from '../i18n.js'
 import { safeDetailKey, type DetailStore } from '@coworker/channels'
 
 /** Window states kept, oldest first (Python `_PROMPT_STATE_LIMIT`). */

@@ -14,7 +14,8 @@ import {
 } from './openai/openai.js'
 import { OpenAIChatCompletionRequestSchema } from '@coworker/contracts'
 import type { AgentRuntime, CommunicationTokenRegistry, IncomingAttachment } from '@coworker/core'
-import { tr } from '@coworker/i18n'
+import { tr as trCore } from '@coworker/i18n'
+import { trOpenAiCompat as tr } from './i18n.js'
 
 const MODEL_ID = 'coworker'
 const MAX_IMAGE_COUNT = 5
@@ -106,7 +107,7 @@ function imageAttachmentFromUrl(url: string, index: number): IncomingAttachment 
   const raw = Buffer.from(encoded, 'base64')
   if (raw.byteLength > MAX_IMAGE_BYTES) {
     throw new Error(
-      tr('api.attachment.too_large', {
+      trCore('api.attachment.too_large', {
         name: `image-${index}`,
         size: raw.byteLength,
         limit: MAX_IMAGE_BYTES,
@@ -131,7 +132,7 @@ export function imageAttachmentsFromMessages(
   const push = (url: string) => {
     attachments.push(imageAttachmentFromUrl(url, startIndex + attachments.length))
     if (attachments.length > MAX_IMAGE_COUNT) {
-      throw new Error(tr('api.attachment.count_exceeded', { limit: MAX_IMAGE_COUNT }))
+      throw new Error(trCore('api.attachment.count_exceeded', { limit: MAX_IMAGE_COUNT }))
     }
   }
   for (const message of messages) {
@@ -276,13 +277,13 @@ export function createOpenAICompatRouter(options: {
       return {
         ok: false,
         status: 503,
-        body: openaiError(tr('api.auth.communication_token_unconfigured'), 'unconfigured'),
+        body: openaiError(trCore('api.auth.communication_token_unconfigured'), 'unconfigured'),
       }
     }
     return {
       ok: false,
       status: 401,
-      body: openaiError(tr('api.auth.communication_token_invalid'), 'invalid_api_key'),
+      body: openaiError(trCore('api.auth.communication_token_invalid'), 'invalid_api_key'),
     }
   }
 

@@ -13,12 +13,13 @@ import {
   OPENAI_COMPAT_PLUGIN_ID,
   OpenAIChannel,
   createOpenAICompatService,
+  trOpenAiCompat,
 } from '@coworker/plugin-channel-openai-compat'
 import { ServerPluginDispatchers } from '../src/plugins/index.js'
 import { createPluginSectionBridges } from '../src/plugins/channelConfigBridges.js'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
-import { TelegramChannelManager } from '@coworker/plugin-channel-telegram'
-import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
+import { TelegramChannelManager, trTelegram } from '@coworker/plugin-channel-telegram'
+import { WeixinChannelManager, trWeixin } from '@coworker/plugin-channel-weixin'
 import {
   AgentRuntime,
   Brain,
@@ -374,7 +375,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
           return Response.json(
             {
               error: {
-                message: tr('api.openai.setup_required'),
+                message: trOpenAiCompat('api.openai.setup_required'),
                 type: 'invalid_request_error',
                 code: 'setup_required',
               },
@@ -813,7 +814,10 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       // No plugin host here: the two managers' instructions stand in for the
       // unified prompt rail so the [CHANNELS] block (and its progress note)
       // renders like production.
-      channelInstructions: () => [tr('prompt.channel.telegram'), tr('prompt.channel.weixin')],
+      channelInstructions: () => [
+        trTelegram('prompt.channel.telegram'),
+        trWeixin('prompt.channel.weixin'),
+      ],
       channelProgressEnabled: false,
     })
     const brain = new Brain('mock', 'm1')

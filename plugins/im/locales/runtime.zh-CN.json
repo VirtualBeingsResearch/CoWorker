@@ -1,4 +1,17 @@
 {
+  "api.im.forbidden": "无权执行此 IM 操作。",
+  "api.im.internal_error": "IM 请求失败。",
+  "api.im.invalid_request": "无效的 IM 请求。",
+  "api.im.pair_invite_expired": "该好友邀请码已过期。",
+  "api.im.pair_invite_invalid": "好友邀请码参数无效。",
+  "api.im.pair_invite_limit": "当前活跃好友邀请码数量已达上限，请先撤销旧邀请码。",
+  "api.im.pair_invite_rejected": "对方拒绝了该好友邀请码（可能已过期、已撤销或已用完）。",
+  "api.im.pair_peer_disabled": "该节点当前处于停用状态，需要显式确认重新启用后才能同意。",
+  "api.im.pair_queue_full": "待确认好友请求数量已达上限。",
+  "api.im.pair_request_expired": "该好友请求已过期。",
+  "api.im.pair_request_not_found": "未找到对应的待确认好友请求。",
+  "api.im.payload_too_large": "IM 数据帧超出大小限制。",
+  "api.im.unavailable": "IM 运行时不可用。",
   "im.action_ack": "操作成功 [{{action}}, {{channel_id}}]：{{detail}}",
   "im.action_queued": "等待 {{timeout}} 上游未响应，已入队 [action_id={{id}}]，链路恢复后自动重试，请勿重复调用。",
   "im.action_rejected": "操作被拒绝 [error={{code}}]：{{detail}}",
@@ -56,5 +69,6 @@
   "im.space_tags_updated": "[空间权限更新] 在 {{space}} 中你的 Tag 已更新为：{{tags}}（当前可见 {{count}} 个子房间）",
   "im.tray_invite_line": "- {{invite_id}}: 「{{room}}」({{kind}}, Host: {{host}}) · 邀请人: {{inviter}} · 附言: \"{{note}}\" · 截止: {{expires_local}}",
   "im.unavailable": "当前运行时未启用 IM 服务。",
-  "im.unreachable": "不可达"
+  "im.unreachable": "不可达",
+  "prompt.channel.im": "IM 网络（im-proto）：\n- 通信地址照抄 `list_connections` 或入站消息头中的完整 ID。\n- `peer:<node_id>:<actor>`：一对一私聊，单身份节点默认 `actor=default`。\n- `room:<room_id>@<host_node_id>`：群聊（`group`）或频道（`channel`）。本机托管时可简写为 `room:<room_id>`。\n- `space:<space_id>@<host_node_id>`：多房间空间。向子房间发言；`list_connections` 展示可见子房间总数与近期活跃子房间，用 `extra={\"action\":\"space.list_rooms\"}` 查询完整列表。\n- `invite:<invite_id>`：用 `extra={\"action\":\"accept\"}` 或 `extra={\"action\":\"decline\"}` 响应未读托盘里的邀请。\n- `im:control`：节点级 IM 操作，包括创建房间或空间、获取配对码、设置中继。\n- 向 `room:`、`space:` 或 `im:control` 发送 `extra={\"action\":\"help\"}` 查看可用操作与参数。"
 }

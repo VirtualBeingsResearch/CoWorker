@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { configureLogging, flushLogging, resetLogging, tr } from '@coworker/core'
+import { configureLogging, flushLogging, resetLogging } from '@coworker/core'
 import { ChannelRegistry } from '@coworker/channels'
-import { WeixinChannelManager, formatByteSize } from '../src/index.js'
+import { WeixinChannelManager, formatByteSize, trWeixin as tr } from '../src/index.js'
 
 const tmpDirs: string[] = []
 

@@ -128,22 +128,23 @@ describe('per-plugin i18n guardrails', () => {
     expect(offenders).toEqual([])
   })
 
-  it('registers migrated service and tool plugin runtime dictionaries through createPluginTranslator and I18N_SERVICE', () => {
-    for (const slug of [
-      'im',
-      'service-host',
-      'net-tunnel',
-      'net-relay',
-      'tool-browser',
-      'tool-code-exec',
-      'tool-script',
-      'tool-web-search',
-      'channel-openai-compat',
-    ]) {
-      const i18nSource = readFileSync(path.join(PLUGINS_DIR, slug, 'src', 'i18n.ts'), 'utf8')
-      expect(i18nSource).toContain('createPluginTranslator')
-      expect(i18nSource).toContain('runtime.zh-CN.json')
-      expect(i18nSource).toContain('runtime.en.json')
+  it('registers every non-empty plugin runtime dictionary through createPluginTranslator and I18N_SERVICE', () => {
+    const nonEmptySlugs = pluginSlugs().filter((slug) => {
+      const zh = readJsonObject(path.join(PLUGINS_DIR, slug, 'locales', 'runtime.zh-CN.json'))
+      return Object.keys(zh).length > 0
+    })
+    expect(nonEmptySlugs.length).toBeGreaterThanOrEqual(12)
+    for (const slug of nonEmptySlugs) {
+      const i18nPath = path.join(PLUGINS_DIR, slug, 'src', 'i18n.ts')
+      expect(existsSync(i18nPath), `${slug} has runtime keys and must define src/i18n.ts`).toBe(
+        true,
+      )
+      const i18nSource = readFileSync(i18nPath, 'utf8')
+      expect(i18nSource, `${slug} should use createPluginTranslator`).toContain(
+        'createPluginTranslator',
+      )
+      expect(i18nSource, `${slug} should load runtime.zh-CN.json`).toContain('runtime.zh-CN.json')
+      expect(i18nSource, `${slug} should load runtime.en.json`).toContain('runtime.en.json')
       const pluginSource = readFileSync(path.join(PLUGINS_DIR, slug, 'src', 'plugin.ts'), 'utf8')
       expect(pluginSource, `${slug} should register its runtime dictionary`).toMatch(
         /ctx\.i18n\?\.register\(/,
@@ -154,13 +155,19 @@ describe('per-plugin i18n guardrails', () => {
     }
   })
 
-  it('removes migrated service catalogs from the core TOML catalog tree', () => {
+  it('removes migrated plugin catalogs and sections from the core TOML catalog tree', () => {
     for (const locale of ['zh-CN', 'en']) {
       for (const file of ['im.toml', 'service_host.toml', 'tunnel.toml']) {
         expect(existsSync(path.join(CATALOGS_DIR, locale, file)), `${locale}/${file}`).toBe(false)
       }
       const api = readFileSync(path.join(CATALOGS_DIR, locale, 'api.toml'), 'utf8')
-      expect(api).not.toMatch(/^\[api\.relay\]/m)
+      expect(api).not.toMatch(/^\[api\.(relay|im|openai)\]/m)
+      const runtime = readFileSync(path.join(CATALOGS_DIR, locale, 'runtime.toml'), 'utf8')
+      expect(runtime).not.toMatch(/^\[channel\.(telegram|wecom|weixin|openai)\]/m)
+      expect(runtime).not.toMatch(/^\[config\.(telegram|wecom|web_search)\]/m)
+      expect(runtime).not.toMatch(/^label_(telegram|wecom|weixin)\s*=/m)
+      const prompt = readFileSync(path.join(CATALOGS_DIR, locale, 'prompt.toml'), 'utf8')
+      expect(prompt).not.toMatch(/^(im|telegram|weixin|wecom|openai)\s*=/m)
     }
   })
 })

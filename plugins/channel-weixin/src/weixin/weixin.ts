@@ -1,4 +1,4 @@
-import { tr } from '@coworker/i18n'
+import { trWeixin as tr } from '../i18n.js'
 import {
   ChannelDeliveryError,
   describeSendError,

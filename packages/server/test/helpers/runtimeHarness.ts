@@ -11,6 +11,7 @@ import {
   OPENAI_COMPAT_PLUGIN_ID,
   OpenAIChannel,
   createOpenAICompatService,
+  trOpenAiCompat,
 } from '@coworker/plugin-channel-openai-compat'
 import { ServerPluginDispatchers } from '../../src/plugins/index.js'
 import {
@@ -37,7 +38,6 @@ import { createApp } from '../../src/app.js'
 import { createLegacyConfigBridgeSet } from '../../src/plugins/channelConfigBridges.js'
 import { StreamChannelAdapter, StreamHub } from '../../src/streamHub.js'
 import { streamChannelDescriptor } from '../../src/plugins/streamChannelPlugin.js'
-import { tr } from '@coworker/core'
 
 export interface HarnessOptions {
   access?: Record<string, ChannelAccessRule>
@@ -207,7 +207,7 @@ export function mountApp(
             return Response.json(
               {
                 error: {
-                  message: tr('api.openai.setup_required'),
+                  message: trOpenAiCompat('api.openai.setup_required'),
                   type: 'invalid_request_error',
                   code: 'setup_required',
                 },

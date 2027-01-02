@@ -15,16 +15,21 @@ import {
 } from '@coworker/channels'
 import {
   TelegramChannel,
+  trTelegram,
   type TelegramBotLike,
   type TelegramUpdateLike,
 } from '@coworker/plugin-channel-telegram'
-import { WeComChannelManager, type WeComWebSocketLike } from '@coworker/plugin-channel-wecom'
+import {
+  WeComChannelManager,
+  trWeCom,
+  type WeComWebSocketLike,
+} from '@coworker/plugin-channel-wecom'
 import { WeixinChannelManager } from '@coworker/plugin-channel-weixin'
 
 const DENIED_REPLY = tr('channel.access.inbound_denied_reply')
 /** Every Telegram message starts with the channel-owned chat header. */
 const chatHeader = (kind: 'private' | 'group' | 'channel') =>
-  tr('channel.telegram.chat_header', { type: tr(`channel.telegram.chat_${kind}`) })
+  trTelegram('channel.telegram.chat_header', { type: trTelegram(`channel.telegram.chat_${kind}`) })
 const tmpDirs: string[] = []
 
 afterEach(() => {
@@ -370,7 +375,7 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
     expect(getCalls[0]?.allowed_updates).toEqual(['message', 'channel_post'])
     expect(getCalls.slice(1).some((c) => c.allowed_updates !== undefined)).toBe(false)
     // The update to be fetched again, 100, is named in a warning.
-    const retrying = tr('channel.telegram.update_retrying', {
+    const retrying = trTelegram('channel.telegram.update_retrying', {
       instance: 'default',
       update: 100,
       error: '',
@@ -512,7 +517,7 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
     // The prepared runtime and the authenticated connection are on the console at info.
     const wecom = logPrefix('INFO', 'channels.wecomManager')
     expect(lines).toEqual([
-      expect.stringContaining(`${wecom}${tr('channel.wecom.prepared', { count: 1 })}`),
+      expect.stringContaining(`${wecom}${trWeCom('channel.wecom.prepared', { count: 1 })}`),
       expect.stringContaining(`${wecom}authenticated instance=corp bot=b`),
     ])
     const frame = (reqId: string, userid: string, text: string) => ({

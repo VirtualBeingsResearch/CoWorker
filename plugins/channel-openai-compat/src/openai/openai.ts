@@ -1,8 +1,15 @@
 import { randomBytes } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
-import { tr, type ConnectionSummary, type IncomingAttachment, type Tool } from '@coworker/core'
+import {
+  tr as trCore,
+  type ConnectionSummary,
+  type IncomingAttachment,
+  type Tool,
+} from '@coworker/core'
 import { localizeOpenAiCompatTool, trOpenAiCompat } from '../i18n.js'
+
+const tr = trOpenAiCompat
 import type { ChannelRuntimeContext } from '@coworker/channel-contracts'
 import { DetailStore } from '@coworker/channels'
 import {
@@ -894,7 +901,7 @@ export class OpenAIChannel {
     let person: { person_id: string; display_name: string } | null
     if (personId) {
       person = store.get(personId)
-      if (!person) return tr('tool_result.persona.person_missing', { person_id: personId })
+      if (!person) return trCore('tool_result.persona.person_missing', { person_id: personId })
       store.bind({ participantId, channel: this.name, personId })
     } else {
       const display = (name ?? '').trim()

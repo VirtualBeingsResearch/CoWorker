@@ -228,17 +228,8 @@ participant_similar = '''participant_id='{{participant}}' does not exist. These 
 connection_activity = "last sent: {{sent}}, last received: {{received}}"
 connection_none = "none"
 connection_line = "  - {{participant}} ({{activity}}){{display_name}}"
-wecom_sent = "Message sent to {{participant}} through WeCom"
-wecom_sent_partial = "The reply reached {{participant}} only in part: {{chunks_sent}}/{{chunks_total}} text chunks and {{attachments_sent}}/{{attachments_total}} attachments were sent; delivery stopped at {{cut}}. Reason: {{error}}. Do not resend what already arrived; send only the missing content."
-wecom_failed = "WeCom message delivery failed: {{error}}"
-weixin_sent = "Message sent to {{participant}} through Weixin"
-weixin_sent_partial = "The reply reached {{participant}} only in part: {{chunks_sent}}/{{chunks_total}} text chunks and {{attachments_sent}}/{{attachments_total}} attachments were sent; delivery stopped at {{cut}}. Reason: {{error}}. Do not resend what already arrived; send only the missing content."
 upload_started = "Upload of {{filenames}} to {{participant}} has started. This call does not wait for the upload to finish, and the file has not arrived yet. You will receive the upload result later; do not turn a success status into a new message, and do not claim the file has already been sent. When an upload fails, the chat receives a failure notice; resend only a failed file when a retry is needed."
 upload_rejected = "These attachments did not start uploading: {{details}}. Do not resend text that already went out, and do not resend attachments whose upload already started."
-weixin_failed = "Weixin message delivery failed: {{error}}"
-telegram_sent = "Message sent to {{participant}} through Telegram"
-telegram_sent_partial = "The reply reached {{participant}} only in part: {{chunks_sent}}/{{chunks_total}} text chunks and {{attachments_sent}}/{{attachments_total}} attachments were sent; delivery stopped at {{cut}}. Reason: {{error}}. Do not resend what already arrived; send only the missing content."
-telegram_failed = "Telegram message delivery failed: {{error}}"
 channel_sent_partial = "The reply reached {{participant}} only in part: {{chunks_sent}}/{{chunks_total}} text chunks and {{attachments_sent}}/{{attachments_total}} attachments were sent; delivery stopped at {{cut}}. Reason: {{error}}. Do not resend what already arrived; send only the missing content."
 channel_failed = "Message delivery through {{channel}} failed: {{error}}"
 cut_at_text = "the text starting at \"{{preview}}\""
@@ -246,46 +237,6 @@ cut_at_attachment = "attachment {{filename}}"
 desktop_disconnected = "Communication target is not connected: {{participant}}"
 desktop_sent = "Desktop request sent with request_id={{request_id}}{{conversation}}"
 desktop_conversation = "; conversation_id={{conversation}}"
-weixin_control_action = "weixin:control does not support action='{{action}}'. Available actions: connect, status, verify, remove."
-weixin_control_failed = "Weixin Claw control operation failed: {{error}}"
-weixin_control_session = "Submitting a Weixin pairing verification code requires session_id."
-weixin_control_verify_code = "Submitting a Weixin pairing verification code requires verify_code."
-weixin_control_no_pairing = "There is no active Weixin Claw pairing session."
-weixin_control_instance = "Removing a Weixin ClawBot connection requires bot_instance_id."
-weixin_control_started = '''A Weixin Claw pairing session was created.
-session_id={{session}}
-status={{status}}
-qrcode_path={{path}}
-The QR code has not been sent to anyone. Choose a recipient, then send qrcode_path as an image attachment with communicate.'''
-weixin_control_status = "Weixin Claw pairing session {{session}} status: {{status}}."
-weixin_control_confirmed = "Weixin Claw pairing session {{session}} is confirmed. The new connection participant_id is '{{participant}}'."
-weixin_control_confirm_remove = "Removing Weixin ClawBot instance {{instance}} deletes its local credentials and stops messaging. Retry with the same bot_instance_id and confirm=true only after explicit user confirmation. Weixin-side authorization is not remotely revoked."
-weixin_control_unknown_instance = "Weixin ClawBot instance {{instance}} does not exist."
-weixin_control_removed = "Weixin ClawBot instance {{instance}} was removed from Coworker and stopped. Weixin-side authorization was not remotely revoked."
-openai_conversation_required = "Several OpenAI windows are waiting; pass conversation_id."
-openai_no_waiter = "No in-flight OpenAI request for {{participant}}. The HTTP caller is not waiting."
-openai_late = "The OpenAI HTTP waiter already finished; this reply was not delivered."
-openai_sent = "Replied to {{participant}} on OpenAI window {{conversation}}."
-openai_updated = "Pushed intermediate content to OpenAI window {{conversation}} ({{participant}}); still waiting for end_turn."
-openai_ended = "Ended the OpenAI HTTP turn for window {{conversation}} ({{participant}})."
-openai_control_action = "openai:control does not support action='{{action}}'. Available actions: issue, rotate, revoke, list."
-openai_token_exists = "Extra communication token '{{name}}' already exists."
-openai_token_missing = "Extra communication token '{{name}}' does not exist."
-openai_issued = '''Issued extra token '{{name}}' as {{participant}}.
-Bearer: {{token}}
-{{bind}}
-Deliver the secret once over an existing channel; list_connections will not show it.'''
-openai_rotated = '''Rotated extra token '{{name}}' ({{participant}}).
-Bearer: {{token}}
-The OpenAI address is unchanged.'''
-openai_revoked = "Revoked extra token '{{name}}' ({{participant}}). Inbound on that token has stopped; unbind the Persona alias if you no longer need it."
-openai_token_list_empty = "There are no extra OpenAI communication tokens."
-openai_token_list = "Extra OpenAI communication tokens (secrets omitted):\n{{items}}"
-openai_unbound = "Not bound to a person."
-openai_persona_disabled = "Persona is disabled; the token was issued unbound."
-openai_bound_created = "Created person {{name}} ({{person_id}}) and bound {{participant}}."
-openai_bound = "Bound {{participant}} to {{name}} ({{person_id}})."
-openai_control_unavailable = "Extra OpenAI communication tokens are not linked to HTTP authentication in this runtime, so tokens cannot be issued, rotated, or revoked here; only listing is available."
 
 [tool_result.bubble]
 needs_goal = "Creating a bubble requires goal; provide bubble_id to resume a timed-out bubble."

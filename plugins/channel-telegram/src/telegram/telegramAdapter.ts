@@ -1,4 +1,4 @@
-import { tr } from '@coworker/i18n'
+import { trTelegram as tr } from '../i18n.js'
 import type { TelegramMessageLike, TelegramUpdateLike } from './telegram.js'
 
 const REFERENCE_PREVIEW_LIMIT = 1000

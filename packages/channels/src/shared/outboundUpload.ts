@@ -128,18 +128,19 @@ export function formatUploadToolResult(options: {
   rejected: ReadonlyArray<readonly [string, string]>
   sentKey: string
   failedKey: string
+  translate?: (key: string, params?: Record<string, unknown>) => string
 }): { isError: boolean; content: string } {
-  const { participant, textSent, started, rejected, sentKey, failedKey } = options
+  const { participant, textSent, started, rejected, sentKey, failedKey, translate = tr } = options
   if (!textSent && started.length === 0) {
     const detail = rejectionDetails(rejected) || tr('channel.upload.failed')
     return {
       isError: true,
-      content: tr(failedKey, { error: detail }),
+      content: translate(failedKey, { error: detail }),
     }
   }
   const parts: string[] = []
   if (textSent) {
-    parts.push(tr(sentKey, { participant }))
+    parts.push(translate(sentKey, { participant }))
   }
   if (started.length > 0) {
     parts.push(
